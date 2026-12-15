@@ -40,7 +40,7 @@ Base.copy(x::RiskParameters{T}) where T = RiskParameters{T}(map(_copy_group, _ri
 
 function _like(x::RiskParameters{T}, v::Vector{Float64}) where T
   groups = _risk_groups(x)
-  offsets = cumsum((0, map(_group_length, groups)...))
+  offsets = cumsum([0, map(_group_length, groups)...])
   offsets[end] == length(v) || throw(DimensionMismatch("Parameter counts must match"))
   parts = ntuple(length(groups)) do i
     isnothing(groups[i]) ? nothing : v[(offsets[i] + 1):offsets[i + 1]]
