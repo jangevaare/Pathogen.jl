@@ -1,6 +1,13 @@
-name: julia-1.6
+name: julia-stable
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [master]
+    tags: ['**']
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -8,31 +15,54 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        julia-version: ['1.6']
+        julia-version: ['1']
         julia-arch: [x64]
         os: [ubuntu-latest, macOS-latest]
 
     steps:
-      - uses: actions/checkout@v2
-      - uses: julia-actions/setup-julia@v1
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia-version }}
           arch: ${{ matrix.julia-arch }}
-      - uses: actions/cache@v1
-        env:
-          cache-name: cache-artifacts
+      - uses: julia-actions/cache@v3
         with:
-          path: ~/.julia/artifacts
-          key: ${{ runner.os }}-test-${{ env.cache-name }}-${{ hashFiles('**/Project.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-test-${{ env.cache-name }}-
-            ${{ runner.os }}-test-
-            ${{ runner.os }}-
+          delete-old-caches: 'false'
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         with:
-          depwarn: no
+          depwarn: 'yes'
       - uses: julia-actions/julia-processcoverage@v1
-      - uses: codecov/codecov-action@v2
+      - uses: codecov/codecov-action@v7
         with:
-          file: lcov.info
+          files: lcov.info
+
+  notebooks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GKSwstype: '100'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+        with:
+          delete-old-caches: 'false'
+      - name: Run the examples with a fresh Julia kernel for each notebook
+        run: |
+          python3 -m venv "$RUNNER_TEMP/notebooks"
+          source "$RUNNER_TEMP/notebooks/bin/activate"
+          python -m pip install 'nbclient>=0.10,<1' 'nbformat>=5.10,<6'
+          JUPYTER="$(command -v jupyter)"
+          export JUPYTER
+          julia --project=examples -e '
+            using Pkg
+            Pkg.instantiate()
+            using IJulia
+            IJulia.installkernel("Pathogen", "--project=@."; specname="pathogen")
+          '
+          jupyter execute --kernel_name=pathogen --timeout=1800 examples/*/*.ipynb

@@ -8,7 +8,7 @@ function start!(
   if n_chains == 1
     return start!(rng, mcmc; attempts=attempts)
   else
-    pmeter = Progress(n_chains * attempts, "Initialization progress")
+    pmeter = Progress(n_chains * attempts; desc="Initialization progress")
     pchannel = RemoteChannel(()->Channel{Bool}(10), 1)
     mc_Futures = Future[]
     for i = 1:n_chains

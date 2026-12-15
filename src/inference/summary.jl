@@ -30,6 +30,18 @@ function Base.summary(
 
   !(0.0 <= credibleinterval <= 1.0) && error("`credibleinterval` must be between 0 and 1")
   ci = (1-credibleinterval)/2
+  isempty(mcmc.markov_chains) && throw(ArgumentError("Start at least one chain before requesting a summary"))
+  thin > 0 || throw(ArgumentError("thin must be positive"))
+  burnin >= 0 || throw(ArgumentError("burnin must be nonnegative"))
+  function trace(chain)
+    burnin < length(chain.risk_parameters) || throw(ArgumentError("burnin must leave at least one sample in each chain"))
+    indices = (burnin + 1):thin:length(chain.risk_parameters)
+    values = convert(Matrix{Float64}, chain.risk_parameters[indices])
+    if M == PhyloILM
+      return hcat(values, convert(Matrix{Float64}, chain.substitution_model[indices]))
+    end
+    return values
+  end
   params = _parameters(mcmc.markov_chains[1].risk_parameters[1])
   if M == PhyloILM
     append!(params, _parameters(mcmc.markov_chains[1].substitution_model[1]))
@@ -41,10 +53,7 @@ function Base.summary(
                    var=Float64[],
                    CI=Tuple{Float64, Float64}[])
     for i = 1:length(mcmc.markov_chains)
-      trace_array = convert(Array{Float64, 2}, mcmc.markov_chains[i].risk_parameters[1+burnin:thin:end])
-      if M == PhyloILM
-        trace_array = hcat(trace_array, convert(Array{Float64, 2}, mcmc.markov_chains[i].substitution_model[1+burnin:thin:end]))
-      end
+      trace_array = trace(mcmc.markov_chains[i])
       append!(df,
         DataFrame(parameter = params,
                   chain = fill(i, size(trace_array, 2)),
@@ -53,21 +62,8 @@ function Base.summary(
                   CI = [Tuple(quantile(trace_array[:,j], [ci, 1-ci])) for j = 1:size(trace_array, 2)]))
     end
   else
-    trace_array = convert(Array{Float64, 2}, mcmc.markov_chains[1].risk_parameters[1+burnin:thin:end])
-    if M == PhyloILM
-      trace_array = hcat(trace_array, convert(Array{Float64, 2}, mcmc.markov_chains[1].substitution_model[1+burnin:thin:end]))
-    end
-    for i = 2:length(mcmc.markov_chains)
-      if M == PhyloILM
-        vcat(trace_array,
-          hcat(
-            convert(Array{Float64, 2}, mcmc.markov_chains[i].risk_parameters[1+burnin:thin:end]),
-            convert(Array{Float64, 2}, mcmc.markov_chains[i].substitution_model[1+burnin:thin:end])))
-      else
-        vcat(trace_array,
-          convert(Array{Float64, 2}, mcmc.markov_chains[i].risk_parameters[1+burnin:thin:end]))
-      end
-    end
+    # Pool the retained rows once so every chain contributes to the summary.
+    trace_array = reduce(vcat, map(trace, mcmc.markov_chains))
     df = DataFrame(parameter = params,
                    mean = mean(trace_array, dims=1)[:],
                    var = var(trace_array, dims=1)[:],

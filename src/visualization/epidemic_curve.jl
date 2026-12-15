@@ -32,7 +32,7 @@ function _count_by_state(events::Events{T},
 end
 
 function _state_color(x::DiseaseState)
-  return [:purple, :lightblue4, :lightgreen, :yellow][findfirst(Ref(x) .== Pathogen._DiseaseStateVector)]
+  return (:purple, :lightblue4, :lightgreen, :yellow)[_state_index(x)]
 end
 
 function _epidemic_curve(events::Events{T},
@@ -40,7 +40,7 @@ function _epidemic_curve(events::Events{T},
                          min,
                          max) where T <: DiseaseStateSequence
   if min >= max
-    @error "Minimum time must be less than maximum time"
+    throw(ArgumentError("Minimum time must be less than maximum time"))
   end
   local times
   if state == convert(DiseaseStates, T)[1]
@@ -52,7 +52,7 @@ function _epidemic_curve(events::Events{T},
   elseif state == convert(DiseaseStates, T)[end]
     times = events[state]
   else
-    @error "Invalid state specified"
+    throw(ArgumentError("Invalid state specified"))
   end
   times = times[Ref(min) .< times .< Ref(max)]
   sort!(times)
@@ -65,11 +65,7 @@ end
 function _epidemic_curve(events::Events{T},
                          state::DiseaseState,
                          times) where T <: DiseaseStateSequence
-  counts = Array{Int64, 1}(undef, length(times))
-  @simd for t in eachindex(times)
-    counts[t] = _count_by_state(events, state, t)
-  end
-  return counts
+  return [_count_by_state(events, state, time) for time in times]
 end
 
 @recipe function f(events::Events{T},
@@ -116,7 +112,7 @@ end
   label --> convert(Char, state)
   linecolor --> _state_color(state)
   seriestype --> :steppre
-  _epidemic_curve(events, state, times)
+  times, _epidemic_curve(events, state, times)
 end
 
 

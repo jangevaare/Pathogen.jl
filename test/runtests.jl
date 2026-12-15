@@ -1,6 +1,9 @@
 using Test, Distributed, Random, LinearAlgebra, Distances, Pathogen, StableRNGs
 import PhyloTrees._treeplot
 
+include("display.jl")
+include("array_interfaces.jl")
+
 addprocs(3)
 
 @everywhere using Pathogen
@@ -89,6 +92,13 @@ pop = Population(risks,
   @test sum(tnd) ≈ sum(obs.infection .!== NaN)
   @test sum(mode(tnd)) ≈ sum(obs.infection .!== NaN)
   @test all(Pathogen._outdegree(tnd) .>= 0.0)
+  separate = summary(mcmc, burnin=50, thin=2)
+  pooled = summary(mcmc, burnin=50, thin=2, bychain=false)
+  # Each chain has the same number of retained rows here.
+  @test pooled.mean ≈ vec(mean(reshape(separate.mean, :, length(mcmc.markov_chains)), dims=2))
+  @test_throws ArgumentError summary(mcmc, thin=0)
+  @test_throws ArgumentError summary(mcmc, burnin=length(mcmc.markov_chains[1].risk_parameters))
+
   mcmc = MCMC(obs, ee, pop, rf, rpriors, tnprior=tnd)
   start!(mcmc, attempts=100)
   iterate!(mcmc, 100, 1.0, condition_on_network=false)
@@ -392,6 +402,13 @@ end
   @test sum(tnd) ≈ sum(obs.infection .!== NaN)
   @test sum(mode(tnd)) ≈ sum(obs.infection .!== NaN)
   @test all(Pathogen._outdegree(tnd) .>= 0.0)
+  separate = summary(mcmc, burnin=50, thin=2)
+  pooled = summary(mcmc, burnin=50, thin=2, bychain=false)
+  # Each chain has the same number of retained rows here.
+  @test pooled.mean ≈ vec(mean(reshape(separate.mean, :, length(mcmc.markov_chains)), dims=2))
+  @test_throws ArgumentError summary(mcmc, thin=0)
+  @test_throws ArgumentError summary(mcmc, burnin=length(mcmc.markov_chains[1].risk_parameters))
+
   @test typeof(summary(mcmc, burnin=50, thin=2)) == DataFrame
 
   tn = mcmc.markov_chains[1].transmission_network[end]

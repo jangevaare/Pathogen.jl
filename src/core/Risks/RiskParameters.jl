@@ -30,7 +30,10 @@ end
 
 function Base.convert(::Type{Array{Float64, 2}},
                       x::Vector{<:RiskParameters{T}}) where T <: DiseaseStateSequence
-  return [x[i][j] for i = 1:length(x), j = 1:length(x[1])]
+  isempty(x) && return Matrix{Float64}(undef, 0, 0)
+  width = length(first(x))
+  all(row -> length(row) == width, x) || throw(DimensionMismatch("Parameter counts must match"))
+  return Float64[row[j] for row in x, j in 1:width]
 end
 
 function _like(x::RiskParameters{T}, v::Vector{Float64}) where T <: DiseaseStateSequence

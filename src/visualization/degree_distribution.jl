@@ -8,7 +8,9 @@ end
   legend --> :none
   xguide --> "Out degree"
   yguide --> "Frequency"
-  od = _outdegree(x)
-  bins --> 0:ceil(max(od))
+  od = vec(_outdegree(x))
+  largest = isempty(od) ? 0 : ceil(Int, maximum(od))
+  # Centre each bin on an integer, including zero for graphs with no edges.
+  bins --> (-0.5:1.0:(largest + 0.5))
   od
 end

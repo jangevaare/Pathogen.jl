@@ -1,5 +1,7 @@
 # Regression tests for inference changes. Run standalone after `using Test,
 # Random, LinearAlgebra, Pathogen`, or through runtests.jl.
+import Logging
+
 perf_one(p, pop, i) = 1.0
 perf_constant(p, pop, i) = p[1]
 perf_pair(p, pop, i, j) = p[1] * (1.0 + abs(i-j) / 10)
@@ -248,26 +250,38 @@ end
 
 @testset "Cache follows accepted parameters across iterations" begin
   for phylo in (false, true)
-    _, mcmc = perf_fixture(SIR; phylo=phylo)
-    cached, fresh = deepcopy(mcmc.markov_chains[1]), deepcopy(mcmc.markov_chains[1])
-    a, b = MersenneTwister(45), MersenneTwister(45)
-    cache = Pathogen.TransmissionRateCache(Pathogen.individuals(mcmc.population))
-    work = Pathogen.LikelihoodWorkspace(SIR, Pathogen.individuals(mcmc.population))
-    Σ = Matrix{Float64}(I, length(cached.risk_parameters[end]), length(cached.risk_parameters[end])) * 0.01
-    for _ in 1:16
-      if phylo
-        Pathogen.update!(a, cached, mcmc, Σ, fill(0.0001, 1, 1), 0.02; transmission_rate_cache=cache, likelihood_workspace=work)
-        Pathogen.update!(b, fresh, mcmc, Σ, fill(0.0001, 1, 1), 0.02)
-      else
-        Pathogen.update!(a, cached, mcmc, Σ, 0.02; transmission_rate_cache=cache, likelihood_workspace=work)
-        Pathogen.update!(b, fresh, mcmc, Σ, 0.02)
+    # The documented tree diagnostic can occur during setup or iteration,
+    # depending on the Julia version. Verify every warning from this fixture.
+    logger = Test.TestLogger(min_level=Logging.Warn)
+    Logging.with_logger(logger) do
+      _, mcmc = perf_fixture(SIR; phylo=phylo)
+      cached, fresh = deepcopy(mcmc.markov_chains[1]), deepcopy(mcmc.markov_chains[1])
+      a, b = MersenneTwister(45), MersenneTwister(45)
+      cache = Pathogen.TransmissionRateCache(Pathogen.individuals(mcmc.population))
+      work = Pathogen.LikelihoodWorkspace(SIR, Pathogen.individuals(mcmc.population))
+      Σ = Matrix{Float64}(I, length(cached.risk_parameters[end]), length(cached.risk_parameters[end])) * 0.01
+      for _ in 1:16
+        if phylo
+          Pathogen.update!(a, cached, mcmc, Σ, fill(0.0001, 1, 1), 0.02; transmission_rate_cache=cache, likelihood_workspace=work)
+          Pathogen.update!(b, fresh, mcmc, Σ, fill(0.0001, 1, 1), 0.02)
+        else
+          Pathogen.update!(a, cached, mcmc, Σ, 0.02; transmission_rate_cache=cache, likelihood_workspace=work)
+          Pathogen.update!(b, fresh, mcmc, Σ, 0.02)
+        end
+        @test work.proposal_cache.internal !== cache.internal
+        @test cached.log_posterior[end] ≈ fresh.log_posterior[end]
+        @test convert(Vector{Float64}, cached.risk_parameters[end]) == convert(Vector{Float64}, fresh.risk_parameters[end])
+        @test isequal(convert(Vector{Float64}, cached.events[end]), convert(Vector{Float64}, fresh.events[end]))
+        @test cached.transmission_network[end].internal == fresh.transmission_network[end].internal
+        @test rand(copy(a)) == rand(copy(b))
       end
-      @test work.proposal_cache.internal !== cache.internal
-      @test cached.log_posterior[end] ≈ fresh.log_posterior[end]
-      @test convert(Vector{Float64}, cached.risk_parameters[end]) == convert(Vector{Float64}, fresh.risk_parameters[end])
-      @test isequal(convert(Vector{Float64}, cached.events[end]), convert(Vector{Float64}, fresh.events[end]))
-      @test cached.transmission_network[end].internal == fresh.transmission_network[end].internal
-      @test rand(copy(a)) == rand(copy(b))
+    end
+    @test !isempty(logger.logs) == phylo
+    for record in logger.logs
+      @test record.level == Logging.Warn
+      @test record._module === Pathogen
+      @test record.message == "Current support is intended for a single initial event with no external exposures"
+      @test get(record.kwargs, :ExternalExposures, 0) > 1
     end
   end
 end

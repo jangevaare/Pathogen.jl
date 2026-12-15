@@ -1,6 +1,13 @@
-name: julia-1.1
+name: julia-minimum-and-lts
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [master]
+    tags: ['**']
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -8,27 +15,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        julia-version: ['1.1']
+        julia-version: ['1.1', 'lts']
         julia-arch: [x64]
         os: [ubuntu-latest, macOS-latest]
 
     steps:
-      - uses: actions/checkout@v2
-      - uses: julia-actions/setup-julia@v1
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia-version }}
           arch: ${{ matrix.julia-arch }}
-      - uses: actions/cache@v1
-        env:
-          cache-name: cache-artifacts
+      - uses: julia-actions/cache@v3
         with:
-          path: ~/.julia/artifacts
-          key: ${{ runner.os }}-test-${{ env.cache-name }}-${{ hashFiles('**/Project.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-test-${{ env.cache-name }}-
-            ${{ runner.os }}-test-
-            ${{ runner.os }}-
+          delete-old-caches: 'false'
+      # Julia 1.1 cannot resolve newer Formatting with Logging. These versions
+      # also avoid competing Tuple backports and the deprecated PDMats.dim.
+      - name: Resolve dependencies for Julia 1.1
+        if: matrix.julia-version == '1.1'
+        shell: julia --project=. {0}
+        run: |
+          using Pkg
+          Pkg.add([
+              PackageSpec(name="Tables", version=v"0.2.7"),
+              PackageSpec(name="PDMats", version=v"0.11.13"),
+          ])
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         with:
-          depwarn: no
+          depwarn: 'yes'
+          coverage: 'false'

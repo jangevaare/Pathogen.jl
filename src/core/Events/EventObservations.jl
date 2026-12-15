@@ -20,25 +20,19 @@ struct EventObservations{S <: DiseaseStateSequence, M <: ILM}
   end
 
 
-  function EventObservations{S}(i::V,
-                                r::V,
-                                seq::VG) where {
-                                V <: Vector{Float64},
-                                G <: GeneticSeq,
-                                VG <: Vector{Union{Nothing, G}},
+  function EventObservations{S}(i::Vector{Float64},
+                                r::Vector{Float64},
+                                seq::Vector{<:Union{Nothing, GeneticSeq}}) where {
                                 S <: Union{SEIR, SIR}}
-    if length(unique([length(i); length(r); length(seq)])) != 1
+    if !(length(i) == length(r) == length(seq))
       throw(ErrorException("Length of infection times, removal times, and genetic sequence vectors must be equal"))
     end
     return new{S, PhyloILM}(i, r, seq)
   end
 
-  function EventObservations{S}(i::V,
-                                   s::VG) where {
-                                   V <: Vector{Float64},
-                                   G <: GeneticSeq,
-                                   VG <: Vector{Union{Nothing, G}},
-                                   S <: Union{SEI, SI}}
+  function EventObservations{S}(i::Vector{Float64},
+                                s::Vector{<:Union{Nothing, GeneticSeq}}) where {
+                                S <: Union{SEI, SI}}
     if length(i) != length(s)
       throw(ErrorException("Length of infection time and genetic sequence vectors must be equal"))
     end
@@ -63,9 +57,7 @@ function EventObservations{S}(ir::Array{Float64, 2}) where {
 end
 
 function EventObservations{S}(i::Array{Float64, 2},
-                              s::VG) where {
-                              G <: GeneticSeq,
-                              VG <: Vector{Union{Nothing, G}},
+                              s::Vector{<:Union{Nothing, GeneticSeq}}) where {
                               S <: Union{SEI, SI}}
   if size(i, 2) != 1
     throw(ErrorException("Invalid Array dimensions for observations of a $S model"))
@@ -74,9 +66,7 @@ function EventObservations{S}(i::Array{Float64, 2},
 end
 
 function EventObservations{S}(ir::Array{Float64, 2},
-                              s::VG) where {
-                              G <: GeneticSeq,
-                              VG <: Vector{Union{Nothing, G}},
+                              s::Vector{<:Union{Nothing, GeneticSeq}}) where {
                               S <: Union{SEIR, SIR}}
   if size(ir, 2) != 2
     throw(ErrorException("Invalid Array dimensions for observations of a $S model"))
@@ -124,8 +114,7 @@ end
 function Base.convert(::Type{Array{Float64, 2}}, x::EventObservations{S, M}) where {
                       S <: DiseaseStateSequence,
                       M <: ILM}
-  states = State_R ∉ S ? [State_I] : [State_I, State_R]
-  return x[states]
+  return State_R ∉ S ? reshape(copy(x[State_I]), :, 1) : hcat(x[State_I], x[State_R])
 end
 
 function Base.convert(::Type{Vector{Float64}}, x::EventObservations{S, M}) where {

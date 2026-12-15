@@ -185,7 +185,7 @@ function generate(
           parent_node = 1
           expos += 1
           if expos > 1
-            @warn "Current support is intended for a single intial event with no external exposures" ExternalExposures = expos
+            @warn "Current support is intended for a single initial event with no external exposures" ExternalExposures = expos
           end
           branch_length = event_time - start_time
           @logmsg LogLevel(-5000) "Set parent node to the root" ParentNode = parent_node BranchLength = branch_length
