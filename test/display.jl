@@ -46,6 +46,19 @@ end
   end
 end
 
+@testset "Network plots group disjoint links of equal opacity" begin
+  pop = Population(DataFrame(x=[1, 2, 3], y=[0.2, 0.4, 0.8]))
+  weights = [0.0 0.25 0.75; 0.0 0.0 0.0; 0.25 0.0 0.0]
+  paths = Pathogen._network_paths(TNDistribution(zeros(3), weights), pop)
+  @test length(paths) == 2
+  # NaN breaks prevent a line between the end of one link and the next.
+  @test isequal(paths[0.25], ([1.0, 3.0, NaN, 2.0, 1.0, NaN],
+                              [0.2, 0.8, NaN, 0.4, 0.2, NaN]))
+  @test isequal(paths[0.75], ([3.0, 1.0, NaN], [0.8, 0.2, NaN]))
+  @test isempty(Pathogen._network_paths(TNDistribution(zeros(3), zeros(3, 3)), pop))
+  @test_throws DimensionMismatch Pathogen._network_paths(TNDistribution(zeros(2), zeros(2, 2)), pop)
+end
+
 @testset "State labels and plot colors" begin
   states = (State_S, State_E, State_I, State_R)
   codes = (0x01, 0x02, 0x04, 0x08)
