@@ -16,15 +16,13 @@ jobs:
       fail-fast: false
       matrix:
         julia-version: ['1']
-        julia-arch: [x64]
-        os: [ubuntu-latest, macOS-latest]
+        os: [ubuntu-latest, macos-latest]
 
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia-version }}
-          arch: ${{ matrix.julia-arch }}
       - uses: julia-actions/cache@v3
         with:
           delete-old-caches: 'false'

@@ -16,15 +16,19 @@ jobs:
       fail-fast: false
       matrix:
         julia-version: ['1.1', 'lts']
-        julia-arch: [x64]
-        os: [ubuntu-latest, macOS-latest]
+        os: [ubuntu-latest]
+        include:
+          # Julia 1.1 predates native Apple Silicon builds.
+          - julia-version: '1.1'
+            os: macos-26-intel
+          - julia-version: 'lts'
+            os: macos-latest
 
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia-version }}
-          arch: ${{ matrix.julia-arch }}
       - uses: julia-actions/cache@v3
         with:
           delete-old-caches: 'false'
