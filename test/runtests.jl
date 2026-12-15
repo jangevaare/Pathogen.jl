@@ -9,7 +9,8 @@ addprocs(3)
 @everywhere using Pathogen
 @everywhere include(joinpath(@__DIR__, "risk_functions.jl"))
 
-# Set RNG seed
+# Seed both the explicit generator and calls that exercise the default RNG.
+Random.seed!(543210)
 rng = StableRNG(543210)
 
 # using Logging
@@ -17,9 +18,9 @@ rng = StableRNG(543210)
 
 # Define population
 n = 25
-risks = DataFrame(x = rand(Uniform(0, 5), n),
-                  y = rand(Uniform(0, 5), n),
-                  riskfactor1 = rand(Gamma(), n))
+risks = DataFrame(x = rand(rng, Uniform(0, 5), n),
+                  y = rand(rng, Uniform(0, 5), n),
+                  riskfactor1 = rand(rng, Gamma(), n))
 
 pop = Population(risks,
                  [euclidean([risks[i, :x]; risks[i, :y]], [risks[j, :x]; risks[j, :y]]) for i = 1:n, j = 1:n])

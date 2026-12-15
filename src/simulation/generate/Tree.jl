@@ -119,6 +119,26 @@ function _source(id::Int64, network::TransmissionNetwork)
   return nothing
 end
 
+# Initial states use -Inf and missing events use NaN. A tree can contain
+# only these entries, so reducing a filtered vector of times can fail.
+function _tree_start_time(events::Events, observations)
+  earliest = Inf
+  for times in (events.exposure, events.infection, events.removal)
+    times === nothing && continue
+    for time in times
+      isfinite(time) && (earliest = min(earliest, time))
+    end
+  end
+  isfinite(earliest) && return earliest
+
+  # If there are no dated events, anchor the tree at the first observation.
+  # With only initial states, all branches have zero duration.
+  for time in observations
+    isfinite(time) && (earliest = min(earliest, time))
+  end
+  return isfinite(earliest) ? earliest : 0.0
+end
+
 function generate(
   ::Type{Tree},
   events::Events{S},
@@ -152,7 +172,7 @@ function generate(
   significant_transmissions = _significant_transmissions(event_times, network, children)
   @logmsg LogLevel(-5000) "Significant transmitters" significant_transmissions
 
-  start_time = minimum(events)
+  start_time = _tree_start_time(events, obs)
 
   # Iterate through all events to build tree
   for i = eachindex(event_order)

@@ -27,11 +27,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
+        id: julia
         with:
           version: ${{ matrix.julia-version }}
-      - uses: julia-actions/cache@v3
+      - uses: actions/cache@v6
         with:
-          delete-old-caches: 'false'
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/compiled
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/scratchspaces
+          key: julia-${{ runner.os }}-${{ runner.arch }}-${{ steps.julia.outputs.julia-version }}-${{ github.job }}-${{ hashFiles('**/Project.toml') }}
       # Julia 1.1 cannot resolve newer Formatting with Logging. These versions
       # also avoid competing Tuple backports and the deprecated PDMats.dim.
       - name: Resolve dependencies for Julia 1.1
@@ -44,7 +51,12 @@ jobs:
               PackageSpec(name="PDMats", version=v"0.11.13"),
           ])
       - uses: julia-actions/julia-buildpkg@v1
+      # Older Pkg versions cannot accept the test action's Julia arguments.
+      - name: Run tests on Julia 1.1
+        if: matrix.julia-version == '1.1'
+        run: julia --project=. --depwarn=yes -e 'using Pkg; Pkg.test()'
       - uses: julia-actions/julia-runtest@v1
+        if: matrix.julia-version == 'lts'
         with:
           depwarn: 'yes'
           coverage: 'false'

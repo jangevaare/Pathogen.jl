@@ -14,5 +14,7 @@
   Invalid burn-in and thinning settings now give clearer errors.
 - Fix plots that failed on selected iterations, single observations and empty
   degree bins. Correct matrix conversions for events and parameter samples.
+- Handle trees with only initial or missing event times without taking the
+  minimum of an empty collection.
 - Update dependency calls and test the package on current Julia releases
   while keeping support for Julia 1.1.
