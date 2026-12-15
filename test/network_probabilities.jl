@@ -146,7 +146,8 @@ end
                                 mcmc.starting_states)[1] +
          Pathogen.logprior(rp, mcmc.risk_priors) + Pathogen.logprior(sm, mcmc.substitution_model_prior)
   mc = Pathogen.MarkovChain{SI, PhyloILM}(events, network, rp, sm, base)
-  rng = MersenneTwister(918)
+  # The sampling check needs the same random stream across Julia versions.
+  rng = StableRNG(918)
   cache, work = Pathogen.TransmissionRateCache(3), Pathogen.LikelihoodWorkspace(SI, 3)
   for i in 1:14000
     Pathogen.update!(rng, mc, mcmc, fill(0.3^2, 1, 1), zeros(0, 0), 0.0;
