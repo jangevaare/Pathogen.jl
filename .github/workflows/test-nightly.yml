@@ -9,16 +9,16 @@ jobs:
       fail-fast: false
       matrix:
         julia-version: ['nightly']
-        julia-arch: [x64]
+        julia-arch: [default]
         os: [ubuntu-latest, macOS-latest]
 
     steps:
-      - uses: actions/checkout@v2
-      - uses: julia-actions/setup-julia@v1
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia-version }}
           arch: ${{ matrix.julia-arch }}
-      - uses: actions/cache@v1
+      - uses: actions/cache@v6
         env:
           cache-name: cache-artifacts
         with:

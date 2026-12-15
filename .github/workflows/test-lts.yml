@@ -10,15 +10,15 @@ jobs:
       matrix:
         julia-version: ['1.1']
         julia-arch: [x64]
-        os: [ubuntu-latest, macOS-latest]
+        os: [ubuntu-latest, macos-26-intel]
 
     steps:
-      - uses: actions/checkout@v2
-      - uses: julia-actions/setup-julia@v1
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia-version }}
           arch: ${{ matrix.julia-arch }}
-      - uses: actions/cache@v1
+      - uses: actions/cache@v6
         env:
           cache-name: cache-artifacts
         with:
@@ -28,7 +28,14 @@ jobs:
             ${{ runner.os }}-test-${{ env.cache-name }}-
             ${{ runner.os }}-test-
             ${{ runner.os }}-
+      # Julia 1.1 needs a compatible set of dependencies to resolve the tests.
+      - name: Resolve dependencies for Julia 1.1
+        shell: julia --project=. {0}
+        run: |
+          using Pkg
+          Pkg.add([
+              PackageSpec(name="Tables", version=v"0.2.7"),
+              PackageSpec(name="PDMats", version=v"0.11.13"),
+          ])
       - uses: julia-actions/julia-buildpkg@v1
-      - uses: julia-actions/julia-runtest@v1
-        with:
-          depwarn: no
+      - run: julia --project=. --depwarn=yes -e 'using Pkg; Pkg.test()'
