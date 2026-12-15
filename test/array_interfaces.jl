@@ -41,3 +41,34 @@ end
   @test convert(Matrix{Float64}, [a, b]) == [1.0 2.0; 3.0 4.0]
   @test_throws DimensionMismatch convert(Matrix{Float64}, [a, Events{SI}([1.0])])
 end
+
+@testset "Risk parameters and priors keep their concrete type and order" begin
+  for (model, count) in ((SI, 4), (SIR, 5), (SEI, 5), (SEIR, 6))
+    groups = [[Float64(i)] for i in 1:count]
+    groups[2] = Float64[]
+    groups[3] = [3.0, 3.5]
+    params = RiskParameters{model}(groups...)
+    priors = RiskPriors{model}(([Uniform() for _ in group] for group in groups)...)
+    for x in (params, priors)
+      duplicate = copy(x)
+      @test duplicate isa typeof(x)
+      @test duplicate.sparks !== x.sparks
+      @test duplicate.sparks == x.sparks
+      @test length(duplicate) == count
+      @test_throws BoundsError x[0]
+      @test_throws BoundsError x[count + 1]
+    end
+    flat = reduce(vcat, groups)
+    @test convert(Vector{Float64}, params) == flat
+    rebuilt = Pathogen._like(params, flat .+ 1)
+    @test convert(Vector{Float64}, rebuilt) == flat .+ 1
+    @test isnothing(rebuilt.latency) == (model in (SI, SIR))
+    @test isnothing(rebuilt.removal) == (model in (SI, SEI))
+    @test_throws DimensionMismatch Pathogen._like(params, flat[2:end])
+    @test_throws DimensionMismatch Pathogen._like(params, [flat; 1.0])
+  end
+  empty = RiskParameters{SI}(nothing, nothing, nothing, nothing)
+  @test length(copy(empty)) == 0
+  @test convert(Vector{Float64}, empty) == Float64[]
+  @test Pathogen._like(empty, Float64[]) === empty
+end

@@ -1,70 +1,24 @@
 abstract type AbstractRisk{T <: DiseaseStateSequence} end
 
+# Constructor order is also the order used for indexing and flat parameter vectors.
+_common_groups(x) = (x.sparks, x.susceptibility, x.infectivity, x.transmissibility)
+_risk_groups(x::AbstractRisk{SI})   = _common_groups(x)
+_risk_groups(x::AbstractRisk{SEI})  = (_common_groups(x)..., x.latency)
+_risk_groups(x::AbstractRisk{SIR})  = (_common_groups(x)..., x.removal)
+_risk_groups(x::AbstractRisk{SEIR}) = (_common_groups(x)..., x.latency, x.removal)
 
-function Base.copy(x::AbstractRisk{SEIR})
-  return AbstractRisk{SEIR}(copy(x.sparks),
-                            copy(x.susceptibility),
-                            copy(x.infectivity),
-                            copy(x.transmissibility),
-                            copy(x.latency),
-                            copy(x.removal))
-end
+_group_length(group) = isnothing(group) ? 0 : length(group)
+_copy_group(group) = isnothing(group) ? nothing : copy(group)
 
-function Base.copy(x::AbstractRisk{SEI})
-  return AbstractRisk{SEI}(copy(x.sparks),
-                           copy(x.susceptibility),
-                           copy(x.infectivity),
-                           copy(x.transmissibility),
-                           copy(x.latency))
-end
+Base.length(x::AbstractRisk) = sum(_group_length, _risk_groups(x))
 
-function Base.copy(x::AbstractRisk{SIR})
-  return AbstractRisk{SIR}(copy(x.sparks),
-                           copy(x.susceptibility),
-                           copy(x.infectivity),
-                           copy(x.transmissibility),
-                           copy(x.removal))
-end
-
-function Base.copy(x::AbstractRisk{SI})
-  return AbstractRisk{SI}(copy(x.sparks),
-                          copy(x.susceptibility),
-                          copy(x.infectivity),
-                          copy(x.transmissibility))
-end
-
-
-function _indices(x::AbstractRisk{T}; zeros::Bool=true, cumulative::Bool=true) where T <: DiseaseStateSequence
-  indices = [length(x.sparks)
-             length(x.susceptibility)
-             length(x.infectivity)
-             length(x.transmissibility)]
-  if State_E ∈ T
-    push!(indices, length(x.latency))
-  elseif zeros
-    push!(indices, 0)
+function Base.getindex(x::AbstractRisk, i::Int)
+  i > 0 || throw(BoundsError(x, i))
+  remaining = i
+  for group in _risk_groups(x)
+    n = _group_length(group)
+    remaining <= n && return group[firstindex(group) + remaining - 1]
+    remaining -= n
   end
-  if State_R ∈ T
-    push!(indices, length(x.removal))
-  elseif zeros
-    push!(indices, 0)
-  end
-  if cumulative
-    return cumsum(indices)
-  else
-    return indices
-  end
-end
-
-
-function Base.length(x::AbstractRisk{T}) where T <: DiseaseStateSequence
-  return _indices(x)[end]
-end
-
-
-function Base.getindex(x::AbstractRisk{T},
-                       i::Int64) where T <: DiseaseStateSequence
-  indices = _indices(x, zeros = true)
-  riskfunc = findfirst(i .<= indices)
-  return getfield(x, riskfunc)[end - (indices[riskfunc] - i)]
+  throw(BoundsError(x, i))
 end

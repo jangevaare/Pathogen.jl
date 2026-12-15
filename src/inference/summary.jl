@@ -1,15 +1,10 @@
 _subscript(i::Integer) = i<0 ? error("$i is negative") : join('₀'+d for d in reverse(digits(i)))
 
-function _parameters(x::RiskParameters{S}) where {S <: DiseaseStateSequence}
-  inds = _indices(x, cumulative=false)
-  params1 = ["ϵ", "Ωs", "κ", "Ωt", "Ωl", "Ωr"]
-  params2 = String[]
-  for k = eachindex(inds)
-    for l = 1:inds[k]
-      push!(params2, params1[k] * _subscript(l))
-    end
-  end
-  return params2
+function _parameters(x::RiskParameters)
+  groups = (x.sparks, x.susceptibility, x.infectivity, x.transmissibility, x.latency, x.removal)
+  names = ("ϵ", "Ωs", "κ", "Ωt", "Ωl", "Ωr")
+  return String[name * _subscript(i) for (name, group) in zip(names, groups)
+                for i in 1:_group_length(group)]
 end
 
 function _parameters(x::N) where {N <: NucleicAcidSubstitutionModel}
