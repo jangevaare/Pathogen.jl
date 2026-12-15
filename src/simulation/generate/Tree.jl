@@ -122,21 +122,10 @@ end
 # Initial states use -Inf and missing events use NaN. A tree can contain
 # only these entries, so reducing a filtered vector of times can fail.
 function _tree_start_time(events::Events, observations)
-  earliest = Inf
-  for times in (events.exposure, events.infection, events.removal)
-    times === nothing && continue
-    for time in times
-      isfinite(time) && (earliest = min(earliest, time))
-    end
-  end
-  isfinite(earliest) && return earliest
-
-  # If there are no dated events, anchor the tree at the first observation.
-  # With only initial states, all branches have zero duration.
-  for time in observations
-    isfinite(time) && (earliest = min(earliest, time))
-  end
-  return isfinite(earliest) ? earliest : 0.0
+  dated = filter(isfinite, convert(Matrix{Float64}, events))
+  isempty(dated) || return minimum(dated)
+  observed = filter(isfinite, observations)
+  return isempty(observed) ? 0.0 : minimum(observed)
 end
 
 function generate(
