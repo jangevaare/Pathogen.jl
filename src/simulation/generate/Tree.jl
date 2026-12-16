@@ -119,6 +119,15 @@ function _source(id::Int64, network::TransmissionNetwork)
   return nothing
 end
 
+# Initial states use -Inf and missing events use NaN. A tree can contain
+# only these entries, so reducing a filtered vector of times can fail.
+function _tree_start_time(events::Events, observations)
+  dated = filter(isfinite, convert(Matrix{Float64}, events))
+  isempty(dated) || return minimum(dated)
+  observed = filter(isfinite, observations)
+  return isempty(observed) ? 0.0 : minimum(observed)
+end
+
 function generate(
   ::Type{Tree},
   events::Events{S},
@@ -152,7 +161,7 @@ function generate(
   significant_transmissions = _significant_transmissions(event_times, network, children)
   @logmsg LogLevel(-5000) "Significant transmitters" significant_transmissions
 
-  start_time = minimum(events)
+  start_time = _tree_start_time(events, obs)
 
   # Iterate through all events to build tree
   for i = eachindex(event_order)
@@ -185,7 +194,7 @@ function generate(
           parent_node = 1
           expos += 1
           if expos > 1
-            @warn "Current support is intended for a single intial event with no external exposures" ExternalExposures = expos
+            @warn "Current support is intended for a single initial event with no external exposures" ExternalExposures = expos
           end
           branch_length = event_time - start_time
           @logmsg LogLevel(-5000) "Set parent node to the root" ParentNode = parent_node BranchLength = branch_length

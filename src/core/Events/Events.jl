@@ -101,7 +101,8 @@ function Base.getindex(x::Events{T}, states::DiseaseStates) where T <: DiseaseSt
 end
 
 function Base.convert(::Type{Array{Float64, 2}}, x::Events{T}) where T <: DiseaseStateSequence
-  return x[convert(DiseaseStates, T)[2:end]]
+  # hcat preserves the column dimension even when there is just one state.
+  return hcat((x[state] for state in Iterators.drop(convert(Tuple, T), 1))...)
 end
 
 function Base.convert(::Type{Vector{Float64}}, x::Events{T}) where T <: DiseaseStateSequence
@@ -109,9 +110,12 @@ function Base.convert(::Type{Vector{Float64}}, x::Events{T}) where T <: DiseaseS
 end
 
 function Base.convert(::Type{Array{Float64, 2}}, x::Array{Events{T}, 1}) where T <: DiseaseStateSequence
-  y = convert(Vector{Float64}, x[1])'
+  isempty(x) && return Matrix{Float64}(undef, 0, 0)
+  firstrow = convert(Vector{Float64}, first(x))
+  y = Matrix{Float64}(undef, length(x), length(firstrow))
+  y[1, :] = firstrow
   for i = 2:length(x)
-    y = vcat(y, convert(Vector{Float64}, x[i])')
+    y[i, :] = convert(Vector{Float64}, x[i])
   end
   return y
 end

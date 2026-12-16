@@ -1,12 +1,16 @@
 using Test, Distributed, Random, LinearAlgebra, Distances, Pathogen, StableRNGs
 import PhyloTrees._treeplot
 
+include("display.jl")
+include("array_interfaces.jl")
+
 addprocs(3)
 
 @everywhere using Pathogen
 @everywhere include(joinpath(@__DIR__, "risk_functions.jl"))
 
-# Set RNG seed
+# Seed both the explicit generator and calls that exercise the default RNG.
+Random.seed!(543210)
 rng = StableRNG(543210)
 
 # using Logging
@@ -14,9 +18,9 @@ rng = StableRNG(543210)
 
 # Define population
 n = 25
-risks = DataFrame(x = rand(Uniform(0, 5), n),
-                  y = rand(Uniform(0, 5), n),
-                  riskfactor1 = rand(Gamma(), n))
+risks = DataFrame(x = rand(rng, Uniform(0, 5), n),
+                  y = rand(rng, Uniform(0, 5), n),
+                  riskfactor1 = rand(rng, Gamma(), n))
 
 pop = Population(risks,
                  [euclidean([risks[i, :x]; risks[i, :y]], [risks[j, :x]; risks[j, :y]]) for i = 1:n, j = 1:n])
@@ -89,6 +93,13 @@ pop = Population(risks,
   @test sum(tnd) ≈ sum(obs.infection .!== NaN)
   @test sum(mode(tnd)) ≈ sum(obs.infection .!== NaN)
   @test all(Pathogen._outdegree(tnd) .>= 0.0)
+  separate = summary(mcmc, burnin=50, thin=2)
+  pooled = summary(mcmc, burnin=50, thin=2, bychain=false)
+  # Each chain has the same number of retained rows here.
+  @test pooled.mean ≈ vec(mean(reshape(separate.mean, :, length(mcmc.markov_chains)), dims=2))
+  @test_throws ArgumentError summary(mcmc, thin=0)
+  @test_throws ArgumentError summary(mcmc, burnin=length(mcmc.markov_chains[1].risk_parameters))
+
   mcmc = MCMC(obs, ee, pop, rf, rpriors, tnprior=tnd)
   start!(mcmc, attempts=100)
   iterate!(mcmc, 100, 1.0, condition_on_network=false)
@@ -392,6 +403,13 @@ end
   @test sum(tnd) ≈ sum(obs.infection .!== NaN)
   @test sum(mode(tnd)) ≈ sum(obs.infection .!== NaN)
   @test all(Pathogen._outdegree(tnd) .>= 0.0)
+  separate = summary(mcmc, burnin=50, thin=2)
+  pooled = summary(mcmc, burnin=50, thin=2, bychain=false)
+  # Each chain has the same number of retained rows here.
+  @test pooled.mean ≈ vec(mean(reshape(separate.mean, :, length(mcmc.markov_chains)), dims=2))
+  @test_throws ArgumentError summary(mcmc, thin=0)
+  @test_throws ArgumentError summary(mcmc, burnin=length(mcmc.markov_chains[1].risk_parameters))
+
   @test typeof(summary(mcmc, burnin=50, thin=2)) == DataFrame
 
   tn = mcmc.markov_chains[1].transmission_network[end]

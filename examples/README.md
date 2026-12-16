@@ -1,0 +1,80 @@
+# Read or run the Pathogen.jl notebooks
+
+Open any of the [four notebooks](../README.md#example-notebooks) to see its
+saved results without starting Julia. The figures, animations and tables
+are embedded in the notebooks. If a viewer shows only a still frame, open
+the notebook in Jupyter or view the `epianimation.gif` in its directory.
+
+## Choose a run length
+
+The saved outputs come from full local runs with Julia 1.13.5 and Pathogen
+0.5.0. Each notebook uses one seeded random number generator. Results can
+vary with Julia and package versions.
+
+| Example | Initialization attempts | Iterations | Retained draws |
+| --- | ---: | ---: | ---: |
+| SIR with a transmission network | 50,000 | 50,000 | 2,001 |
+| SIR with a phylogenetic model | 5,000 | 5,000 | 201 |
+| Hagelloch measles | 100,000 | 200,000 | 2,001 |
+| Tomato spotted wilt virus | 50,000 | 50,000 | 2,001 |
+
+### Quick check
+
+By default, rerunning a notebook uses 500 initialization
+attempts and 100 iterations. Each SIR animation has 11 frames in this mode.
+The short run checks the code and plots. Some traces can stay flat, so use
+the full run to study the results. GitHub Actions explicitly sets
+`PATHOGEN_FULL_RUN=false` for the short check.
+
+### Full run
+
+Set `full_run = true` in the first code cell or start Jupyter
+with `PATHOGEN_FULL_RUN=true`. Run one notebook at a time locally. Full runs
+can take much longer and use more memory. Both full SIR animations have
+201 frames.
+
+## Set up once
+
+Use the current stable Julia release and Jupyter with a Julia kernel.
+From the root of this repository, run
+
+```sh
+julia --project=examples -e 'using Pkg; Pkg.instantiate()'
+```
+
+This installs the example dependencies, including IJulia. If you already
+use Jupyter, make sure `jupyter` is on your path during setup. The first
+run can take a few minutes while Julia compiles packages.
+
+The examples use a separate environment. Its `[sources]` entry loads
+Pathogen from the parent directory so the notebooks use the code in this
+checkout. Keep the notebook directories together with [figures.jl](figures.jl),
+which supplies the common plot layouts and colours.
+
+## Run a notebook
+
+1. Start JupyterLab from the repository root with `jupyter lab examples`.
+2. Open a notebook and select the Julia kernel for your installation. Use
+   the notebook’s own directory as the working directory, which is the default.
+3. Choose the run length, restart the kernel and run all cells in order.
+   Check the Julia version, Pathogen version and iteration count in the
+   first output. The sampler cell reports initialization and sampling time
+   in seconds, including any Julia compilation during those calls.
+
+Rerunning replaces the displayed outputs in your session. Save a copy if
+you want to keep your rerun alongside the original. Each notebook reads its
+own inputs and writes generated files to its local `output/` directory.
+No saved chain is required. Rerunning leaves the illustrations in the
+repository untouched.
+
+## Read the figures
+
+The trace includes burn-in. The dashed line shows where the retained part
+of the chain begins. Each count band shows the middle 95% of the retained
+values at that time. The dark steps are recorded or simulated counts.
+Darker lines in a posterior network indicate links that appeared in more
+draws. A single trace or interval does not establish convergence.
+
+In the SIR transmission network example, the first observation delay can
+start at zero. This allows a valid observation window when a simulated
+interval is shorter than half a time unit.

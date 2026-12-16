@@ -25,7 +25,7 @@ function generate(rng::AbstractRNG,
         elseif sim.events.removal[i] > -Inf
           infection_delay_ub = sim.events.removal[i] - sim.events.infection[i]
           infection[i] = sim.events.infection[i] +
-            rand(rng, Truncated(delay_infection, 0.0, infection_delay_ub))
+            rand(rng, truncated(delay_infection, 0.0, infection_delay_ub))
           removal[i] = sim.events.removal[i] + rand(rng, delay_removal)
         end
       end

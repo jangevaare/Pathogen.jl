@@ -76,7 +76,7 @@ function initialize(rng::AbstractRNG, ::Type{MarkovChain},
   end
   max_lposterior = -Inf
   local markov_chain
-  pmeter = Progress(attempts, "Initialization progress")
+  pmeter = Progress(attempts; desc="Initialization progress")
   for i in 1:attempts
     initialization = _initialization_attempt(rng, mcmc, max_lposterior)
     if initialization !== nothing

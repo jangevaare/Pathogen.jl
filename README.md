@@ -1,7 +1,7 @@
 # Pathogen.jl
 [![DOI](https://zenodo.org/badge/35234698.svg)](https://zenodo.org/badge/latestdoi/35234698)
 [![Latest Release](https://img.shields.io/github/release/jangevaare/Pathogen.jl.svg)](https://github.com/jangevaare/Pathogen.jl/releases/latest)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/jangevaare/Pathogen.jl/blob/master/LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE.md)
 
 [![test-lts](https://github.com/jangevaare/Pathogen.jl/actions/workflows/test-lts.yml/badge.svg)](https://github.com/jangevaare/Pathogen.jl/actions/workflows/test-lts.yml)
 [![test-stable](https://github.com/jangevaare/Pathogen.jl/actions/workflows/test-stable.yml/badge.svg)](https://github.com/jangevaare/Pathogen.jl/actions/workflows/test-stable.yml)
@@ -10,34 +10,43 @@
 
 Authors: Justin Angevaare, Zeny Feng, Rob Deardon
 
-![Epidemic curve](https://github.com/jangevaare/Pathogen.jl/raw/master/examples/SIR%20Simulation/epiplot.png)
+![Simulated SIR counts and network snapshots at five times](examples/SIR%20Simulation/epiplot.png)
 
-Pathogen.jl is a Julia software package for individual level models of infectious diseases (Deardon et al, 2010). It's capabilities include stochastic simulation and Bayesian inference of SEIR, SEI, SIR, and SI individual level models, with fully customizable functions describing individual specific transition rates between disease states (i.e. form of, and relevant risk factors to, susceptibility, transmissibility, latency, removal, and sparks functions). Pathogen.jl is written purely in Julia, which enables this generality without incurring performance costs.
+Pathogen.jl is a Julia package for individual-level models of infectious diseases (Deardon et al., 2010). It supports stochastic simulation and Bayesian inference for SEIR, SEI, SIR, and SI models. Users can specify how individual risk factors affect susceptibility, transmissibility, latency, removal, and external infection.
 
-![MCMC](https://github.com/jangevaare/Pathogen.jl/raw/master/examples/SIR%20Simulation/posterior.png)
+![Parameter traces and simulated counts compared with the middle 95% of sampled counts](examples/SIR%20Simulation/posterior.png)
 
 Pathogen.jl infers transmission pathways (i.e. who-infected-who). This inference is completed using a Gibbs step in our specialized MCMC algorithm. This specialized MCMC algorithm also performs event time data augmentation. A detailed overview of this algorithm can be found [here](https://arxiv.org/abs/2002.05850).
 
 ## Installation
-The current release can be installed from the Julia REPL with:
+
+To install the current release, press `]` at the Julia prompt and run the following command.
 
 ```julia
 pkg> add Pathogen
 ```
 
-The development version (master branch) can be installed with:
+To install the development version from the master branch, use the following command instead.
 
 ```julia
 pkg> add Pathogen#master
 ```
 
-![Posterior Transmission Network](https://github.com/jangevaare/Pathogen.jl/raw/master/examples/SIR%20Simulation/posterior_tn.png)
+![Simulated network beside the posterior network](examples/SIR%20Simulation/posterior_tn.png)
 
-Examples of Pathogen.jl workflow are included in the examples directory as a Jupyter notebooks.
-1. [SIR simulation, inference, and visualization](https://github.com/jangevaare/Pathogen.jl/blob/master/examples/SIR%20Simulation/SIR%20TN-ILM%20Simulation%20and%20Inference.ipynb)
-2. [Analysis of a Tomato Spotted Wilt Virus experimental epidemic](https://github.com/jangevaare/Pathogen.jl/blob/master/examples/Tomato%20Spotted%20Wilt%20Virus/TSWV.ipynb)
-3. [Analysis of 1861 Hagelloch Measles outbreak](https://github.com/jangevaare/Pathogen.jl/blob/master/examples/1861%20Hagelloch%20Measles/1861%20Hagelloch.ipynb)
-![Epidemic simulation](https://github.com/jangevaare/Pathogen.jl/raw/master/examples/SIR%20Simulation/epianimation.gif)
+## Example notebooks
+
+Open a notebook to see the figures, animations and tables from a full local
+run with Pathogen 0.5.0. To try the code, follow the [setup guide](examples/README.md).
+Each notebook uses the copy of Pathogen in this repository and defaults to a
+short, 100-iteration check when you rerun it.
+
+1. [SIR simulation with a transmission network](examples/SIR%20Simulation/SIR%20TN-ILM%20Simulation%20and%20Inference.ipynb)
+2. [SIR simulation with a phylogenetic model](examples/PhyloILM%20SIR%20Simulation/SIR%20Phylo-ILM%20Simulation%20and%20Inference.ipynb)
+3. [The 1861 Hagelloch measles outbreak](examples/1861%20Hagelloch%20Measles/1861%20Hagelloch.ipynb)
+4. [Tomato spotted wilt virus](examples/Tomato%20Spotted%20Wilt%20Virus/TSWV.ipynb)
+
+![Simulated SIR network with a moving time marker on the corresponding curves](examples/SIR%20Simulation/epianimation.gif)
 
 ## Citation and more information
 This package is detailed in [Pathogen.jl: Infectious Disease Transmission Network Modeling with Julia](https://doi.org/10.18637/jss.v104.i04), in the Journal of Statistical Software.
@@ -58,10 +67,11 @@ This package is detailed in [Pathogen.jl: Infectious Disease Transmission Networ
 ## Random number generators
 
 Random simulation and inference methods accept an optional first positional
-`rng::AbstractRNG`. Calls without it use Julia's default RNG. For example:
+`rng::AbstractRNG`. Calls without it use Julia's default RNG. These calls assume
+you have already constructed the corresponding `sim` and `mcmc` objects.
 
 ```julia
-using Random
+using Pathogen, Random
 rng = MersenneTwister(123)
 simulate!(rng, sim; tmax=100.0)
 obs = observe(rng, sim, Uniform(); seq_len=100) # SI/SEI example

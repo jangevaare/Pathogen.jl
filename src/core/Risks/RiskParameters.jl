@@ -25,36 +25,25 @@ end
 
 function Base.convert(::Type{Vector{Float64}},
                       x::RiskParameters{T}) where T <: DiseaseStateSequence
-  return [x[i] for i = 1:length(x)]
+  return Float64[x[i] for i in 1:length(x)]
 end
 
 function Base.convert(::Type{Array{Float64, 2}},
                       x::Vector{<:RiskParameters{T}}) where T <: DiseaseStateSequence
-  return [x[i][j] for i = 1:length(x), j = 1:length(x[1])]
+  isempty(x) && return Matrix{Float64}(undef, 0, 0)
+  width = length(first(x))
+  all(row -> length(row) == width, x) || throw(DimensionMismatch("Parameter counts must match"))
+  return Float64[row[j] for row in x, j in 1:width]
 end
 
-function _like(x::RiskParameters{T}, v::Vector{Float64}) where T <: DiseaseStateSequence
-  indices = _indices(x, zeros=false)
-  if indices[end] != length(v)
-    @error "Incompatiable parameter vector"
+Base.copy(x::RiskParameters{T}) where T = RiskParameters{T}(map(_copy_group, _risk_groups(x))...)
+
+function _like(x::RiskParameters{T}, v::Vector{Float64}) where T
+  groups = _risk_groups(x)
+  offsets = cumsum([0, map(_group_length, groups)...])
+  offsets[end] == length(v) || throw(DimensionMismatch("Parameter counts must match"))
+  parts = ntuple(length(groups)) do i
+    isnothing(groups[i]) ? nothing : v[(offsets[i] + 1):offsets[i + 1]]
   end
-  if T == SEIR
-    return RiskParameters{T}(v[1:(indices[1])],
-                             v[(indices[1]+1):(indices[2])],
-                             v[(indices[2]+1):(indices[3])],
-                             v[(indices[3]+1):(indices[4])],
-                             v[(indices[4]+1):(indices[5])],
-                             v[(indices[5]+1):(indices[6])])
-  elseif T in (SEI, SIR)
-    return RiskParameters{T}(v[1:(indices[1])],
-                             v[(indices[1]+1):(indices[2])],
-                             v[(indices[2]+1):(indices[3])],
-                             v[(indices[3]+1):(indices[4])],
-                             v[(indices[4]+1):(indices[5])])
-  elseif T == SI
-    return RiskParameters{T}(v[1:(indices[1])],
-                             v[(indices[1]+1):(indices[2])],
-                             v[(indices[2]+1):(indices[3])],
-                             v[(indices[3]+1):(indices[4])])
-  end
+  return RiskParameters{T}(parts...)
 end

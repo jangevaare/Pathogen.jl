@@ -13,6 +13,8 @@ struct RiskPriors{T} <: AbstractRisk{T}
 end
 
 
+Base.copy(x::RiskPriors{T}) where T = RiskPriors{T}(map(_copy_group, _risk_groups(x))...)
+
 function Base.show(io::IO, x::RiskPriors{T}) where T <: DiseaseStateSequence
   return print(io, "$T model risk function priors")
 end

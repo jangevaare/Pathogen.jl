@@ -12,9 +12,10 @@ function _initial_Σsm(mcmc::MCMC{S, M}) where {
   return Float64[i == j ? var(smp[i]) : 0.0 for i in 1:length(smp), j in 1:length(smp)]/(10 * length(smp))
 end
 
-function Base.convert(::Type{Array{Float64, 2}}, sm::Vector{NucleicAcidSubstitutionModel})
-  prop_names = [propertynames(sm[1])...]
-  return [getproperty(sm[i], θ) for i = 1:length(sm), θ in prop_names]
+function Base.convert(::Type{Matrix{Float64}}, sm::Vector{<:NucleicAcidSubstitutionModel})
+  isempty(sm) && return Matrix{Float64}(undef, 0, 0)
+  prop_names = propertynames(first(sm))
+  return Float64[getproperty(item, θ) for item in sm, θ in prop_names]
 end
 
 function iterate!(
@@ -33,7 +34,7 @@ function iterate!(
     @warn "`adapt_cov` argument indicates the increment in iterations in which the covariance matrix is updated and must be ≧ 0. Setting to 0 for non-adaptive Metropolis-Hastings."
     adapt_cov = 0
   end
-  pmeter = Progress(n, "MCMC progress")
+  pmeter = Progress(n; desc="MCMC progress")
   use_adapted_Σrp = false
   local adapted_Σrp
   if (adapt_cov != 0 & mc.iterations > adapt_cov) && LinearAlgebra.isposdef(value(mc.Σrp))
@@ -82,7 +83,7 @@ function iterate!(
     @warn "`adapt_cov` argument indicates the increment in iterations in which the covariance matrix is updated and must be ≧ 0. Setting to 0 for non-adaptive Metropolis-Hastings."
     adapt_cov = 0
   end
-  pmeter = Progress(n, "MCMC progress")
+  pmeter = Progress(n; desc="MCMC progress")
   use_adapted_Σrp = false
   use_adapted_Σsm = false
   local adapted_Σrp
@@ -276,7 +277,7 @@ function iterate!(
       @warn "`adapt_cov` argument indicates the increment in iterations in which the covariance matrix is updated and must be ≧ 0. Setting to 0 for non-adaptive Metropolis-Hastings."
       adapt_cov = 0
     end
-    pmeter = Progress(n*length(mcmc.markov_chains), "MCMC progress")
+    pmeter = Progress(n * length(mcmc.markov_chains); desc="MCMC progress")
     pchannel = RemoteChannel(()->Channel{Bool}(10), 1)
     mc_Futures = Future[]
     @debug "Starting MCMC..."
@@ -329,7 +330,7 @@ function iterate!(
       @warn "`adapt_cov` argument indicates the increment in iterations in which the covariance matrix is updated and must be ≧ 0. Setting to 0 for non-adaptive Metropolis-Hastings."
       adapt_cov = 0
     end
-    pmeter = Progress(n*length(mcmc.markov_chains), "MCMC progress")
+    pmeter = Progress(n * length(mcmc.markov_chains); desc="MCMC progress")
     pchannel = RemoteChannel(()->Channel{Bool}(10), 1)
     mc_Futures = Future[]
     @debug "Starting MCMC..."

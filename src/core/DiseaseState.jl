@@ -1,9 +1,9 @@
 primitive type DiseaseState 8 end
 
 DiseaseState(x::UInt8) = reinterpret(DiseaseState, x)
-UInt8(x::DiseaseState) = reinterpret(UInt8, x)
+Base.UInt8(x::DiseaseState) = reinterpret(UInt8, x)
 
-# `DieaseState` const representations
+# `DiseaseState` const representations
 const State_S = DiseaseState(0b0001)
 const State_E = DiseaseState(0b0010)
 const State_I = DiseaseState(0b0100)
@@ -11,13 +11,14 @@ const State_R = DiseaseState(0b1000)
 
 const DiseaseStates = Vector{DiseaseState}
 
-const _DiseaseStateVector = [State_S, State_E, State_I, State_R]
-const _DiseaseStateCharVector = ['S', 'E', 'I', 'R']
-
-# `DiseaseState` conversion to/from `Char`
-function Base.convert(::Type{Char}, x::DiseaseState)
-  return _DiseaseStateCharVector[_DiseaseStateVector .== Ref(x)][1]
+# Labels and plot colors share a fixed order. Avoid creating masks on each lookup.
+function _state_index(x::DiseaseState)
+  i = findfirst(isequal(x), (State_S, State_E, State_I, State_R))
+  i === nothing && throw(ArgumentError("Unknown DiseaseState code $(UInt8(x))"))
+  return i
 end
+
+Base.convert(::Type{Char}, x::DiseaseState) = ('S', 'E', 'I', 'R')[_state_index(x)]
 
 function Base.show(io::IO, x::DiseaseState)
   return print(io, convert(Char, x))

@@ -11,9 +11,11 @@ module Pathogen
         Statistics,
         ProgressMeter,
         LinearAlgebra,
-        OnlineStats,
         PhyloModels,
         Random
+
+  # Distributions.probs is part of the public API. OnlineStats also exports probs.
+  using OnlineStats: OnlineStats, value
 
   # Methods for functions not in Base
   import StatsBase.mean,

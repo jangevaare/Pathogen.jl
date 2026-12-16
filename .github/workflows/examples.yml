@@ -1,0 +1,49 @@
+name: Example notebooks
+
+on:
+  push:
+    branches: [master]
+    tags: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  notebooks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PATHOGEN_FULL_RUN: 'false'
+      GKSwstype: '100'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        id: julia
+        with:
+          version: '1'
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/compiled
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/scratchspaces
+          key: julia-${{ runner.os }}-${{ runner.arch }}-${{ steps.julia.outputs.julia-version }}-${{ github.job }}-${{ hashFiles('**/Project.toml') }}
+      - name: Run the 100-iteration check in a fresh kernel for each notebook
+        run: |
+          python3 -m venv "$RUNNER_TEMP/notebooks"
+          source "$RUNNER_TEMP/notebooks/bin/activate"
+          python -m pip install 'nbclient>=0.10,<1' 'nbformat>=5.10,<6'
+          JUPYTER="$(command -v jupyter)"
+          export JUPYTER
+          julia --project=examples -e '
+            using Pkg
+            Pkg.instantiate()
+            using IJulia
+            IJulia.installkernel("Pathogen", "--project=@."; specname="pathogen")
+          '
+          jupyter execute --kernel_name=pathogen --timeout=1800 examples/*/*.ipynb
