@@ -258,4 +258,43 @@ end
   @test source_probabilities(model, history)[Episode(1, 1)] == Dict(Episode(2, 0) => 0.5, Episode(3, 0) => 0.5)
 end
 
+@testset "A pooled rate must have at least one representable source" begin
+  graph = DiseaseGraph(SI)
+  initial = [:S, :I, :I, :I, :I]
+  population = Population(DataFrame(person=1:5))
+  history = History(graph, initial, followup, [Occurrence(1, 1, :infection, 1.0)])
+  rates = (infection=SourceRates(0.0, FactorizedRates(1e-124, 1e-200)),)
+  model = EpidemicModel(ContinuousTimeILM, graph, population, initial, followup, rates)
+  @test sum(replay(model, history)) == -Inf
+  @test_throws ArgumentError source_probabilities(model, history)
+end
+
+struct TotalRate
+  values::Vector{Float64}
+end
+(rate::TotalRate)(p, pop, i, states, period) = rate.values[i]
+
+@testset "Optional scratch for multiple infectious states" begin
+  graph = DiseaseGraph([:carrier, :active, :neutral],
+                       [Transition(:acquire, :carrier, :neutral; acquisition=true)];
+                       infectious=[:carrier, :active])
+  population = Population(DataFrame(person=["A", "B", "C"]))
+  initial = [:carrier, :active, :carrier]
+  window = (0.0, 2.0)
+  history = History(graph, initial, window, [Occurrence(1, 1, :acquire, 0.5)])
+  weights = [1e20 0.0 0.0; 1.0 0.0 0.0; 0.25 0.0 1e20]
+  pair = EpidemicModel(ContinuousTimeILM, graph, population, initial, window,
+                       (acquire=SourceRates(0.0, weights),))
+  total = EpidemicModel(ContinuousTimeILM, graph, population, initial, window,
+                        (acquire=TotalRate([1.25, 0.0, 0.0]),))
+  pair_work, total_work = HistoryWorkspace(pair), HistoryWorkspace(total)
+  @test pair_work.infectious isa Vector{Int}
+  @test total_work.infectious === nothing
+  expected = log(1.25) - 0.5 * 1.25
+  for model in (pair, total), work in (pair_work, total_work)
+    @test sum(replay(model, history; workspace=work)) ≈ expected
+    @test sum(replay(model, History(graph, initial, window); workspace=work)) ≈ -2.5
+  end
+end
+
 end

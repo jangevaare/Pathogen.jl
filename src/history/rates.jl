@@ -119,15 +119,21 @@ end
 Scratch storage for one replay or simulation at a time. Only outgoing jumps
 with positive hazards need slots. Pair rates are evaluated on demand. No
 transmission matrix, source distribution or history is retained here.
+Unrestricted pair rates can use a roster-sized buffer for infectious indices.
 """
-struct HistoryWorkspace
+struct HistoryWorkspace{A}
   states::Vector{Symbol}
   person::Vector{Int}
   edge::Vector{Int}
   rates::Vector{Float64}
+  infectious::A
 end
 
-HistoryWorkspace(m::EpidemicModel) = HistoryWorkspace(copy(m.initial), Int[], Int[], Float64[])
+function HistoryWorkspace(m::EpidemicModel)
+  needs_indices(r) = r isa SourceRates && r.candidates === nothing && !(r.pair isa FactorizedRates)
+  indices = any(needs_indices, values(m.rates)) ? Int[] : nothing
+  return HistoryWorkspace(copy(m.initial), Int[], Int[], Float64[], indices)
+end
 
 function _reset!(work::HistoryWorkspace, m)
   length(work.states) == length(m.initial) || throw(DimensionMismatch("Workspace size differs from roster"))
@@ -167,12 +173,25 @@ function _source_sum(r::SourceRates{E,P,Nothing}, m, p, states, period) where {E
   return isfinite(total) ? total : nothing
 end
 
-_hazard(r, m, p, i, states, period, mass) = _individual_rate(r, p, m.population, i, states, period)
-function _hazard(r::SourceRates, m, p, i, states, period, mass)
+_hazard(r, m, p, i, states, period, mass, indices) = _individual_rate(r, p, m.population, i, states, period)
+function _hazard(r::SourceRates, m, p, i, states, period, mass, indices)
   pop = m.population
   value = _individual_rate(r.external, p, pop, i, states, period)
   if mass !== nothing && !(states[i] in m.graph.infectious)
-    value += _individual_rate(r.pair.recipient, p, pop, i, states, period) * mass
+    recipient = _individual_rate(r.pair.recipient, p, pop, i, states, period)
+    pooled = recipient * mass
+    # Near underflow a positive pooled product can be made up entirely
+    # of pairs that round to zero. Match the explicit source weights.
+    if iszero(mass) || iszero(recipient) ||
+        (isfinite(pooled) && pooled >= length(states) * floatmin(Float64))
+      return _checked_rate(value + pooled)
+    end
+  end
+  if indices !== nothing && r.candidates === nothing
+    for j in indices
+      j == i && continue
+      value += _pair_rate(r.pair, p, pop, i, j, states, period)
+    end
   else
     # Exclude self explicitly even when an infectious state has an acquisition
     # exit. Subtracting a dominant self weight can erase small positive rates.
@@ -187,7 +206,7 @@ end
 
 # Specialize the inner loop on one concrete rate function. The selected person
 # is zero for a population step and positive for a whole-person proposal.
-function _exit_rates!(work, m, p, period, person, k, r)
+function _exit_rates!(work, m, p, period, person, k, r::R, indices) where {R}
   states = work.states
   from = m.graph.transitions[k].from
   recipients = person == 0 ? eachindex(states) : (person:person)
@@ -195,7 +214,7 @@ function _exit_rates!(work, m, p, period, person, k, r)
   total = 0.0
   for i in recipients
     states[i] == from || continue
-    rate = _hazard(r, m, p, i, states, period, mass)
+    rate = _hazard(r, m, p, i, states, period, mass, indices)
     iszero(rate) && continue
     total += rate
     push!(work.person, i)
@@ -205,13 +224,26 @@ function _exit_rates!(work, m, p, period, person, k, r)
   return total
 end
 
+function _infectious_indices!(indices, states, infectious)
+  empty!(indices)
+  for j in eachindex(states)
+    states[j] in infectious && push!(indices, j)
+  end
+  return indices
+end
+
 function _rates!(work, m, p, period, person=0)
   empty!(work.person)
   empty!(work.edge)
   empty!(work.rates)
+  indices = if person == 0 && work.infectious !== nothing
+    _infectious_indices!(work.infectious, work.states, m.graph.infectious)
+  else
+    nothing
+  end
   total = 0.0
   for (k, rate) in enumerate(values(m.rates))
-    total += _exit_rates!(work, m, p, period, person, k, rate)
+    total += _exit_rates!(work, m, p, period, person, k, rate, indices)
   end
   return _checked_rate(total)
 end
