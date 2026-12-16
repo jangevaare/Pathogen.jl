@@ -33,6 +33,23 @@ with `PATHOGEN_FULL_RUN=true`. Run one notebook at a time locally. Full runs
 can take much longer and use more memory. Both full SIR animations have
 201 frames.
 
+### Trying conditional dates in the SIR transmission network notebook
+
+To let each infection and removal time move separately, replace the
+`iterate!` call after `start!` with
+
+```julia
+move = SIRTimeGibbs(link_rate=1.0)
+sampling_s = @elapsed iterate!(rng, mcmc, iterations, move; adapt_until=burnin)
+```
+
+This also moves linked infections together when the parent-to-child rate
+is at least one per unit of time. Choose the threshold in your model's
+units. Use `SIRTimeGibbs()` for individual updates alone. These updates
+require an SIR TN-ILM with bounded delays and no network prior. Compare
+infection dates across independently initialized chains as well as risk
+parameters. The saved notebook uses the original batched update.
+
 ## Set up once
 
 Use the current stable Julia release and Jupyter with a Julia kernel.

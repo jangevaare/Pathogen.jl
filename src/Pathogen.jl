@@ -70,6 +70,7 @@ module Pathogen
   include("inference/network_logprobability.jl")
   include("inference/generate.jl")
   include("inference/initialize.jl")
+  include("inference/SIRTimeGibbs.jl")
   include("inference/update!.jl")
   include("inference/loglikelihood.jl")
   include("inference/logprior.jl")
@@ -111,6 +112,6 @@ module Pathogen
     next!, simulate!, generate,
     Events, EventObservations, EventExtents,
     observe,
-    MCMC, start!, iterate!,
+    MCMC, start!, iterate!, SIRTimeGibbs,
     summary, mean, mode, innerjoin, leftantijoin
 end

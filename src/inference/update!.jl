@@ -3,8 +3,9 @@ _event_batch(n::Integer, batches::Integer, batch::Integer) =
   (fld(n * (batch-1), batches)+1):fld(n * batch, batches)
 
 function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
-                 mcmc::MCMC{T, M}, Σ::Array{Float64, 2}, σ::Float64;
-                 condition_on_network::Bool=false, event_batches::Int64=1,
+                 mcmc::MCMC{T, M}, Σ::Array{Float64, 2}, σ::Union{Float64,SIRTimeGibbs};
+                 condition_on_network::Bool=σ isa SIRTimeGibbs,
+                 event_batches::Union{Nothing,Int64}=nothing,
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
                  likelihood_workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where {
                  T <: DiseaseStateSequence, M <: TNILM}
@@ -15,10 +16,15 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
   new_rp = mc.risk_parameters[end]
   new_network = mc.transmission_network[end]
   new_base = mc.log_base_posterior
-  event_indices = findall(convert(Vector{Float64}, new_events) .> -Inf)
-  aug_order = sample(rng, event_indices, length(event_indices), replace=false)
-  event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
-  event_batches = min(event_batches, length(aug_order))
+  if σ isa SIRTimeGibbs
+    plan = _sir_plan(rng, mcmc, new_events, condition_on_network, event_batches)
+    event_batches = 0
+  else
+    event_indices = findall(convert(Vector{Float64}, new_events) .> -Inf)
+    aug_order = sample(rng, event_indices, length(event_indices), replace=false)
+    event_batches = min(something(event_batches, 1), length(aug_order))
+    event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
+  end
   rates_match = false
   local proposed_tr, proposed_tx
   for i = 1:(1 + event_batches)
@@ -66,7 +72,14 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
       @debug "MCMC proposal rejected" log_acceptance
     end
   end
-  if rates_match
+  if σ isa SIRTimeGibbs
+    new_events = _sir_times(rng, σ, mcmc, new_rp, new_events, new_network, new_tr_cache, plan)
+    # Both the marginal score and the eligible parents depend on the new dates.
+    ll, rates, transmissions = loglikelihood(new_rp, mcmc.risk_functions, new_events,
+      mcmc.population, mcmc.starting_states; transmission_rate_cache=new_tr_cache, workspace=work)
+    new_base = logprior(new_rp, mcmc.risk_priors) + ll
+    isfinite(new_base) || error("SIR time update left the epidemic support")
+  elseif rates_match
     rates, transmissions = proposed_tr, proposed_tx
   else
     _, rates, transmissions = loglikelihood(new_rp, mcmc.risk_functions, new_events,
