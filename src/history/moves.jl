@@ -153,3 +153,41 @@ function history_step(rng, step::WithSources, problem, draw, work)
   result = history_step(rng, step.move, spec, state, work)
   return _complete(rng, m, result.history, result.parameters, result.score)
 end
+
+"""
+    ExchangePaths()
+
+Choose two hidden roster indices independently and uniformly. For two
+distinct people with the same initial state, exchange their entire paths,
+including their event times. Recompute the marginal target and restore
+sources if needed. This symmetric move can change case order while
+preserving the population's unordered event times.
+"""
+struct ExchangePaths end
+
+function _exchange(h, i, j)
+  (i == j || h.initial[i] != h.initial[j]) && return nothing
+  events = copy(h.events)
+  for k in eachindex(events)
+    e = events[k]
+    who = e.individual
+    if who == i || who == j
+      events[k] = Occurrence(e.id, who == i ? j : i, e.transition, e.time)
+    end
+  end
+  return History(h.graph, h.initial, h.window, events)
+end
+
+function history_step(rng, ::ExchangePaths, problem, draw, work)
+  m, h, p = problem.model, draw.history, draw.parameters
+  isempty(problem.hidden) && return _complete(rng, m, h, p, draw.score)
+  i, j = rand(rng, problem.hidden), rand(rng, problem.hidden)
+  proposed = _exchange(h, i, j)
+  if proposed !== nothing
+    score = _candidate(work, problem, proposed, p)
+    if score !== nothing && log(rand(rng)) < _marginal(score) - _marginal(draw.score)
+      return _complete(rng, m, proposed, p, score)
+    end
+  end
+  return _complete(rng, m, h, p, draw.score)
+end

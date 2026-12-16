@@ -96,3 +96,26 @@ end
     @test rand(copy(a.chain_rng)) != rand(copy(b.chain_rng))
   end
 end
+
+@testset "Order and sources when dates are unordered" begin
+  graph = DiseaseGraph(SI)
+  pop = Population(DataFrame(id=1:3))
+  initial = [:S, :S, :I]
+  h = History(graph, initial, (0, 3), [Occurrence(1, 1, :infection, 1),
+                                      Occurrence(2, 2, :infection, 2)])
+  weights = [0.0 99.0 0.0; 99.0 0.0 0.0; 1.0 1.0 0.0]
+  rates = (infection=SourceRates(0.0, weights),)
+  @test Pathogen._exchange(Pathogen._exchange(h, 1, 2), 1, 2).events == h.events
+  @test Pathogen._exchange(h, 1, 3) === nothing
+  model = EpidemicModel(TNILM, graph, pop, initial, h.window, rates)
+  fit = MCMC(model; hidden=[1, 2])
+  start!(MersenneTwister(21), fit; history=h)
+  iterate!(fit, 2000; moves=(ExchangePaths(),))
+  mc = first(fit.markov_chains)
+  order = [first(d.history).individual == 1 for d in mc.draws[2:end]]
+  direct = [last(d.sources).source.id == 1 for d in mc.draws[2:end]]
+  @test abs(mean(order) - 0.5) < 6 * sqrt(0.25 / length(order))
+  @test abs(mean(direct) - 0.99) < 6 * sqrt(0.0099 / length(direct))
+  @test all(d -> sum(replay(fit, d)) ≈ sum(d.score), mc.draws)
+  @test source_probabilities(fit, 1).probabilities[(2, 1)] ≈ 0.99 * mean(.!order)
+end
