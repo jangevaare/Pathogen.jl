@@ -11,11 +11,13 @@ function start!(
     pmeter = Progress(n_chains * attempts; desc="Initialization progress")
     pchannel = RemoteChannel(()->Channel{Bool}(10), 1)
     mc_Futures = Future[]
+    # Existing draws can be large when adding chains to a running fit.
+    model = _model_only(mcmc)
     for i = 1:n_chains
       @logmsg LogLevel(-3000) "Creating Markov chain $i initialization Future"
       chain_rng = MersenneTwister(rand(rng, UInt64))
       push!(mc_Futures, @spawn try
-        initialize(chain_rng, MarkovChain, mcmc, pchannel, attempts=attempts)
+        initialize(chain_rng, MarkovChain, model, pchannel, attempts=attempts)
       finally
         put!(pchannel, false)
       end)

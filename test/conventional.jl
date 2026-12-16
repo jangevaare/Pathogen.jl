@@ -99,4 +99,10 @@ end
     @test isequal(convert(Matrix{Float64}, whole.events), convert(Matrix{Float64}, resumed.events))
     @test convert(Matrix{Float64}, whole.risk_parameters) == convert(Matrix{Float64}, resumed.risk_parameters)
   end
+  original_chains = copy(fit.markov_chains)
+  @test isempty(Pathogen._model_only(fit).markov_chains)
+  start!(MersenneTwister(178), fit, 2; attempts=10)
+  @test fit.markov_chains[1:2] == original_chains
+  @test length.(fit.markov_chains) == [6, 6, 0, 0]
+  @test all(chain -> chain.transmission_network === nothing, fit.markov_chains)
 end
