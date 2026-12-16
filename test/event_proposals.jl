@@ -1,3 +1,20 @@
+@testset "Initial infections can have observed removals" begin
+  for T in (SIR, SEIR), phylo in (false, true)
+    infections = [-Inf, -Inf, -Inf]
+    removals = [5.0, -Inf, NaN]
+    obs = phylo ? EventObservations{T}(infections, removals, fill(nothing, 3)) :
+                  EventObservations{T}(infections, removals)
+    extents = T == SIR ? EventExtents{SIR}(1.0, (0.5, 2.0)) :
+                          EventExtents{SEIR}(1.0, 1.0, (0.5, 2.0))
+    e = generate(MersenneTwister(9), Events, obs, extents)
+    @test e.infection == infections
+    @test 3.0 <= e.removal[1] <= 4.5
+    @test e.removal[2] == -Inf
+    @test isnan(e.removal[3])
+    @test Pathogen._bounds(1, State_R, extents, obs, e) == (3.0, 4.5)
+  end
+end
+
 @testset "Truncated event proposal densities" begin
   obs = EventObservations{SI}([1.0])
   extents = EventExtents{SI}(1.0)
@@ -98,5 +115,27 @@ end
     @test all(t -> 0.0 <= t <= 1.0, times)
     @test abs(count(t -> t < 0.1 || t > 0.9, times)/length(times) - 0.2) < 0.035
     @test abs(mean(times) - 0.5) < 0.03
+  end
+end
+
+@testset "Observed times with zero delay stay fixed" begin
+  rng = StableRNG(3920)
+  for T in (SIR, SEIR)
+    obs = EventObservations{T}([-Inf, 1.0], [2.0, 4.0])
+    extents = T == SIR ? EventExtents{SIR}(0.0, 0.0) : EventExtents{SEIR}(0.0, 0.0, 0.0)
+    network = TransmissionNetwork([true, false], Bool[0 1; 0 0])
+    e = generate(rng, Events, obs, extents)
+    @test e.infection == obs.infection
+    @test e.removal == obs.removal
+    @test e.exposure === nothing || e.exposure == e.infection
+    event = Pathogen.Event{T}(1.0, 2, State_I)
+    @test generate(rng, Pathogen.Event, event, 1.0, extents, obs, e) === event
+    @test generate(rng, Pathogen.Event, event, 1.0, extents, obs, e, network) === event
+    for fixed in (nothing, network)
+      ids = findall(isfinite, convert(Vector{Float64}, e))
+      new, forward = Pathogen._propose_events(rng, e, ids, 1.0, extents, obs, fixed)
+      @test convert(Vector{Float64}, new) == convert(Vector{Float64}, e)
+      @test forward == Pathogen._event_logproposal(e, new, ids, 1.0, extents, obs, fixed) == 0
+    end
   end
 end
