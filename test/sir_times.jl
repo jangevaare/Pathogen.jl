@@ -16,7 +16,7 @@
   # Before infection 3, delaying infection 2 shortens follow-up at the
   # initial hazard 6. After it, both 1 and 3 can infect 2.
   @test slopes([2]) == [1 - 2 + 5 + 6, 1 - 2 - 7]
-  @test (line.lower, line.upper) == (-1.0, 3.0)
+  @test (line.lower, line.upper) == (0.0, 4.0)
   # After the last removal, case 2 is still infectious.
   @test slopes(3) == [-1.0, -2.0]
   net.internal[1, 3] = false
@@ -24,6 +24,17 @@
   groups = Pathogen._infection_groups([2, 3], e, net, Pathogen._children(net), rates, 5.0)
   @test groups == [[2], [3], [2, 3]]
   @test slopes([2, 3]) == [3.0]
+end
+
+@testset "A small positive infection hazard stays in support" begin
+  q = nextfloat(0.0)
+  pop = Population(DataFrame(rate=[4.0, 0.0]), zeros(2, 2))
+  rf = RiskFunctions{SIR}(perf_constant, _one, perf_distance_pair, _one, perf_covariate_rate)
+  rp = RiskParameters{SIR}([q], (Float64[] for _ in 1:4)...)
+  e = Events{SIR}([-Inf, 0.25], [0.5, NaN])
+  # The first jump has log probability log(q) - log(4), even when q/4 rounds to zero.
+  ll = Pathogen.loglikelihood(rp, rf, e, pop, [State_I, State_S])[1]
+  @test ll ≈ log(q) - 1.0
 end
 
 @testset "Conditional SIR sweeps" begin

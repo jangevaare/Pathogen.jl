@@ -144,8 +144,9 @@ struct _SIRSegment
   logmass::_RateSum
 end
 
-# The coordinate is a displacement from the current dates. Both interval
-# endpoints and all knots refer to this same displacement.
+# Draw a single date in absolute time. Subtracting a very distant
+# current date and adding it back could erase a short waiting time.
+# Multiple infections instead share a single displacement.
 mutable struct _SIRLine
   lower::Float64
   upper::Float64
@@ -159,8 +160,8 @@ end
 _SIRLine(n) = _SIRLine(-Inf, Inf, _RateSum(), Tuple{Float64,Float64}[],
                        _SIRSegment[], falses(n), fill((-Inf, Inf), n), 0.0)
 
-function _reset_line!(line, lo, hi)
-  isfinite(lo) && isfinite(hi) && lo <= 0 <= hi ||
+function _reset_line!(line, lo, hi, current)
+  isfinite(lo) && isfinite(hi) && lo <= current <= hi ||
     throw(ArgumentError("The current event is outside a finite conditional window"))
   line.lower, line.upper = lo, hi
   line.slope = _RateSum()
@@ -210,15 +211,13 @@ _until_time(t) = isnan(t) ? Inf : t
 # A single removal. The current observation model requires detection by
 # the latent removal time. An initial case can have a finite removal.
 function _sir_line!(l, rates, e, extents, obs, network, children, id::Int)
-  date = e.removal[id]
   detected = isnan(obs.infection[id]) ? -Inf : obs.infection[id]
   lower = max(obs.removal[id] - extents.removal[2], detected, e.infection[id])
   for child in children[id]
     lower = max(lower, e.infection[child])
   end
   upper = obs.removal[id] - extents.removal[1]
-  l.bounds[id] = (lower, upper)
-  _reset_line!(l, lower - date, upper - date)
+  _reset_line!(l, lower, upper, e.removal[id])
   l.slope = _add_rate(l.slope, -rates.removal[id])
   a, b = Inf, -Inf
   for k in eachindex(e.infection)
@@ -229,9 +228,9 @@ function _sir_line!(l, rates, e, extents, obs, network, children, id::Int)
     if id != k && isfinite(r)
       a, b = min(a, r), max(b, r)
     end
-    _before!(l, _until_time(i) - date, -rates.pair[id, k])
+    _before!(l, _until_time(i), -rates.pair[id, k])
   end
-  return _endpoints!(l, rates, a, b, date, date)
+  return _endpoints!(l, rates, a, b, 0.0, 0.0)
 end
 
 # Move one or more infection dates together, leaving all removals fixed.
@@ -240,10 +239,11 @@ function _sir_line!(l, rates, e, extents, obs, network, children, group)
   for j in group
     l.moving[j] = true
   end
+  current = length(group) == 1 ? e.infection[first(group)] : 0.0
   lo, hi = -Inf, Inf
   u, v = Inf, -Inf
   for j in group
-    ij = e.infection[j]
+    ij = e.infection[j] - current
     u, v = min(u, ij), max(v, ij)
     lower = obs.infection[j] - extents.infection[2]
     upper = min(obs.infection[j] - extents.infection[1], _until_time(e.removal[j]))
@@ -259,7 +259,7 @@ function _sir_line!(l, rates, e, extents, obs, network, children, group)
     l.bounds[j] = (lower, upper)
     lo, hi = max(lo, lower - ij), min(hi, upper - ij)
   end
-  _reset_line!(l, lo, hi)
+  _reset_line!(l, lo, hi, current)
   # Bound the log density error from rounding a group translation.
   l.translation_rate = rates.initial.main + rates.final.main
   a, b = Inf, -Inf
@@ -273,10 +273,11 @@ function _sir_line!(l, rates, e, extents, obs, network, children, group)
     end
   end
   for j in group
-    ij = e.infection[j]
+    ij = e.infection[j] - current
     l.slope = _add_rate(_add_rate(l.slope, rates.removal[j]), -rates.sparks[j])
     l.translation_rate += rates.removal[j] + rates.sparks[j]
     for k in eachindex(e.infection)
+      j == k && continue
       ik = _until_time(e.infection[k])
       l.translation_rate += rates.pair[j, k] + rates.pair[k, j]
       if l.moving[k]
@@ -308,7 +309,7 @@ function _add_segment!(line, left, right, slope, f)
   error = fma(slope.main, width, -rise) + slope.residual * width
   g = _add_rate(_add_rate(f, rise), error)
   z = abs(s) * width
-  scale = iszero(z) ? log(width) : log(-expm1(-z)) - log(abs(s))
+  scale = z <= eps(Float64) ? log(width) : log(-expm1(-z)) - log(abs(s))
   mass = _add_rate(s > 0 ? g : f, scale)
   isfinite(mass.main) && isfinite(mass.residual) ||
     throw(ArgumentError("Nonfinite SIR conditional mass"))
@@ -332,9 +333,9 @@ _log_difference(a::_RateSum, b::_RateSum) = (a.main - b.main) + (a.residual - b.
 
 # Draw the distance from the higher-density endpoint, so exp is evaluated
 # only at nonpositive arguments, including for a very steep segment.
-function _sir_displacement(rng, line)
+function _draw_sir_time(rng, line)
   segments = line.segments
-  isempty(segments) && return 0.0
+  isempty(segments) && return nothing
   if length(segments) == 1
     segment = first(segments)
   else
@@ -349,18 +350,19 @@ function _sir_displacement(rng, line)
   width = hi - lo
   z = abs(slope) * width
   p = rand(rng)
-  d = iszero(z) ? p * width : -log1p(p * expm1(-z)) / abs(slope)
-  shift = slope > 0 ? hi - d : lo + d
-  return line.lower < shift < line.upper ? shift : 0.0
+  d = z <= eps(Float64) ? p * width : -log1p(p * expm1(-z)) / abs(slope)
+  x = slope > 0 ? hi - d : lo + d
+  return line.lower < x < line.upper ? x : nothing
 end
 
-function _displace!(e, line, id::Int, shift)
-  lower, upper = line.bounds[id]
-  x = e.removal[id] + shift
-  lower < x < upper && x != e.removal[id] && (e.removal[id] = x)
-end
+_set_sir_time!(e, line, id::Int, date) = (e.removal[id] = date)
 
-function _displace!(e, line, group, shift)
+function _set_sir_time!(e, line, group, draw)
+  if length(group) == 1
+    e.infection[first(group)] = draw
+    return
+  end
+  shift = draw
   lo, hi = Inf, -Inf
   for (j, id) in enumerate(group)
     t = e.infection[id]
@@ -398,7 +400,8 @@ function _sir_times(rng, move, m, rp, events, network, cache, plan)
   shuffle!(rng, groups)
   for steps in (removals, groups), step in steps
     _sir_line!(line, rates, e, m.event_extents, m.event_observations, network, children, step)
-    _displace!(e, line, step, _sir_displacement(rng, line))
+    draw = _draw_sir_time(rng, line)
+    draw === nothing || _set_sir_time!(e, line, step, draw)
   end
   return e
 end
