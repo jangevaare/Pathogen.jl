@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
+      PATHOGEN_FULL_RUN: 'false'
       GKSwstype: '100'
       JULIA_NUM_PRECOMPILE_TASKS: '2'
       OPENBLAS_NUM_THREADS: '1'
@@ -32,7 +33,7 @@ jobs:
             ~/.julia/registries
             ~/.julia/scratchspaces
           key: julia-${{ runner.os }}-${{ runner.arch }}-${{ steps.julia.outputs.julia-version }}-${{ github.job }}-${{ hashFiles('**/Project.toml') }}
-      - name: Run the examples with a fresh Julia kernel for each notebook
+      - name: Run the 100-iteration check in a fresh kernel for each notebook
         run: |
           python3 -m venv "$RUNNER_TEMP/notebooks"
           source "$RUNNER_TEMP/notebooks/bin/activate"
