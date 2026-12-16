@@ -77,7 +77,7 @@ end
   @test c1.changes == c2.changes
   @test c1.accepted == c2.accepted
   @test c1.proposals == c2.proposals == 100
-  sampler = EpidemicSampler(event_times=BatchedEventMoves(0.05),
+  sampler = EpidemicSampler(event_times=SIRTimeGibbs(infection_window=0.05),
                              transmission_network=ParentMove(proposals=5))
   iterate!(a, m, 12, sampler; progress=false)
   @test all(i -> isapprox(mc.log_posterior[i], reference_joint_score(mc,m,i);
