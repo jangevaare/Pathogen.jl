@@ -65,6 +65,9 @@ module Pathogen
   include("inference/EventExtents.jl")
   include("inference/LikelihoodWorkspace.jl")
   include("inference/parameter_updates.jl")
+  include("inference/statistics_types.jl")
+  include("inference/samplers.jl")
+  include("inference/event_moves.jl")
   include("inference/MarkovChain.jl")
   include("inference/MCMC.jl")
   include("inference/_accept.jl")
@@ -72,6 +75,7 @@ module Pathogen
   include("inference/network_logprobability.jl")
   include("inference/generate.jl")
   include("inference/initialize.jl")
+  include("inference/sweep.jl")
   include("inference/update!.jl")
   include("inference/loglikelihood.jl")
   include("inference/logprior.jl")
@@ -79,6 +83,7 @@ module Pathogen
   include("inference/iterate!.jl")
   include("inference/summary.jl")
   include("inference/diagnostics.jl")
+  include("inference/sampler_statistics.jl")
 
   # Visualization
   include("visualization/epidemic_curve.jl")
@@ -116,7 +121,8 @@ module Pathogen
     next!, simulate!, generate,
     Events, EventObservations, EventExtents,
     observe,
-    MCMC, start!, iterate!,
+    MCMC, start!, iterate!, sample_epidemic,
+    EpidemicSampler, BatchedEventMoves, ConditionalNetworkDraw, ParentMove, sampler_statistics,
     ParameterTarget, AbstractParameterUpdate, AdaptiveMH, TransformedMH, SliceUpdate, parameter_step,
     diagnostic_draws, diagnostic_values, diagnostic_movement, diagnostics, diagnostic_trace,
     summary, mean, mode, innerjoin, leftantijoin

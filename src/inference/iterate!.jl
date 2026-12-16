@@ -31,22 +31,51 @@ function _adapted_covariance(moments, initial, previous, regularization)
   return all(isfinite, proposal) && isposdef(proposal) ? proposal : fallback
 end
 
-function _adapt!(mc, initial, interval, until, regularization)
+function _adapt!(mc, m, sampler, initial, interval, until, regularization)
   i = mc.iterations
   (interval == 0 || i > until) && return
   # The initial row is not a sweep. Fitting one row at a time preserves even
   # an incomplete window on return to the caller, without double counting.
-  rp = convert(Vector{Float64}, mc.risk_parameters[end])
-  isempty(rp) || OnlineStats.fit!(mc.Σrp, rp)
-  if mc.Σsm !== nothing && !isempty(initial[2])
-    sm = mc.substitution_model[end]
-    OnlineStats.fit!(mc.Σsm, Float64[getproperty(sm, θ) for θ in propertynames(sm)])
+  refresh = i % interval == 0 || i == until
+  if initial[1] !== nothing && !isempty(initial[1])
+    x = convert(Vector{Float64}, mc.risk_parameters[end])
+    OnlineStats.fit!(mc.Σrp, _adaptation_values(sampler.risk_parameters, m.risk_priors, x))
+    if refresh
+      mc.adapted_Σrp = _adapted_covariance(mc.Σrp, initial[1], mc.adapted_Σrp, regularization)
+    end
   end
-  if i % interval == 0 || i == until
-    mc.adapted_Σrp = _adapted_covariance(mc.Σrp, initial[1], mc.adapted_Σrp, regularization)
-    if mc.Σsm !== nothing
+  if mc.Σsm !== nothing && initial[2] !== nothing && !isempty(initial[2])
+    x = _sm_vector(mc.substitution_model[end])
+    values = _adaptation_values(sampler.substitution_parameters, m.substitution_model_prior, x)
+    OnlineStats.fit!(mc.Σsm, values)
+    if refresh
       mc.adapted_Σsm = _adapted_covariance(mc.Σsm, initial[2], mc.adapted_Σsm, regularization)
     end
+  end
+end
+
+_same_update(old, new) = isequal(old, new)
+_same_update(a::T, b::T) where {T <: Union{AdaptiveMH,TransformedMH}} =
+  isequal(a.covariance, b.covariance)
+_same_update(a::SliceUpdate, b::SliceUpdate) =
+  a.max_steps == b.max_steps && isequal(a.width, b.width)
+
+# Do not mix empirical moments from natural and transformed coordinates or
+# carry the state of a different sampler into this block.
+function _prepare_updates!(mc, sampler)
+  if !_same_update(mc.risk_update, sampler.risk_parameters)
+    mc.risk_state = nothing
+    mc.Σrp = OnlineStats.CovMatrix()
+    mc.adapted_Σrp = nothing
+  end
+  mc.risk_update = sampler.risk_parameters
+  if mc.Σsm !== nothing
+    if !_same_update(mc.substitution_update, sampler.substitution_parameters)
+      mc.substitution_state = nothing
+      mc.Σsm = OnlineStats.CovMatrix()
+      mc.adapted_Σsm = nothing
+    end
+    mc.substitution_update = sampler.substitution_parameters
   end
 end
 
@@ -55,6 +84,18 @@ function _proposal_covariances(mc, initial, interval)
   mc.Σsm === nothing && return (rp,)
   sm = interval == 0 || mc.adapted_Σsm === nothing ? initial[2] : mc.adapted_Σsm
   return rp, sm
+end
+
+function _sweep_work(m::MCMC{S}) where S
+  n = individuals(m.population)
+  return _SweepWork(m, LikelihoodWorkspace(S, n), TransmissionRateCache(n), false)
+end
+
+function _advance!(rng, mc, work, sampler, initial, interval, until, regularization)
+  proposal = _proposal_covariances(mc, initial, interval)
+  _sweep!(rng, mc, work, sampler, proposal, until)
+  _adapt!(mc, work.model, sampler, initial, interval, until, regularization)
+  return mc
 end
 
 function _run_chain!(rng, mc::MarkovChain{S}, mcmc, n, initial, σ;
@@ -71,13 +112,16 @@ function _run_chain!(rng, mc::MarkovChain{S}, mcmc, n, initial, σ;
   n >= 0 || throw(ArgumentError("The number of sweeps must be nonnegative"))
   n == 0 && return mc
   meter = progress && progress_channel === nothing ? Progress(n; desc="MCMC progress") : nothing
-  cache = TransmissionRateCache(individuals(mcmc.population))
-  work = LikelihoodWorkspace(S, individuals(mcmc.population))
+  sampler = if σ isa EpidemicSampler
+    isempty(kwargs) || throw(ArgumentError("Specify block settings in EpidemicSampler"))
+    _resolve_sampler(mcmc, σ)
+  else
+    _legacy_sampler(mcmc, σ; kwargs...)
+  end
+  _prepare_updates!(mc, sampler)
+  work = _sweep_work(mcmc)
   for i in 1:n
-    proposal = _proposal_covariances(mc, initial, adapt_cov)
-    update!(rng, mc, mcmc, proposal..., σ; transmission_rate_cache=cache,
-            likelihood_workspace=work, kwargs...)
-    _adapt!(mc, initial, adapt_cov, adapt_until, Float64(regularization))
+    _advance!(rng, mc, work, sampler, initial, adapt_cov, adapt_until, Float64(regularization))
     meter === nothing || next!(meter)
     progress_channel === nothing || put!(progress_channel, true)
     @logmsg LogLevel(-5000) "MCMC progress" progress=i/n
@@ -191,6 +235,21 @@ function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
                   n::Int, Σrp::Matrix{Float64}, Σsm::Matrix{Float64}, σ::Float64,
                   channel::Union{Nothing,RemoteChannel}=nothing; kwargs...) where {S,M <: PhyloILM}
   return _run_chain!(rng, mc, mcmc, n, (Σrp, Σsm), σ; progress_channel=channel, kwargs...)
+end
+
+function _initial_covariances(m::MCMC, sampler::EpidemicSampler)
+  risk = _initial_covariance(sampler.risk_parameters, m.risk_priors)
+  m.substitution_model === nothing && return (risk,)
+  return risk, _initial_covariance(sampler.substitution_parameters, m.substitution_model_prior)
+end
+
+function iterate!(rng::AbstractRNG, m::MCMC, n::Int, sampler::EpidemicSampler; kwargs...)
+  return _run_chains!(rng, m, n, _initial_covariances(m, sampler), sampler; kwargs...)
+end
+
+function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, m::MCMC{S,M},
+                  n::Int, sampler::EpidemicSampler; kwargs...) where {S,M}
+  return _run_chain!(rng, mc, m, n, _initial_covariances(m, sampler), sampler; kwargs...)
 end
 
 iterate!(mc::Union{MCMC, MarkovChain}, args...; kwargs...) =

@@ -17,6 +17,13 @@ mutable struct MarkovChain{S <: DiseaseStateSequence, M <: ILM}
   adapted_Σsm::Union{Nothing, Matrix{Float64}}
   # A distributed chain advances its own stream across calls on any worker.
   chain_rng::Union{Nothing, MersenneTwister}
+  sequence_loglikelihood::Union{Nothing, Float64}
+  # Parameter updates may carry their own tuning state between sweeps.
+  risk_state::Any
+  substitution_state::Any
+  risk_update::Union{Nothing, AbstractParameterUpdate}
+  substitution_update::Union{Nothing, AbstractParameterUpdate}
+  statistics::Vector{_SweepStats}
 
   function MarkovChain{S, M}(e::Events{S},
                              n::TransmissionNetwork,
@@ -27,7 +34,8 @@ mutable struct MarkovChain{S <: DiseaseStateSequence, M <: ILM}
                              M <: TNILM}
     return new{S, M}(0, [e], [n], [rp], nothing, [lp + sum(network_logprobabilities)],
                      lp, network_logprobabilities, OnlineStats.CovMatrix(), nothing,
-                     nothing, nothing, nothing)
+                     nothing, nothing, nothing, nothing, nothing, nothing,
+                     nothing, nothing, _SweepStats[])
   end
 
   function MarkovChain{S, M}(e::Events{S},
@@ -40,7 +48,8 @@ mutable struct MarkovChain{S <: DiseaseStateSequence, M <: ILM}
                              M <: PhyloILM}
     return new{S, M}(0, [e], [n], [rp], [sm], [lp + sum(network_logprobabilities)],
                      lp, network_logprobabilities, OnlineStats.CovMatrix(), OnlineStats.CovMatrix(),
-                     nothing, nothing, nothing)
+                     nothing, nothing, nothing, nothing, nothing, nothing,
+                     nothing, nothing, _SweepStats[])
   end
 end
 
