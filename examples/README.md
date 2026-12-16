@@ -52,6 +52,27 @@ require an SIR TN-ILM with bounded delays and no network prior. Compare
 infection dates across independently initialized chains as well as risk
 parameters. The saved notebook uses the original batched update.
 
+### Trying a different risk sampler
+
+[The slice example](slice_risk.jl) replaces just the risk update with
+stepping-out slice sampling in random coordinate order. To run it in a
+temporary environment, start a recent Julia from the repository root.
+
+```julia
+using Pkg
+Pkg.activate(; temp=true)
+Pkg.develop(path=".")
+Pkg.add(["AbstractMCMC", "LogDensityProblems", "SliceSampling"])
+include("examples/slice_risk.jl")
+fit = slice_example()
+summary(fit; burnin=101)  # Skip the initial state and 100 sweeps.
+```
+
+For an existing fit, pass `risk_update=slice_risk_update(width)` to
+`iterate!`. Choose a positive width per risk parameter in natural units,
+or one width for all of them. For PhyloILMs also pass `split_parameters=true`.
+Load the adapter and its packages on every worker for distributed chains.
+
 ## Set up once
 
 Use the current stable Julia release and Jupyter with a Julia kernel.
