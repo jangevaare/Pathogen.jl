@@ -127,7 +127,8 @@ together. Reversals propose a different infection order and reassign
 the affected parents. The threshold is a rate in your model's time units.
 Both settings are specific to this example. Use the
 default network update for this sampler. See the [conditional derivation
-and restrictions](benchmark/mixing/sir_times.md) before using it.
+and restrictions](benchmark/mixing/sir_times.md) and [four-chain
+comparisons](benchmark/mixing/results.md) before using it.
 
 Initialization now retains a finite observed removal for a person already
 infectious at the start. Revision `e88fda4` dropped that event. This can
