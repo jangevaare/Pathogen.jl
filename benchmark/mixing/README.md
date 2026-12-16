@@ -22,7 +22,8 @@ PhyloILM sweep. Set the TN count to zero to examine a pair whose ordering
 was slow to change with linked groups alone. The example writes
 one diagnostic table, one table of block counters and a trace per fit, then
 resumes each chain. Omit `--smoke` for longer runs. A successful smoke run
-only checks the interface.
+only checks the interface. See the [measured comparisons](results.md) for
+longer runs, limitations and the choice of history checks.
 
 ## What each driver owns
 
@@ -180,14 +181,17 @@ sweeps. All synthetic joint fits start with 5,000 initialization attempts.
 | `phylo` | Batch size, splitting parameter decisions, restricted infection moves, repeated parent proposals and joint reversals |
 | `ascertained` | One or four parent proposals with linked moves on a separate fully observed simulation |
 
-A second
+Add `--figures` to a comparison to generate four-chain traces and per-person
+checks after sampling. To regenerate figures alone, pass an existing suite
+directory to `figures.jl`. It reads trusted local history files. A second
 fixed-history run below changes the sampling seeds, keeps the same data and
 four starting points, and adds the diagonal metric before running the
 original methods in reverse order.
 
 ```sh
-julia --project=benchmark/mixing benchmark/mixing/compare.jl /tmp/check-more pairs stress reversal metric combined phylo ascertained
+julia --project=benchmark/mixing benchmark/mixing/compare.jl /tmp/check-more pairs stress reversal metric combined phylo ascertained --figures
 julia --project=benchmark/mixing benchmark/mixing/run.jl /tmp/check-rates tn 10000 5000 linked_rev100 group0.1_rev100 group10_rev100
+julia --project=benchmark/mixing benchmark/mixing/figures.jl /tmp/pathogen-comparison/events
 julia --project=benchmark/mixing benchmark/mixing/continuous.jl /tmp/fixed-repeat 42000 2000 12235 --diagonal
 ```
 
@@ -250,6 +254,21 @@ example, `linked5_parents4_exchange16` makes 16 attempts after those four
 proposals. Each decision uses the tree left by the preceding decision.
 See the [exchange ratio](sir_times.md#reassigning-several-children-at-fixed-dates-in-phyloilm).
 
+The [experimental JC69 guide](guided.md) also tries several dates and
+sources for one person together. For example, `guide4x64_parents4` makes
+four attempts with 64 candidates each, including the incumbent. The
+remaining date, reversal and parent updates match
+`window0.5_rev80_parents4`. A full sequence-likelihood check corrects
+each proposed change. The `_path` option corrects the whole sequence
+of proposals at its endpoint, using every local guide ratio. Use this
+only on the specified simulated fixture.
+
+```sh
+julia --project=benchmark/mixing benchmark/mixing/guided.jl /tmp/guide 1000 5000 window0.5_rev80_parents4 guide4x64_parents4 guide8x128_parents4
+julia --project=benchmark/mixing benchmark/mixing/guided.jl /tmp/guide-long 10000 5000 window0.5_rev80_parents4 guide8x128_path_parents4
+julia --project=benchmark/mixing benchmark/mixing/figures.jl /tmp/guide
+```
+
 The optional `dispersed.jl` check starts the first two chains earlier and the
 other two later. After ordinary initialization, move each finite infection
 80%, 40%, 40% or 80% of the way to its current feasible endpoint, in seed
@@ -303,3 +322,80 @@ and warmup use `total_seconds`, `bulk_per_total_second` and
 Time caps sum the measured chunks, which exclude a small amount of loop
 overhead. The sweep numbers in exported files start at 1, so a warmup of
 `b` ends just before CSV sweep `b+1`, corresponding to Julia row `b+2`.
+
+## Look beyond the three selected dates
+
+For the synthetic joint SIR runs the runner also saves retained, unthinned
+dates and integer source IDs by person in `history-SEED.jls`. Use only files
+from your own trusted Julia runs with the same Julia version. The following
+command checks every person in each of the two fits. It keeps each run
+separate.
+
+```sh
+julia --project=benchmark/mixing benchmark/mixing/history_summary.jl /tmp/people /tmp/pathogen-comparison/events/{b5,linked}
+julia --project=benchmark/mixing benchmark/mixing/history_plot.jl /tmp/people /tmp/people/check.png b5 linked
+julia --project=benchmark/mixing benchmark/mixing/pair_check.jl /tmp/people 22 83 /tmp/pathogen-comparison/events/{b5,linked}
+```
+
+The four event summaries are infection time, infection time minus that
+draw's finite mean, removal time and duration. Read the counts of available
+estimates alongside the maximum R-hat and the worst individual ID.
+`parent_diagnostics.csv` compares each recipient's empirical distributions
+of source identities using the largest pairwise total variation distance
+between chains. This is half the sum of the absolute differences in source
+frequencies. It equals zero for identical distributions and one for disjoint
+distributions. Sampling noise matters, especially for rare sources and short
+chains. A frozen assignment may be structurally required. See
+`parent_modes.csv` for the most common source and available sample count for
+each chain. Source 0 is external. Initial and absent infections are excluded.
+`source_diagnostics.csv` checks each source that reached 5% frequency in
+at least one chain, for recipients with a known source at every retained
+sweep. It gives the within-chain probability range, R-hat, ESS and MCSE
+for each binary indicator. Read the number of frozen chains as well as
+the estimates. This exploratory screen can miss rare alternatives.
+`history_movement.csv` separates infection and removal movement between
+adjacent retained sweeps in each chain. It counts a date only when finite
+at both ends of the comparison. The first production sweep has no retained
+predecessor, so this table excludes the transition out of warmup.
+
+`pair_check.jl` compares two people infected during follow-up. It reports
+diagnostics for both dates, their gap, their order and the two directed
+source indicators, including the same common time budgets as the main
+quantities. The displayed frequencies use groups of 100 consecutive
+retained sweeps. These are exploratory checks. The example IDs were selected
+after inspecting the four-chain source distributions.
+
+With `--figures`, `history_budgets.csv` also gives each person's infection
+date diagnostics and the maximum source distance using the common production
+and fit budgets. The same time cutoff applies to dates and parents. Compare
+those rows with the equal-sweep tables before attributing an improvement
+to a more expensive update.
+
+For a separate profile of replay, graph statistics, tree construction and
+substitution workspaces, run
+`julia --project=benchmark/mixing benchmark/mixing/kernel_costs.jl /tmp/pathogen-kernels`.
+Those measurements repeat an operation on one accepted state. A sequence
+workspace is reusable only for a fixed tree topology and alignment length.
+
+### Checking saved scores
+
+For the three SIR fixtures, [verify_scores.jl](verify_scores.jl) rebuilds
+the joint log posterior for up to 200 evenly spaced production draws per
+chain, including the endpoints. Use trusted local benchmark output with
+the corresponding Julia version. The script reads serialized histories.
+
+```sh
+julia --project=benchmark/mixing benchmark/mixing/verify_scores.jl /tmp/scores.csv /tmp/pathogen-check/events/b5 /tmp/pathogen-check/events/linked
+```
+
+The calculation checks observation windows and parent eligibility. It
+integrates the hazard over each pair's overlap of infectious and susceptible
+intervals, adds the selected jump rates, divides by the initial total
+hazard and includes the natural-scale priors. For PhyloILM it builds a
+fresh tree and calls the same sequence likelihood on that tree. This
+checks the saved score against an independent epidemic calculation and a
+fresh sequence evaluation. A score comparison alone cannot check the
+transition probabilities of the sampler.
+
+See [future extensions](future.md) for variable-length histories and
+incomplete observation.
