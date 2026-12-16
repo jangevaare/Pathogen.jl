@@ -218,8 +218,9 @@ function generate(
             @logmsg LogLevel(-5000) "Event $i is a significant internal transmission" Source = source
             source_prior_transmissions = [child for child in children[source] if event_times[child, 1] < event_time && significant_transmissions[child]]
 
-            # For when the source of transmission has yet to be detected...
-            if isnan(event_times[source, 2]) || event_times[source, 2] > event_times[event_individual, 1]
+            # At a tie, transmissions precede observations in event_order.
+            # The sample node does not exist until the later observation step.
+            if isnan(event_times[source, 2]) || event_times[source, 2] >= event_times[event_individual, 1]
               @logmsg LogLevel(-5000) "Individual $source, the transmission source for individual $event_individual had not yet been detected"
               # When there have been prior transmissions from this undetected source
               if length(source_prior_transmissions) > 0
@@ -265,8 +266,10 @@ function generate(
 
     # Infection observation event
     elseif event_type == 2
-      # Determine if individual has had significant transmissions prior to being observed as infected
-      prior_transmissions = [child for child in children[event_individual] if event_times[child, 1] < event_time && significant_transmissions[child]]
+      # A simultaneous sample is on the transmitting lineage, with zero
+      # additional branch length. Compare raw dates so an initial sample
+      # marked -Inf cannot refer to the as-yet unprocessed first finite event.
+      prior_transmissions = [child for child in children[event_individual] if event_times[child, 1] <= event_times[event_individual, 2] && significant_transmissions[child]]
 
       if length(prior_transmissions) > 0
         # Parent node will be the internal node associated with the final pre-observation transmission
