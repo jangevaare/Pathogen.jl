@@ -764,6 +764,7 @@ include("sir_conditionals.jl")
 include("sir_time_moves.jl")
 include("sir_reversal.jl")
 include("sir_reversal_random.jl")
+include("parent_exchange.jl")
 
 include("conditional_caches.jl")
 

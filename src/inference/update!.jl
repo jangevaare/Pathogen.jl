@@ -177,6 +177,9 @@ function _network!(rng, s, w, move::ParentMove, stats)
       s.network, s.sequence = network, seq
     end
   end
+  if move.exchanges > 0
+    _exchange_parents!(rng, s, w.model, rates, ids, move.exchanges, stats)
+  end
 end
 
 function _sweep!(rng, mc, w, sampler, covariances, until)
