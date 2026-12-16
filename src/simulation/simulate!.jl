@@ -16,6 +16,11 @@ function simulate!(rng::AbstractRNG,
   while true
     # Generate the new event and associated specific transmission when applicable
     event = generate(rng, Event, sim.event_rates, sim.time)
+    if event isa NoEvent
+      # There is no later change in the time-homogeneous one-pass model.
+      isfinite(tmax) && (sim.time = tmax)
+      break
+    end
     transmission = generate(rng, Transmission, sim.transmission_rates, event)
     if _time(event) > tmax
       sim.time = tmax

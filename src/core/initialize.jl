@@ -83,6 +83,6 @@ function _initialize!(rates::EventRates{T}, tr::TransmissionRates,
       end
     end
   end
-  @debug "Initialization of $T EventRates complete" rates = [sum(rates[k]) for k in convert(DiseaseStates, T)[2:end]]
+  @debug "Initialization of $T EventRates complete" rates = [sum(rates[k]) for k in _destinations(T)]
   return rates
 end

@@ -1,0 +1,82 @@
+@testset "Transition identities and finite histories" begin
+  states = [:at_risk, :infected, :mild, :severe, :recovered, :protected,
+            :ward, :isolating, :released]
+  edges = [Transition(:local, :at_risk, :infected; acquisition=true),
+           Transition(:imported, :at_risk, :infected; acquisition=true),
+           Transition(:improve, :infected, :mild), Transition(:worsen, :infected, :severe),
+           Transition(:clear, :mild, :at_risk), Transition(:admit, :severe, :ward)]
+  graph = DiseaseGraph(states, edges; infectious=[:mild, :severe],
+                       labels=Dict(:at_risk => "At risk"), colors=Dict(:at_risk => :gray))
+  events = [Occurrence(12, 1, :local, 0.2), Occurrence(5, 2, :imported, 0.4),
+            Occurrence(2, 1, :improve, 0.5), Occurrence(1, 1, :clear, 1.0),
+            Occurrence(3, 1, :imported, 1.5)]
+  h = History(graph, fill(:at_risk, 2), (0, 2), reverse(events))
+  @test collect(h) == events
+  @test [e.id for e in events_for(h, 1)] == [12, 2, 1, 3]
+  @test [e.id for e in acquisitions(h, 1)] == [12, 3]
+  @test state_at(h, 1, 0.2; side=:left) == :at_risk
+  @test state_at(h, 1, 0.2) == :infected
+  @test state_at(h, 1, 1) == :at_risk
+  @test sum(summary(h).count) == 2
+  @test sum(state_counts(h, 0.2)[s] for s in states) == 2
+  @test state_counts(h, 0.5)[:mild] == 1
+  @test_throws ArgumentError state_at(h, 1, 2.1)
+  @test_throws ArgumentError state_at(h, 1, 0; side=:neither)
+  other = DiseaseGraph([:at_risk, :severe], [Transition(:local, :at_risk, :severe)])
+  @test transition(other, :local).to == :severe
+  @test transition(graph, :local).to == :infected
+  @test !transition(other, :local).acquisition
+  @test [e.id for e in retime(h, 5, 0.1)] == [5, 12, 2, 1, 3]
+  @test first(h).id == 12
+  @test_throws ArgumentError retime(h, 5, 0.2)
+  @test_throws ArgumentError retime(h, 2, 0.1)
+  @test_throws ArgumentError retime(h, 1, 0.0)
+  @test_throws ArgumentError retime(h, 3, 2.1)
+  @test_throws ArgumentError retime(h, 4, 1.2)
+  @test_throws ArgumentError History(graph, [:at_risk], (0, 2), events)
+  @test_throws ArgumentError History(graph, [:absent], (0, 2))
+  @test_throws ArgumentError History(graph, [:mild], (0, Inf))
+  @test_throws ArgumentError History(graph, [:mild], (0, 2), [Occurrence(1, 1, :onset, 1)])
+  @test_throws ArgumentError History(graph, [:mild], (0, 2), [
+    Occurrence(1, 1, :clear, 1), Occurrence(1, 1, :local, 2)])
+  @test_throws ArgumentError Occurrence(1, 1, :mild, NaN)
+  @test_throws ArgumentError DiseaseGraph([:a, :a], Transition[])
+  @test_throws ArgumentError DiseaseGraph([:a, :b], edges)
+  @test_throws ArgumentError DiseaseGraph(states, [edges; edges])
+  @test_throws ArgumentError DiseaseGraph(states, edges; infectious=[:absent])
+  @test_throws ArgumentError Events{SI}(h)
+  recipe = Pathogen.RecipesBase.apply_recipe
+  @test length(recipe(Dict{Symbol,Any}(), h)) == 9
+  s = first(recipe(Dict{Symbol,Any}(), h, :at_risk))
+  @test s.args == ([0, 0.2, 0.4, 1.0, 1.5, 2.0], [2, 1, 0, 1, 0, 0])
+  @test s.plotattributes[:linecolor] == :gray
+  @test s.plotattributes[:label] == "At risk"
+  @test s.plotattributes[:seriestype] == :steppost
+end
+
+@testset "Compact course histories share state queries" begin
+  for S in (SI, SIR, SEI, SEIR)
+    graph = DiseaseGraph(S)
+    @test first(graph.transitions).acquisition
+    @test first(graph.transitions).to == (S in (SEIR, SEI) ? State_E : State_I)
+    initial = [State_I, State_S, State_S]
+    events = Events{S}(initial)
+    for (k, t) in enumerate(graph.transitions)
+      events[t.to][2] = 1.0 * k
+    end
+    h = History(events, (0, 4))
+    @test h.initial == initial
+    @test isequal(convert(Matrix{Float64}, Events{S}(h)), convert(Matrix{Float64}, events))
+    for time in (0, 1, 2, 3, 4), i in eachindex(initial), side in (:left, :right)
+      @test state_at(h, i, time; side=side) == state_at(events, i, time; side=side)
+    end
+  end
+  rf = RiskFunctions{SIR}((p, pop, i) -> 0.0, (p, pop, i) -> 1.0,
+                          (p, pop, i, j) -> 0.0, (p, pop, i) -> 1.0, (p, pop, i) -> 0.5)
+  rp = RiskParameters{SIR}(fill(Float64[], 5)...)
+  sim = Simulation(Population(DataFrame(id=[1])), [:R], rf, rp)
+  @test simulate!(MersenneTwister(10), sim).iterations == 0
+  @test simulate!(MersenneTwister(11), sim; tmax=5.0).time == 5
+  obs = observe(MersenneTwister(12), sim, Uniform(), Uniform())
+  @test obs.infection == obs.removal == [-Inf]
+end

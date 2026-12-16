@@ -36,7 +36,7 @@ function generate(rng::AbstractRNG,
     for i in findall(sim.events.infection .!== NaN)
       if sim.events.infection[i] == -Inf
         infection[i] = -Inf
-        if sim.events.removal == -Inf
+        if sim.events.removal[i] == -Inf
           removal[i] = -Inf
         else
           removal[i] = sim.events.removal[i] + rand(rng, delay_removal)

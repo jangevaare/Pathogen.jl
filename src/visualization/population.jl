@@ -8,28 +8,9 @@ function _population(pop::Population, ids)
   return x, y
 end
 
-function _ids_by_state(events::Events{T},
-                       state::DiseaseState,
-                       time::Float64) where T <: DiseaseStateSequence
-  if time < 0.0
-    @error "Time must be ≥ 0.0"
-  elseif state ∉ convert(DiseaseStates, T)
-    @error "Invalid state specified"
-  end
-  ids = Int64[]
-  if state == convert(DiseaseStates, T)[1] # S
-    nextstate = advance(state, T) # Either E or I
-    append!(ids, findall(events[nextstate] .> Ref(time))) # E/I after `time`
-    append!(ids, findall(isnan.(events[nextstate]))) # Never E/I
-  elseif state in convert(DiseaseStates, T)[2:end-1]
-    nextstate = advance(state, T) # Either I or R
-    append!(ids, findall((events[state] .<= Ref(time)) .& (events[nextstate] .> Ref(time)))) # E/I at or before time and I/R after time
-    append!(ids, findall((events[state] .<= Ref(time)) .& isnan.(events[nextstate]))) # E/I at or before time and never I/R
-  elseif state == convert(DiseaseStates, T)[end] # I or R
-    append!(ids, findall(events[state] .<= Ref(time))) # I/R at or before time
-  end
-  @debug "Individual(s) in state $state at t = $time" Individuals = ids
-  return ids
+function _ids_by_state(events::Events{T}, state::DiseaseState, time::Real) where T
+  state in T || throw(ArgumentError("Invalid state specified"))
+  return findall(i -> state_at(events, i, time) == state, 1:individuals(events))
 end
 
 @recipe function f(pop::Population)
@@ -66,8 +47,8 @@ end
   seriestype := :scatter
   for s in convert(Tuple, S)
     @series begin
-      label --> convert(Char, s)
-      markercolor --> _state_color(s)
+      label --> string(s)
+      markercolor --> _state_color(S, s)
       _population(pop, _ids_by_state(events, s, time))
     end
   end

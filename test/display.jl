@@ -60,18 +60,13 @@ end
 end
 
 @testset "State labels and plot colors" begin
-  states = (State_S, State_E, State_I, State_R)
-  codes = (0x01, 0x02, 0x04, 0x08)
-  colors = (:purple, :lightblue4, :lightgreen, :yellow)
-  for (state, code, label, color) in zip(states, codes, "SEIR", colors)
-    @test UInt8(state) == code
-    @test DiseaseState(code) === state
-    @test convert(Char, state) === label
-    @test sprint(show, state) == string(label)
-    @test Pathogen._state_color(state) === color
+  @test (State_S, State_E, State_I, State_R) == (:S, :E, :I, :R)
+  @test DiseaseState === Symbol
+  for S in (SI, SIR, SEI, SEIR)
+    for (index, state) in enumerate(convert(Tuple, S))
+      @test Pathogen._state_color(S, state) == index
+    end
   end
-  @test_throws ArgumentError convert(Char, DiseaseState(0x00))
-  @test_throws ArgumentError Pathogen._state_color(DiseaseState(0x03))
 
   # Confirm dispatch without requiring a plotting backend.
   recipe = Pathogen.RecipesBase.apply_recipe

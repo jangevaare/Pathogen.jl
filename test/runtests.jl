@@ -799,3 +799,6 @@ include("resume.jl")
 include("sir_times.jl")
 
 include("tree_invariants.jl")
+
+include("history.jl")
+include("legacy_courses.jl")

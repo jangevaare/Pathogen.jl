@@ -151,7 +151,7 @@ function _propose_events(rng::AbstractRNG, current::Events{T}, indices,
                          σ::Float64, extents, obs, network=nothing) where T
   proposed = copy(current)
   σ == 0.0 && return proposed, 0.0
-  states = convert(DiseaseStates, T)[2:end]
+  states = _destinations(T)
   n = individuals(current)
   log_forward = 0.0
   for index in indices
@@ -169,7 +169,7 @@ end
 function _event_logproposal(target::Events{T}, source::Events{T}, indices,
                             σ::Float64, extents, obs, network=nothing) where T
   intermediate = copy(source)
-  states = convert(DiseaseStates, T)[2:end]
+  states = _destinations(T)
   n = individuals(source)
   log_density = 0.0
   for index in indices

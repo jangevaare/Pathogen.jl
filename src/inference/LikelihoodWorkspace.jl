@@ -18,7 +18,7 @@ end
 
 function _event_order!(workspace::LikelihoodWorkspace{T}, events::Events{T}) where T
   n = individuals(events)
-  states = convert(DiseaseStates, T)[2:end]
+  states = _destinations(T)
   count = n * length(states)
   changed = length(workspace.event_times) != count
   resize!(workspace.event_times, count)

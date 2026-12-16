@@ -53,7 +53,7 @@ end
   xguide --> "Time"
   yguide --> "N"
   linewidth --> 2.0
-  linecolor --> _state_color(state)
+  linecolor --> _state_color(T, state)
   label --> ""
   seriestype --> :steppost
   _obs_curve(events, state, min, max)
@@ -74,14 +74,14 @@ end
     T <: DiseaseStateSequence,
     M <: ILM}
   @series begin
-    linecolor --> _state_color(State_I)
-    label --> "I"
+    linecolor --> _state_color(T, State_I)
+    label --> string(State_I)
     events, State_I, min, max
   end
   if State_R ∈ T
     @series begin
-      linecolor --> _state_color(State_R)
-      label --> "R"
+      linecolor --> _state_color(T, State_R)
+      label --> string(State_R)
       events, State_R, min, max
     end
   end

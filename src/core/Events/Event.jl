@@ -9,11 +9,8 @@ struct Event{T <: DiseaseStateSequence} <: AbstractEvent
   new_state::DiseaseState
 
   function Event{T}(time::Float64, id::Int64, new_state::DiseaseState) where T <: DiseaseStateSequence
-    if new_state in convert(DiseaseStates, T)
-      return new{T}(time, id, new_state)
-    else
-      @error "Invalid disease state provided for $(T) Epidemic Models."
-    end
+    new_state in _destinations(T) || throw(ArgumentError("Invalid destination for $T"))
+    return new{T}(time, id, new_state)
   end
 
   function Event(new_time::Float64, event::Event{T}) where T <: DiseaseStateSequence
@@ -29,17 +26,7 @@ function _time(x::NoEvent)
   return Inf
 end
 
-# function Base.copy(x::Event{T}) where T <: DiseaseStateSequence
-#   return Event{T}(copy(x.time), copy(x.id), copy(x.new_state))
-# end
-
-function _new_transmission(e::Event{T}) where T <: Union{SEIR, SEI}
-  return e.new_state == State_E
-end
-
-function _new_transmission(e::Event{T}) where T <: Union{SIR, SI}
-  return e.new_state == State_I
-end
+_new_transmission(e::Event{T}) where T = any(t -> t.to == e.new_state && t.acquisition, _course(T))
 
 function _individual(x::Event{T}) where T <: DiseaseStateSequence
   return x.individual

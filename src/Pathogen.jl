@@ -34,8 +34,11 @@ module Pathogen
   include("core/DiseaseStateSequence.jl")
   include("core/DiseaseState.jl")
   include("core/Population.jl")
+  include("history/graph.jl")
+  include("history/history.jl")
   include("core/Events/Event.jl")
   include("core/Events/Events.jl")
+  include("history/courses.jl")
   include("core/Events/EventRates.jl")
   include("core/Events/EventObservations.jl")
   include("core/Risks/AbstractRisk.jl")
@@ -81,6 +84,7 @@ module Pathogen
 
   # Visualization
   include("visualization/epidemic_curve.jl")
+  include("visualization/history.jl")
   include("visualization/epidemic_curve_distribution.jl")
   include("visualization/observations.jl")
   include("visualization/population.jl")
@@ -100,6 +104,8 @@ module Pathogen
     ILM, TransmissionNetworkILM, TNILM, PhylodynamicILM, PhyloILM,
     SEIR, SEI, SIR, SI, DiseaseStateSequence,
     DiseaseState, DiseaseStates,
+    DiseaseGraph, Transition, Occurrence, History, transition,
+    acquisitions, events_for, state_at, state_counts, retime,
     State_S, State_E, State_I, State_R,
     RiskFunctions, RiskParameters, RiskPriors,
     Population,

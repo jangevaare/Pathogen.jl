@@ -22,7 +22,7 @@ function loglikelihood(rp::RiskParameters{T},
   work.rate_total[] = sum(rates)
   empty!(work.transmissions)
   event_order = _event_order!(work, events)
-  states = valid_states[2:end]
+  states = _destinations(T)
   ll = 0.0
   last_time = nothing
   for (i, index) in enumerate(event_order)

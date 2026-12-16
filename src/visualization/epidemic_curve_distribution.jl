@@ -31,10 +31,10 @@ end
     S <: DiseaseStateSequence}
   xguide --> "Time"
   yguide --> "N"
-  label --> convert(Char, state)
+  label --> string(state)
   legend --> :topright
-  fillcolor --> _state_color(state)
-  linecolor --> _state_color(state)
+  fillcolor --> _state_color(S, state)
+  linecolor --> _state_color(S, state)
   fillalpha --> 0.5
   linealpha --> 0.7
   seriestype := :shape
@@ -59,13 +59,13 @@ end
 end
 
 @recipe function f(
-  x::MCMC,
+  x::MCMC{S},
   state::DiseaseState,
   times;
   credibleinterval=0.95,
   thin=1,
   burnin=0,
-  bychain=false)
+  bychain=false) where S <: DiseaseStateSequence
   if !bychain
     y = x.markov_chains[1].events[1+burnin:thin:end]
     for i in 2:length(x.markov_chains)
@@ -75,16 +75,16 @@ end
       xguide --> "Time"
       yguide --> "N"
       legend --> :topright
-      label --> convert(Char, state)
-      fillcolor --> _state_color(state)
-      linecolor --> _state_color(state)
+      label --> string(state)
+      fillcolor --> _state_color(S, state)
+      linecolor --> _state_color(S, state)
       fillalpha --> 0.5
       linealpha --> 0.7
       seriestype := :shape
       _epidemic_curve_distribution(y, state, times, credibleinterval=credibleinterval)
     end
   else
-    label --> convert(Char, state)
+    label --> string(state)
     for i in eachindex(x.markov_chains)
       @series begin
         burnin := burnin
