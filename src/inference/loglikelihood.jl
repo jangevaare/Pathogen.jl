@@ -17,7 +17,7 @@ function loglikelihood(rp::RiskParameters{T},
   length(work.disease_states) == n || throw(DimensionMismatch("Likelihood workspace size differs from population"))
   copyto!(work.disease_states, starting_states)
   tr, rates = work.transmission_rates, work.event_rates
-  _initialize!(tr, work.disease_states, pop, rf, rp)
+  tr === nothing || _initialize!(tr, work.disease_states, pop, rf, rp)
   _initialize!(rates, tr, work.disease_states, pop, rf, rp)
   work.rate_total[] = sum(rates)
   empty!(work.transmissions)
@@ -32,7 +32,7 @@ function loglikelihood(rp::RiskParameters{T},
     time == -Inf && continue
     isnan(time) && break
     event = Event{T}(time, id, new_state)
-    if _new_transmission(event) && transmissions_output
+    if tr !== nothing && transmissions_output && _new_transmission(event)
       push!(work.transmissions, id)
     end
     if loglikelihood_output
@@ -67,5 +67,5 @@ function loglikelihood(rp::RiskParameters{T},
   end
   return loglikelihood_output ? ll : nothing,
          transmission_rates_output ? tr : nothing,
-         transmissions_output ? work.transmissions : nothing
+         transmissions_output && tr !== nothing ? work.transmissions : nothing
 end

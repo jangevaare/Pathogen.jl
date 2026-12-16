@@ -61,10 +61,10 @@ function _proposal_covariances(mc, initial, interval)
   return rp, sm
 end
 
-function _run_chain!(rng, mc::MarkovChain{S}, mcmc, n, initial, σ;
+function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
                      adapt_cov::Int=100, adapt_until::Int=typemax(Int),
                      regularization::Real=1e-6, progress::Bool=true,
-                     progress_channel=nothing, risk_update=nothing, kwargs...) where S
+                     progress_channel=nothing, risk_update=nothing, kwargs...) where {S,M}
   if σ isa SIRTimeGibbs && !(mcmc isa MCMC{SIR,<:TNILM})
     throw(ArgumentError("SIRTimeGibbs requires an SIR TN-ILM"))
   end
@@ -78,8 +78,8 @@ function _run_chain!(rng, mc::MarkovChain{S}, mcmc, n, initial, σ;
   n >= 0 || throw(ArgumentError("The number of sweeps must be nonnegative"))
   n == 0 && return mc
   meter = progress && progress_channel === nothing ? Progress(n; desc="MCMC progress") : nothing
-  cache = TransmissionRateCache(individuals(mcmc.population))
-  work = LikelihoodWorkspace(S, individuals(mcmc.population))
+  cache = M == ContinuousTimeILM ? nothing : TransmissionRateCache(individuals(mcmc.population))
+  work = LikelihoodWorkspace(S, individuals(mcmc.population), M)
   for i in 1:n
     proposal = _proposal_covariances(mc, initial, adapt_cov)
     update!(rng, mc, mcmc, proposal..., σ; transmission_rate_cache=cache,
@@ -202,7 +202,7 @@ function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
 end
 
 function iterate!(rng::AbstractRNG, mcmc::MCMC{S,M}, n::Int, Σrp::Matrix{Float64},
-                  σ::Union{Float64,SIRTimeGibbs}; kwargs...) where {S,M <: TNILM}
+                  σ::Union{Float64,SIRTimeGibbs}; kwargs...) where {S,M <: _NonSequenceILM}
   return _run_chains!(rng, mcmc, n, (Σrp,), σ; kwargs...)
 end
 
@@ -214,7 +214,7 @@ end
 
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
                   n::Int, Σrp::Matrix{Float64}, σ::Union{Float64,SIRTimeGibbs},
-                  channel::Union{Nothing,RemoteChannel}=nothing; kwargs...) where {S,M <: TNILM}
+                  channel::Union{Nothing,RemoteChannel}=nothing; kwargs...) where {S,M <: _NonSequenceILM}
   return _run_chain!(rng, mc, mcmc, n, (Σrp,), σ; progress_channel=channel, kwargs...)
 end
 

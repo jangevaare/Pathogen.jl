@@ -15,6 +15,8 @@ function _transmission_total(tr::TransmissionRates, prior, id::Integer)
   return total
 end
 
+_has_network_support(::Nothing, ::Nothing, ::Nothing) = true
+
 function _has_network_support(tr::TransmissionRates, prior, transmissions)
   # A finite epidemic likelihood already establishes support without a prior.
   prior === nothing && return true

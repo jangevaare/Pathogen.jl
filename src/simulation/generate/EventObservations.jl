@@ -65,8 +65,8 @@ function generate(rng::AbstractRNG,
     seq_full = simulate(rng, RNASeq, tree, sim.substitution_model, seq_len)
     seq_obs = Union{Nothing, RNASeq}[isnothing(event_nodes[i]) ? nothing : seq_full[event_nodes[i]] for i = eachindex(infection)]
     return EventObservations{S}(infection, removal, seq_obs)
-  elseif M == TNILM
-    return EventObservations{S}(infection, removal)
+  else
+    return EventObservations{S}(M, infection, removal)
   end
 end
 
@@ -96,8 +96,8 @@ function generate(rng::AbstractRNG,
     seq_full = simulate(rng, RNASeq, tree, sim.substitution_model, seq_len)
     seq_obs = Union{Nothing, RNASeq}[isnothing(event_nodes[i]) ? nothing : seq_full[event_nodes[i]] for i = eachindex(infection)]
     return EventObservations{S}(infection, seq_obs)
-  elseif M == TNILM
-    return EventObservations{S}(infection)
+  else
+    return EventObservations{S}(M, infection)
   end
 end
 

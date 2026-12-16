@@ -1,14 +1,14 @@
 mutable struct MarkovChain{S <: DiseaseStateSequence, M <: ILM}
   iterations::Int64
   events::Vector{Events{S}}
-  transmission_network::Vector{TransmissionNetwork}
+  transmission_network::Union{Nothing,Vector{TransmissionNetwork}}
   risk_parameters::Vector{RiskParameters{S}}
   substitution_model::Union{Nothing, Vector{NucleicAcidSubstitutionModel}}
   log_posterior::Vector{Float64}
   # The base includes epidemic likelihood, parameter priors and any sequence
   # likelihood. Retain parent probabilities separately for proposal cancellation.
   log_base_posterior::Float64
-  network_logprobabilities::Vector{Float64}
+  network_logprobabilities::Union{Nothing,Vector{Float64}}
   Σrp::OnlineStats.CovMatrix
   Σsm::Union{Nothing, OnlineStats.CovMatrix}
   # The online moments may already include part of the next adaptation window.
@@ -17,6 +17,12 @@ mutable struct MarkovChain{S <: DiseaseStateSequence, M <: ILM}
   adapted_Σsm::Union{Nothing, Matrix{Float64}}
   # A distributed chain advances its own stream across calls on any worker.
   chain_rng::Union{Nothing, MersenneTwister}
+
+  function MarkovChain{S, ContinuousTimeILM}(e::Events{S}, rp::RiskParameters{S},
+                                            lp::Float64) where S <: DiseaseStateSequence
+    return new{S, ContinuousTimeILM}(0, [e], nothing, [rp], nothing, [lp], lp, nothing,
+                                     OnlineStats.CovMatrix(), nothing, nothing, nothing, nothing)
+  end
 
   function MarkovChain{S, M}(e::Events{S},
                              n::TransmissionNetwork,
@@ -55,6 +61,8 @@ function Base.show(io::IO, x::MarkovChain{S, M}) where {
 end
 
 function TransmissionNetworkDistribution(x::MarkovChain; burnin::Int64=0, thin::Int64=1)
+  x.transmission_network === nothing &&
+    throw(ArgumentError("Use source_probabilities(fit) to reconstruct conventional ILM sources"))
   return TNDistribution(x.transmission_network[1+burnin:thin:end])
 end
 

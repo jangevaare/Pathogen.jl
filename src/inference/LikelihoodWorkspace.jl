@@ -1,8 +1,8 @@
 # Scratch state belongs to a single serial likelihood stream. Returned rate and
 # transmission buffers are borrowed until the next evaluation with this workspace.
-mutable struct LikelihoodWorkspace{T <: DiseaseStateSequence}
+mutable struct LikelihoodWorkspace{T <: DiseaseStateSequence,R}
   disease_states::DiseaseStates
-  transmission_rates::TransmissionRates
+  transmission_rates::R
   event_rates::EventRates{T}
   event_times::Vector{Float64}
   event_order::Vector{Int}
@@ -11,9 +11,10 @@ mutable struct LikelihoodWorkspace{T <: DiseaseStateSequence}
   proposal_cache::Union{Nothing, TransmissionRateCache}
 end
 
-function LikelihoodWorkspace(::Type{T}, n::Integer) where T <: DiseaseStateSequence
-  return LikelihoodWorkspace{T}(fill(State_S, n), TransmissionRates(n),
-                                EventRates{T}(Int64(n)), Float64[], Int[], Int64[], Ref(0.0), nothing)
+function LikelihoodWorkspace(::Type{T}, n::Integer, ::Type{M}=TNILM) where {T <: DiseaseStateSequence,M <: ILM}
+  pairs = M == ContinuousTimeILM ? nothing : TransmissionRates(n)
+  return LikelihoodWorkspace{T,typeof(pairs)}(fill(State_S, n), pairs, EventRates{T}(Int64(n)),
+                                              Float64[], Int[], Int64[], Ref(0.0), nothing)
 end
 
 function _event_order!(workspace::LikelihoodWorkspace{T}, events::Events{T}) where T
@@ -40,6 +41,7 @@ end
 
 
 function _proposal_cache!(workspace::LikelihoodWorkspace, n::Integer)
+  workspace.transmission_rates === nothing && return nothing
   cache = workspace.proposal_cache
   if cache === nothing
     cache = TransmissionRateCache(n)

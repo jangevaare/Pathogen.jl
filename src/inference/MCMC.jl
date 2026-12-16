@@ -19,7 +19,10 @@ mutable struct MCMC{S <: DiseaseStateSequence, M <: ILM}
     rp::RiskPriors{S};
     tnprior::Union{Nothing, TNPrior}=nothing) where {
     S <: DiseaseStateSequence,
-    M <: TNILM}
+    M <: _NonSequenceILM}
+    if M == ContinuousTimeILM && tnprior !== nothing
+      throw(ArgumentError("A network prior requires a source-aware model"))
+    end
     return new{S, M}(obs, ee, pop, states, rf, rp, nothing, nothing, tnprior, MarkovChain{S, M}[])
   end
 
@@ -48,7 +51,7 @@ function MCMC(
   rp::RiskPriors{S};
   tnprior::Union{Nothing, TNPrior}=nothing) where {
   S <: DiseaseStateSequence,
-  M <: TNILM}
+  M <: _NonSequenceILM}
   return MCMC(obs, ee, pop, fill(State_S, individuals(pop)), rf, rp, tnprior=tnprior)
 end
 

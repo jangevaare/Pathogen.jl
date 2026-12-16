@@ -9,11 +9,15 @@ function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
     sm = generate(rng, mcmc.substitution_model, mcmc.substitution_model_prior)
     lprior += logprior(sm, mcmc.substitution_model_prior)
   end
+  workspace === nothing && (workspace = LikelihoodWorkspace(S, individuals(mcmc.population), M))
   llikelihood, tr, tx = loglikelihood(rparams, mcmc.risk_functions, events,
                                       mcmc.population, mcmc.starting_states; workspace=workspace)
   base_posterior = llikelihood + lprior
   # Network and sequence log probabilities cannot increase this upper bound.
   base_posterior > max_lposterior || return nothing
+  if M == ContinuousTimeILM
+    return MarkovChain{S, M}(events, rparams, base_posterior)
+  end
   _has_network_support(tr, mcmc.transmission_network_prior, tx) || return nothing
   network = generate(rng, TransmissionNetwork, tr, mcmc, tx)
   terms = _network_logprobabilities(network, tr, mcmc.transmission_network_prior,
@@ -50,7 +54,7 @@ function initialize(rng::AbstractRNG, ::Type{MarkovChain},
   end
   # Each attempt consumes the rates before returning. The saved chain owns
   # its sampled network and log probabilities, so this buffer can be reused.
-  workspace = LikelihoodWorkspace(S, individuals(mcmc.population))
+  workspace = LikelihoodWorkspace(S, individuals(mcmc.population), M)
   max_lposterior = -Inf
   markov_chain = nothing
   pmeter = progress_channel === nothing ? Progress(attempts; desc="Initialization progress") : nothing

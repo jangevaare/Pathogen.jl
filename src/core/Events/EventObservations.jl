@@ -3,20 +3,20 @@ struct EventObservations{S <: DiseaseStateSequence, M <: ILM}
   removal::Union{Nothing, Vector{Float64}}
   seq::Union{Nothing, Vector{Union{Nothing, GeneticSeq}}}
 
-  function EventObservations{S}(i::V,
+  function EventObservations{S}(::Type{M}, i::V,
                                 r::V) where {
-                                V <: Vector{Float64},
+                                M <: _NonSequenceILM, V <: Vector{Float64},
                                 S <: Union{SEIR, SIR}}
     if length(i) != length(r)
       throw(ErrorException("Length of infection and removal times must be equal"))
     end
-    return new{S, TNILM}(i, r, nothing)
+    return new{S, M}(i, r, nothing)
   end
 
-  function EventObservations{S}(i::V) where {
-                                V <: Vector{Float64},
+  function EventObservations{S}(::Type{M}, i::V) where {
+                                M <: _NonSequenceILM, V <: Vector{Float64},
                                 S <: Union{SEI, SI}}
-    return new{S, TNILM}(i, nothing, nothing)
+    return new{S, M}(i, nothing, nothing)
   end
 
 
@@ -40,20 +40,28 @@ struct EventObservations{S <: DiseaseStateSequence, M <: ILM}
   end
 end
 
-function EventObservations{S}(i::Array{Float64, 2}) where {
+# Keep the historical non-sequence default. An explicit model tag travels
+# with the data through MCMC initialization and copies sent to workers.
+EventObservations{S}(i::Vector{Float64}) where S <: Union{SEI,SI} = EventObservations{S}(TNILM, i)
+EventObservations{S}(i::Vector{Float64}, r::Vector{Float64}) where S <: Union{SEIR,SIR} =
+  EventObservations{S}(TNILM, i, r)
+EventObservations{S}(times::Matrix{Float64}) where S <: DiseaseStateSequence =
+  EventObservations{S}(TNILM, times)
+
+function EventObservations{S}(model::Type{<:_NonSequenceILM}, i::Array{Float64, 2}) where {
                               S <: Union{SEI, SI}}
   if size(i, 2) != 1
     throw(ErrorException("Invalid Array dimensions for observations of a $S model"))
   end
-  return EventObservations{S}(i[:,1])
+  return EventObservations{S}(model, i[:,1])
 end
 
-function EventObservations{S}(ir::Array{Float64, 2}) where {
+function EventObservations{S}(model::Type{<:_NonSequenceILM}, ir::Array{Float64, 2}) where {
                               S <: Union{SEIR, SIR}}
   if size(ir, 2) != 2
     throw(ErrorException("Invalid Array dimensions for observations of a $S model"))
   end
-  return EventObservations{S}(ir[:, 1], ir[:, 2])
+  return EventObservations{S}(model, ir[:, 1], ir[:, 2])
 end
 
 function EventObservations{S}(i::Array{Float64, 2},

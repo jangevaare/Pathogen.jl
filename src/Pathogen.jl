@@ -91,6 +91,7 @@ module Pathogen
   include("history/inference.jl")
   include("history/moves.jl")
   include("history/summary.jl")
+  include("inference/replay.jl")
 
   # Visualization
   include("visualization/epidemic_curve.jl")

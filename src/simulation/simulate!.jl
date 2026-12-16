@@ -21,7 +21,8 @@ function simulate!(rng::AbstractRNG,
       isfinite(tmax) && (sim.time = tmax)
       break
     end
-    transmission = generate(rng, Transmission, sim.transmission_rates, event)
+    transmission = sim.transmission_rates === nothing ? nothing :
+      generate(rng, Transmission, sim.transmission_rates, event)
     if _time(event) > tmax
       sim.time = tmax
       @debug "Simulation stopped: simulation time maximum reached"

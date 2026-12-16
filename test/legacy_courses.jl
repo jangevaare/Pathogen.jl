@@ -81,6 +81,7 @@ end
     end
   end
   @test all(isfinite, chain.log_posterior)
+  @test [sum(replay(fit, chain, k)) for k in eachindex(chain.events)] ≈ chain.log_posterior
   @test chain.log_posterior ≈ [reference_joint_score(chain, fit, i) for i in eachindex(chain.events)]
 
   # The worker model keeps the full specification while leaving draws on

@@ -67,7 +67,7 @@ end
 
 # Return the change in the global hazard while updating individual hazards.
 # Standalone calls retain the historical convention that tr is updated first.
-function _update_event_rates!(rates::EventRates{T}, tr::TransmissionRates,
+function _update_event_rates!(rates::EventRates{T}, tr::Union{Nothing,TransmissionRates},
                               event::Event{T}, states::DiseaseStates,
                               pop::Population, rf::RiskFunctions{T},
                               rp::RiskParameters{T}) where T <: DiseaseStateSequence
@@ -88,8 +88,9 @@ function _update_event_rates!(rates::EventRates{T}, tr::TransmissionRates,
     target = State_E ∈ T ? rates.exposure : rates.infection
     for i in eachindex(states)
       if states[i] == State_S
-        target[i] += tr.internal[id, i]
-        delta += tr.internal[id, i]
+        added = tr === nothing ? _course_pair(rf, rp, pop, i, id) : tr.internal[id, i]
+        target[i] += added
+        delta += added
       end
     end
   elseif event.new_state == State_R
@@ -114,7 +115,7 @@ function update!(rates::EventRates{T}, tr::TransmissionRates,
   return rates
 end
 
-function update!(tr::TransmissionRates, rates::EventRates{T},
+function update!(tr::Union{Nothing,TransmissionRates}, rates::EventRates{T},
                  event::Event{T}, states::DiseaseStates, pop::Population,
                  rf::RiskFunctions{T}, rp::RiskParameters{T};
                  xzero::Bool=false,
@@ -128,14 +129,20 @@ function update!(tr::TransmissionRates, rates::EventRates{T},
     for i in eachindex(states)
       if states[i] == State_S
         previous = target[i]
-        departing = tr.internal[event.individual, i]
-        tr.internal[event.individual, i] = 0.0
+        if tr === nothing
+          external = rf.sparks(rp.sparks, pop, i)
+          departing = _course_pair(rf, rp, pop, i, event.individual)
+        else
+          external = tr.external[i]
+          departing = tr.internal[event.individual, i]
+          tr.internal[event.individual, i] = 0.0
+        end
         # Reset exactly when the final source leaves, avoiding residual hazard.
-        updated = no_sources ? tr.external[i] : max(tr.external[i], previous - departing)
+        updated = no_sources ? external : max(external, previous - departing)
         if !no_sources && departing > 0.0 && updated <= sqrt(eps(Float64)) * previous
           # Subtracting a dominant source can erase a much smaller surviving
           # source. Rebuild only the affected column when cancellation is severe.
-          updated = sum(tr, i)
+          updated = _pressure(tr, states, pop, rf, rp, i)
         end
         delta += updated - previous
         target[i] = updated
@@ -143,7 +150,7 @@ function update!(tr::TransmissionRates, rates::EventRates{T},
     end
     rates.removal[event.individual] = 0.0
   else
-    update!(tr, event, states, pop, rf, rp; xzero=xzero, transmission_rate_cache=transmission_rate_cache)
+    tr === nothing || update!(tr, event, states, pop, rf, rp; xzero=xzero, transmission_rate_cache=transmission_rate_cache)
     delta = _update_event_rates!(rates, tr, event, states, pop, rf, rp)
   end
   if rate_total !== nothing

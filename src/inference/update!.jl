@@ -39,13 +39,17 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
                  event_batches::Union{Nothing,Int64}=nothing,
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
                  likelihood_workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where {
-                 T <: DiseaseStateSequence, M <: TNILM}
-  work = likelihood_workspace === nothing ? LikelihoodWorkspace(T, individuals(mcmc.population)) : likelihood_workspace
-  new_terms = _ensure_network_probabilities!(mc, mcmc, work, transmission_rate_cache)
+                 T <: DiseaseStateSequence, M <: _NonSequenceILM}
+  conventional = M == ContinuousTimeILM
+  conventional && (condition_on_network || σ isa SIRTimeGibbs) &&
+    throw(ArgumentError("Network-conditioned moves require a TNILM"))
+  work = likelihood_workspace === nothing ? LikelihoodWorkspace(T, individuals(mcmc.population), M) : likelihood_workspace
+  conventional == (work.transmission_rates === nothing) || throw(ArgumentError("Wrong workspace for $M"))
+  new_terms = conventional ? nothing : _ensure_network_probabilities!(mc, mcmc, work, transmission_rate_cache)
   new_tr_cache = transmission_rate_cache
   new_events = mc.events[end]
   new_rp = mc.risk_parameters[end]
-  new_network = mc.transmission_network[end]
+  new_network = conventional ? nothing : mc.transmission_network[end]
   new_base = mc.log_base_posterior
   if σ isa SIRTimeGibbs
     plan = _sir_plan(rng, mcmc, new_events, condition_on_network, event_batches)
@@ -107,6 +111,15 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
     else
       @debug "MCMC proposal rejected" log_acceptance
     end
+  end
+  if conventional
+    # No latent parents, pair cache, or conditional source term in this chain.
+    mc.log_base_posterior = new_base
+    push!(mc.events, new_events)
+    push!(mc.risk_parameters, new_rp)
+    push!(mc.log_posterior, new_base)
+    mc.iterations += 1
+    return mc
   end
   if σ isa SIRTimeGibbs
     new_events = _sir_times(rng, σ, mcmc, new_rp, new_events, new_network, new_tr_cache, plan)

@@ -57,6 +57,9 @@ end
   show_states=true) where {
   T <: DiseaseStateSequence,
   M <: ILM}
+  if M == ContinuousTimeILM
+    return (sim.population, sim.events, time)
+  end
   show_individuals := show_individuals
   show_states := show_states
   sim.transmission_network, sim.population, sim.events, time

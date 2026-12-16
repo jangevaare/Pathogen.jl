@@ -43,7 +43,7 @@ end
 
 """
     function initialize(::Type{EventRates},
-                        tr::TransmissionRates,
+                        tr::Union{TransmissionRates,Nothing},
                         states::DiseaseStates,
                         pop::Population,
                         rf::RiskFunctions{T},
@@ -52,7 +52,7 @@ end
 Initialize `EventRates`, which represent the rates for all competing events in an epidemic (e.g. removal of individual x; exposure of individual y)
 """
 function initialize(::Type{EventRates},
-                    tr::TransmissionRates,
+                    tr::Union{TransmissionRates,Nothing},
                     states::DiseaseStates,
                     pop::Population,
                     rf::RiskFunctions{T},
@@ -62,7 +62,26 @@ function initialize(::Type{EventRates},
   return _initialize!(rates, tr, states, pop, rf, rp)
 end
 
-function _initialize!(rates::EventRates{T}, tr::TransmissionRates,
+# When no sources are requested, evaluate contributions as needed without
+# storing any pair matrix. The same callback order is used in the TN model.
+function _course_pair(rf, rp, pop, i, j)
+  return rf.susceptibility(rp.susceptibility, pop, i) *
+         rf.infectivity(rp.infectivity, pop, i, j) *
+         rf.transmissibility(rp.transmissibility, pop, j)
+end
+
+_pressure(tr::TransmissionRates, states, pop, rf, rp, i) = sum(tr, i)
+function _pressure(::Nothing, states, pop, rf, rp, i)
+  value = rf.sparks(rp.sparks, pop, i)
+  for j in eachindex(states)
+    if states[j] == State_I
+      value += _course_pair(rf, rp, pop, i, j)
+    end
+  end
+  return value
+end
+
+function _initialize!(rates::EventRates{T}, tr::Union{TransmissionRates,Nothing},
                       states::DiseaseStates, pop::Population,
                       rf::RiskFunctions{T}, rp::RiskParameters{T}) where T <: DiseaseStateSequence
   fill!(rates.infection, 0.0)
@@ -71,9 +90,9 @@ function _initialize!(rates::EventRates{T}, tr::TransmissionRates,
   for i in eachindex(states)
     if states[i] == State_S
       if State_E ∈ T
-        rates.exposure[i] = sum(tr, i)
+        rates.exposure[i] = _pressure(tr, states, pop, rf, rp, i)
       elseif State_E ∉ T
-        rates.infection[i] = sum(tr, i)
+        rates.infection[i] = _pressure(tr, states, pop, rf, rp, i)
       end
     elseif states[i] == State_E
       rates.infection[i] = rf.latency(rp.latency, pop, i)

@@ -1,12 +1,4 @@
 """
-    ContinuousTimeILM
-
-Select the continuous-time likelihood with transmission sources integrated
-out. The existing `ILM` name remains the abstract model family.
-"""
-abstract type ContinuousTimeILM <: ILM end
-
-"""
     FactorizedRates(recipient, source)
 
 Pair rate `recipient[i] * source[j]`. Each argument is an individual rate

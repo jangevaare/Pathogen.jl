@@ -6,20 +6,21 @@ mutable struct Simulation{S <: DiseaseStateSequence, M <: ILM}
   risk_parameters::RiskParameters{S}
   substitution_model::Union{Nothing, NucleicAcidSubstitutionModel}
   disease_states::DiseaseStates
-  transmission_rates::TransmissionRates
+  transmission_rates::Union{Nothing,TransmissionRates}
   event_rates::EventRates{S}
   events::Events{S}
-  transmission_network::TransmissionNetwork
+  transmission_network::Union{Nothing,TransmissionNetwork}
 
   function Simulation(
+    ::Type{M},
     pop::Population,
     states::DiseaseStates,
     rf::RiskFunctions{S},
     rp::RiskParameters{S};
     time::Float64 = 0.0,
     skip_checks::Bool=false) where {
-      S <: DiseaseStateSequence}
-    @debug "Initializing $S TNILM Simulation with the following starting states:" states = convert(DiseaseStates, S) counts = [sum(states .== Ref(s)) for s in convert(DiseaseStates, S)]
+      S <: DiseaseStateSequence, M <: _NonSequenceILM}
+    @debug "Initializing $S $M Simulation with the following starting states:" states = convert(DiseaseStates, S) counts = [sum(states .== Ref(s)) for s in convert(DiseaseStates, S)]
     if !skip_checks
       if length(states) != individuals(pop)
         error("Length of initial disease state vector must match number of individuals")
@@ -27,11 +28,11 @@ mutable struct Simulation{S <: DiseaseStateSequence, M <: ILM}
         error("All states in initial disease state vector must be valid within specified epidemic model")
       end
     end
-    tr = initialize(TransmissionRates, states, pop, rf, rp)
+    tr = M == ContinuousTimeILM ? nothing : initialize(TransmissionRates, states, pop, rf, rp)
     rates = initialize(EventRates, tr, states, pop, rf, rp)
     events = Events{S}(states)
-    net = TransmissionNetwork(states)
-    return new{S, TNILM}(time, 0, pop, rf, rp, nothing, copy(states), tr, rates, events, net)
+    net = M == ContinuousTimeILM ? nothing : TransmissionNetwork(states)
+    return new{S, M}(time, 0, pop, rf, rp, nothing, copy(states), tr, rates, events, net)
   end
 
   function Simulation(
@@ -57,6 +58,15 @@ mutable struct Simulation{S <: DiseaseStateSequence, M <: ILM}
     net = TransmissionNetwork(states)
     return new{S, PhyloILM}(time, 0, pop, rf, rp, sm, copy(states), tr, rates, events, net)
   end
+end
+
+Simulation(pop::Population, states::DiseaseStates, rf::RiskFunctions{S},
+           rp::RiskParameters{S}; kwargs...) where S =
+  Simulation(TNILM, pop, states, rf, rp; kwargs...)
+
+function Simulation(model::Type{<:_NonSequenceILM}, pop::Population,
+                    rf::RiskFunctions{S}, rp::RiskParameters{S}; time::Float64=0.0) where S
+  return Simulation(model, pop, fill(State_S, individuals(pop)), rf, rp; time=time, skip_checks=true)
 end
 
 function Simulation(
