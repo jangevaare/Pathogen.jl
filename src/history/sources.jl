@@ -1,0 +1,163 @@
+"""
+    Episode(individual, id)
+
+An episode is identified by a person and the occurrence ID of its
+acquisition. ID zero denotes an episode already present at the start.
+"""
+struct Episode
+  individual::Int
+  id::Int
+end
+
+"""One directed link to a child episode. `nothing` denotes external pressure."""
+struct EpisodeLink
+  child::Episode
+  source::Union{Nothing,Episode}
+end
+
+const _Source = Union{Nothing,Episode}
+const _SourceWeights = Dict{_Source,Float64}
+
+function _require_sources(m)
+  for (edge, rate) in zip(m.graph.transitions, values(m.rates))
+    if edge.acquisition && !(rate isa SourceRates)
+      throw(ArgumentError("Cannot attribute $(edge.name) without a source decomposition"))
+    end
+  end
+end
+
+function _check_history(m, h)
+  h.initial == m.initial && h.window == m.window ||
+    throw(ArgumentError("History and model need the same initial states and follow-up"))
+  g, other = m.graph, h.graph
+  g === other && return
+  # State and transition declaration order and plot settings are immaterial.
+  (issetequal(g.states, other.states) && g.infectious == other.infectious &&
+    length(g.transitions) == length(other.transitions) &&
+    all(t -> haskey(other.index, t.name) && transition(other, t.name) == t, g.transitions)) ||
+      throw(ArgumentError("History and model use different disease graphs"))
+end
+
+function _source_logs(m, r::SourceRates, p, states, active, i, period)
+  weights = _SourceWeights()
+  prior = m.tnprior
+  spark = _individual_rate(r.external, p, m.population, i, states, period)
+  weight = prior === nothing ? 1.0 : prior.external[i]
+  if spark > 0 && weight > 0
+    weights[nothing] = log(spark) + log(weight)
+  end
+  for j in _candidates(r, i, states)
+    _eligible(m, states, i, j) || continue
+    value = _pair_rate(r.pair, p, m.population, i, j, states, period)
+    weight = prior === nothing ? 1.0 : prior.internal[j, i]
+    if value > 0 && weight > 0
+      weights[Episode(j, active[j])] = log(value) + log(weight)
+    end
+  end
+  isempty(weights) && return weights
+  peak = maximum(values(weights))
+  normalizer = log(sum(exp(x - peak) for x in values(weights)))
+  for key in keys(weights)
+    weights[key] = (weights[key] - peak) - normalizer
+  end
+  return weights
+end
+
+# Follow the path once, always using the episode and eligibility on the left
+# of the acquisition. No person-level matrix needs to be materialized.
+function _each_source(f, m, h, p)
+  _require_sources(m)
+  states = copy(h.initial)
+  active = zeros(Int, length(states))
+  for e in h
+    edge = transition(m.graph, e.transition)
+    i = e.individual
+    if edge.acquisition
+      r = getproperty(m.rates, e.transition)
+      period = 1 + searchsortedlast(m.changes, e.time)
+      logs = _source_logs(m, r, p, states, active, i, period)
+      isempty(logs) && return false
+      f(Episode(i, e.id), logs) || return false
+      active[i] = e.id
+    end
+    states[i] = edge.to
+  end
+  return true
+end
+
+"""
+    source_probabilities(model, history, parameters=NamedTuple())
+
+Conditional probabilities at each acquisition, keyed by child and then
+source episode. The external source is `nothing`. Requires decomposed
+hazards and no additional source-dependent evidence.
+"""
+function source_probabilities(m::EpidemicModel, h::History, p=NamedTuple())
+  _check_history(m, h)
+  probabilities = Dict{Episode,_SourceWeights}()
+  supported = _each_source(m, h, p) do child, logs
+    for source in keys(logs)
+      logs[source] = exp(logs[source])
+    end
+    probabilities[child] = logs
+    return true
+  end
+  supported || throw(ArgumentError("No supported source for an acquisition"))
+  return probabilities
+end
+
+function _draw_sources(rng, m, h, p)
+  links = EpisodeLink[]
+  term = 0.0
+  supported = _each_source(m, h, p) do child, logs
+    u = rand(rng)
+    selected = nothing
+    for (source, value) in logs
+      selected = source
+      u -= exp(value)
+      u < 0 && break
+    end
+    push!(links, EpisodeLink(child, selected))
+    term += logs[selected]
+    return true
+  end
+  supported || throw(ArgumentError("No supported source for an acquisition"))
+  return links, term
+end
+
+"""
+    sample_sources([rng,] model, history, parameters=NamedTuple())
+
+Draw a coherent vector of [`EpisodeLink`](@ref)s for one supported
+history. Use a single retained history and its matching parameters for
+each network, including for questions about entire clusters.
+"""
+function sample_sources(rng::AbstractRNG, m::EpidemicModel, h::History, p=NamedTuple())
+  _check_history(m, h)
+  return first(_draw_sources(rng, m, h, p))
+end
+sample_sources(m::EpidemicModel, h::History, p=NamedTuple()) = sample_sources(_default_rng(), m, h, p)
+
+function _source_score(m, h, p, links)
+  assignments = Dict{Episode,_Source}()
+  for link in links
+    haskey(assignments, link.child) && return -Inf
+    assignments[link.child] = link.source
+  end
+  total = 0.0
+  supported = _each_source(m, h, p) do child, logs
+    haskey(assignments, child) || return false
+    source = pop!(assignments, child)
+    haskey(logs, source) || return false
+    total += logs[source]
+    return true
+  end
+  return supported && isempty(assignments) ? total : -Inf
+end
+
+function _has_support(m, h, p)
+  # Normalized conditional probabilities integrate to one unless a prior
+  # removes every source at some acquisition. This check is unnecessary for
+  # a finite epidemic score with no prior.
+  return m.tnprior === nothing || _each_source((child, logs) -> true, m, h, p)
+end

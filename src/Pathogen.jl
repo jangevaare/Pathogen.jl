@@ -82,6 +82,13 @@ module Pathogen
   include("inference/iterate!.jl")
   include("inference/summary.jl")
 
+  # Fixed-window histories and observation laws
+  include("history/rates.jl")
+  include("history/observations.jl")
+  include("history/sources.jl")
+  include("history/replay.jl")
+  include("history/simulation.jl")
+
   # Visualization
   include("visualization/epidemic_curve.jl")
   include("visualization/history.jl")
@@ -107,6 +114,10 @@ module Pathogen
     DiseaseGraph, Transition, Occurrence, History, transition,
     acquisitions, events_for, state_at, state_counts, retime,
     State_S, State_E, State_I, State_R,
+    ContinuousTimeILM, EpidemicModel, SourceRates, FactorizedRates,
+    HistoryWorkspace, HistoryScore, HistoryObservations, replay,
+    VisitSchedule, DelayedReports, Report, CallbackObservation, observation_loglikelihood,
+    Episode, EpisodeLink, source_probabilities, sample_sources,
     RiskFunctions, RiskParameters, RiskPriors,
     Population,
     AbstractTransmissionNetwork,

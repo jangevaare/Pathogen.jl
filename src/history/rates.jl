@@ -1,0 +1,225 @@
+"""
+    ContinuousTimeILM
+
+Select the continuous-time likelihood with transmission sources integrated
+out. The existing `ILM` name remains the abstract model family.
+"""
+abstract type ContinuousTimeILM <: ILM end
+
+"""
+    FactorizedRates(recipient, source)
+
+Pair rate `recipient[i] * source[j]`. Each argument is an individual rate
+as in [`EpidemicModel`](@ref). The sum over eligible sources is computed
+once per interval when the full product applies.
+"""
+struct FactorizedRates{A,B}
+  recipient::A
+  source::B
+end
+
+"""
+    SourceRates(external, pair; candidates=nothing)
+
+A decomposed acquisition hazard. Supply an individual external rate and a
+matrix `pair[j,i]`, a callable `pair(p, pop, i, j, states, period)`, or
+[`FactorizedRates`](@ref). The recipient is `i` and the source is `j`.
+Self-transmission is excluded. Only people in infectious states contribute.
+
+An optional vector `candidates[i]` lists every potential source of `i`
+over all histories and periods. Omitted pairs must be structural zeros.
+"""
+struct SourceRates{E,P,C}
+  external::E
+  pair::P
+  candidates::C
+end
+SourceRates(external, pair; candidates=nothing) = SourceRates(external, pair, candidates)
+
+function _validate_rate(r::SourceRates, n)
+  if r.pair isa AbstractMatrix
+    size(r.pair) == (n, n) || throw(DimensionMismatch("Expected one pair rate per source and recipient"))
+  elseif r.pair isa FactorizedRates
+    _validate_rate(r.pair.recipient, n)
+    _validate_rate(r.pair.source, n)
+  end
+  _validate_rate(r.external, n)
+  if r.candidates !== nothing
+    length(r.candidates) == n || throw(DimensionMismatch("Expected one candidate set per recipient"))
+    for js in r.candidates
+      allunique(js) && all(j -> j isa Integer && 1 <= j <= n, js) ||
+        throw(ArgumentError("Source candidates must be distinct roster indices"))
+    end
+  end
+end
+
+function _validate_rate(r, n)
+  r isa AbstractVector && length(r) != n && throw(DimensionMismatch("Expected one rate per person"))
+  r isa Real && _checked_rate(r)
+  return nothing
+end
+
+"""
+    EpidemicModel(ContinuousTimeILM, graph, population, initial, window, rates; changes=[])
+    EpidemicModel(TNILM, graph, population, initial, window, rates; changes=[], tnprior=nothing)
+
+Define a piecewise-constant process on a finite window. Supply a named tuple
+with one rate per transition. A rate is a number, a vector indexed by person,
+or a function `(parameters, population, i, states, period) -> rate`. Acquisition
+rates can instead use [`SourceRates`](@ref), required for TN-ILM.
+
+Callbacks must be deterministic and read-only. Rates can change at a jump
+or at one of the strictly increasing `changes` inside the window. Period 1
+starts at the left endpoint. Each change takes effect at that instant.
+Continuous variation within these intervals is unsupported. Source
+assignments cannot affect subsequent hazards or observations.
+"""
+struct EpidemicModel{M<:ILM,P,R,N}
+  graph::DiseaseGraph
+  population::P
+  initial::Vector{Symbol}
+  window::Tuple{Float64,Float64}
+  rates::R
+  changes::Vector{Float64}
+  tnprior::N
+end
+
+function EpidemicModel(::Type{M}, graph::DiseaseGraph, pop::Population, initial,
+                       window, rates::NamedTuple; changes=Float64[], tnprior=nothing) where M<:ILM
+  M in (ContinuousTimeILM, TNILM) || throw(ArgumentError("Use ContinuousTimeILM or TNILM for a disease graph"))
+  n = individuals(pop)
+  length(initial) == n || throw(DimensionMismatch("One initial state per person is required"))
+  states, span = _initial(graph, initial), _window(window)
+  breaks = collect(Float64, changes)
+  issorted(breaks) && allunique(breaks) && all(t -> span[1] < t < span[2], breaks) ||
+    throw(ArgumentError("Changes must be strictly increasing within the window"))
+  names = Tuple(t.name for t in graph.transitions)
+  length(rates) == length(names) && all(k -> haskey(rates, k), names) ||
+    throw(ArgumentError("Supply one rate for each transition name"))
+  ordered = NamedTuple{names}(map(k -> getproperty(rates, k), names))
+  for (edge, r) in zip(graph.transitions, values(ordered))
+    if r isa SourceRates
+      edge.acquisition || throw(ArgumentError("Only acquisitions have transmission sources"))
+    elseif edge.acquisition && M == TNILM
+      throw(ArgumentError("TNILM requires a source decomposition for each acquisition"))
+    end
+    _validate_rate(r, n)
+  end
+  if tnprior !== nothing
+    M == TNILM && tnprior isa TNPrior ||
+      throw(ArgumentError("A transmission network prior requires a TNILM"))
+    individuals(tnprior) == n || throw(DimensionMismatch("Network prior size differs from roster"))
+    for a in (tnprior.external, tnprior.internal)
+      all(x -> isfinite(x) && x >= 0, a) || throw(ArgumentError("Invalid source weights"))
+    end
+  end
+  return EpidemicModel{M,typeof(pop),typeof(ordered),typeof(tnprior)}(
+    graph, pop, states, span, ordered, breaks, tnprior)
+end
+
+function Base.show(io::IO, m::EpidemicModel{M}) where M
+  print(io, M, " with ", individuals(m.population), " individuals and ", m.graph)
+end
+
+"""
+    HistoryWorkspace(model)
+
+Scratch storage for one replay or simulation at a time. Only outgoing jumps
+with positive hazards need slots. Pair rates are evaluated on demand. No
+transmission matrix, source distribution or history is retained here.
+"""
+struct HistoryWorkspace
+  states::Vector{Symbol}
+  person::Vector{Int}
+  edge::Vector{Int}
+  rates::Vector{Float64}
+end
+
+HistoryWorkspace(m::EpidemicModel) = HistoryWorkspace(copy(m.initial), Int[], Int[], Float64[])
+
+function _reset!(work::HistoryWorkspace, m)
+  length(work.states) == length(m.initial) || throw(DimensionMismatch("Workspace size differs from roster"))
+  copyto!(work.states, m.initial)
+  return work
+end
+
+function _checked_rate(x::Real)
+  r = Float64(x)
+  isfinite(r) && r >= 0 || throw(DomainError(x, "Rates must be finite and nonnegative"))
+  return r
+end
+
+_individual_rate(r::Real, p, pop, i, states, period) = _checked_rate(r)
+_individual_rate(r::AbstractVector, p, pop, i, states, period) = _checked_rate(r[i])
+_individual_rate(r, p, pop, i, states, period) = _checked_rate(r(p, pop, i, states, period))
+
+_pair_rate(w::AbstractMatrix, p, pop, i, j, states, period) = _checked_rate(w[j, i])
+_pair_rate(w, p, pop, i, j, states, period) = _checked_rate(w(p, pop, i, j, states, period))
+function _pair_rate(w::FactorizedRates, p, pop, i, j, states, period)
+  return _individual_rate(w.recipient, p, pop, i, states, period) *
+         _individual_rate(w.source, p, pop, j, states, period)
+end
+
+_candidates(r, i, states) = r.candidates === nothing ? eachindex(states) : r.candidates[i]
+_eligible(m, states, i, j) = i != j && states[j] in m.graph.infectious
+
+_source_sum(r, m, p, states, period) = nothing
+function _source_sum(r::SourceRates{E,P,Nothing}, m, p, states, period) where {E,P<:FactorizedRates}
+  total = 0.0
+  for j in eachindex(states)
+    if states[j] in m.graph.infectious
+      total += _individual_rate(r.pair.source, p, m.population, j, states, period)
+    end
+  end
+  # Individual products can remain finite even if the unscaled sum overflows.
+  return isfinite(total) ? total : nothing
+end
+
+_hazard(r, m, p, i, states, period, mass) = _individual_rate(r, p, m.population, i, states, period)
+function _hazard(r::SourceRates, m, p, i, states, period, mass)
+  pop = m.population
+  value = _individual_rate(r.external, p, pop, i, states, period)
+  if mass !== nothing && !(states[i] in m.graph.infectious)
+    value += _individual_rate(r.pair.recipient, p, pop, i, states, period) * mass
+  else
+    # Exclude self explicitly even when an infectious state has an acquisition
+    # exit. Subtracting a dominant self weight can erase small positive rates.
+    for j in _candidates(r, i, states)
+      if _eligible(m, states, i, j)
+        value += _pair_rate(r.pair, p, pop, i, j, states, period)
+      end
+    end
+  end
+  return _checked_rate(value)
+end
+
+# Specialize the inner loop on one concrete rate function. The selected person
+# is zero for a population step and positive for a whole-person proposal.
+function _exit_rates!(work, m, p, period, person, k, r)
+  states = work.states
+  from = m.graph.transitions[k].from
+  recipients = person == 0 ? eachindex(states) : (person:person)
+  mass = _source_sum(r, m, p, states, period)
+  total = 0.0
+  for i in recipients
+    states[i] == from || continue
+    rate = _hazard(r, m, p, i, states, period, mass)
+    iszero(rate) && continue
+    total += rate
+    push!(work.person, i)
+    push!(work.edge, k)
+    push!(work.rates, rate)
+  end
+  return total
+end
+
+function _rates!(work, m, p, period, person=0)
+  empty!(work.person)
+  empty!(work.edge)
+  empty!(work.rates)
+  total = 0.0
+  for (k, rate) in enumerate(values(m.rates))
+    total += _exit_rates!(work, m, p, period, person, k, rate)
+  end
+  return _checked_rate(total)
+end
