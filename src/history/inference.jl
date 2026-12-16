@@ -87,6 +87,18 @@ function _within_limit(problem, h)
   return all(i -> counts[i] <= problem.nmax, problem.hidden)
 end
 
+# The first supported start defines the data for people with known paths.
+# Ignore arbitrary editing IDs when checking a dispersed start or a replay.
+function _same_fixed_paths(fit, h)
+  problem = fit.problem
+  isempty(fit.markov_chains) && return true
+  length(problem.hidden) == length(problem.model.initial) && return true
+  reference = first(first(fit.markov_chains).draws).history
+  hidden = Set(problem.hidden)
+  fixed(path) = [(e.individual, e.transition, e.time) for e in path if !(e.individual in hidden)]
+  return fixed(reference) == fixed(h)
+end
+
 function _candidate(work, problem, h, p)
   h === nothing && return nothing
   _within_limit(problem, h) || return nothing
@@ -142,14 +154,19 @@ end
 
 Start independent chains. A supplied history must be supported. Otherwise
 simulate paths until a supported one is found. For dispersed starts, call
-repeatedly with different histories or parameter overrides. The initial
-state is saved as row one, before any sweeps.
+repeatedly with different hidden histories or parameter overrides. Fixed
+trajectories must agree across starts. The initial state is saved as row
+one, before any sweeps.
 """
 function start!(rng::AbstractRNG, fit::HistoryMCMC, chains::Integer=1;
                 history=nothing, parameters=nothing, attempts::Integer=1000,
                 distributed::Bool=false)
   chains > 0 && attempts > 0 || throw(ArgumentError("chains and attempts must be positive"))
   problem = _model_only(fit)
+  if history !== nothing
+    _same_fixed_paths(fit, history) ||
+      throw(ArgumentError("Fixed paths differ from the first start. Use a separate fit for different data"))
+  end
   seeds = rand(rng, UInt64, chains)
   initialize_one(seed) = _start_history(MersenneTwister(seed), problem, history, parameters, attempts)
   results = distributed ? pmap(initialize_one, seeds) : map(initialize_one, seeds)
@@ -161,7 +178,8 @@ start!(fit::HistoryMCMC, args...; kwargs...) = start!(_default_rng(), fit, args.
 """Independently replay a saved history with the model, data and priors of its fit."""
 function replay(fit::HistoryMCMC, d::HistoryDraw; workspace=nothing)
   prob = fit.problem
-  _within_limit(prob, d.history) || return HistoryScore(0, 0, 0, -Inf, 0)
+  _within_limit(prob, d.history) && _same_fixed_paths(fit, d.history) ||
+    return HistoryScore(0, 0, 0, -Inf, 0)
   return replay(prob.model, d.history, d.parameters; law=prob.law, data=prob.data,
                 priors=prob.priors, sources=d.sources, workspace=workspace)
 end

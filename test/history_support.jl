@@ -76,6 +76,32 @@ end
   @test isempty(sim.history.events)
 end
 
+@testset "Fixed trajectories agree across dispersed starts" begin
+  graph = DiseaseGraph(SI)
+  m = EpidemicModel(ContinuousTimeILM, graph, Population(DataFrame(id=1:2)),
+                    [:S, :S], (0, 1), (infection=1.0,))
+  known = History(graph, m.initial, m.window, [Occurrence(91, 2, :infection, 0.2)])
+  blank = History(graph, m.initial, m.window)
+  other = History(graph, m.initial, m.window, [Occurrence(7, 2, :infection, 0.2),
+                                               Occurrence(91, 1, :infection, 0.1)])
+  rng = MersenneTwister(82)
+  fit = MCMC(m; hidden=[1])
+  start!(rng, fit; history=known)
+  start!(rng, fit; history=other)
+  iterate!(fit, 15)
+  @test summary(fit).p_acquired[2] == 1.0
+  @test_throws ArgumentError start!(rng, fit; history=blank)
+  @test_throws ArgumentError start!(rng, fit, 2; history=retime(known, 91, 0.3), distributed=true)
+  @test length(fit.markov_chains) == 2
+  @test all(c -> c.current.score == replay(fit, c.current), fit.markov_chains)
+  fixed = MCMC(m; hidden=Int[])
+  start!(rng, fixed; history=blank)
+  @test_throws ArgumentError start!(rng, fixed; history=known)
+  @test sum(replay(fixed, first(fit.markov_chains).current)) == -Inf
+  iterate!(fixed, 5)
+  @test summary(fixed).p_acquired == [0.0, 0.0]
+end
+
 @testset "SIRS returns to susceptibility" begin
   g = DiseaseGraph(:SIRS)
   m = EpidemicModel(ContinuousTimeILM, g, Population(DataFrame(id=[1])), [:S], (0, 5),
