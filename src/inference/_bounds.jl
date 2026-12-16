@@ -71,8 +71,8 @@ function _bounds(
   @debug "Transition of $id into $new_state with bounds: \n  [max($(round.(lowerbounds, digits=3))),\n   min($(round.(upperbounds, digits=3)))]"
   lowerbound = maximum(lowerbounds)
   upperbound = minimum(upperbounds)
-  if lowerbound >= upperbound
-    @warn "Lower >= upper bound for transition of i=$id into $new_state" lower = lowerbounds upper = upperbounds
+  if lowerbound > upperbound
+    @warn "Lower > upper bound for transition of i=$id into $new_state" lower = lowerbounds upper = upperbounds
   end
   return lowerbound, upperbound
 end
@@ -123,8 +123,8 @@ function _bounds(
   @debug "Transition of $id into $new_state with bounds: \n  [max($(round.(lowerbounds, digits=3))),\n   min($(round.(upperbounds, digits=3)))]"
   lowerbound = maximum(lowerbounds)
   upperbound = minimum(upperbounds)
-  if lowerbound >= upperbound
-    @warn "Lower >= upper bound for transition of i=$id into $new_state" lower = lowerbounds upper = upperbounds
+  if lowerbound > upperbound
+    @warn "Lower > upper bound for transition of i=$id into $new_state" lower = lowerbounds upper = upperbounds
   end
   return lowerbound, upperbound
 end

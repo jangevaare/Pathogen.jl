@@ -117,3 +117,22 @@ end
     @test abs(mean(times) - 0.5) < 0.03
   end
 end
+
+@testset "Observed times with zero delay stay fixed" begin
+  rng = StableRNG(3920)
+  for T in (SIR, SEIR)
+    obs = EventObservations{T}([-Inf, 1.0], [2.0, 4.0])
+    extents = T == SIR ? EventExtents{SIR}(0.0, 0.0) : EventExtents{SEIR}(0.0, 0.0, 0.0)
+    network = TransmissionNetwork([true, false], Bool[0 1; 0 0])
+    e = generate(rng, Events, obs, extents)
+    @test e.infection == obs.infection
+    @test e.removal == obs.removal
+    @test e.exposure === nothing || e.exposure == e.infection
+    for fixed in (nothing, network)
+      ids = findall(isfinite, convert(Vector{Float64}, e))
+      new, forward = Pathogen._propose_events(rng, e, ids, 1.0, extents, obs, fixed)
+      @test convert(Vector{Float64}, new) == convert(Vector{Float64}, e)
+      @test forward == Pathogen._event_logproposal(e, new, ids, 1.0, extents, obs, fixed) == 0
+    end
+  end
+end

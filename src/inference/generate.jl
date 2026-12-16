@@ -87,12 +87,12 @@ function generate(
     elseif !isnan(obs.infection[i])
       i_lb = obs.infection[i] - extents.infection[2]
       i_ub = obs.infection[i] - extents.infection[1]
-      i_time = rand(rng, Uniform(i_lb, i_ub))
+      i_time = i_lb == i_ub ? i_lb : rand(rng, Uniform(i_lb, i_ub))
       update!(events, Event{T}(i_time, i, State_I))
       if exposed_state
         e_lb = i_time - extents.exposure[2]
         e_ub = i_time - extents.exposure[1]
-        e_time = rand(rng, Uniform(e_lb, e_ub))
+        e_time = e_lb == e_ub ? e_lb : rand(rng, Uniform(e_lb, e_ub))
         update!(events, Event{T}(e_time, i, State_E))
       end
     else
@@ -125,19 +125,24 @@ end
 
 function _event_distribution(event, σ, extents, obs, events, network=nothing)
   lower, upper = _event_bounds(event, extents, obs, events, network)
+  # An exactly observed date has a point mass. A continuous truncated
+  # normal over an interval of width zero would have no normalizer.
+  lower == upper == event.time && return nothing
   return truncated(Normal(_time(event), σ), lower, upper)
 end
 
 function generate(rng::AbstractRNG, ::Type{Event}, last_event::Event{T},
                   σ::Float64, extents::EventExtents{T}, obs::EventObservations,
                   events::Events{T}) where T <: DiseaseStateSequence
-  return Event(rand(rng, _event_distribution(last_event, σ, extents, obs, events)), last_event)
+  proposal = _event_distribution(last_event, σ, extents, obs, events)
+  return proposal === nothing ? last_event : Event(rand(rng, proposal), last_event)
 end
 
 function generate(rng::AbstractRNG, ::Type{Event}, last_event::Event{T},
                   σ::Float64, extents::EventExtents{T}, obs::EventObservations,
                   events::Events{T}, network::TransmissionNetwork) where T <: DiseaseStateSequence
-  return Event(rand(rng, _event_distribution(last_event, σ, extents, obs, events, network)), last_event)
+  proposal = _event_distribution(last_event, σ, extents, obs, events, network)
+  return proposal === nothing ? last_event : Event(rand(rng, proposal), last_event)
 end
 
 # A batch is a sequence of conditional proposals. Its reverse density uses the
@@ -153,6 +158,7 @@ function _propose_events(rng::AbstractRNG, current::Events{T}, indices,
     id, state = mod1(index, n), states[fld(index-1, n)+1]
     event = Event{T}(proposed[state][id], id, state)
     distribution = _event_distribution(event, σ, extents, obs, proposed, network)
+    distribution === nothing && continue
     time = rand(rng, distribution)
     log_forward += logpdf(distribution, time)
     update!(proposed, Event(time, event))
@@ -175,6 +181,7 @@ function _event_logproposal(target::Events{T}, source::Events{T}, indices,
       continue
     end
     lower, upper = _event_bounds(event, extents, obs, intermediate, network)
+    lower == upper == time == event.time && continue
     lower < upper && lower <= time <= upper || return -Inf
     log_density += logpdf(truncated(Normal(event.time, σ), lower, upper), time)
     update!(intermediate, Event(time, event))
