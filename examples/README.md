@@ -1,120 +1,110 @@
 # Read or run the Pathogen.jl notebooks
 
-Open any of the [four notebooks](../README.md#example-notebooks) to see its
-saved results without starting Julia. The figures, animations and tables
-are embedded in the notebooks. If a viewer shows only a still frame, open
-the notebook in Jupyter or view the `epianimation.gif` in its directory.
+Each [notebook](../README.md#example-notebooks) contains a full fit with
+four independently initialized chains. Start with a question about the
+epidemic and see which sampler choices affect the answer.
 
-## Choose a run length
-
-The saved outputs come from full local runs with Julia 1.13.5 and Pathogen
-0.5.0. Each notebook uses one seeded random number generator. Results can
-vary with Julia and package versions.
-
-| Example | Initialization attempts | Iterations | Retained draws |
-| --- | ---: | ---: | ---: |
-| SIR with a transmission network | 50,000 | 50,000 | 2,001 |
-| SIR with a phylogenetic model | 5,000 | 5,000 | 201 |
-| Hagelloch measles | 100,000 | 200,000 | 2,001 |
-| Tomato spotted wilt virus | 50,000 | 50,000 | 2,001 |
-
-### Quick check
-
-By default, rerunning a notebook uses 500 initialization
-attempts and 100 iterations. Each SIR animation has 11 frames in this mode.
-The short run checks the code and plots. Some traces can stay flat, so use
-the full run to study the results. GitHub Actions explicitly sets
-`PATHOGEN_FULL_RUN=false` for the short check.
-
-### Full run
-
-Set `full_run = true` in the first code cell or start Jupyter
-with `PATHOGEN_FULL_RUN=true`. Run one notebook at a time locally. Full runs
-can take much longer and use more memory. Both full SIR animations have
-201 frames.
-
-### Trying conditional dates in the SIR transmission network notebook
-
-To let each infection and removal time move separately, replace the
-`iterate!` call after `start!` with
-
-```julia
-move = SIRTimeGibbs(link_rate=1.0, reversals=100)
-sampling_s = @elapsed iterate!(rng, mcmc, iterations, move; adapt_until=burnin)
-```
-
-This also moves linked infections together when the parent-to-child rate
-is at least one per unit of time. The 100 reversal attempts per sweep
-let parents and children exchange dates when the observations allow
-both orderings. These settings are specific to this example. Use
-`SIRTimeGibbs()` for individual updates alone. These updates
-require an SIR TN-ILM with bounded delays and no network prior. Compare
-infection dates across independently initialized chains as well as risk
-parameters. The saved notebook uses the original batched update.
-
-### Trying a different risk sampler
-
-[The slice example](slice_risk.jl) replaces just the risk update with
-stepping-out slice sampling in random coordinate order. To run it in a
-temporary environment, start a recent Julia from the repository root.
-
-```julia
-using Pkg
-Pkg.activate(; temp=true)
-Pkg.develop(path=".")
-Pkg.add(["AbstractMCMC", "LogDensityProblems", "SliceSampling"])
-include("examples/slice_risk.jl")
-fit = slice_example()
-summary(fit; burnin=101)  # Skip the initial state and 100 sweeps.
-```
-
-For an existing fit, pass `risk_update=slice_risk_update(width)` to
-`iterate!`. Choose a positive width per risk parameter in natural units,
-or one width for all of them. For PhyloILMs also pass `split_parameters=true`.
-Load the adapter and its packages on every worker for distributed chains.
-
-## Set up once
-
-Use the current stable Julia release and Jupyter with a Julia kernel.
-From the root of this repository, run
-
-```sh
-julia --project=examples -e 'using Pkg; Pkg.instantiate()'
-```
-
-This installs the example dependencies, including IJulia. If you already
-use Jupyter, make sure `jupyter` is on your path during setup. The first
-run can take a few minutes while Julia compiles packages.
-
-The examples use a separate environment. Its `[sources]` entry loads
-Pathogen from the parent directory so the notebooks use the code in this
-checkout. Keep the notebook directories together with [figures.jl](figures.jl),
-which supplies the common plot layouts and colours.
+| Example | Question | Sampler choice |
+| --- | --- | --- |
+| SIR transmission network | Which of two people was infected first? | Draw individual dates, shift linked infections and try reversing a transmission. |
+| SIR phylogeny | Do the chains agree on both dates and sequence evolution? | Split the risk and substitution steps, try slice sampling and use smaller batches of dates. |
+| Hagelloch measles | Did infection come from inside or outside the study? | Use different fixed proposal widths for seven risks and interpret the rate at observed distances. |
+| Tomato spotted wilt virus | What happened between inspections? | Tune the risk and date steps separately and sum over possible sources. |
 
 ## Run a notebook
 
-1. Start JupyterLab from the repository root with `jupyter lab examples`.
-2. Open a notebook and select the Julia kernel for your installation. Use
-   the notebook’s own directory as the working directory, which is the default.
-3. Choose the run length, restart the kernel and run all cells in order.
-   Check the Julia version, Pathogen version and iteration count in the
-   first output. The sampler cell reports initialization and sampling time
-   in seconds, including any Julia compilation during those calls.
+Use Julia 1.13 or later and Jupyter with a Julia kernel. From the repository
+root, run both commands.
 
-Rerunning replaces the displayed outputs in your session. Save a copy if
-you want to keep your rerun alongside the original. Each notebook reads its
-own inputs and writes generated files to its local `output/` directory.
-No saved chain is required. Rerunning leaves the illustrations in the
-repository untouched.
+```sh
+julia --project=examples -e 'using Pkg; Pkg.instantiate()'
+jupyter lab examples
+```
 
-## Read the figures
+The examples have their own environment. Its `[sources]` entry loads
+Pathogen from the parent directory. If you already have an older local
+examples manifest, run `Pkg.resolve()` before `Pkg.instantiate()`. Keep
+the notebook folders next to [figures.jl](figures.jl) and
+[slice_risk.jl](slice_risk.jl). The latter uses LogDensityProblems.jl to
+describe the current risk conditional and AbstractMCMC.jl to step a
+SliceSampling.jl sampler. The example environment keeps these dependencies
+out of the core package.
 
-The trace includes burn-in. The dashed line shows where the retained part
-of the chain begins. Each count band shows the middle 95% of the retained
-values at that time. The dark steps are recorded or simulated counts.
-Darker lines in a posterior network indicate links that appeared in more
-draws. A single trace or interval does not establish convergence.
+Open a notebook in its own directory, select the Julia kernel and run all
+cells in order. By default each chain uses 500 initialization attempts
+and 100 sweeps, enough to check the code and plots. Rerunning replaces
+the displayed results in your session and writes figures to `output/`.
+Save a copy if you want to keep both versions. Use the embedded plots to
+read the saved fits. Some standalone illustrations show earlier runs.
 
-In the SIR transmission network example, the first observation delay can
-start at zero. This allows a valid observation window when a simulated
-interval is shorter than half a time unit.
+For a full run, set `full_run = true` in the first code cell or start
+Jupyter with `PATHOGEN_FULL_RUN=true`. Run one notebook at a time.
+The saved fits used Julia 1.13.5. Random streams and timings can vary
+with package versions and hardware. All counts below are **per chain**.
+
+| Example | Initialization attempts | Sweeps | Warmup | Retained draws |
+| --- | ---: | ---: | ---: | ---: |
+| SIR transmission network | 5,000 | 10,000 | 2,000 | 8,000 |
+| SIR phylogeny | 5,000 | 5,000 | 1,000 | 4,000 |
+| Hagelloch measles | 25,000 | 50,000 | 25,000 | 25,000 |
+| Tomato spotted wilt virus | 12,500 | 12,500 | 2,500 | 10,000 |
+
+## What to change in a sweep
+
+A sweep combines updates that preserve the same posterior. A Gibbs step
+draws from the distribution of one block given the others. A Metropolis
+step proposes a change and can reject it. A date near the edge of its
+reporting window has less room to move on one side. Pathogen accounts
+for the different forward and reverse proposal densities when deciding
+whether to accept a batch of dates.
+
+Choose which quantities move together. A joint risk proposal can follow
+strong correlations, but a single unlikely change can reject the whole
+block. Smaller batches do more likelihood work. A proposal width is a
+tuning choice. Changing the observation window or prior changes the model.
+The simulation and tomato examples adapt their Metropolis covariances during
+warmup and then freeze them. In Hagelloch we keep the proposal widths fixed
+and check the effect of that decision on the sampled histories.
+
+In the SIR transmission network example, try `SIRTimeGibbs()` for
+individual dates. The saved run adds linked shifts and 100 attempts per
+sweep to reverse a transmission. These updates require an SIR TN-ILM
+with bounded observation delays, no network prior and time-independent,
+finite, nonnegative rates for all possible pairs.
+
+To switch from slice sampling to Metropolis, set `use_slice = false` in the
+phylogeny notebook. Restart the kernel and rerun with the same seeds.
+For a smaller example in the same environment, run the following from
+the repository root.
+
+```sh
+julia --project=examples -e 'include("examples/slice_risk.jl"); display(summary(slice_example(); burnin=101))'
+```
+
+In your own fit, include `slice_risk.jl` and pass
+`risk_update=slice_risk_update(widths)` to `iterate!`. Choose one positive
+width per risk parameter in natural units, or one common width. For
+PhyloILMs also pass `split_parameters=true`. With distributed chains,
+load the adapter on each worker.
+
+## Compare fits
+
+The dashed line marks the end of warmup. Plotting uses a subset of sweeps.
+Diagnostics use **every** retained draw. Row 1 holds the initial state, so
+after `b` warmup sweeps start at row `b + 2` or use `summary(mcmc; burnin=b + 1)`.
+To check a different date, duration or parent, add a scalar function to
+`series` using `by_draw`. Keep one column per chain.
+
+[MCMCDiagnosticTools.jl](https://turinglang.org/MCMCDiagnosticTools.jl/stable/)
+computes rank-normalized split R̂, bulk and tail effective sample sizes
+and Monte Carlo standard errors. [Vehtari et al.](https://arxiv.org/abs/1903.08008)
+explain why to check the tails as well as the centre. The credible
+interval describes posterior uncertainty. The MCSE column describes
+uncertainty in our estimate of the mean due to finite simulation. Inspect
+individual histories even when the risk traces overlap.
+
+For chains that agree, compare effective samples per second for the
+quantity you care about. Keep the data and starting points fixed. The
+notebooks time initialization and sampling separately across four serial
+chains. Sampling includes warmup. Both timers can include compilation,
+so run each method once to compile it before comparing timings.

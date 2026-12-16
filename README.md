@@ -14,9 +14,12 @@ Authors: Justin Angevaare, Zeny Feng, Rob Deardon
 
 Pathogen.jl is a Julia package for individual-level models of infectious diseases (Deardon et al., 2010). It supports stochastic simulation and Bayesian inference for SEIR, SEI, SIR, and SI models. Users can specify how individual risk factors affect susceptibility, transmissibility, latency, removal, and external infection.
 
-![Parameter traces and simulated counts compared with the middle 95% of sampled counts](examples/SIR%20Simulation/posterior.png)
+![Simulated SIR counts and the middle 95% of sampled counts across four chains](examples/SIR%20Simulation/posterior.png)
 
-Pathogen.jl infers transmission pathways (i.e. who-infected-who). This inference is completed using a Gibbs step in our specialized MCMC algorithm. This specialized MCMC algorithm also performs event time data augmentation. A detailed overview of this algorithm can be found [here](https://arxiv.org/abs/2002.05850).
+Pathogen.jl samples event times and transmission pathways along with the
+model parameters. In a TN-ILM, a Gibbs step draws the transmission network
+given the current times and risks. In a PhyloILM, the sampler also tests
+proposed links against the sequence likelihood. See the [algorithm overview](https://arxiv.org/abs/2002.05850).
 
 ## Installation
 
@@ -36,10 +39,10 @@ pkg> add Pathogen#master
 
 ## Example notebooks
 
-Open a notebook to see the figures, animations and tables from a full local
-run with Pathogen 0.5.0. To try the code, follow the [setup guide](examples/README.md).
-Each notebook uses the copy of Pathogen in this repository and defaults to a
-short, 100-iteration check when you rerun it.
+Each notebook shows a full four-chain fit and checks how well the chains
+agree on infection histories. The [setup guide](examples/README.md) explains
+how to choose sampler settings and compare fits. Rerunning uses this checkout
+and defaults to a short check of 100 sweeps per chain.
 
 1. [SIR simulation with a transmission network](examples/SIR%20Simulation/SIR%20TN-ILM%20Simulation%20and%20Inference.ipynb)
 2. [SIR simulation with a phylogenetic model](examples/PhyloILM%20SIR%20Simulation/SIR%20Phylo-ILM%20Simulation%20and%20Inference.ipynb)
