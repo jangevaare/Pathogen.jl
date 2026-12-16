@@ -15,19 +15,24 @@ function save_figure(p, directory, filename)
     return p
 end
 
-function trace_plot(chain, rows, labels, burnin)
-    colors = ["#1969A5", "#C24A16", "#00796B", "#8444A0", "#AA3366", "#876400", "#334155"]
-    risk_labels = isnothing(chain.substitution_model) ? labels : labels[1:end-1]
-    p = plot(rows, chain.risk_parameters; label=permutedims(risk_labels), palette=colors,
-             xformatter=:plain, yscale=:log10, yticks=10.0 .^ (-10:1),
-             ylabel="Parameter value", legend=:outertop,
-             legend_column=-1, size=(820, 325), linewidth=1.1)
-    if !isnothing(chain.substitution_model)
-        plot!(p, rows, chain.substitution_model; label=labels[end], linewidth=1.1,
-              legend=:outertop, ylabel="Parameter value")
+# Each matrix has one column per chain and includes the initial state.
+function trace_plot(series, warmup)
+    colors = ["#1969A5" "#CF6317" "#00796B" "#8444A0"]
+    key = plot(fill(NaN, 1, 4); color=colors, linewidth=3, framestyle=:none,
+               label=["Chain 1" "Chain 2" "Chain 3" "Chain 4"], legend=:top,
+               legend_column=4, margin=0mm)
+    panels = map(enumerate(series)) do (i, (title, values))
+        n = size(values, 1) - 1
+        rows = 1:max(1, n ÷ 500):(n + 1)
+        xlabel = i > length(series) - 2 ? "Sweep" : ""
+        p = plot(rows .- 1, values[rows, :]; title, xlabel, titlefontsize=10,
+                 color=colors, linewidth=0.85, linealpha=0.76, xlims=(0, n),
+                 xformatter=:plain, right_margin=6mm)
+        vline!(p, [warmup]; color="#27384C", linestyle=:dash, linewidth=1.5, label="")
     end
-    vline!(p, [burnin + 1]; color="#526477", linestyle=:dash, label="")
-    return p
+    rows = cld(length(panels), 2)
+    layout = @layout [a{0.07h}; grid(rows, 2)]
+    plot(key, panels...; layout, size=(900, 44 + 210 * rows))
 end
 
 # Pathogen's vector-of-events recipe draws pointwise intervals across retained draws.
