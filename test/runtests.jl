@@ -759,6 +759,8 @@ include("event_moves.jl")
 
 include("sampler_blocks.jl")
 
+include("sir_conditionals.jl")
+
 include("conditional_caches.jl")
 
 include("tree_invariants.jl")
