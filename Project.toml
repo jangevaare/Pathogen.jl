@@ -26,6 +26,7 @@ SliceSampling = "43f4d3e8-9711-4a8c-bd1b-03ac73a255cf"
 MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
 
 [extensions]
+PathogenAbstractMCMCExt = "AbstractMCMC"
 PathogenLogDensityProblemsExt = "LogDensityProblems"
 PathogenSliceSamplingExt = ["SliceSampling", "LogDensityProblems", "AbstractMCMC"]
 PathogenMCMCDiagnosticToolsExt = "MCMCDiagnosticTools"
