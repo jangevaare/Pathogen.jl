@@ -60,6 +60,7 @@ module Pathogen
 
   # Inference
   include("inference/TransmissionNetworkDistribution.jl")
+  include("inference/network_statistics.jl")
   include("inference/RiskPriors.jl")
   include("inference/EventExtents.jl")
   include("inference/LikelihoodWorkspace.jl")
@@ -103,6 +104,7 @@ module Pathogen
     Population,
     AbstractTransmissionNetwork,
     TransmissionNetwork,
+    network_statistics,
     TransmissionNetworkDistribution, TNDistribution,
     TransmissionNetworkPrior, TNPrior,
     TransmissionNetworkPosterior, TNPosterior,
