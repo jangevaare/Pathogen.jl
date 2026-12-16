@@ -2,198 +2,223 @@
 _event_batch(n::Integer, batches::Integer, batch::Integer) =
   (fld(n * (batch-1), batches)+1):fld(n * batch, batches)
 
-function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
-                 mcmc::MCMC{T, M}, Σ::Array{Float64, 2}, σ::Float64;
-                 condition_on_network::Bool=false, event_batches::Int64=1,
-                 transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
-                 likelihood_workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where {
-                 T <: DiseaseStateSequence, M <: TNILM}
-  work = likelihood_workspace === nothing ? LikelihoodWorkspace(T, individuals(mcmc.population)) : likelihood_workspace
-  new_terms = _ensure_network_probabilities!(mc, mcmc, work, transmission_rate_cache)
-  new_tr_cache = transmission_rate_cache
-  new_events = mc.events[end]
-  new_rp = mc.risk_parameters[end]
-  new_network = mc.transmission_network[end]
-  new_base = mc.log_base_posterior
-  event_indices = findall(convert(Vector{Float64}, new_events) .> -Inf)
-  aug_order = sample(rng, event_indices, length(event_indices), replace=false)
-  event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
-  event_batches = min(event_batches, length(aug_order))
-  rates_match = false
-  local proposed_tr, proposed_tx
-  for i = 1:(1 + event_batches)
-    rates_match = false
-    log_proposal_ratio = 0.0
-    if i == 1
-      proposed_events = new_events
-      proposed_rp = generate(rng, RiskParameters{T}, new_rp, Σ)
-      proposed_tr_cache = _proposal_cache!(work, individuals(new_events))
-    else
-      batch_indices = aug_order[_event_batch(length(aug_order), event_batches, i-1)]
-      network = condition_on_network ? new_network : nothing
-      proposed_events, log_forward = _propose_events(rng, new_events, batch_indices,
-        σ, mcmc.event_extents, mcmc.event_observations, network)
-      log_proposal_ratio = _event_logproposal(new_events, proposed_events, batch_indices,
-        σ, mcmc.event_extents, mcmc.event_observations, network) - log_forward
-      proposed_rp = new_rp
-      proposed_tr_cache = new_tr_cache
-    end
-    log_uniform = log(rand(rng))
-    proposed_base = -Inf
-    proposed_terms = new_terms
-    log_acceptance = -Inf
-    proposed_prior = logprior(proposed_rp, mcmc.risk_priors)
-    if isfinite(proposed_prior) && isfinite(log_proposal_ratio)
-      likelihood, proposed_tr, proposed_tx = loglikelihood(proposed_rp, mcmc.risk_functions,
-        proposed_events, mcmc.population, mcmc.starting_states;
-        transmission_rate_cache=proposed_tr_cache, workspace=work)
-      if isfinite(likelihood) && _has_network_support(proposed_tr, mcmc.transmission_network_prior, proposed_tx)
-        proposed_base = proposed_prior + likelihood
-        log_acceptance = proposed_base - new_base + log_proposal_ratio
-        if condition_on_network
-          proposed_terms = _network_logprobabilities(new_network, proposed_tr,
-            mcmc.transmission_network_prior, proposed_tx, mcmc.starting_states)
-          log_acceptance += _retained_network_logratio(proposed_terms, new_terms, Int[])
-        end
-      end
-    end
-    if isfinite(proposed_base) && isfinite(log_acceptance) && log_uniform <= log_acceptance
-      @debug "MCMC proposal accepted" log_acceptance
-      rates_match = true
-      new_rp, new_events, new_tr_cache = proposed_rp, proposed_events, proposed_tr_cache
-      new_base, new_terms = proposed_base, proposed_terms
-    else
-      @debug "MCMC proposal rejected" log_acceptance
-    end
-  end
-  if rates_match
-    rates, transmissions = proposed_tr, proposed_tx
+_default_network(::AbstractEventUpdate) = ConditionalNetworkDraw()
+_conditioned(draw::ConditionalNetworkDraw) = draw.condition_on_network
+_conditioned(::ParentMove) = true
+_coupled(draw::ParentMove) = draw.coupled
+_coupled(::ConditionalNetworkDraw) = false
+
+function _resolve_sampler(m::MCMC{S,M}, sampler::EpidemicSampler) where {S,M}
+  network = sampler.transmission_network
+  if M <: TNILM
+    network === nothing && (network = _default_network(sampler.event_times))
+    network isa ConditionalNetworkDraw || throw(ArgumentError("TN-ILM requires ConditionalNetworkDraw"))
   else
-    _, rates, transmissions = loglikelihood(new_rp, mcmc.risk_functions, new_events,
-      mcmc.population, mcmc.starting_states; loglikelihood_output=false,
-      transmission_rate_cache=new_tr_cache, workspace=work)
+    network === nothing && (network = ParentMove())
+    network isa ParentMove || throw(ArgumentError("PhyloILM requires ParentMove"))
   end
-  # A full conditional network draw is a Gibbs step in either TNILM mode.
-  new_network = generate(rng, TransmissionNetwork, rates, mcmc, transmissions)
-  new_terms = _network_logprobabilities(new_network, rates, mcmc.transmission_network_prior,
-                                        transmissions, mcmc.starting_states)
-  isfinite(sum(new_terms)) || error("Sampled network has zero conditional probability")
-  _retain_cache!(transmission_rate_cache, new_tr_cache)
-  mc.log_base_posterior = new_base
-  mc.network_logprobabilities = new_terms
-  push!(mc.events, new_events)
-  push!(mc.transmission_network, new_network)
-  push!(mc.risk_parameters, new_rp)
-  push!(mc.log_posterior, new_base + sum(new_terms))
-  mc.iterations += 1
-  return mc
+  _check_events(sampler.event_times, m, network)
+  return EpidemicSampler(sampler.risk_parameters, sampler.event_times, network,
+                         sampler.substitution_parameters, sampler.joint_parameters && M <: PhyloILM)
 end
 
-function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
-                 mcmc::MCMC{T, M}, Σrp::Array{Float64, 2}, Σsm::Array{Float64, 2}, σ::Float64;
-                 event_batches::Int64=1,
-                 transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
-                 DA_couple::Bool=false,
-                 likelihood_workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where {
-                 T <: DiseaseStateSequence, M <: PhyloILM}
-  work = likelihood_workspace === nothing ? LikelihoodWorkspace(T, individuals(mcmc.population)) : likelihood_workspace
-  new_terms = _ensure_network_probabilities!(mc, mcmc, work, transmission_rate_cache)
-  new_tr_cache = transmission_rate_cache
-  new_events, new_rp = mc.events[end], mc.risk_parameters[end]
-  new_sm, new_network = mc.substitution_model[end], mc.transmission_network[end]
-  new_base = mc.log_base_posterior
-  event_indices = findall(convert(Vector{Float64}, new_events) .> -Inf)
-  aug_order = sample(rng, event_indices, length(event_indices), replace=false)
-  event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
-  event_batches = min(event_batches, length(aug_order))
-  steps = DA_couple ? 1 + event_batches : 2 + event_batches
-  for i = 1:steps
-    log_proposal_ratio = 0.0
-    redrawn = Int[]
-    time_batch = 1 < i < event_batches + 2
-    if i == 1
-      proposed_events = new_events
-      proposed_rp = generate(rng, RiskParameters{T}, new_rp, Σrp)
-      proposed_sm = generate(rng, mcmc.substitution_model, new_sm, Σsm)
-      proposed_tr_cache = _proposal_cache!(work, individuals(new_events))
-    elseif time_batch
-      batch_indices = aug_order[_event_batch(length(aug_order), event_batches, i-1)]
-      proposed_events, log_forward = _propose_events(rng, new_events, batch_indices,
-        σ, mcmc.event_extents, mcmc.event_observations, new_network)
-      if DA_couple
-        redrawn = [index for index in batch_indices if index <= individuals(new_events)]
-      end
-      proposed_rp, proposed_sm, proposed_tr_cache = new_rp, new_sm, new_tr_cache
-    else
-      proposed_events, proposed_rp = new_events, new_rp
-      proposed_sm, proposed_tr_cache = new_sm, new_tr_cache
-    end
-    log_uniform = log(rand(rng))
-    proposed_base = -Inf
-    proposed_terms = new_terms
-    proposed_network = new_network
-    log_acceptance = -Inf
-    proposed_prior = logprior(proposed_rp, mcmc.risk_priors) +
-                     logprior(proposed_sm, mcmc.substitution_model_prior)
-    if isfinite(proposed_prior)
-      likelihood, rates, transmissions = loglikelihood(proposed_rp, mcmc.risk_functions,
-        proposed_events, mcmc.population, mcmc.starting_states;
-        transmission_rate_cache=proposed_tr_cache, workspace=work)
-      if isfinite(likelihood) && _has_network_support(rates, mcmc.transmission_network_prior, transmissions)
-        if !DA_couple && i == steps && !isempty(transmissions)
-          redrawn = [sample(rng, transmissions)]
-        end
-        if !isempty(redrawn)
-          proposed_network = generate(rng, TransmissionNetwork, new_network, rates, mcmc, redrawn)
-        end
-        if time_batch
-          log_proposal_ratio = _event_logproposal(new_events, proposed_events, batch_indices,
-            σ, mcmc.event_extents, mcmc.event_observations, proposed_network) - log_forward
-        end
-        proposed_terms = _network_logprobabilities(proposed_network, rates,
-          mcmc.transmission_network_prior, transmissions, mcmc.starting_states)
-        if isfinite(sum(proposed_terms)) && isfinite(log_proposal_ratio)
-          proposed_base = proposed_prior + likelihood
-          # Source probabilities cancel only for parents actually redrawn. This
-          # includes the reverse network proposal under the old event history.
-          correction = _retained_network_logratio(proposed_terms, new_terms, redrawn) + log_proposal_ratio
-          log_acceptance = proposed_base - new_base + correction
-          # Sequence log probabilities are nonpositive, so this is an upper bound.
-          if isfinite(log_acceptance) && log_uniform <= log_acceptance
-            tree, obs_nodes = generate(Tree, proposed_events, mcmc.event_observations, proposed_network)
-            leaf_data = Dict{Int64, RNASeq}()
-            for k in eachindex(obs_nodes)
-              if !isnothing(obs_nodes[k])
-                leaf_data[obs_nodes[k]] = mcmc.event_observations.seq[k]
-              end
-            end
-            proposed_base += PhyloModels.loglikelihood(tree, proposed_sm, leaf_data)
-            log_acceptance = proposed_base - new_base + correction
-          else
-            proposed_base = -Inf
-          end
-        end
-      end
-    end
-    if isfinite(proposed_base) && isfinite(log_acceptance) && log_uniform <= log_acceptance
-      @debug "MCMC proposal accepted" log_acceptance
-      new_rp, new_sm, new_events = proposed_rp, proposed_sm, proposed_events
-      new_network, new_terms = proposed_network, proposed_terms
-      new_base, new_tr_cache = proposed_base, proposed_tr_cache
-    else
-      @debug "MCMC proposal rejected" log_acceptance
-    end
+function _check_events(move::BatchedEventMoves, m, network)
+  if move.shift && network isa ParentMove
+    throw(ArgumentError("A common time shift can change the sequence likelihood in PhyloILM"))
   end
-  _retain_cache!(transmission_rate_cache, new_tr_cache)
-  mc.log_base_posterior = new_base
-  mc.network_logprobabilities = new_terms
-  push!(mc.events, new_events)
-  push!(mc.transmission_network, new_network)
-  push!(mc.risk_parameters, new_rp)
-  push!(mc.substitution_model, new_sm)
-  push!(mc.log_posterior, new_base + sum(new_terms))
-  mc.iterations += 1
-  return mc
 end
 
+function _legacy_sampler(m::MCMC{S,M}, σ; condition_on_network::Bool=false,
+                         event_batches::Int=1, batch_size=nothing, shift::Bool=false,
+                         split_parameters::Bool=false, DA_couple::Bool=false) where {S,M}
+  moves = BatchedEventMoves(σ; batches=event_batches, batch_size=batch_size, shift=shift)
+  network = M <: TNILM ? ConditionalNetworkDraw(condition_on_network) : ParentMove(DA_couple)
+  return _resolve_sampler(m, EpidemicSampler(event_times=moves, transmission_network=network,
+                                             joint_parameters=!split_parameters))
+end
+
+function _event_plan(rng, move::BatchedEventMoves, events, starting_states)
+  indices = findall(isfinite, convert(Vector{Float64}, events))
+  isempty(indices) && return indices
+  return sample(rng, indices, length(indices); replace=false)
+end
+
+# The tree uses acquisition dates, fixed observation dates, the network and
+# the first finite event. A later removal alone cannot affect sequence data.
+function _same_tree_dates(a, b)
+  isequal(_diagnostic_acquisition(a), _diagnostic_acquisition(b)) || return false
+  return _tree_start_time(a, Float64[]) == _tree_start_time(b, Float64[])
+end
+
+function _event_proposal!(rng, s, w, move, network_update, indices, stats)
+  m = w.model
+  conditioned = _conditioned(network_update)
+  fixed = conditioned ? s.network : nothing
+  stats.events.proposals += 1
+  push!(stats.events.sizes, length(indices))
+  events, forward = _propose_events(rng, s.events, indices, move.σ,
+                                    m.event_extents, m.event_observations, fixed)
+  logu = log(rand(rng))
+  isfinite(forward) || return false
+  ll, rates, ids = _replay!(w, s.risk, events, stats.events)
+  isfinite(ll) && _has_network_support(rates, m.transmission_network_prior, ids) || return false
+
+  # Acquisition times occupy the first column in every disease sequence.
+  # A coupled reverse time proposal is conditioned on the proposed parents.
+  network = s.network
+  redrawn = Int[]
+  if _coupled(network_update)
+    redrawn = [i for i in indices if i <= individuals(events)]
+    if !isempty(redrawn)
+      network = generate(rng, TransmissionNetwork, s.network, rates, m, redrawn)
+      stats.network.draws += length(redrawn)
+    end
+  end
+  reverse = _event_logproposal(s.events, events, indices, move.σ,
+                               m.event_extents, m.event_observations, conditioned ? network : nothing)
+  isfinite(reverse) || return false
+  epi = ll + logprior(s.risk, m.risk_priors)
+  logratio = epi - s.epidemic + reverse - forward
+  terms = s.terms
+  if conditioned
+    terms = _parent_terms(m, network, rates, ids)
+    isfinite(sum(terms)) || return false
+    # Conditional source proposal factors cancel for exactly these recipients.
+    logratio += _retained_network_logratio(terms, s.terms, redrawn)
+  end
+  seq = s.sequence
+  if s.substitution !== nothing && !(network === s.network && _same_tree_dates(s.events, events))
+    logu <= logratio - s.sequence || return true
+    seq = _sequence_score(m, events, network, s.substitution, stats.events)
+    isfinite(seq) || return false
+    logratio += seq - s.sequence
+  end
+  if isfinite(logratio) && logu <= logratio
+    stats.events.accepted += 1
+    stats.events.changes += first(_diagnostic_event_changes(s.events, events)) > 0
+    if !isempty(redrawn)
+      stats.network.changes += count(i -> _diagnostic_parent(s.network, i) !=
+                                           _diagnostic_parent(network, i), redrawn)
+    end
+    s.events, s.epidemic, s.sequence, s.network, s.terms = events, epi, seq, network, terms
+    w.rates_current = true
+  end
+  return true
+end
+
+function _events!(rng, s, w, move::BatchedEventMoves, network, plan, stats)
+  batches = _event_batch_count(move, length(plan))
+  for i in 1:batches
+    indices = view(plan, _event_batch(length(plan), batches, i))
+    supported = _event_proposal!(rng, s, w, move, network, indices, stats)
+    stats.events.support_failures += !supported
+  end
+  original = s.events
+  if move.shift && _common_shift!(rng, s, w.model, stats.events)
+    # The pre-shift score is current after batched moves. Reject a rounded
+    # translation that materially changes the integrated hazard.
+    ll, _, _ = _replay!(w, s.risk, s.events, stats.events)
+    candidate = ll + logprior(s.risk, w.model.risk_priors)
+    if abs(candidate - s.epidemic) <= sqrt(eps(Float64))
+      s.epidemic = candidate
+      w.rates_current = true
+    else
+      s.events = original
+      stats.events.changes -= 1
+    end
+  end
+end
+
+function _common_shift!(rng, s, m, stats, rate_bound=0.0)
+  # The epidemic likelihood and all parent weights depend only on relative
+  # times. The shift helper enforces observation windows and preserves order.
+  shifted = _shift_events(rng, s.events, m.event_extents, m.event_observations, rate_bound)
+  stats.draws += 1
+  shifted === s.events && return false
+  stats.changes += 1
+  s.events = shifted
+  return true
+end
+
+function _network!(rng, s, w, ::ConditionalNetworkDraw, stats)
+  rates, ids = _current_rates!(s, w, stats)
+  network = generate(rng, TransmissionNetwork, rates, w.model, ids)
+  terms = _parent_terms(w.model, network, rates, ids)
+  isfinite(sum(terms)) || error("Sampled network has zero conditional probability")
+  stats.draws += 1
+  stats.changes += any(i -> _diagnostic_parent(s.network, i) != _diagnostic_parent(network, i), ids)
+  s.network, s.terms = network, terms
+end
+
+function _network!(rng, s, w, move::ParentMove, stats)
+  move.coupled && return
+  rates, ids = _current_rates!(s, w, stats)
+  isempty(ids) && return
+  # The rates depend on parameters and dates. They are unchanged by
+  # reassigning a parent, even though the current sequence score may change.
+  for _ in 1:move.proposals
+    stats.proposals += 1
+    logu = log(rand(rng))
+    id = sample(rng, ids)
+    network = generate(rng, TransmissionNetwork, s.network, rates, w.model, [id])
+    if _diagnostic_parent(s.network, id) == _diagnostic_parent(network, id)
+      stats.accepted += 1
+      continue
+    end
+    # One recipient is chosen uniformly from a fixed set. Both its source
+    # probability and the reverse probability cancel. Only the tree changes.
+    seq = _sequence_score(w.model, s.events, network, s.substitution, stats)
+    if !isfinite(seq)
+      stats.support_failures += 1
+    elseif logu <= seq - s.sequence
+      stats.accepted += 1
+      stats.changes += 1
+      s.terms = _parent_terms(w.model, network, rates, ids)
+      s.network, s.sequence = network, seq
+    end
+  end
+end
+
+function _sweep!(rng, mc, w, sampler, covariances, until)
+  stats = _SweepStats(mc.iterations + 1, sampler.joint_parameters)
+  s = _current(mc, w, stats.risk)
+  start = time_ns()
+  plan = _event_plan(rng, sampler.event_times, s.events, w.model.starting_states)
+  stats.events.seconds = (time_ns() - start) * 1e-9
+  _parameters!(rng, mc, s, w, sampler, covariances, stats, until)
+  start = time_ns()
+  _events!(rng, s, w, sampler.event_times, sampler.transmission_network, plan, stats)
+  stats.events.seconds += (time_ns() - start) * 1e-9
+  start = time_ns()
+  _network!(rng, s, w, sampler.transmission_network, stats.network)
+  stats.network.seconds = (time_ns() - start) * 1e-9
+  return _save!(mc, s, stats)
+end
+
+# Direct update! calls take fixed covariances. iterate! performs adaptation
+# after the same sweep and reuses the workspaces across iterations.
+function _fixed_sweep!(rng, mc::MarkovChain{S}, mcmc, covariances, σ;
+                       transmission_rate_cache=nothing, likelihood_workspace=nothing,
+                       kwargs...) where S
+  sampler = _legacy_sampler(mcmc, σ; kwargs...)
+  work = likelihood_workspace === nothing ? LikelihoodWorkspace(S, individuals(mcmc.population)) :
+                                            likelihood_workspace
+  # Keep the caller's two caches distinct even if the first risk proposal
+  # is outside prior support and can be rejected before a likelihood call.
+  if transmission_rate_cache !== nothing && work.proposal_cache === nothing
+    work.proposal_cache = TransmissionRateCache(individuals(mcmc.population))
+  end
+  return _sweep!(rng, mc, _SweepWork(mcmc, work, transmission_rate_cache, false),
+                 sampler, covariances, 0)
+end
+
+function update!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
+                 Σ::Matrix{Float64}, σ::Float64; kwargs...) where {S, M <: TNILM}
+  return _fixed_sweep!(rng, mc, mcmc, (Σ,), σ; kwargs...)
+end
+function update!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
+                 Σrp::Matrix{Float64}, Σsm::Matrix{Float64}, σ::Float64;
+                 kwargs...) where {S, M <: PhyloILM}
+  return _fixed_sweep!(rng, mc, mcmc, (Σrp, Σsm), σ; kwargs...)
+end
 update!(mc::MarkovChain, args...; kwargs...) = update!(_default_rng(), mc, args...; kwargs...)

@@ -93,6 +93,28 @@ Julia and dependency versions and between single-chain and multi-chain runs.
 
 ## Sampling and checking histories
 
+Existing `iterate!(rng, mcmc, n, σ)` calls still work. The scalar `σ` sets
+the proposal scale for event times. To choose blocks independently, pass an
+`EpidemicSampler` in its place. For example, starting from a TN-ILM `mcmc`
+with at least two individuals, try four chains and a finite warmup.
+
+```julia
+using Pathogen, Random
+rng = MersenneTwister(123)
+start!(rng, mcmc, 4; attempts=500, progress=false)
+sampler = EpidemicSampler(risk_parameters=TransformedMH(),
+                          event_times=BatchedEventMoves(1.0; batch_size=5),
+                          transmission_network=ConditionalNetworkDraw(true))
+iterate!(rng, mcmc, 2500, sampler; adapt_until=500, progress=false)
+sampler_statistics(mcmc; burnin=500)
+```
+
+Use the same cumulative `adapt_until` when resuming. Positive `adapt_cov`
+refreshes the proposal at that interval and once at the cutoff. The default
+keeps adapting. Set `adapt_cov=0` for a fixed starting covariance.
+The new PhyloILM sampler makes separate risk and substitution decisions.
+The scalar entry point retains the joint proposal.
+
 Initialization now retains a finite observed removal for a person already
 infectious at the start. Revision `e88fda4` dropped that event. This can
 change the likelihood and fitted histories, even with the same RNG seed.

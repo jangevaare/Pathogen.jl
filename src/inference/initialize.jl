@@ -1,5 +1,5 @@
 function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
-                                 max_lposterior::Float64) where {
+                                 max_lposterior::Float64, work=nothing) where {
                                  S <: DiseaseStateSequence,
                                  M <: ILM}
   events = generate(rng, Events, mcmc)
@@ -10,7 +10,7 @@ function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
     lprior += logprior(sm, mcmc.substitution_model_prior)
   end
   llikelihood, tr, tx = loglikelihood(rparams, mcmc.risk_functions, events,
-                                      mcmc.population, mcmc.starting_states)
+                                      mcmc.population, mcmc.starting_states; workspace=work)
   base_posterior = llikelihood + lprior
   # Network and sequence log probabilities cannot increase this upper bound.
   base_posterior > max_lposterior || return nothing
@@ -20,77 +20,41 @@ function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
                                     tx, mcmc.starting_states)
   base_posterior + sum(terms) > max_lposterior || return nothing
   if M <: PhyloILM
-    tree, obs_nodes = generate(Tree, events, mcmc.event_observations, network)
-    leaf_data = Dict{Int64, RNASeq}()
-    for k in eachindex(obs_nodes)
-      if !isnothing(obs_nodes[k])
-        leaf_data[obs_nodes[k]] = mcmc.event_observations.seq[k]
-      end
-    end
-    base_posterior += PhyloModels.loglikelihood(tree, sm, leaf_data)
+    tree, leaf_data = _tree_data(mcmc, events, network)
+    sequence = PhyloModels.loglikelihood(tree, sm, leaf_data)
+    base_posterior += sequence
   end
   base_posterior + sum(terms) > max_lposterior || return nothing
   if M <: PhyloILM
-    return MarkovChain{S, M}(events, network, rparams, sm, base_posterior;
-                             network_logprobabilities=terms)
+    mc = MarkovChain{S, M}(events, network, rparams, sm, base_posterior;
+                           network_logprobabilities=terms)
+    mc.sequence_loglikelihood = sequence
+    return mc
   else
     return MarkovChain{S, M}(events, network, rparams, base_posterior;
                              network_logprobabilities=terms)
   end
 end
 
-function initialize(rng::AbstractRNG, ::Type{MarkovChain},
-                    mcmc::MCMC{S, M},
-                    progress_channel::RemoteChannel;
-                    attempts::Int64=1000) where {
-                    S <: DiseaseStateSequence,
-                    M <: ILM}
-  if attempts <= 0
-    throw(ErrorException("Must have at least 1 initialization attempt"))
-  end
-  local markov_chain
+function initialize(rng::AbstractRNG, ::Type{MarkovChain}, mcmc::MCMC{S},
+                    channel::Union{Nothing,RemoteChannel}=nothing;
+                    attempts::Int=1000, progress::Bool=true) where S
+  attempts > 0 || throw(ErrorException("Must have at least 1 initialization attempt"))
+  best = nothing
   max_lposterior = -Inf
+  work = LikelihoodWorkspace(S, individuals(mcmc.population))
+  meter = progress && channel === nothing ? Progress(attempts; desc="Initialization progress") : nothing
   for i in 1:attempts
-    initialization = _initialization_attempt(rng, mcmc, max_lposterior)
-    if initialization !== nothing
-      markov_chain = initialization
-      max_lposterior = markov_chain.log_posterior[1]
+    candidate = _initialization_attempt(rng, mcmc, max_lposterior, work)
+    if candidate !== nothing
+      best = candidate
+      max_lposterior = best.log_posterior[1]
     end
-    put!(progress_channel, true)
+    channel === nothing || put!(channel, true)
+    meter === nothing || next!(meter)
   end
-  if max_lposterior == -Inf
-    @error "Failed to initialize Markov Chain"
-    markov_chain = nothing
-  end
-  return markov_chain
-end
-
-
-function initialize(rng::AbstractRNG, ::Type{MarkovChain},
-                    mcmc::MCMC{S, M};
-                    attempts::Int64=1000) where {
-                    S <: DiseaseStateSequence,
-                    M <: ILM}
-  if attempts <= 0
-    throw(ErrorException("Must have at least 1 initialization attempt"))
-  end
-  max_lposterior = -Inf
-  local markov_chain
-  pmeter = Progress(attempts; desc="Initialization progress")
-  for i in 1:attempts
-    initialization = _initialization_attempt(rng, mcmc, max_lposterior)
-    if initialization !== nothing
-      markov_chain = initialization
-      max_lposterior = markov_chain.log_posterior[1]
-    end
-    next!(pmeter)
-  end
-  finish!(pmeter)
-  if max_lposterior == -Inf
-    @error "Failed to initialize Markov Chain"
-    markov_chain = nothing
-  end
-  return markov_chain
+  best === nothing && @error "Failed to initialize Markov Chain"
+  return best
 end
 
 initialize(::Type{MarkovChain}, args...; kwargs...) = initialize(_default_rng(), MarkovChain, args...; kwargs...)
