@@ -31,19 +31,23 @@ function _adapted_covariance(moments, initial, previous, regularization)
   return all(isfinite, proposal) && isposdef(proposal) ? proposal : fallback
 end
 
-function _adapt!(mc, initial, interval, until, regularization)
+function _adapt!(mc, initial, interval, until, regularization, adapt_risk)
   i = mc.iterations
   (interval == 0 || i > until) && return
   # The initial row is not a sweep. Fitting one row at a time preserves even
   # an incomplete window on return to the caller, without double counting.
-  rp = convert(Vector{Float64}, mc.risk_parameters[end])
-  isempty(rp) || OnlineStats.fit!(mc.Σrp, rp)
+  if adapt_risk
+    rp = convert(Vector{Float64}, mc.risk_parameters[end])
+    isempty(rp) || OnlineStats.fit!(mc.Σrp, rp)
+  end
   if mc.Σsm !== nothing && !isempty(initial[2])
     sm = mc.substitution_model[end]
     OnlineStats.fit!(mc.Σsm, Float64[getproperty(sm, θ) for θ in propertynames(sm)])
   end
   if i % interval == 0 || i == until
-    mc.adapted_Σrp = _adapted_covariance(mc.Σrp, initial[1], mc.adapted_Σrp, regularization)
+    if adapt_risk
+      mc.adapted_Σrp = _adapted_covariance(mc.Σrp, initial[1], mc.adapted_Σrp, regularization)
+    end
     if mc.Σsm !== nothing
       mc.adapted_Σsm = _adapted_covariance(mc.Σsm, initial[2], mc.adapted_Σsm, regularization)
     end
@@ -60,7 +64,7 @@ end
 function _run_chain!(rng, mc::MarkovChain{S}, mcmc, n, initial, σ;
                      adapt_cov::Int=100, adapt_until::Int=typemax(Int),
                      regularization::Real=1e-6, progress::Bool=true,
-                     progress_channel=nothing, kwargs...) where S
+                     progress_channel=nothing, risk_update=nothing, kwargs...) where S
   if σ isa SIRTimeGibbs && !(mcmc isa MCMC{SIR,<:TNILM})
     throw(ArgumentError("SIRTimeGibbs requires an SIR TN-ILM"))
   end
@@ -79,8 +83,8 @@ function _run_chain!(rng, mc::MarkovChain{S}, mcmc, n, initial, σ;
   for i in 1:n
     proposal = _proposal_covariances(mc, initial, adapt_cov)
     update!(rng, mc, mcmc, proposal..., σ; transmission_rate_cache=cache,
-            likelihood_workspace=work, kwargs...)
-    _adapt!(mc, initial, adapt_cov, adapt_until, Float64(regularization))
+            likelihood_workspace=work, risk_update=risk_update, kwargs...)
+    _adapt!(mc, initial, adapt_cov, adapt_until, Float64(regularization), risk_update === nothing)
     meter === nothing || next!(meter)
     progress_channel === nothing || put!(progress_channel, true)
     @logmsg LogLevel(-5000) "MCMC progress" progress=i/n
@@ -142,11 +146,14 @@ function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true, kwargs...)
   return mcmc
 end
 
-_initial_covariances(m::MCMC{S,M}) where {S, M <: TNILM} = (_initial_Σrp(m),)
-_initial_covariances(m::MCMC{S,M}) where {S, M <: PhyloILM} = (_initial_Σrp(m), _initial_Σsm(m))
+function _initial_covariances(m, risk_update=nothing)
+  # A custom kernel need not have a Gaussian proposal or a prior with a known variance.
+  risk = risk_update === nothing ? _initial_Σrp(m) : zeros(0, 0)
+  return m.substitution_model === nothing ? (risk,) : (risk, _initial_Σsm(m))
+end
 
 """
-    iterate!([rng,] mcmc, n, σ; event_batches=1, adapt_cov=100,
+    iterate!([rng,] mcmc, n, σ; event_batches=1, risk_update=nothing, adapt_cov=100,
              adapt_until=typemax(Int), regularization=1e-6, progress=true, ...)
 
 Append `n` completed sweeps. The standard deviation `σ` applies to event
@@ -159,6 +166,18 @@ and then the risk parameters in separate Metropolis steps. Rejection of
 one block leaves the other free to move. The default is a joint proposal.
 Both options support `DA_couple=true` and `DA_couple=false`.
 
+To replace the risk proposal, pass `risk_update=f`. Once per sweep,
+`f(rng, logdensity, current)` receives a fresh conditional log density and
+a copy of the current risk vector in natural units (`Vector{Float64}`).
+Return a vector in the same order after one transition that preserves
+this density. Pathogen includes the risk prior and the probabilities of
+any retained parents. It performs no further acceptance test. Use the
+supplied RNG. Evaluate `logdensity` serially and only during this call.
+This skips risk covariance adaptation. For PhyloILMs pass
+`split_parameters=true`. Substitution adaptation still runs.
+With [`SIRTimeGibbs`](@ref), ensure all possible pair rates stay finite and
+nonnegative throughout the prior support, even for pairs unused in this history.
+
 With positive `adapt_cov`, update proposals every `adapt_cov` completed sweeps
 and once at `adapt_until`. The latter is a cumulative sweep number. Set it to
 the warmup length to freeze proposals for production. By default adaptation
@@ -170,13 +189,16 @@ For serial continuation, keep the same advancing RNG. With multiple chains
 the first call seeds a separate stream for each chain and later calls resume
 those streams. Use the same settings on both sides of a restart.
 """
-function iterate!(rng::AbstractRNG, mcmc::MCMC, n::Int, σ::Union{Float64,SIRTimeGibbs}; kwargs...)
-  return _run_chains!(rng, mcmc, n, _initial_covariances(mcmc), σ; kwargs...)
+function iterate!(rng::AbstractRNG, mcmc::MCMC, n::Int, σ::Union{Float64,SIRTimeGibbs};
+                  risk_update=nothing, kwargs...)
+  return _run_chains!(rng, mcmc, n, _initial_covariances(mcmc, risk_update), σ;
+                      risk_update=risk_update, kwargs...)
 end
 
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
-                  n::Int, σ::Union{Float64,SIRTimeGibbs}; kwargs...) where {S,M}
-  return _run_chain!(rng, mc, mcmc, n, _initial_covariances(mcmc), σ; kwargs...)
+                  n::Int, σ::Union{Float64,SIRTimeGibbs}; risk_update=nothing, kwargs...) where {S,M}
+  return _run_chain!(rng, mc, mcmc, n, _initial_covariances(mcmc, risk_update), σ;
+                     risk_update=risk_update, kwargs...)
 end
 
 function iterate!(rng::AbstractRNG, mcmc::MCMC{S,M}, n::Int, Σrp::Matrix{Float64},

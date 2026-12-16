@@ -76,6 +76,9 @@ end
   @test ratio(2) ≈ -delta
   Pathogen._reverse_transmission!(e, parents, 2)
   @test parents == [0, 1, 2, 2, 2] && joint() == before
+  rates.pair[3, 2] = floatmax(Float64)
+  @test ratio(3) == -Inf
+  rates.pair[3, 2] = pop.distances[3, 2]
   rates.pair[3, 4] = 0.0
   @test ratio(3) == -Inf
 end

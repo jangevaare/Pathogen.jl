@@ -2,9 +2,40 @@
 _event_batch(n::Integer, batches::Integer, batch::Integer) =
   (fld(n * (batch-1), batches)+1):fld(n * batch, batches)
 
+# A callback owns one transition targeting the risk conditional. Its
+# probes can visit many parameter vectors, so none may use the retained
+# rate cache. Score the returned vector afresh, even if it was probed.
+function _update_risk(rng, update, m, rp, events, network, work)
+  function evaluate(x, cache)
+    x isa AbstractVector{<:Real} || throw(ArgumentError("Expected a risk parameter vector"))
+    candidate = _like(rp, Vector{Float64}(x))
+    prior = logprior(candidate, m.risk_priors)
+    isfinite(prior) || return nothing
+    ll, rates, ids = loglikelihood(candidate, m.risk_functions, events, m.population,
+      m.starting_states; workspace=work, transmission_rate_cache=cache)
+    base = prior + ll
+    isfinite(base) && _has_network_support(rates, m.transmission_network_prior, ids) || return nothing
+    terms = network === nothing ? nothing : _network_logprobabilities(
+      network, rates, m.transmission_network_prior, ids, m.starting_states)
+    score = terms === nothing ? base : base + sum(terms)
+    isfinite(score) || return nothing
+    return (risk=candidate, base=base, terms=terms, score=score)
+  end
+  function logdensity(x)
+    probe = evaluate(x, nothing)
+    return probe === nothing ? -Inf : probe.score
+  end
+  x = update(rng, logdensity, convert(Vector{Float64}, rp))
+  cache = _proposal_cache!(work, individuals(events))
+  accepted = evaluate(x, cache)
+  accepted === nothing &&
+    throw(ArgumentError("risk_update returned parameters outside the conditional support"))
+  return accepted.risk, accepted.base, accepted.terms, cache
+end
+
 function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
                  mcmc::MCMC{T, M}, Σ::Array{Float64, 2}, σ::Union{Float64,SIRTimeGibbs};
-                 condition_on_network::Bool=σ isa SIRTimeGibbs,
+                 condition_on_network::Bool=σ isa SIRTimeGibbs, risk_update=nothing,
                  event_batches::Union{Nothing,Int64}=nothing,
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
                  likelihood_workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where {
@@ -25,9 +56,14 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
     event_batches = min(something(event_batches, 1), length(aug_order))
     event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
   end
-  rates_match = false
-  local proposed_tr, proposed_tx
-  for i = 1:(1 + event_batches)
+  if risk_update !== nothing
+    network = condition_on_network ? new_network : nothing
+    new_rp, new_base, new_terms, new_tr_cache =
+      _update_risk(rng, risk_update, mcmc, new_rp, new_events, network, work)
+  end
+  rates_match = risk_update !== nothing
+  first_step = risk_update === nothing ? 1 : 2
+  for i = first_step:(1 + event_batches)
     rates_match = false
     log_proposal_ratio = 0.0
     if i == 1
@@ -80,7 +116,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
     new_base = logprior(new_rp, mcmc.risk_priors) + ll
     isfinite(new_base) || error("SIR time update left the epidemic support")
   elseif rates_match
-    rates, transmissions = proposed_tr, proposed_tx
+    rates, transmissions = work.transmission_rates, work.transmissions
   else
     _, rates, transmissions = loglikelihood(new_rp, mcmc.risk_functions, new_events,
       mcmc.population, mcmc.starting_states; loglikelihood_output=false,
@@ -138,9 +174,11 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
                  event_batches::Int64=1,
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
                  DA_couple::Bool=false,
-                 split_parameters::Bool=false,
+                 split_parameters::Bool=false, risk_update=nothing,
                  likelihood_workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where {
                  T <: DiseaseStateSequence, M <: PhyloILM}
+  risk_update === nothing || split_parameters ||
+    throw(ArgumentError("A PhyloILM risk_update requires split_parameters=true"))
   work = likelihood_workspace === nothing ? LikelihoodWorkspace(T, individuals(mcmc.population)) : likelihood_workspace
   new_terms = _ensure_network_probabilities!(mc, mcmc, work, transmission_rate_cache)
   new_tr_cache = transmission_rate_cache
@@ -154,9 +192,15 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
   if split_parameters
     new_sm, new_base, sequence =
       _update_substitution(rng, mcmc, new_events, new_network, new_sm, Σsm, new_base)
+    if risk_update !== nothing
+      new_rp, risk_base, new_terms, new_tr_cache =
+        _update_risk(rng, risk_update, mcmc, new_rp, new_events, new_network, work)
+      new_base = risk_base + logprior(new_sm, mcmc.substitution_model_prior) + sequence
+    end
   end
   steps = DA_couple ? 1 + event_batches : 2 + event_batches
-  for i = 1:steps
+  first_step = risk_update === nothing ? 1 : 2
+  for i = first_step:steps
     log_proposal_ratio = 0.0
     redrawn = Int[]
     time_batch = 1 < i < event_batches + 2

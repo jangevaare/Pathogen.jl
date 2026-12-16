@@ -56,8 +56,9 @@ function _sir_reversal_logratio(e, parents, obs, extents, rates, c)
   end
   delta = _add_rate(delta, logratio)
   result = delta.main + delta.residual
-  isfinite(result) || throw(ArgumentError("Nonfinite SIR reversal score"))
-  return result
+  # The current history has finite score. A newly active pair can have
+  # an overflowing exposure even when its rate and the gap are finite.
+  return isfinite(result) ? result : -Inf
 end
 
 # Subtracting the rates first can discard a small hazard that matters

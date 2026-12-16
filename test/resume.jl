@@ -134,3 +134,31 @@ end
     test_adaptation_samples(actual, interval == 0 ? 0 : 9)
   end
 end
+
+@testset "Replacing the risk step" for mode in (:marginal, :conditional, :phylo)
+  m = resume_fixture(mode == :phylo)
+  mc = m.markov_chains[1]
+  move = mode == :conditional ? SIRTimeGibbs() : 0.1
+  options = mode == :phylo ? (split_parameters=true,) : NamedTuple()
+  initial = convert(Vector{Float64}, mc.risk_parameters[1])
+  function risk_step(rng, score, x)
+    rp = mc.risk_parameters[end]
+    ll = Pathogen.loglikelihood(rp, m.risk_functions, mc.events[end], m.population, m.starting_states)[1]
+    expected = ll + Pathogen.logprior(rp, m.risk_priors)
+    mode == :marginal || (expected += sum(mc.network_logprobabilities))
+    proposal = x .+ 0.001 .* randn(rng, length(x))
+    proposed = score(proposal)
+    current = score(x)  # The last probe need not be the returned point.
+    @test current ≈ expected
+    return log(rand(rng)) <= proposed - current ? proposal : x
+  end
+  rng = StableRNG(592)
+  iterate!(rng, m, 5, move; risk_update=risk_step, progress=false, options...)
+  @test Pathogen.OnlineStats.nobs(mc.Σrp) == 0
+  @test convert(Vector{Float64}, mc.risk_parameters[1]) == initial
+  @test convert(Vector{Float64}, mc.risk_parameters[end]) != initial
+  @test mc.log_posterior ≈ [reference_joint_score(mc, m, i) for i in eachindex(mc.events)]
+  bad = (rng, score, x) -> fill(-1.0, length(x))
+  @test_throws ArgumentError iterate!(rng, m, 1, move; risk_update=bad, options...)
+  @test length(mc) == 5
+end
