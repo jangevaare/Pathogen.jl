@@ -1,17 +1,21 @@
+"""
+    simulate!([rng,] sim::Simulation; tmax=Inf, nmax=100000, pmax=Inf)
+
+Advance a compact one-pass simulation up to an absolute time, a cumulative
+jump count or a processing limit in seconds. A jump at `tmax` is included.
+If the hazard is zero, stop and advance the clock to a finite `tmax`.
+Calling again with a larger limit continues from the current state.
+These stopping rules do not define the follow-up of a one-pass likelihood.
+"""
 function simulate!(rng::AbstractRNG,
                    sim::Simulation;
                    tmax::Float64=Inf,
                    nmax::Int64=100000,
                    pmax::Float64=Inf)
-  if tmax <= 0.0
-    @error "The simulation time maximum must be > 0.0"
-  elseif nmax < 1
-    @error "The iteration maximum must be > 0"
-  elseif pmax <= 0.0
-    @error "The processing time maximum must be > 0.0"
-  else
-    @debug "Simulating until: \n* a simulation time maximum of $tmax,\n* an iteration maximum of $nmax, or,\n* a processing time maximum of $pmax seconds.\n"
-  end
+  tmax >= sim.time || throw(ArgumentError("tmax cannot precede the current time"))
+  nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
+  pmax > 0 || throw(ArgumentError("pmax must be positive"))
+  (tmax == sim.time || sim.iterations >= nmax) && return sim
   stoptime = time() + pmax
   while true
     # Generate the new event and associated specific transmission when applicable

@@ -85,3 +85,25 @@ end
   obs = observe(MersenneTwister(12), sim, Uniform(), Uniform())
   @test obs.infection == obs.removal == [-Inf]
 end
+
+@testset "Compact simulation stops without rewinding" begin
+  rf = RiskFunctions{SI}((p, pop, i) -> 1.0, (p, pop, i) -> 1.0,
+                         (p, pop, i, j) -> 0.0, (p, pop, i) -> 1.0)
+  rp = RiskParameters{SI}(fill(Float64[], 4)...)
+  for family in (ContinuousTimeILM, TNILM)
+    sim = Simulation(family, Population(DataFrame(id=1:2)), rf, rp)
+    rng = MersenneTwister(127)
+    untouched = copy(rng)
+    @test simulate!(rng, sim; nmax=0).iterations == 0
+    @test simulate!(rng, sim; tmax=0.0).time == 0
+    @test rand(rng) == rand(untouched)
+    @test simulate!(rng, sim; nmax=1).iterations == 1
+    t = sim.time
+    @test simulate!(rng, sim; nmax=1).time == t
+    @test_throws ArgumentError simulate!(rng, sim; tmax=t-1)
+    @test_throws ArgumentError simulate!(rng, sim; nmax=-1)
+    @test_throws ArgumentError simulate!(rng, sim; pmax=0.0)
+    @test sim.time == t
+    @test simulate!(rng, sim; nmax=2).iterations == 2
+  end
+end
