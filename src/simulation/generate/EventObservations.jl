@@ -1,3 +1,16 @@
+# Preserve the established seeded draws except when a tiny conditioning
+# probability would be lost by a probability-scale sampler.
+function _course_report_time(rng, delay, onset, stop)
+  limit = stop - onset
+  if delay isa ContinuousUnivariateDistribution && minimum(delay) >= 0
+    mass = logcdf(delay, limit)
+    isfinite(mass) || throw(ArgumentError("forced report has no delay mass before removal"))
+    mass < log(floatmin(Float64)) &&
+      return _forced_report_time(rng, delay, onset, stop, mass)
+  end
+  return onset + rand(rng, truncated(delay, 0.0, limit))
+end
+
 function generate(rng::AbstractRNG,
                   ::Type{EventObservations},
                   sim::Simulation{S, M},
@@ -23,9 +36,8 @@ function generate(rng::AbstractRNG,
         if isnan(sim.events.removal[i])
           infection[i] = sim.events.infection[i] + rand(rng, delay_infection)
         elseif sim.events.removal[i] > -Inf
-          infection_delay_ub = sim.events.removal[i] - sim.events.infection[i]
-          infection[i] = sim.events.infection[i] +
-            rand(rng, truncated(delay_infection, 0.0, infection_delay_ub))
+          infection[i] = _course_report_time(rng, delay_infection, sim.events.infection[i],
+                                             sim.events.removal[i])
           removal[i] = sim.events.removal[i] + rand(rng, delay_removal)
         end
       end

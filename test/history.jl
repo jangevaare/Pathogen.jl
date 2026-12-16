@@ -39,6 +39,7 @@
   @test_throws ArgumentError History(graph, [:at_risk], (0, 2), events)
   @test_throws ArgumentError History(graph, [:absent], (0, 2))
   @test_throws ArgumentError History(graph, [:mild], (0, Inf))
+  @test_throws ArgumentError History(graph, [:mild], (-floatmax(Float64), floatmax(Float64)))
   @test_throws ArgumentError History(graph, [:mild], (0, 2), [Occurrence(1, 1, :onset, 1)])
   @test_throws ArgumentError History(graph, [:mild], (0, 2), [
     Occurrence(1, 1, :clear, 1), Occurrence(1, 1, :local, 2)])

@@ -20,7 +20,8 @@ end
 function _window(window)
   length(window) == 2 || throw(ArgumentError("Specify the process start and stop"))
   a, b = Float64.(window)
-  isfinite(a) && isfinite(b) && a < b || throw(ArgumentError("Expected a finite increasing window"))
+  a < b && isfinite(b - a) ||
+    throw(ArgumentError("Expected an increasing window of finite duration"))
   return (a, b)
 end
 

@@ -271,6 +271,26 @@ function _report_history(h, law)
   return _observation_history(h)
 end
 
+# For a nonnegative continuous delay, F(x) / F(limit) is the forced CDF.
+# Invert on the log scale so the draw works even when F(limit) rounds to 0.
+function _forced_report_time(rng, delay, onset, stop, logmass)
+  target = logmass - randexp(rng)
+  lo, hi = 0.0, stop - onset
+  while true
+    mid = lo + (hi - lo) / 2
+    lo < mid < hi || break
+    if logcdf(delay, mid) < target
+      lo = mid
+    else
+      hi = mid
+    end
+  end
+  time = onset + hi
+  onset < time < stop && isfinite(logpdf(delay, time - onset)) ||
+    throw(ArgumentError("Cannot represent a supported report time before suppression"))
+  return time
+end
+
 function observe(rng::AbstractRNG, h::History, law::DelayedReports, parameters=NamedTuple())
   h = _report_history(h, law)
   reports = Report[]
@@ -278,14 +298,12 @@ function observe(rng::AbstractRNG, h::History, law::DelayedReports, parameters=N
     detection = _observation_probability(_observation_value(law.detection, h, onset, parameters))
     detection == 0 && continue
     delay = _report_distribution(h, law, onset, parameters)
-    if law.force && isfinite(stop)
-      limit = stop - onset.time
-      _report_interval_logmass(delay, 0.0, limit) == -Inf &&
-        throw(ArgumentError("forced report has no delay mass before suppression"))
-      delay = truncated(delay, 0.0, limit)
-    end
+    forced = law.force && isfinite(stop)
+    logmass = forced ? _report_interval_logmass(delay, 0.0, stop - onset.time) : 0.0
+    isfinite(logmass) || throw(ArgumentError("forced report has no delay mass before suppression"))
     _observation_draw(rng, detection) || continue
-    time = onset.time + rand(rng, delay)
+    time = forced ? _forced_report_time(rng, delay, onset.time, stop, logmass) :
+                    onset.time + rand(rng, delay)
     if _report_time_supported(time, onset.time, stop, law.coverage[onset.individual])
       push!(reports, Report(onset.individual, time))
     end

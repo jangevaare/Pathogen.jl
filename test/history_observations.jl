@@ -148,6 +148,42 @@ end
   @test observation_loglikelihood(h, ascertainment, silent, p) ≈ observation_loglikelihood(h, law, silent)
 end
 
+@testset "Forced delays with very small conditioning probability" begin
+  # Here log F(t) = -1/t. F(limit) underflows but the conditional law is proper.
+  graph = DiseaseGraph(:SIS)
+  delay = GeneralizedExtremeValue(1.0, 1.0, 1.0)
+  law = DelayedReports([:acquire], Dict(1 => [(0.0, 2.0)]);
+                       delay=delay, suppress_on=[:recover], force=true)
+  path(stop) = History(graph, [:S], (0.0, 2.0),
+    [Occurrence(1, 1, :acquire, 1.0), Occurrence(2, 1, :recover, stop)])
+  stop = 1.001
+  h = path(stop)
+  @test cdf(delay, stop - 1.0) == 0.0
+  rng = MersenneTwister(4)
+  expected = 1.0 + inv(inv(stop - 1.0) + randexp(copy(rng)))
+  data = observe(rng, h, law)
+  @test length(data) == 1
+  @test 1.0 < data[1].time < stop
+  @test data[1].time ≈ expected atol=1e-14 rtol=0
+  @test isfinite(observation_loglikelihood(h, law, data))
+  @test observation_loglikelihood(h, law, Report[]) == -Inf
+  @test_throws ArgumentError observe(rng, path(nextfloat(1.0)), law)
+
+  pop = Population(DataFrame(id=[1]))
+  unit(p, pop, i) = 1.0
+  rf = RiskFunctions{SIR}(unit, unit, (p, pop, i, j) -> 1.0, unit, unit)
+  rp = RiskParameters{SIR}(fill(Float64[], 5)...)
+  sim = Simulation(pop, [:S], rf, rp)
+  sim.events.infection[1] = 1.0
+  sim.events.removal[1] = stop
+  compact = observe(MersenneTwister(4), sim, delay, Exponential(); force=true)
+  @test compact.infection[1] ≈ expected atol=1e-14 rtol=0
+  @test_throws ArgumentError observe(rng, sim, Uniform(1.0, 2.0), Exponential(); force=true)
+  regular = Exponential(0.4)
+  ordinary = 1.0 + rand(copy(rng), truncated(regular, 0.0, stop - 1.0))
+  @test observe(rng, sim, regular, Exponential(); force=true).infection[1] == ordinary
+end
+
 @testset "Custom observation support" begin
   graph = DiseaseGraph([:at_risk, :isolated], [Transition(:isolation, :at_risk, :isolated)])
   h = History(graph, [:at_risk], (0.0, 2.0), [Occurrence(1, 1, :isolation, 1.0)])
