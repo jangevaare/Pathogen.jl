@@ -128,6 +128,35 @@ function _tree_start_time(events::Events, observations)
   return isempty(observed) ? 0.0 : minimum(observed)
 end
 
+# A tree built here starts at node 1 and only grows. The public branch!
+# also supports trees with gaps in their IDs and scans both dictionaries
+# for their largest keys. Here the lengths already give the next IDs.
+function _append_tree_branch!(tree::Tree, source::Int, branch_length::Float64)
+  target, edge = length(tree.nodes) + 1, length(tree.branches) + 1
+  parent = tree.nodes[source]
+  branch = Base.valtype(typeof(tree.branches))(source, target, branch_length)
+  child = Base.valtype(typeof(tree.nodes))()
+  push!(parent.out, edge)
+  push!(child.in, edge)
+  tree.nodes[target] = child
+  tree.branches[edge] = branch
+  return tree
+end
+
+# Children are already in population order. Keep the first on a tie, as
+# argmax would, without materializing a vector of preceding transmissions.
+function _last_transmission(children, significant, dates, time, include_equal)
+  latest = nothing
+  for id in children
+    significant[id] || continue
+    t = dates[id, 1]
+    if (t < time || (include_equal && t == time)) && (latest === nothing || t > dates[latest, 1])
+      latest = id
+    end
+  end
+  return latest
+end
+
 function generate(
   ::Type{Tree},
   events::Events{S},
@@ -142,6 +171,9 @@ function generate(
   # Initialization
   expos = 0
   tree = Tree()
+  # At most one acquisition node, an observation and its leaf per person.
+  sizehint!(tree.nodes, 3 * length(obs) + 1)
+  sizehint!(tree.branches, 3 * length(obs))
   addnode!(tree) # Root/MRCA node
   local event_times
   local parent_node
@@ -198,7 +230,7 @@ function generate(
           end
           branch_length = event_time - start_time
           @logmsg LogLevel(-5000) "Set parent node to the root" ParentNode = parent_node BranchLength = branch_length
-          branch!(tree, parent_node, branch_length)
+          _append_tree_branch!(tree, parent_node, branch_length)
 
           # Record tree and node ID
           event_nodes[event_order[i]] = length(tree.nodes)
@@ -216,45 +248,24 @@ function generate(
           # Previous significant transmissions from this source of transmission
           else
             @logmsg LogLevel(-5000) "Event $i is a significant internal transmission" Source = source
-            source_prior_transmissions = [child for child in children[source] if event_times[child, 1] < event_time && significant_transmissions[child]]
-
-            # At a tie, transmissions precede observations in event_order.
-            # The sample node does not exist until the later observation step.
-            if isnan(event_times[source, 2]) || event_times[source, 2] >= event_times[event_individual, 1]
-              @logmsg LogLevel(-5000) "Individual $source, the transmission source for individual $event_individual had not yet been detected"
-              # When there have been prior transmissions from this undetected source
-              if length(source_prior_transmissions) > 0
-                @logmsg LogLevel(-5000) "Individual $source has had earlier transmissions" PriorTransmissionIds = source_prior_transmissions PriorTransmissionTimes = event_times[source_prior_transmissions, 1] PriorTransmissioNodes = event_nodes[source_prior_transmissions, 1]
-                parent_node = event_nodes[source_prior_transmissions[argmax(event_times[source_prior_transmissions, 1])], 1]
-                branch_length = event_time - maximum(event_times[source_prior_transmissions, 1])
-
-              # When there have not been any prior transmissions from this undetected source
-              else
-                parent_node = event_nodes[source, 1]
-                branch_length = event_time - max(event_times[source, 1], start_time)
-                @logmsg LogLevel(-5000) "Individual $source has had no earlier transmissions" Source = source ParentNode1 = event_nodes[source, 1] ParentNode2 = parent_node BranchLength = branch_length EventTime = event_time ParentNodeTime = event_times[source, 1]
-              end
-
-            # For when the source of transmission has been detected...
+            prior = _last_transmission(children[source], significant_transmissions,
+                                       event_times, event_time, false)
+            sampled = event_times[source, 2]
+            # At a tie the transmission precedes the sample in event_order.
+            # Only earlier samples have an existing observation node.
+            if sampled < event_time && (prior === nothing || sampled > event_times[prior, 1])
+              parent_node = parentnode(tree, event_nodes[source, 2])
+              branch_length = event_time - max(sampled, start_time)
+            elseif prior !== nothing
+              parent_node = event_nodes[prior, 1]
+              branch_length = event_time - event_times[prior, 1]
             else
-              @logmsg LogLevel(-5000) "Individual $source, the transmission source for individual $event_individual had been already detected"
-              # And detection of source of transmission is most recent, relevant event...
-              if length(source_prior_transmissions) == 0 || all(event_times[source, 2] .> event_times[source_prior_transmissions, 1])
-                @logmsg LogLevel(-5000) "The detection of individual $source is the recentmost relevant event to transmission of Individual $event_individual"
-                # Determine parent node of the observation leaf node
-                parent_node = parentnode(tree, event_nodes[source, 2])
-                branch_length = event_time - max(event_times[source, 2], start_time)
-
-              # Or some prior transmission is most recent, relevant event...
-              else
-                @logmsg LogLevel(-5000) "Individual $source has had earlier transmissions, after detection" PriorTransmissionIds = source_prior_transmissions PriorTransmissionTimes = event_times[source_prior_transmissions, 1] PriorTransmissioNodes = event_nodes[source_prior_transmissions, 1]
-                parent_node = event_nodes[source_prior_transmissions[argmax(event_times[source_prior_transmissions, 1])], 1]
-                branch_length = event_time - maximum(event_times[source_prior_transmissions, 1])
-              end
+              parent_node = event_nodes[source, 1]
+              branch_length = event_time - max(event_times[source, 1], start_time)
             end
             # Add branch and node
             @logmsg LogLevel(-5000) "branch! information" Individual = event_individual Source = source ParentNode = parent_node Node = length(tree.nodes) + 1 BranchLength = branch_length
-            branch!(tree, parent_node, branch_length)
+            _append_tree_branch!(tree, parent_node, branch_length)
 
             # Record node id
             event_nodes[event_order[i]] = length(tree.nodes)
@@ -269,12 +280,9 @@ function generate(
       # A simultaneous sample is on the transmitting lineage, with zero
       # additional branch length. Compare raw dates so an initial sample
       # marked -Inf cannot refer to the as-yet unprocessed first finite event.
-      prior_transmissions = [child for child in children[event_individual] if event_times[child, 1] <= event_times[event_individual, 2] && significant_transmissions[child]]
-
-      if length(prior_transmissions) > 0
-        # Parent node will be the internal node associated with the final pre-observation transmission
-        @logmsg LogLevel(-5000) "Individual $event_individual transmitted to others prior to their detection" PriorTransmissionIds = prior_transmissions PriorTransmissionTimes = event_times[prior_transmissions, 1] PriorTransmissioNodes = event_nodes[prior_transmissions, 1]
-        parent_id = prior_transmissions[argmax(event_times[prior_transmissions, 1])]
+      parent_id = _last_transmission(children[event_individual], significant_transmissions,
+                                     event_times, event_times[event_individual, 2], true)
+      if parent_id !== nothing
         parent_node = event_nodes[parent_id, 1]
         branch_length = event_time - event_times[parent_id, 1]
       else
@@ -288,16 +296,16 @@ function generate(
         # Individual goes on to have significant transmissions
         # Internal node for observation
         @logmsg LogLevel(-5000) "Individual $event_individual has significant future transmissions, add internal node for observation" ParentNode = parent_node BranchLength = branch_length
-        branch!(tree, parent_node, branch_length)
+        _append_tree_branch!(tree, parent_node, branch_length)
         # Add zero-length branch so observation event will be a leaf node
         @logmsg LogLevel(-5000) "Add a zero length branch to ensure observation of individual $event_individual is a leaf node" ParentNode = length(tree.nodes) BranchLength = 0.0
-        branch!(tree, length(tree.nodes), 0.0)
+        _append_tree_branch!(tree, length(tree.nodes), 0.0)
 
       else
         # Individual does not go one to have any significant transmissions
         # so will surely be a leaf node
         @logmsg LogLevel(-5000) "Individual $event_individual does not have significant future transmissions - their infection observation represents a leaf node" ParentNode = parent_node BranchLength = branch_length
-        branch!(tree, parent_node, branch_length)
+        _append_tree_branch!(tree, parent_node, branch_length)
       end
       # Record leaf node id
       event_nodes[event_order[i]] = length(tree.nodes)

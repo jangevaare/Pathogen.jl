@@ -10,6 +10,22 @@ function check_generated_tree(tree, leaves, expected_leaves, expected_branches)
   end
 end
 
+@testset "Contiguous tree construction agrees with PhyloTrees" begin
+  reference, built = Tree(), Tree()
+  addnode!(reference)
+  addnode!(built)
+  for i in 1:120
+    parent, duration = mod1(17i + 3, i), (i % 7) / 8
+    branch!(reference, parent, duration)
+    Pathogen._append_tree_branch!(built, parent, duration)
+  end
+  @test keys(reference.nodes) == keys(built.nodes)
+  @test reference.branches == built.branches
+  for (id, node) in reference.nodes
+    @test (node.in, node.out) == (built.nodes[id].in, built.nodes[id].out)
+  end
+end
+
 @testset "Phylogenetic tree reconstruction" begin
   @testset "Branching before and after sampling the source" begin
     events = Events{SEI}([-Inf, 5.0, 9.0, 11.0, 7.0, 6.0],
