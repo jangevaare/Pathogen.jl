@@ -39,13 +39,15 @@ To let each infection and removal time move separately, replace the
 `iterate!` call after `start!` with
 
 ```julia
-move = SIRTimeGibbs(link_rate=1.0)
+move = SIRTimeGibbs(link_rate=1.0, reversals=100)
 sampling_s = @elapsed iterate!(rng, mcmc, iterations, move; adapt_until=burnin)
 ```
 
 This also moves linked infections together when the parent-to-child rate
-is at least one per unit of time. Choose the threshold in your model's
-units. Use `SIRTimeGibbs()` for individual updates alone. These updates
+is at least one per unit of time. The 100 reversal attempts per sweep
+let parents and children exchange dates when the observations allow
+both orderings. These settings are specific to this example. Use
+`SIRTimeGibbs()` for individual updates alone. These updates
 require an SIR TN-ILM with bounded delays and no network prior. Compare
 infection dates across independently initialized chains as well as risk
 parameters. The saved notebook uses the original batched update.

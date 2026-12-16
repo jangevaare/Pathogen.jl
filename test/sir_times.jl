@@ -41,7 +41,7 @@ end
   m = resume_fixture(false)
   mc = m.markov_chains[1]
   initial = copy(mc.events[1])
-  move = SIRTimeGibbs(link_rate=1.0)
+  move = SIRTimeGibbs(link_rate=1.0, reversals=4)
   @test_throws ArgumentError iterate!(m, 1, move; condition_on_network=false)
   @test_throws ArgumentError iterate!(m, 1, move; event_batches=3)
   rng = StableRNG(948)
@@ -52,4 +52,30 @@ end
   @test mc.log_posterior ≈ [reference_joint_score(mc, m, i) for i in eachindex(mc.events)]
   m.transmission_network_prior = TNDistribution(mc.transmission_network)
   @test_throws ArgumentError iterate!(m, 1, move)
+end
+
+@testset "Reversing a transmission hands over only the earlier children" begin
+  states = [State_I; fill(State_S, 4)]
+  e = Events{SIR}([-Inf, 1.0, 3.0, 2.0, 4.0], [2.5, 6.0, 9.0, 8.0, NaN])
+  parents = [0, 1, 2, 2, 2]
+  obs = EventObservations{SIR}([-Inf, 4.0, 4.0, 4.0, 5.0], e.removal .+ 1)
+  extents = EventExtents{SIR}(4.0, 2.0)
+  pop = Population(DataFrame(x=ones(5)), reshape(collect(1.0:25.0), 5, 5))
+  rf = RiskFunctions{SIR}(_one, _one, perf_distance_pair, _one, _one)
+  rp = RiskParameters{SIR}((Float64[] for _ in 1:5)...)
+  rates = Pathogen._sir_rates(rf, rp, pop, e)
+  ratio(i) = Pathogen._sir_reversal_logratio(e, parents, obs, extents, rates, i)
+  function joint()
+    ll, tr, ids = Pathogen.loglikelihood(rp, rf, e, pop, states)
+    return ll + sum(log(tr.internal[parents[i], i] / sum(tr, i)) for i in ids)
+  end
+  before, delta = joint(), ratio(3)
+  Pathogen._reverse_transmission!(e, parents, 3)
+  @test parents == [0, 3, 1, 3, 2]
+  @test delta ≈ joint() - before
+  @test ratio(2) ≈ -delta
+  Pathogen._reverse_transmission!(e, parents, 2)
+  @test parents == [0, 1, 2, 2, 2] && joint() == before
+  rates.pair[3, 4] = 0.0
+  @test ratio(3) == -Inf
 end

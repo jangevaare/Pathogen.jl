@@ -1,5 +1,5 @@
 """
-    SIRTimeGibbs(; link_rate=Inf)
+    SIRTimeGibbs(; link_rate=Inf, reversals=0)
 
 Pass in place of the event standard deviation in `iterate!` for an SIR
 TN-ILM with no network prior. Draw each finite infection and removal time
@@ -11,15 +11,21 @@ connected by parent edges with transmission rate at least `link_rate`
 (in inverse time units). Individual draws still change the gaps within
 groups. Initial infections stay fixed.
 
+Set `reversals` to the number of attempts per sweep to exchange a parent
+and child's infection dates and reverse their transmission. This can
+change which person was infected first when their windows overlap.
+
 Requires finite, nonnegative delay bounds and time-independent, finite,
 nonnegative rates for every possible source and recipient. The set of
 observed events stays fixed. Omit `event_batches` for this update.
 """
 struct SIRTimeGibbs
   link_rate::Float64
-  function SIRTimeGibbs(; link_rate::Real=Inf)
+  reversals::Int
+  function SIRTimeGibbs(; link_rate::Real=Inf, reversals::Integer=0)
     link_rate >= 0 || throw(ArgumentError("The link rate must be nonnegative"))
-    return new(Float64(link_rate))
+    reversals >= 0 || throw(ArgumentError("The number of reversals must be nonnegative"))
+    return new(Float64(link_rate), Int(reversals))
   end
 end
 
@@ -402,6 +408,9 @@ function _sir_times(rng, move, m, rp, events, network, cache, plan)
     _sir_line!(line, rates, e, m.event_extents, m.event_observations, network, children, step)
     draw = _draw_sir_time(rng, line)
     draw === nothing || _set_sir_time!(e, line, step, draw)
+  end
+  if move.reversals > 0 && !isempty(infections)
+    _sir_reversals!(rng, m, e, network, rates, infections, move.reversals)
   end
   return e
 end
