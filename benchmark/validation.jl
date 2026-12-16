@@ -31,7 +31,7 @@ function uncertain_oracle(n)
                 "External rate" => rate/z, "Sensitivity" => sensitivity/z)
 end
 
-function sis_fit(scenario)
+function sis_fit(scenario, family=ContinuousTimeILM)
     pair = scenario in (:interaction, :lower_sensitivity)
     sensitivity = scenario == :lower_sensitivity ? 0.6 : 0.8
     n = pair ? 2 : 1
@@ -60,7 +60,7 @@ function sis_fit(scenario)
         data = missed ? [missing] : [false]
         reference = Dict("Acquired" => (missed ? 1/2 : 5/17), "Infectious" => (missed ? 3/8 : 2/17))
     end
-    model = EpidemicModel(ContinuousTimeILM, graph, pop, fill(:S, n), (0.0, T), rates)
+    model = EpidemicModel(family, graph, pop, fill(:S, n), (0.0, T), rates)
     rng = MersenneTwister(seed)
     if scenario == :uncertain
         fit = MCMC(model, law, data; hidden=[1], parameters=(spark=0.5, sensitivity=0.8),
