@@ -761,6 +761,10 @@ include("sampler_blocks.jl")
 
 include("sir_conditionals.jl")
 
+include("sir_time_moves.jl")
+include("sir_reversal.jl")
+include("sir_reversal_random.jl")
+
 include("conditional_caches.jl")
 
 include("tree_invariants.jl")

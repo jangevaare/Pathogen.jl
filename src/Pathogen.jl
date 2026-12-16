@@ -78,6 +78,8 @@ module Pathogen
   include("inference/sweep.jl")
   include("inference/update!.jl")
   include("inference/sir_conditional.jl")
+  include("inference/sir_reversal.jl")
+  include("inference/sir_time_moves.jl")
   include("inference/loglikelihood.jl")
   include("inference/logprior.jl")
   include("inference/start!.jl")
@@ -123,7 +125,7 @@ module Pathogen
     Events, EventObservations, EventExtents,
     observe,
     MCMC, start!, iterate!, sample_epidemic,
-    EpidemicSampler, BatchedEventMoves, ConditionalNetworkDraw, ParentMove, sampler_statistics,
+    EpidemicSampler, BatchedEventMoves, SIRTimeGibbs, ConditionalNetworkDraw, ParentMove, sampler_statistics,
     ParameterTarget, AbstractParameterUpdate, AdaptiveMH, TransformedMH, SliceUpdate, parameter_step,
     diagnostic_draws, diagnostic_values, diagnostic_movement, diagnostics, diagnostic_trace,
     summary, mean, mode, innerjoin, leftantijoin

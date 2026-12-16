@@ -40,8 +40,10 @@ ParentMove(; coupled::Bool=false, proposals::Integer=1) = ParentMove(coupled, pr
                     transmission_network=nothing, substitution_parameters=AdaptiveMH(),
                     joint_parameters=false)
 
-Choose updates for the existing model. A TN-ILM uses a
-`ConditionalNetworkDraw()` by default and ignores substitution parameters.
+Choose updates for the existing model. A TN-ILM ignores substitution
+parameters. It defaults to `ConditionalNetworkDraw()` for batched times
+and `ConditionalNetworkDraw(true)` for `SIRTimeGibbs`, which needs the
+current parents to compute the conditional dates.
 A PhyloILM uses `ParentMove()` and separate risk and substitution decisions.
 Use `joint_parameters=true` with two `AdaptiveMH` updates for the legacy
 PhyloILM joint proposal. Pass this configuration in place of the event

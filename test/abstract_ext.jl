@@ -97,7 +97,7 @@ end
 
 @testset "Uneven starts retain per-chain sweep labels" begin
   fit = optional_fit(false, 2)
-  sampler = EpidemicSampler()
+  sampler = EpidemicSampler(event_times=SIRTimeGibbs())
   iterate!(StableRNG(8), fit.markov_chains[1], fit, 2, sampler; progress=false)
   out = sample_epidemic(StableRNG(34), fit, sampler, 5; warmup=3, keep_warmup=true, progress=false)
   @test diagnostic_draws(out).sweeps == [6:10,4:8]
@@ -107,7 +107,7 @@ end
 
 @testset "Discarded warmup still updates the tuner" begin
   fit = optional_fit(false, 1)
-  sampler = EpidemicSampler()
+  sampler = EpidemicSampler(event_times=SIRTimeGibbs())
   saved = Int[]
   record(rng, m, settings, draw, state, i; kwargs...) = push!(saved, draw.sweep)
   output = sample_epidemic(StableRNG(1), fit, sampler, 8; warmup=4, callback=record, progress=false)

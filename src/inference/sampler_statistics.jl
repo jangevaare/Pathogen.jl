@@ -38,6 +38,8 @@ Counts and elapsed seconds by chain and block, across all retained sweeps.
 refreshes such as a whole TN network draw, an event Gibbs update or one
 complete slice transition. `changes` counts updates that changed the block.
 A coupled parent proposal shares its Metropolis decision with the time block.
+For SIR reversals this block includes individual decisions and any final
+sequence check. A later reversal can undo an earlier one in the same sweep.
 `changed_parents` counts recipients with a different source at the end of
 the sweep. Replacing one named parent by another changes two internal edges.
 

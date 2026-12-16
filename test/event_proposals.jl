@@ -136,3 +136,21 @@ end
     end
   end
 end
+
+@testset "Skip empty event and network updates safely" begin
+  obs = EventObservations{SIR}([-Inf, NaN], [NaN, NaN])
+  pop = Population(DataFrame(x=[1,2]), ones(2,2))
+  rf = RiskFunctions{SIR}(perf_one, perf_one, perf_distance_pair, perf_one, perf_one)
+  priors = RiskPriors{SIR}((UnivariateDistribution[] for _ in 1:5)...)
+  m = MCMC(obs, EventExtents{SIR}(1.0, 1.0), pop, [State_I,State_S], rf, priors)
+  rng = StableRNG(171)
+  start!(rng, m; attempts=1, progress=false)
+  for move in (BatchedEventMoves(2.0; batches=20), SIRTimeGibbs())
+    iterate!(rng, m, 3, EpidemicSampler(event_times=move); progress=false)
+  end
+  stats = sampler_statistics(m)
+  @test stats.proposals[2] == stats.draws[2] == 0
+  @test ismissing(stats.mean_event_change_fraction[2])
+  @test stats.no_event_change_fraction[2] == 1.0
+  @test all(==(0.0), m.markov_chains[1].log_posterior)
+end
