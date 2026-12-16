@@ -71,6 +71,7 @@ module Pathogen
   include("inference/generate.jl")
   include("inference/initialize.jl")
   include("inference/SIRTimeGibbs.jl")
+  include("inference/sir_reversals.jl")
   include("inference/update!.jl")
   include("inference/loglikelihood.jl")
   include("inference/logprior.jl")
