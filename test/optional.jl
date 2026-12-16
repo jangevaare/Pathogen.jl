@@ -3,3 +3,6 @@ using Test
 include("slice_ext.jl")
 include("diagnostics_ext.jl")
 include("abstract_ext.jl")
+for name in ("test_timing",)
+    include(joinpath(@__DIR__, "..", "benchmark", "mixing", name * ".jl"))
+end
