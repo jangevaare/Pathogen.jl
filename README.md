@@ -10,15 +10,16 @@
 
 Authors: Justin Angevaare, Zeny Feng, Rob Deardon
 
-![Epidemic curve](examples/SIR%20Simulation/epiplot.png)
+![Simulated SIR counts and network snapshots at five times](examples/SIR%20Simulation/epiplot.png)
 
 Pathogen.jl is a Julia package for individual-level models of infectious diseases (Deardon et al., 2010). It supports stochastic simulation and Bayesian inference for SEIR, SEI, SIR, and SI models. Users can specify how individual risk factors affect susceptibility, transmissibility, latency, removal, and external infection.
 
-![MCMC](examples/SIR%20Simulation/posterior.png)
+![Parameter traces and simulated counts compared with the middle 95% of sampled counts](examples/SIR%20Simulation/posterior.png)
 
 Pathogen.jl infers transmission pathways (i.e. who-infected-who). This inference is completed using a Gibbs step in our specialized MCMC algorithm. This specialized MCMC algorithm also performs event time data augmentation. A detailed overview of this algorithm can be found [here](https://arxiv.org/abs/2002.05850).
 
 ## Installation
+
 To install the current release, press `]` at the Julia prompt and run the following command.
 
 ```julia
@@ -31,19 +32,21 @@ To install the development version from the master branch, use the following com
 pkg> add Pathogen#master
 ```
 
-![Posterior Transmission Network](examples/SIR%20Simulation/posterior_tn.png)
+![Simulated network beside the posterior network](examples/SIR%20Simulation/posterior_tn.png)
 
 ## Example notebooks
 
-The four Jupyter notebooks use the copy of Pathogen.jl in this repository.
-Follow the [setup instructions](examples/README.md) once, then open an example.
+Open a notebook to see the figures, animations and tables from a full local
+run with Pathogen 0.5.0. To try the code, follow the [setup guide](examples/README.md).
+Each notebook uses the copy of Pathogen in this repository and defaults to a
+short, 100-iteration check when you rerun it.
 
 1. [SIR simulation with a transmission network](examples/SIR%20Simulation/SIR%20TN-ILM%20Simulation%20and%20Inference.ipynb)
 2. [SIR simulation with a phylogenetic model](examples/PhyloILM%20SIR%20Simulation/SIR%20Phylo-ILM%20Simulation%20and%20Inference.ipynb)
 3. [The 1861 Hagelloch measles outbreak](examples/1861%20Hagelloch%20Measles/1861%20Hagelloch.ipynb)
 4. [Tomato spotted wilt virus](examples/Tomato%20Spotted%20Wilt%20Virus/TSWV.ipynb)
 
-![Epidemic simulation](examples/SIR%20Simulation/epianimation.gif)
+![Simulated SIR network with a moving time marker on the corresponding curves](examples/SIR%20Simulation/epianimation.gif)
 
 ## Citation and more information
 This package is detailed in [Pathogen.jl: Infectious Disease Transmission Network Modeling with Julia](https://doi.org/10.18637/jss.v104.i04), in the Journal of Statistical Software.
