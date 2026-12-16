@@ -91,6 +91,31 @@ worker scheduling. A single chain uses the supplied RNG directly. Keep and
 reuse that RNG when continuing the chain. Exact streams may differ across
 Julia and dependency versions and between single-chain and multi-chain runs.
 
+## Comparing histories across chains
+
+Parameter traces can agree while infection dates or sources differ. This
+example uses `MCMCDiagnosticTools` in your analysis environment. It assumes
+equal-length chains with at least one finite infection time in each draw.
+
+```julia
+using Statistics, MCMCDiagnosticTools
+b = 100  # Set this to the number of completed warmup sweeps
+chains = mcmc.markov_chains
+# Row 1 is initialization. Keep every sweep after warmup.
+rows = (b + 2):only(unique(length(c.events) for c in chains))
+dates = [mean(t for t in c.events[i].infection if isfinite(t)) for i in rows, c in chains]
+ess_rhat(dates)  # one column per chain
+ess(dates; kind=:tail)
+mcse(dates)
+
+# Probability that person 1 infected person 2, separately for each chain
+parent = [c.transmission_network[i].internal[1, 2] for i in rows, c in chains]
+mean(parent; dims=1)
+```
+
+With Plots, `plot(rows, dates)` overlays the mean infection times.
+Use `plot(rows, mcmc; size=(800, 900))` for separate parameter panels.
+
 ## Inference performance
 
 Inference reuses a likelihood workspace and two transmission-rate cache buffers
