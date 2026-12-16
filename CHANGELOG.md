@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+- Define local disease states and named transitions with `DiseaseGraph`.
+  Track repeated episodes, competing causes and returns to susceptibility
+  on a fixed roster. The state names `State_S` through `State_R` now refer
+  to symbols. The old state bits and numeric conversions have been removed.
+- Use `ContinuousTimeILM` for marginal inference without sampling networks.
+  Reconstruct sources on demand when individual contributions are available.
+  Existing one-pass constructors still select TN-ILM or PhyloILM.
+- Simulate and replay complete fixed windows with piecewise-constant rates,
+  including empty paths and survival after the last jump. Supply totals,
+  lazy pair functions, matrices, structural zeros or factorized rates.
+- Generate and score scheduled tests, delayed reports or a custom observation
+  law. Estimate observation parameters with explicit priors. The established
+  `EventExtents` workflow continues to specify hard bounds.
+- Resample a hidden person's entire path, including occurrence and timing.
+  Save separate score components and episode links, and summarize occurrence
+  separately from state at a visit and from attribution given occurrence.
+- Correct handling of initial removals and zero-rate stops. See the
+  [migration guide](docs/migration.md) for assumptions and compatibility.
+
 ## 0.5.0 (unreleased)
 
 - Read all four example notebooks with full-run figures, animations and
