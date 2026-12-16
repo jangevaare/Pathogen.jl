@@ -154,6 +154,11 @@ times. Pass a risk covariance (and a substitution covariance for PhyloILM)
 before `σ` to choose the initial parameter proposals. For SIR TN-ILMs,
 pass [`SIRTimeGibbs`](@ref) in place of `σ` to update dates conditionally.
 
+For PhyloILMs, `split_parameters=true` updates the substitution parameters
+and then the risk parameters in separate Metropolis steps. Rejection of
+one block leaves the other free to move. The default is a joint proposal.
+Both options support `DA_couple=true` and `DA_couple=false`.
+
 With positive `adapt_cov`, update proposals every `adapt_cov` completed sweeps
 and once at `adapt_until`. The latter is a cumulative sweep number. Set it to
 the warmup length to freeze proposals for production. By default adaptation

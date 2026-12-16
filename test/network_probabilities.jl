@@ -165,3 +165,29 @@ end
   mcmc.transmission_network_prior = TNDistribution(zeros(3), zeros(3, 3))
   @test Pathogen._initialization_attempt(MersenneTwister(3), mcmc, -Inf) === nothing
 end
+
+@testset "Split phylogenetic parameter decisions" begin
+  mcmc, _ = joint_network_fixture(true)
+  mcmc.event_observations = EventObservations{SI}([-Inf, 1.0, 1.0],
+    RNASeq.(["AGGA", "ACUA", "CCUA"]))
+  mcmc.risk_functions = RiskFunctions{SI}((p, pop, i) -> 0.0, perf_one,
+    (p, pop, i, j) -> pop.distances[j, i] * (j == 2 ? p[1] : 1.0), perf_one)
+  mcmc.risk_priors = RiskPriors{SI}(UnivariateDistribution[], UnivariateDistribution[],
+    UnivariateDistribution[truncated(Normal(1.0, 0.4), 0.1, 4.0)], UnivariateDistribution[])
+  mcmc.substitution_model_prior = UnivariateDistribution[Beta(2, 8)]
+  initial = Pathogen._initialization_attempt(StableRNG(918), mcmc, -Inf)
+  @test initial !== nothing
+  rejected = fill(1e100, 1, 1)
+  for (coupled, batches) in ((true, 0), (false, 2)), reject_risk in (false, true)
+    mc = deepcopy(initial)
+    Σrp = reject_risk ? rejected : fill(0.05^2, 1, 1)
+    Σsm = reject_risk ? fill(0.005^2, 1, 1) : rejected
+    iterate!(StableRNG(422), mc, mcmc, 12, Σrp, Σsm, 0.1;
+      split_parameters=true, DA_couple=coupled, event_batches=batches, adapt_cov=0, progress=false)
+    risk = convert(Matrix{Float64}, mc.risk_parameters)
+    substitution = convert(Matrix{Float64}, mc.substitution_model)
+    @test any(risk .!= risk[1]) == !reject_risk
+    @test any(substitution .!= substitution[1]) == reject_risk
+    @test all(i -> mc.log_posterior[i] ≈ reference_joint_score(mc, mcmc, i), 1:13)
+  end
+end

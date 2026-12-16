@@ -102,11 +102,43 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
   return mc
 end
 
+function _sequence_data(events, observations, network)
+  tree, obs_nodes = generate(Tree, events, observations, network)
+  leaf_data = Dict{Int64, RNASeq}()
+  for k in eachindex(obs_nodes)
+    if !isnothing(obs_nodes[k])
+      leaf_data[obs_nodes[k]] = observations.seq[k]
+    end
+  end
+  return tree, leaf_data
+end
+
+# Given the dates and parents, changing the substitution parameters only
+# affects their prior and the sequence likelihood. The risk step below
+# can reuse the resulting sequence score while those dates and parents hold.
+function _update_substitution(rng, m, events, network, sm, Σsm, base)
+  tree, data = _sequence_data(events, m.event_observations, network)
+  sequence = PhyloModels.loglikelihood(tree, sm, data)
+  candidate = generate(rng, m.substitution_model, sm, Σsm)
+  prior_ratio = logprior(candidate, m.substitution_model_prior) -
+                logprior(sm, m.substitution_model_prior)
+  log_uniform = log(rand(rng))
+  if isfinite(prior_ratio) && log_uniform <= prior_ratio - sequence
+    proposed = PhyloModels.loglikelihood(tree, candidate, data)
+    change = prior_ratio + (proposed - sequence)
+    if isfinite(base + change) && log_uniform <= change
+      return candidate, base + change, proposed
+    end
+  end
+  return sm, base, sequence
+end
+
 function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
                  mcmc::MCMC{T, M}, Σrp::Array{Float64, 2}, Σsm::Array{Float64, 2}, σ::Float64;
                  event_batches::Int64=1,
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
                  DA_couple::Bool=false,
+                 split_parameters::Bool=false,
                  likelihood_workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where {
                  T <: DiseaseStateSequence, M <: PhyloILM}
   work = likelihood_workspace === nothing ? LikelihoodWorkspace(T, individuals(mcmc.population)) : likelihood_workspace
@@ -119,6 +151,10 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
   aug_order = sample(rng, event_indices, length(event_indices), replace=false)
   event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
   event_batches = min(event_batches, length(aug_order))
+  if split_parameters
+    new_sm, new_base, sequence =
+      _update_substitution(rng, mcmc, new_events, new_network, new_sm, Σsm, new_base)
+  end
   steps = DA_couple ? 1 + event_batches : 2 + event_batches
   for i = 1:steps
     log_proposal_ratio = 0.0
@@ -127,7 +163,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
     if i == 1
       proposed_events = new_events
       proposed_rp = generate(rng, RiskParameters{T}, new_rp, Σrp)
-      proposed_sm = generate(rng, mcmc.substitution_model, new_sm, Σsm)
+      proposed_sm = split_parameters ? new_sm : generate(rng, mcmc.substitution_model, new_sm, Σsm)
       proposed_tr_cache = _proposal_cache!(work, individuals(new_events))
     elseif time_batch
       batch_indices = aug_order[_event_batch(length(aug_order), event_batches, i-1)]
@@ -173,14 +209,12 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
           log_acceptance = proposed_base - new_base + correction
           # Sequence log probabilities are nonpositive, so this is an upper bound.
           if isfinite(log_acceptance) && log_uniform <= log_acceptance
-            tree, obs_nodes = generate(Tree, proposed_events, mcmc.event_observations, proposed_network)
-            leaf_data = Dict{Int64, RNASeq}()
-            for k in eachindex(obs_nodes)
-              if !isnothing(obs_nodes[k])
-                leaf_data[obs_nodes[k]] = mcmc.event_observations.seq[k]
-              end
+            if split_parameters && i == 1
+              proposed_base += sequence
+            else
+              tree, data = _sequence_data(proposed_events, mcmc.event_observations, proposed_network)
+              proposed_base += PhyloModels.loglikelihood(tree, proposed_sm, data)
             end
-            proposed_base += PhyloModels.loglikelihood(tree, proposed_sm, leaf_data)
             log_acceptance = proposed_base - new_base + correction
           else
             proposed_base = -Inf
