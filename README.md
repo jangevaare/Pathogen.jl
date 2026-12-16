@@ -91,6 +91,37 @@ worker scheduling. A single chain uses the supplied RNG directly. Keep and
 reuse that RNG when continuing the chain. Exact streams may differ across
 Julia and dependency versions and between single-chain and multi-chain runs.
 
+## Sampling and checking histories
+
+Initialization now retains a finite observed removal for a person already
+infectious at the start. Revision `e88fda4` dropped that event. This can
+change the likelihood and fitted histories, even with the same RNG seed.
+
+On modern Julia load the optional diagnostic and plotting packages in your
+environment. The optional project in `benchmark/mixing` uses Julia 1.11 or later.
+Instantiate it with `julia --project=benchmark/mixing -e 'using Pkg; Pkg.instantiate()'`.
+Run `julia --project=benchmark/mixing test/optional.jl` to check the extension.
+
+```julia
+using Plots
+import MCMCDiagnosticTools
+options = (event_ids=(1, 2), parents=((0, 2), (1, 2)), graph=true,
+           custom=(late=d -> count(t -> isfinite(t) && t > 10, d.events.infection),))
+table = diagnostics(mcmc; burnin=500, options...)
+plot(diagnostic_trace(mcmc; warmup=500, thin=4, options...,
+     quantities=("log_posterior", "mean_infection_time", "infection_time_2",
+                 "largest_cluster_size", "parent_1_to_2", "late")))
+```
+
+Each diagnostic uses every retained sweep in its original chain. Initialization
+is row 1, so `burnin=b` starts at row `b + 2`. The legacy `summary` starts at
+`b + 1` and supports thinning. In a trace, `warmup` marks the boundary and
+`thin` affects only display. Check individual histories and edges even when
+the risk parameters look stable. A constant parent, an initial case and a
+parameter whose value never enters the likelihood have different meanings.
+Use `prior_only` to flag a known unused parameter by name. The core functions
+`diagnostic_draws` and `diagnostic_movement` also work without optional packages.
+
 ## Inference performance
 
 Inference reuses a likelihood workspace and two transmission-rate cache buffers
