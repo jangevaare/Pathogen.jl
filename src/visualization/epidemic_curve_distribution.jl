@@ -1,9 +1,8 @@
 function _epidemic_curve_distribution(
-  x::Vector{Events{S}},
+  x::AbstractVector,
   state::DiseaseState,
   times;
-  credibleinterval::Float64=0.95) where {
-    S <: DiseaseStateSequence}
+  credibleinterval::Float64=0.95)
   !(0.0 <= credibleinterval <= 1.0) && error("`credibleinterval` must be between 0 and 1")
   ci = (1-credibleinterval)/2
   

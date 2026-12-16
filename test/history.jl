@@ -20,6 +20,9 @@
   @test sum(summary(h).count) == 2
   @test sum(state_counts(h, 0.2)[s] for s in states) == 2
   @test state_counts(h, 0.5)[:mild] == 1
+  @test state_counts(h, 0.5; side=:left)[:mild] == 0
+  @test state_counts(h, 0.5; side=:left)[:infected] == 2
+  @test_throws ArgumentError state_counts(h, -1)
   @test_throws ArgumentError state_at(h, 1, 2.1)
   @test_throws ArgumentError state_at(h, 1, 0; side=:neither)
   other = DiseaseGraph([:at_risk, :severe], [Transition(:local, :at_risk, :severe)])
@@ -52,6 +55,8 @@
   @test s.plotattributes[:linecolor] == :gray
   @test s.plotattributes[:label] == "At risk"
   @test s.plotattributes[:seriestype] == :steppost
+  @test Pathogen._count_by_state(h, :mild, 0.5) == 1
+  @test_throws ArgumentError Pathogen._count_by_state(h, :other, 0.5)
 end
 
 @testset "Compact course histories share state queries" begin

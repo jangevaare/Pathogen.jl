@@ -84,6 +84,11 @@ acquisitions(h::History) = (e for e in h if transition(h.graph, e.transition).ac
 acquisitions(h::History, i::Integer) =
   (e for e in events_for(h, i) if transition(h.graph, e.transition).acquisition)
 
+function _check_time(h, time, side)
+  side in (:right, :left) || throw(ArgumentError("Expected :left or :right"))
+  h.window[1] <= time <= h.window[2] || throw(ArgumentError("Query outside process window"))
+end
+
 """
     state_at(h, i, time; side=:right)
 
@@ -92,8 +97,7 @@ state immediately before that time. Both limits at the start equal the
 specified initial state.
 """
 function state_at(h::History, i::Integer, time::Real; side::Symbol=:right)
-  side in (:right, :left) || throw(ArgumentError("Expected :left or :right"))
-  h.window[1] <= time <= h.window[2] || throw(ArgumentError("Query outside process window"))
+  _check_time(h, time, side)
   state = h.initial[i]
   for e in events_for(h, i)
     (e.time > time || (e.time == time && side === :left)) && break
@@ -119,9 +123,16 @@ end
 
 """Counts for every declared state at a time, including unoccupied states."""
 function state_counts(h::History, time::Real; side::Symbol=:right)
+  _check_time(h, time, side)
   counts = Dict(s => 0 for s in h.graph.states)
-  for i in eachindex(h.initial)
-    counts[state_at(h, i, time; side=side)] += 1
+  for state in h.initial
+    counts[state] += 1
+  end
+  for e in h
+    (e.time > time || (side === :left && e.time == time)) && break
+    edge = transition(h.graph, e.transition)
+    counts[edge.from] -= 1
+    counts[edge.to] += 1
   end
   return counts
 end

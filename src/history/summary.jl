@@ -8,13 +8,16 @@ function _retained(fit, burnin, thin)
 end
 
 function _person_draw(h, i, time)
-  state = state_at(h, i, time)
+  _check_time(h, time, :right)
+  state = h.initial[i]
   events, episodes = 0, 0
   first_time = missing
   for e in events_for(h, i)
     e.time > time && break
     events += 1
-    if transition(h.graph, e.transition).acquisition
+    edge = transition(h.graph, e.transition)
+    state = edge.to
+    if edge.acquisition
       episodes += 1
       episodes == 1 && (first_time = e.time)
     end
@@ -67,24 +70,44 @@ on occurrence. `hidden` identifies the roster selected for path updates.
 """
 function Base.summary(fit::HistoryMCMC; time=fit.problem.model.window[2],
                       burnin::Integer=1, thin::Integer=1)
-  result = DataFrame(individual=Int[], hidden=Bool[], p_acquired=Float64[], p_infectious=Float64[],
-                     mean_events=Float64[], mean_episodes=Float64[], mean_first_time=Union{Missing,Float64}[])
-  for i in eachindex(fit.problem.model.initial)
-    n, acquired, infectious, events, episodes = 0, 0, 0, 0, 0
-    total_time = 0.0
-    for (_, _, d) in _retained(fit, burnin, thin)
-      x = _person_draw(d.history, i, time)
-      n += 1
-      acquired += x.acquired
-      infectious += x.infectious
-      episodes += x.episodes
-      events += x.events
-      x.acquired && (total_time += x.first_time)
+  m = fit.problem.model
+  _check_time(m, time, :right)
+  n = length(m.initial)
+  hidden = falses(n)
+  hidden[fit.problem.hidden] .= true
+  events, episodes, acquired, infectious = zeros(Int, n), zeros(Int, n), zeros(Int, n), zeros(Int, n)
+  dates = zeros(n)
+  seen = falses(n)
+  states = copy(m.initial)
+  draws = 0
+  # Visit each jump once per draw, regardless of roster size.
+  for (_, _, d) in _retained(fit, burnin, thin)
+    draws += 1
+    fill!(seen, false)
+    copyto!(states, m.initial)
+    for e in d.history
+      e.time > time && break
+      i = e.individual
+      events[i] += 1
+      edge = transition(m.graph, e.transition)
+      states[i] = edge.to
+      if edge.acquisition
+        episodes[i] += 1
+        if !seen[i]
+          acquired[i] += 1
+          dates[i] += e.time
+          seen[i] = true
+        end
+      end
     end
-    push!(result, (i, i in fit.problem.hidden, acquired / n, infectious / n, events / n, episodes / n,
-                   acquired == 0 ? missing : total_time / acquired))
+    for i in eachindex(states)
+      infectious[i] += states[i] in m.graph.infectious
+    end
   end
-  return result
+  conditional = Union{Missing,Float64}[acquired[i] == 0 ? missing : dates[i] / acquired[i] for i in 1:n]
+  return DataFrame(individual=1:n, hidden=hidden, p_acquired=acquired ./ draws,
+                   p_infectious=infectious ./ draws, mean_events=events ./ draws,
+                   mean_episodes=episodes ./ draws, mean_first_time=conditional)
 end
 
 function _episode_key(h, source::Episode)

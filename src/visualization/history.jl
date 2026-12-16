@@ -33,3 +33,39 @@ end
     end
   end
 end
+
+function _count_by_state(h::History, state::Symbol, time)
+  _check_time(h, time, :right)
+  haskey(h.graph.outgoing, state) || throw(ArgumentError("Unknown state $state"))
+  n = count(==(state), h.initial)
+  for e in h
+    e.time > time && break
+    edge = transition(h.graph, e.transition)
+    n += (edge.to == state) - (edge.from == state)
+  end
+  return n
+end
+
+# Use the same pointwise credible bands as for the compact one-pass fits.
+@recipe function f(fit::HistoryMCMC, state::Symbol, times;
+                   burnin=1, thin=1, credibleinterval=0.95)
+  g = fit.problem.model.graph
+  histories = History[d.history for (_, _, d) in _retained(fit, burnin, thin)]
+  color = get(g.colors, state, findfirst(==(state), g.states))
+  xguide --> "Time"
+  yguide --> "Individuals"
+  fillcolor --> color
+  linecolor --> color
+  fillalpha --> 0.4
+  label --> g.labels[state]
+  seriestype := :shape
+  _epidemic_curve_distribution(histories, state, times; credibleinterval=credibleinterval)
+end
+
+@recipe function f(fit::HistoryMCMC, times)
+  for state in fit.problem.model.graph.states
+    @series begin
+      fit, state, times
+    end
+  end
+end

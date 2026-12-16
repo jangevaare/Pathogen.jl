@@ -14,6 +14,9 @@ function check_examples()
     @assert length(sis.interaction.markov_chains) == 4
     @assert any(ismissing, sis.observations.data)
     @assert all(c -> c.current.sources === nothing, sis.interaction.markov_chains)
+    times = range(0, log(4); length=21)
+    @assert length(plot(sis.interaction, times; burnin=26).series_list) == 2
+    @assert length(plot(sis.interaction, :I, times; burnin=26, thin=5).series_list) == 1
 
     reports = severity_reports(; sweeps=100)
     @assert hasproperty(first(reports.uncertain.markov_chains).current.parameters, :severe)

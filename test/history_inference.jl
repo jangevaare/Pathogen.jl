@@ -132,3 +132,32 @@ end
   @test summary(fixed).p_acquired == [0, 1]
   @test all(!x for x in summary(fixed).hidden)
 end
+
+@testset "Summaries and posterior counts agree with individual draws" begin
+  fit, known = history_fixture()
+  start!(MersenneTwister(268), fit, 2; history=known)
+  iterate!(fit, 60)
+  times = [0.0, first(known).time, known.window[2]]
+  retained = [d.history for chain in fit.markov_chains for d in chain.draws[6:3:end]]
+  for time in times
+    table = summary(fit; time=time, thin=3, burnin=5)
+    for i in 1:2
+      rows = history_draws(fit, i; time=time, thin=3, burnin=5)
+      @test table.p_acquired[i] == mean(rows.acquired)
+      @test table.p_infectious[i] == mean(rows.infectious)
+      @test table.mean_events[i] == mean(rows.events)
+      @test table.mean_episodes[i] == mean(rows.episodes)
+      if any(rows.acquired)
+        @test table.mean_first_time[i] ≈ mean(skipmissing(rows.first_time))
+      else
+        @test ismissing(table.mean_first_time[i])
+      end
+    end
+  end
+  @test_throws ArgumentError summary(fit; time=-0.1)
+  @test_throws ArgumentError summary(fit; burnin=61)
+  band = Pathogen._epidemic_curve_distribution(retained, :I, times; credibleinterval=1.0)
+  counts(t) = [state_counts(h, t)[:I] for h in retained]
+  @test band[1:3] == [(t, minimum(counts(t))) for t in times]
+  @test band[4:end] == [(t, maximum(counts(t))) for t in reverse(times)]
+end
