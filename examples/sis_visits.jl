@@ -15,14 +15,29 @@ function sis_visits(rng=MersenneTwister(601); sweeps=20_000, warmup=500)
     @assert negative ≈ 51/80
     @assert 0.2 * infectious / negative ≈ 2/17
     @assert 1 - 0.9 * never / negative ≈ 5/17
+    @assert 0.9 * never / negative ≈ 12/17
     @assert infectious ≈ 3/8
+    @assert never ≈ 1/2
+
+    # Disperse the four starts across zero, one and two acquisitions.
+    # IDs of known events remain unchanged throughout the fit.
+    function start_paths!(fit, model, known=Occurrence[])
+        for times in ((), (0.7T,), (0.1T, 0.4T), (0.2T, 0.3T, 0.8T))
+            events = copy(known)
+            offset = isempty(known) ? 0 : maximum(e.id for e in known)
+            for (k, t) in enumerate(times)
+                push!(events, Occurrence(offset + k, 1, isodd(k) ? :acquire : :recover, t))
+            end
+            start!(rng, fit; history=History(graph, model.initial, model.window, events))
+        end
+    end
 
     population = Population(DataFrame(id=[1]))
     one = EpidemicModel(ContinuousTimeILM, graph, population, [:S], (0, T),
                         (acquire=0.5, recover=0.5))
     law = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
     fit = MCMC(one, law, [false])
-    start!(rng, fit, 4)
+    start_paths!(fit, one)
     iterate!(fit, warmup)
     iterate!(fit, sweeps)
     println("One negative test. Exact probabilities for ever and currently infected are ",
@@ -46,10 +61,9 @@ function sis_visits(rng=MersenneTwister(601); sweeps=20_000, warmup=500)
     # Person 2's path is known from another record. Withhold person 1's
     # complete path, including whether any acquisition occurred.
     known = collect(events_for(sim.history, 2))
-    start = History(graph, two.initial, two.window, known)
     function infer(observations)
         chain = MCMC(observations; hidden=[1])
-        start!(rng, chain, 4; history=start)
+        start_paths!(chain, two, known)
         iterate!(chain, warmup)
         iterate!(chain, sweeps)
         return chain

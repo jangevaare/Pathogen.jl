@@ -1,3 +1,4 @@
+# julia --project=. examples/severity_reports.jl
 using Pathogen, Random
 
 function severity_reports(rng=MersenneTwister(204);
@@ -36,6 +37,11 @@ function severity_reports(rng=MersenneTwister(204);
         start!(rng, fit; history=simulation.history)
         iterate!(rng, fit, sweeps)
     end
+    # A short illustration of the two fit specifications. This run starts at
+    # the simulated history and is too short for a convergence assessment.
+    estimates = history_draws(uncertain, 1; burnin=1 + sweeps ÷ 2)
+    println("Fixed severe ascertainment = ", ascertainment.severe)
+    println("Short-run mean under the Beta(90, 10) prior = ", mean(estimates.severe))
     return (history=simulation.history, reports=reports, law=law, ascertainment=ascertainment,
             score=score, fixed=fixed, uncertain=uncertain)
 end

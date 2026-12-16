@@ -1,7 +1,7 @@
 # julia --project=. examples/attribution.jl
 using Pathogen, Random
 
-function attribution(rng=MersenneTwister(671))
+function attribution(rng=MersenneTwister(671); sweeps=5000)
     # C starts infectious. The two subsequent cases are exchangeable.
     graph = DiseaseGraph(SI)
     pop = Population(DataFrame(name=["A", "B", "C"]))
@@ -44,7 +44,7 @@ function attribution(rng=MersenneTwister(671))
                                                 Occurrence(2, later, :infection, 2.0)])
             start!(rng, fit; history=h)
         end
-        iterate!(fit, 5000; moves=(ExchangePaths(),))
+        iterate!(fit, sweeps; moves=(ExchangePaths(),))
         return fit
     end
     fit, tn = fit_orders(marginal), fit_orders(joint)
