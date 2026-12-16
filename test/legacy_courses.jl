@@ -38,19 +38,49 @@
     expected += log(0.5) - 3.5
   end
 
-  score, rates, acquisitions = Pathogen.loglikelihood(risk_parameters, risk_functions, events,
+  score, rates, acquired_ids = Pathogen.loglikelihood(risk_parameters, risk_functions, events,
                                                        population, states)
   @test score ≈ expected
-  @test acquisitions == [2]
+  @test acquired_ids == [2]
   external = TransmissionNetwork(states)
   Pathogen.update!(external, ExogenousTransmission(2))
   internal = TransmissionNetwork(states)
   Pathogen.update!(internal, EndogenousTransmission(2, 1))
-  external_terms = Pathogen._network_logprobabilities(external, rates, nothing, acquisitions, states)
-  internal_terms = Pathogen._network_logprobabilities(internal, rates, nothing, acquisitions, states)
+  external_terms = Pathogen._network_logprobabilities(external, rates, nothing, acquired_ids, states)
+  internal_terms = Pathogen._network_logprobabilities(internal, rates, nothing, acquired_ids, states)
   @test external_terms ≈ [0.0, log(0.25), 0.0]
   @test internal_terms ≈ [0.0, log(0.75), 0.0]
   @test exp(score + sum(external_terms)) + exp(score + sum(internal_terms)) ≈ exp(expected)
+
+  # Use the identical history and hazards on a fixed window. The only
+  # changes are restoring the first wait and the survival of the bystander
+  # after the final jump. Source probabilities stay conditional on that jump.
+  h = History(events, (0.0, 5.0))
+  pressure = SourceRates(1.0, population.distances)
+  rates = has_latency ? (exposure=pressure, infection=0.25) : (infection=pressure,)
+  has_removal && (rates = merge(rates, (removal=0.5,)))
+  conventional = EpidemicModel(ContinuousTimeILM, h.graph, population, states, h.window, rates)
+  joint = EpidemicModel(TNILM, h.graph, population, states, h.window, rates)
+  first_total = has_removal ? 6.5 : 6.0
+  last_total = has_removal ? 1.0 : 4.0
+  adjusted = score + log(first_total) - first_total * first(h).time -
+             last_total * (h.window[2] - last(h.events).time)
+  @test replay(conventional, h).epidemic ≈ adjusted
+  child = Episode(2, first(acquisitions(h)).id)
+  for (parent, net, terms) in ((nothing, external, external_terms),
+                               (Episode(1, 0), internal, internal_terms))
+    links = [EpisodeLink(child, parent)]
+    s = replay(joint, h; sources=links)
+    @test s.epidemic ≈ adjusted
+    @test s.source ≈ sum(terms)
+    @test TransmissionNetwork(h, links).internal == net.internal
+    @test TransmissionNetwork(h, links).external == net.external
+  end
+  empty_course = Events{course}(states)
+  empty_path = History(empty_course, h.window)
+  @test first(Pathogen.loglikelihood(risk_parameters, risk_functions, empty_course,
+                                     population, states)) == 0.0
+  @test replay(conventional, empty_path).epidemic ≈ -5 * first_total
 
   times = collect(0.0:4.0)
   infectious = [1, has_latency ? 1 : 2, 2, has_removal ? 1 : 2, has_removal ? 0 : 2]
