@@ -107,6 +107,11 @@ end
   rows = history_draws(fit, 1; burnin=101)
   @test abs(mean(rows.acquired) - expected.acquired) < 6 * history_batch_error(rows.acquired)
   @test abs(mean(rows.infectious) - expected.infectious) < 6 * history_batch_error(rows.infectious)
+  @test abs(mean(rows.events) - expected.events) < 6 * history_batch_error(rows.events)
+  times = coalesce.(rows.first_time, known.window[2])
+  @test abs(mean(times) - expected.censored) < 6 * history_batch_error(times)
+  residuals = (times .- expected.first_time) .* rows.acquired
+  @test abs(mean(residuals)) < 6 * history_batch_error(residuals)
   @test all(d -> collect(events_for(d.history, 2)) == known.events, first(fit.markov_chains).draws)
   @test all(d -> sum(replay(fit, d)) ≈ sum(d.score), first(fit.markov_chains).draws[1:100:end])
   @test summary(fit).hidden == [true, false]
@@ -116,6 +121,9 @@ end
   @test attribution.occurrence == mean(rows.acquired)
   @test sum(values(attribution.probabilities)) ≈ 1.0
   @test 0 < attribution.probabilities[(2, 1)] < 1
+  source_errors = rows.acquired .* ((2/3) .* (times .> u) .- expected.from_other)
+  @test abs(mean(source_errors)) < 6 * history_batch_error(source_errors)
+  @test attribution.probabilities[(2, 1)] ≈ (2/3) * mean(times[rows.acquired] .> u)
   @test source_probabilities(fit, 2; episode=2).probabilities === missing
   @test_throws ArgumentError source_probabilities(fit, 2; episode=0)
   fixed = MCMC(fit.problem.model, fit.problem.law, fit.problem.data; hidden=Int[])

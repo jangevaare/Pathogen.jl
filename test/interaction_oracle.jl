@@ -13,7 +13,28 @@ function interaction_oracle(u, sensitivity; stop=log(4.0))
   # The known person's tests and post-jump survival are common constants.
   pre = before - known_jump
   initial = [1.0 0.0 0.0]
-  w = initial * exp(pre * (stop/3)) * negative * exp(pre * (u - stop/3)) *
-      known_jump * exp(after * (stop - u)) * negative
-  return (acquired=1 - w[1] / sum(w), infectious=w[2] / sum(w))
+  at_jump = initial * exp(pre * (stop/3)) * negative * exp(pre * (u - stop/3)) * known_jump
+  finish = exp(after * (stop - u)) * negative
+  w = at_jump * finish
+  acquired = 1 - w[1] / sum(w)
+  # The first acquisition has an internal parent with probability 2/3
+  # if it occurs after u. Before u the only possible source is external.
+  after_u = (at_jump[1] * sum(finish[1, :]) - w[1]) / sum(w)
+
+  # The upper-right block integrates the expected reward earned along
+  # paths with the same evidence. Time never infected gives min(first,T).
+  # Each off-diagonal transition earns one unit in the jump-count check.
+  function expectation(reward)
+    extend(q) = [q reward(q); zeros(3, 3) q]
+    mark(d) = Diagonal(repeat(diag(d), 2))
+    v = [initial zeros(1, 3)] * exp(extend(pre) * (stop/3)) * mark(negative) *
+        exp(extend(pre) * (u - stop/3)) * mark(known_jump) *
+        exp(extend(after) * (stop - u)) * mark(negative)
+    return sum(v[4:6]) / sum(w)
+  end
+  censored = expectation(q -> Diagonal([1.0, 0.0, 0.0]))
+  events = expectation(q -> q - Diagonal(diag(q)))
+  return (acquired=acquired, infectious=w[2] / sum(w), events=events, censored=censored,
+          first_time=(censored - (1 - acquired) * stop) / acquired,
+          from_other=(2/3) * after_u / acquired)
 end
