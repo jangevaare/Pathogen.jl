@@ -65,8 +65,15 @@ function compare_sir(output; smoke=false, suites=MAIN_SUITES)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    paths = filter(x -> x != "--smoke", ARGS)
-    isempty(paths) && error("Expected OUTPUT_DIRECTORY [SUITE...] [--smoke]")
+    paths = filter(x -> !(x in ("--smoke","--figures")), ARGS)
+    isempty(paths) && error("Expected OUTPUT_DIRECTORY [SUITE...] [--smoke] [--figures]")
     suites = length(paths) == 1 ? MAIN_SUITES : paths[2:end]
     compare_sir(first(paths); suites, smoke="--smoke" in ARGS)
+    if "--figures" in ARGS
+        # Load plotting only after every timed transition has finished.
+        include("figures.jl")
+        for suite in suites
+            draw_comparison(joinpath(first(paths), suite), SIR_COMPARISONS[suite])
+        end
+    end
 end
