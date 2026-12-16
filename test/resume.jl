@@ -111,22 +111,26 @@ end
   test_adaptation_samples(mc, 2)
 end
 
-@testset "Distributed continuation preserves each chain RNG" for phylo in (false, true)
+@testset "Distributed continuation preserves each chain RNG" for phylo in (false, true),
+                                                                interval in (0, 4)
   @test nprocs() > 1
   whole = resume_fixture(phylo; chains=2)
   resumed = deepcopy(whole)
   a, b = StableRNG(11235), StableRNG(11235)
-  options = (adapt_cov=4, adapt_until=9, progress=false, event_batches=3)
+  options = (adapt_cov=interval, adapt_until=9, progress=false, event_batches=3)
   iterate!(a, whole, 13, 0.065; options...)
   iterate!(b, resumed, 4, 0.065; options...)
   iterate!(b, resumed, 3, 0.065; options...)
-  iterate!(b, resumed, 6, 0.065; options...)
+  iterate!(b, resumed, 2, 0.065; options...)
+  at_cutoff = resume_covariances.(resumed.markov_chains)
+  iterate!(b, resumed, 4, 0.065; options...)
 
   @test rand(copy(a), UInt64, 8) == rand(copy(b), UInt64, 8)
+  @test isequal(at_cutoff, resume_covariances.(resumed.markov_chains))
   @test isequal(rng_snapshot.(whole.markov_chains), rng_snapshot.(resumed.markov_chains))
   for (expected, actual) in zip(whole.markov_chains, resumed.markov_chains)
     @test rand(copy(expected.chain_rng), UInt64, 8) == rand(copy(actual.chain_rng), UInt64, 8)
     @test isequal(resume_covariances(expected), resume_covariances(actual))
-    test_adaptation_samples(actual, 9)
+    test_adaptation_samples(actual, interval == 0 ? 0 : 9)
   end
 end
