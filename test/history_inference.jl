@@ -124,6 +124,16 @@ end
   source_errors = rows.acquired .* ((2/3) .* (times .> u) .- expected.from_other)
   @test abs(mean(source_errors)) < 6 * history_batch_error(source_errors)
   @test attribution.probabilities[(2, 1)] ≈ (2/3) * mean(times[rows.acquired] .> u)
+  # For the known acquisition, average across all possible parent episodes.
+  to_other = [(2/3) * (state_at(d.history, 1, u; side=:left) == :I)
+              for d in first(fit.markov_chains).draws[102:end]]
+  sources = source_probabilities(fit, 2; burnin=101)
+  @test sources.occurrence == 1
+  @test 1 - sources.probabilities[nothing] ≈ mean(to_other)
+  @test abs(mean(to_other) - expected.to_other) < 6 * history_batch_error(to_other)
+  # Checked separately by integrating over the first infection time and
+  # the sum of the recovery and reacquisition waits after u.
+  @test expected.return_chain ≈ 0.008517150828926313
   @test source_probabilities(fit, 2; episode=2).probabilities === missing
   @test_throws ArgumentError source_probabilities(fit, 2; episode=0)
   fixed = MCMC(fit.problem.model, fit.problem.law, fit.problem.data; hidden=Int[])
