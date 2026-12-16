@@ -11,6 +11,12 @@ mutable struct MarkovChain{S <: DiseaseStateSequence, M <: ILM}
   network_logprobabilities::Vector{Float64}
   Σrp::OnlineStats.CovMatrix
   Σsm::Union{Nothing, OnlineStats.CovMatrix}
+  # The online moments may already include part of the next adaptation window.
+  # These matrices were in effect at the last completed boundary.
+  adapted_Σrp::Union{Nothing, Matrix{Float64}}
+  adapted_Σsm::Union{Nothing, Matrix{Float64}}
+  # A distributed chain advances its own stream across calls on any worker.
+  chain_rng::Union{Nothing, MersenneTwister}
 
   function MarkovChain{S, M}(e::Events{S},
                              n::TransmissionNetwork,
@@ -20,7 +26,8 @@ mutable struct MarkovChain{S <: DiseaseStateSequence, M <: ILM}
                              S <: DiseaseStateSequence,
                              M <: TNILM}
     return new{S, M}(0, [e], [n], [rp], nothing, [lp + sum(network_logprobabilities)],
-                     lp, network_logprobabilities, OnlineStats.CovMatrix(), nothing)
+                     lp, network_logprobabilities, OnlineStats.CovMatrix(), nothing,
+                     nothing, nothing, nothing)
   end
 
   function MarkovChain{S, M}(e::Events{S},
@@ -32,7 +39,8 @@ mutable struct MarkovChain{S <: DiseaseStateSequence, M <: ILM}
                              S <: DiseaseStateSequence,
                              M <: PhyloILM}
     return new{S, M}(0, [e], [n], [rp], [sm], [lp + sum(network_logprobabilities)],
-                     lp, network_logprobabilities, OnlineStats.CovMatrix(), OnlineStats.CovMatrix())
+                     lp, network_logprobabilities, OnlineStats.CovMatrix(), OnlineStats.CovMatrix(),
+                     nothing, nothing, nothing)
   end
 end
 
