@@ -128,6 +128,9 @@ end
     @test e.infection == obs.infection
     @test e.removal == obs.removal
     @test e.exposure === nothing || e.exposure == e.infection
+    event = Pathogen.Event{T}(1.0, 2, State_I)
+    @test generate(rng, Pathogen.Event, event, 1.0, extents, obs, e) === event
+    @test generate(rng, Pathogen.Event, event, 1.0, extents, obs, e, network) === event
     for fixed in (nothing, network)
       ids = findall(isfinite, convert(Vector{Float64}, e))
       new, forward = Pathogen._propose_events(rng, e, ids, 1.0, extents, obs, fixed)
