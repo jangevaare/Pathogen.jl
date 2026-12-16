@@ -1,5 +1,7 @@
 [deps]
 AbstractMCMC = "80f14c24-f653-4e6a-9b94-39d6b0f70001"
+CSV = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
+Distances = "b4f34e82-e78d-54a5-968a-f98e89d6e8f7"
 FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
 LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
 MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
@@ -13,6 +15,8 @@ Pathogen = {path = "../.."}
 
 [compat]
 AbstractMCMC = "5.18"
+CSV = "0.10, 1"
+Distances = "0.10"
 FFTW = "1"
 LogDensityProblems = "2"
 MCMCDiagnosticTools = "0.3.15"

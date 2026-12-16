@@ -16,7 +16,11 @@ Pathogen.jl is a Julia package for individual-level models of infectious disease
 
 ![Parameter traces and simulated counts compared with the middle 95% of sampled counts](examples/SIR%20Simulation/posterior.png)
 
-Pathogen.jl infers transmission pathways (i.e. who-infected-who). This inference is completed using a Gibbs step in our specialized MCMC algorithm. This specialized MCMC algorithm also performs event time data augmentation. A detailed overview of this algorithm can be found [here](https://arxiv.org/abs/2002.05850).
+Pathogen.jl infers transmission pathways and unobserved event times.
+TN-ILM redraws the transmission network from its conditional distribution.
+PhyloILM also accounts for the sequence likelihood when proposing parents.
+See the [algorithm overview](https://arxiv.org/abs/2002.05850) and
+[multi-chain example](examples/sampler_swaps.jl).
 
 ## Installation
 
@@ -115,14 +119,22 @@ keeps adapting. Set `adapt_cov=0` for a fixed starting covariance.
 The new PhyloILM sampler makes separate risk and substitution decisions.
 The scalar entry point retains the joint proposal.
 
+For SIR with fixed nonnegative rates, finite observation windows and no
+additional network prior, see `SIRTimeGibbs(link_rate=1.0, reversals=100)`
+in the [TN example](examples/sampler_swaps.jl).
+This updates each date and shifts groups of strongly linked infections
+together. Reversals propose a different infection order and reassign
+the affected parents. The threshold is a rate in your model's time units.
+Both settings are specific to this example. Use the
+default network update for this sampler. See the [conditional derivation
+and restrictions](benchmark/mixing/sir_times.md) before using it.
+
 Initialization now retains a finite observed removal for a person already
 infectious at the start. Revision `e88fda4` dropped that event. This can
 change the likelihood and fitted histories, even with the same RNG seed.
 
 On modern Julia load the optional diagnostic and plotting packages in your
-environment. The optional project in `benchmark/mixing` uses Julia 1.11 or later.
-Instantiate it with `julia --project=benchmark/mixing -e 'using Pkg; Pkg.instantiate()'`.
-Run `julia --project=benchmark/mixing test/optional.jl` to check the extension.
+environment. See the [setup and runnable example](benchmark/mixing/README.md).
 
 ```julia
 using Plots
