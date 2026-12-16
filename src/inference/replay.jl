@@ -4,15 +4,22 @@
 function _course_observation_score(m::MCMC{S}, events) where S
   obs, ee = m.event_observations, m.event_extents
   for i in eachindex(obs.infection)
-    for state in _destinations(S)
+    pending = false
+    for edge in _course(S)
+      pending = pending || edge.from == m.starting_states[i]
+      state = edge.to
       t = events[state][i]
       report = state == State_E ? obs.infection[i] : obs[state][i]
-      if !isfinite(t)
-        isequal(t, report) || return -Inf
-        continue
+      if !pending
+        t == -Inf || return -Inf
+        (state == State_E || report == -Inf || isnan(report)) || return -Inf
+      elseif isnan(report) || (state == State_R && isnan(events.infection[i]))
+        isnan(t) || return -Inf
+      else
+        isfinite(t) && isfinite(report) || return -Inf
+        lo, hi = _bounds(i, state, ee, obs, events)
+        lo <= t <= hi || return -Inf
       end
-      lo, hi = _bounds(i, state, ee, obs, events)
-      lo <= t <= hi || return -Inf
     end
   end
   return 0.0

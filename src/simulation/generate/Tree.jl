@@ -14,7 +14,9 @@ end
 # replaces constructing a separate list of all descendants for every person.
 function _significant_transmissions(event_times, network::TransmissionNetwork, children)
   n = individuals(network)
-  latest = [isnan(event_times[i, 2]) ? -Inf : event_times[i, 2] for i in 1:n]
+  # A sample recorded at -Inf still makes its ancestral lineage observable.
+  has_sample = [!isnan(event_times[i, 2]) for i in 1:n]
+  latest = [has_sample[i] ? event_times[i, 2] : -Inf for i in 1:n]
   pending = length.(children)
   ready = findall(iszero, pending)
   processed = 0
@@ -24,13 +26,15 @@ function _significant_transmissions(event_times, network::TransmissionNetwork, c
     parent = _source(child, network)
     if parent !== nothing
       latest[parent] = max(latest[parent], latest[child])
+      has_sample[parent] |= has_sample[child]
       pending[parent] -= 1
       pending[parent] == 0 && push!(ready, parent)
     end
   end
   processed == n || throw(ArgumentError("Transmission network contains a cycle"))
-  return [event_times[i, 1] == -Inf ||
-          ((network.external[i] || _source(i, network) !== nothing) && latest[i] >= event_times[i, 1]) for i in 1:n]
+  return [has_sample[i] && (event_times[i, 1] == -Inf ||
+          ((network.external[i] || _source(i, network) !== nothing) && latest[i] >= event_times[i, 1]))
+          for i in 1:n]
 end
 
 function _pathway_from(

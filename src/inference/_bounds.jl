@@ -1,3 +1,22 @@
+function _infection_report_bounds(id, extents, obs, events::Events{T}) where T
+  lower = obs.infection[id] - extents.infection[2]
+  upper = obs.infection[id] - extents.infection[1]
+  # An initial exposure has no known start time for the latent-period bound.
+  if State_E ∈ T && events.exposure[id] != -Inf
+    lower = max(lower, events.exposure[id] + extents.exposure[1])
+    upper = min(upper, events.exposure[id] + extents.exposure[2])
+  end
+  return lower, upper
+end
+
+function _removal_report_bounds(id, extents, obs)
+  lower = obs.removal[id] - extents.removal[2]
+  # A known initial infection can have a removal report and no onset report.
+  onset = obs.infection[id]
+  isnan(onset) || (lower = max(lower, onset))
+  return lower, obs.removal[id] - extents.removal[1]
+end
+
 function _bounds(
   id::Int64,
   new_state::DiseaseState,
@@ -25,18 +44,14 @@ function _bounds(
     end
   elseif new_state == State_I
     path_from = _pathway_from(id, network, depth = 1)
+    lower, upper = _infection_report_bounds(id, extents, obs, events)
+    lowerbounds, upperbounds = [lower], [upper]
     if State_E ∈ T
-      lowerbounds = [obs.infection[id] - extents.infection[2]
-                     events.exposure[id] + extents.exposure[1]]
-      upperbounds = [obs.infection[id] - extents.infection[1]
-                     events.exposure[id] + extents.exposure[2]]
       if length(path_from) > 1
         child_hosts = path_from[2:end]
         append!(upperbounds, events.exposure[child_hosts])
       end
-    elseif State_E ∉ T
-      lowerbounds = [obs.infection[id] - extents.infection[2]]
-      upperbounds = [obs.infection[id] - extents.infection[1]]
+    else
       path_to = _pathway_to(id, network, depth = 1)
       if length(path_from) > 1
         child_hosts = path_from[2:end]
@@ -56,9 +71,8 @@ function _bounds(
     end
   elseif new_state == State_R
     path_from = _pathway_from(id, network, depth = 1)
-    lowerbounds = [obs.removal[id] - extents.removal[2]
-                   obs.infection[id]]
-    upperbounds = [obs.removal[id] - extents.removal[1]]
+    lower, upper = _removal_report_bounds(id, extents, obs)
+    lowerbounds, upperbounds = [lower], [upper]
     if length(path_from) > 1
       child_hosts = path_from[2:end]
       if T == SEIR
@@ -102,29 +116,16 @@ function _bounds(
     T <: DiseaseStateSequence,
     M<: ILM}
 
-  if new_state == State_E
-    lowerbounds = [events.infection[id] - extents.exposure[2]]
-    upperbounds = [events.infection[id] - extents.exposure[1]]
+  lowerbound, upperbound = if new_state == State_E
+    (events.infection[id] - extents.exposure[2], events.infection[id] - extents.exposure[1])
   elseif new_state == State_I
-    if State_E ∈ T
-      lowerbounds = [obs.infection[id] - extents.infection[2]
-                     events.exposure[id] + extents.exposure[1]]
-      upperbounds = [obs.infection[id] - extents.infection[1]
-                     events.exposure[id] + extents.exposure[2]]
-    elseif State_E ∉ T
-      lowerbounds = [obs.infection[id] - extents.infection[2]]
-      upperbounds = [obs.infection[id] - extents.infection[1]]
-    end
+    _infection_report_bounds(id, extents, obs, events)
   elseif new_state == State_R
-    lowerbounds = [obs.removal[id] - extents.removal[2]
-                   obs.infection[id]]
-    upperbounds = [obs.removal[id] - extents.removal[1]]
+    _removal_report_bounds(id, extents, obs)
   end
-  @debug "Transition of $id into $new_state with bounds: \n  [max($(round.(lowerbounds, digits=3))),\n   min($(round.(upperbounds, digits=3)))]"
-  lowerbound = maximum(lowerbounds)
-  upperbound = minimum(upperbounds)
+  @debug "Transition of $id into $new_state with bounds: [$lowerbound, $upperbound]"
   if lowerbound > upperbound
-    @warn "Lower > upper bound for transition of i=$id into $new_state" lower = lowerbounds upper = upperbounds
+    @warn "Lower > upper bound for transition of i=$id into $new_state" lower = lowerbound upper = upperbound
   end
   return lowerbound, upperbound
 end

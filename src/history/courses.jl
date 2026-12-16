@@ -16,16 +16,23 @@ end
     History(events::Events, window)
 
 Convert a one-pass history to explicit occurrences. Simultaneous finite
-jumps and jumps outside the process window cannot be converted.
+jumps and jumps outside the process window cannot be converted. Entries
+at -Inf must form a prefix of each person's course.
 """
 function History(events::Events{S}, window) where S
   n = individuals(events)
-  initial = [state_at(events, i, -Inf) for i in 1:n]
+  course = _course(S)
+  initial = fill(first(course).from, n)
   jumps = Occurrence[]
-  for (k, edge) in enumerate(_course(S)), i in 1:n
+  for (k, edge) in enumerate(course), i in 1:n
     t = events[edge.to][i]
-    (isnan(t) || t == -Inf) && continue
-    push!(jumps, Occurrence((k - 1) * n + i, i, edge.name, t))
+    if t == -Inf
+      initial[i] == edge.from ||
+        throw(ArgumentError("Initial event dates must form a prefix of the course for individual $i"))
+      initial[i] = edge.to
+    elseif !isnan(t)
+      push!(jumps, Occurrence((k - 1) * n + i, i, edge.name, t))
+    end
   end
   return History(DiseaseGraph(S), initial, window, jumps)
 end

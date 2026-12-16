@@ -71,51 +71,62 @@ end
 function generate(
   rng::AbstractRNG,
   ::Type{Events},
-  obs::EventObservations{T, M},
-  extents::EventExtents{T}) where {
-  T <: DiseaseStateSequence,
-  M <: ILM}
-  events = Events{T}(individuals(obs))
-  exposed_state = State_E ∈ T
-  removed_state = State_R ∈ T
-  for i = 1:individuals(obs)
+  obs::EventObservations{T},
+  extents::EventExtents{T}) where T <: DiseaseStateSequence
+  states = fill(State_S, individuals(obs))
+  for i in eachindex(states)
     if obs.infection[i] == -Inf
-      update!(events, Event{T}(-Inf, i, State_I))
-      if exposed_state
-        update!(events, Event{T}(-Inf, i, State_E))
-      end
-    elseif !isnan(obs.infection[i])
-      i_lb = obs.infection[i] - extents.infection[2]
-      i_ub = obs.infection[i] - extents.infection[1]
-      i_time = i_lb == i_ub ? i_lb : rand(rng, Uniform(i_lb, i_ub))
-      update!(events, Event{T}(i_time, i, State_I))
-      if exposed_state
-        e_lb = i_time - extents.exposure[2]
-        e_ub = i_time - extents.exposure[1]
-        e_time = e_lb == e_ub ? e_lb : rand(rng, Uniform(e_lb, e_ub))
-        update!(events, Event{T}(e_time, i, State_E))
-      end
-    else
-      continue
-    end
-    # Conditioning on infection at the start leaves a later observed removal
-    # in the history. Omitting it would keep the initial source infectious.
-    if removed_state && !isnan(obs.removal[i])
-      r_lb = max(obs.infection[i], obs.removal[i] - extents.removal[2])
-      r_ub = obs.removal[i] - extents.removal[1]
-      r_time = r_lb == r_ub ? r_lb : rand(rng, Uniform(r_lb, r_ub))
-      update!(events, Event{T}(r_time, i, State_R))
+      states[i] = State_R ∈ T && obs.removal[i] == -Inf ? State_R : State_I
     end
   end
-  return events
+  return generate(rng, Events, obs, extents, states)
 end
 
 function generate(
   rng::AbstractRNG,
   ::Type{Events},
-  mcmc::MCMC{T}) where {
-  T <: DiseaseStateSequence}
-  return generate(rng, Events, mcmc.event_observations, mcmc.event_extents)
+  obs::EventObservations{T},
+  extents::EventExtents{T},
+  starting_states::DiseaseStates) where T <: DiseaseStateSequence
+  length(starting_states) == individuals(obs) ||
+    throw(DimensionMismatch("Observations and starting states must have equal lengths"))
+  events = Events{T}(starting_states)
+  for i in eachindex(starting_states)
+    report = obs.infection[i]
+    if events.infection[i] == -Inf
+      (report == -Inf || isnan(report)) ||
+        throw(ArgumentError("Infection report conflicts with starting state for individual $i"))
+    elseif !isnan(report)
+      isfinite(report) ||
+        throw(ArgumentError("Expected a finite infection report for individual $i"))
+      i_lb = report - extents.infection[2]
+      i_ub = report - extents.infection[1]
+      i_time = i_lb == i_ub ? i_lb : rand(rng, Uniform(i_lb, i_ub))
+      events.infection[i] = i_time
+      if State_E ∈ T && events.exposure[i] != -Inf
+        e_lb = i_time - extents.exposure[2]
+        e_ub = i_time - extents.exposure[1]
+        events.exposure[i] = e_lb == e_ub ? e_lb : rand(rng, Uniform(e_lb, e_ub))
+      end
+    end
+    if State_R ∈ T && !isnan(events.infection[i])
+      report = obs.removal[i]
+      if events.removal[i] == -Inf
+        (report == -Inf || isnan(report)) ||
+          throw(ArgumentError("Removal report conflicts with starting state for individual $i"))
+      elseif !isnan(report)
+        isfinite(report) ||
+          throw(ArgumentError("Expected a finite removal report for individual $i"))
+        r_lb, r_ub = _removal_report_bounds(i, extents, obs)
+        events.removal[i] = r_lb == r_ub ? r_lb : rand(rng, Uniform(r_lb, r_ub))
+      end
+    end
+  end
+  return events
+end
+
+function generate(rng::AbstractRNG, ::Type{Events}, mcmc::MCMC)
+  return generate(rng, Events, mcmc.event_observations, mcmc.event_extents, mcmc.starting_states)
 end
 
 function _event_bounds(event, extents, obs, events, network)

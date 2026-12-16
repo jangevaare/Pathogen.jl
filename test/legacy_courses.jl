@@ -107,3 +107,88 @@ end
   @test posterior.external ≈ mean(network.external for network in networks)
   @test posterior.internal ≈ mean(network.internal for network in networks)
 end
+
+@testset "Initially exposed people retain their initial stage" for course in (SEI, SEIR),
+    model in (TNILM, ContinuousTimeILM, PhyloILM)
+  simulation, priors, _, _ = rng_fixture(course, model == PhyloILM)
+  initial = [State_E, State_E, State_S, State_S, State_S]
+  onset = [1.5, NaN, 4.0, NaN, NaN]
+  removed = [5.0, NaN, NaN, NaN, NaN]
+  distinct_reports = Union{Nothing,RNASeq}[RNASeq("AC"), nothing, RNASeq("AG"), nothing, nothing]
+  if course == SEIR
+    extents = EventExtents{SEIR}((0.1, 0.3), (0.1, 0.4), 0.5)
+    observations = model == PhyloILM ? EventObservations{SEIR}(onset, removed, distinct_reports) :
+                                      EventObservations{SEIR}(model, onset, removed)
+  else
+    extents = EventExtents{SEI}((0.1, 0.3), (0.1, 0.4))
+    observations = model == PhyloILM ? EventObservations{SEI}(onset, distinct_reports) :
+                                      EventObservations{SEI}(model, onset)
+  end
+  fit = rng_mcmc(observations, simulation, priors, extents, initial)
+  rng = MersenneTwister(28)
+  start!(rng, fit; attempts=3)
+  chain = first(fit.markov_chains)
+  first_draw = first(chain.events)
+  expected_bounds = (onset[1] - 0.4, onset[1] - 0.1)
+  @test Pathogen._bounds(1, State_I, extents, observations, first_draw) == expected_bounds
+  if model != ContinuousTimeILM
+    network = first(chain.transmission_network)
+    @test Pathogen._bounds(1, State_I, extents, observations, first_draw, network) == expected_bounds
+    @test network.external[1:2] == [true, true]
+    @test network.internal[1, 3]
+  end
+  options = model == TNILM ? (condition_on_network=true,) :
+            model == PhyloILM ? (split_parameters=true,) : NamedTuple()
+  iterate!(rng, fit, 3, 0.08; adapt_cov=0, event_batches=2, progress=false, options...)
+  for (k, draw) in enumerate(chain.events)
+    @test draw.exposure[1:2] == [-Inf, -Inf]
+    @test expected_bounds[1] <= draw.infection[1] <= expected_bounds[2]
+    @test isnan(draw.infection[2])
+    @test state_at(draw, 1, 0.0) == State_E
+    @test state_at(draw, 2, 0.0) == state_at(draw, 2, 7.0) == State_E
+    score = replay(fit, chain, k)
+    @test score.observation == score.source == 0.0
+    @test sum(score) ≈ chain.log_posterior[k]
+  end
+  converted = History(last(chain.events), (0.0, 7.0))
+  @test converted.initial == initial
+  @test [event.individual for event in acquisitions(converted)] == [3]
+  @test isequal(convert(Matrix{Float64}, Events{course}(converted)),
+                convert(Matrix{Float64}, last(chain.events)))
+
+  bad_draw = copy(first_draw)
+  bad_draw.exposure[1] = NaN
+  @test Pathogen._course_observation_score(fit, bad_draw) == -Inf
+  bad_draw = copy(first_draw)
+  bad_draw.exposure[3] = -Inf
+  @test Pathogen._course_observation_score(fit, bad_draw) == -Inf
+end
+
+@testset "Initial infectious and removed states with missing reports" for course in (SIR, SEIR)
+  simulation, priors, _, _ = rng_fixture(course, false)
+  initial = [State_I, State_I, State_R, State_R, State_S]
+  onset = [-Inf, NaN, NaN, -Inf, NaN]
+  removed = [5.0, 6.0, NaN, -Inf, NaN]
+  observations = EventObservations{course}(onset, removed)
+  extents = course == SEIR ? EventExtents{SEIR}(0.5, 0.5, 1.0) : EventExtents{SIR}(0.5, 1.0)
+  fit = rng_mcmc(observations, simulation, priors, extents, initial)
+  rng = MersenneTwister(32)
+  start!(rng, fit; attempts=2)
+  chain = first(fit.markov_chains)
+  draw = first(chain.events)
+  @test draw.infection[1:4] == fill(-Inf, 4)
+  @test 4.0 <= draw.removal[1] <= 5.0
+  @test 5.0 <= draw.removal[2] <= 6.0
+  @test draw.removal[3:4] == [-Inf, -Inf]
+  @test History(draw, (0.0, 7.0)).initial == initial
+  @test replay(fit, chain, 1).observation == 0.0
+  @test sum(replay(fit, chain, 1)) ≈ chain.log_posterior[1]
+  onset[5] = -Inf
+  @test_throws ArgumentError generate(rng, Events, fit)
+end
+
+@testset "Initial event sentinels must form a course prefix" begin
+  @test_throws ArgumentError History(Events{SEI}([NaN], [-Inf]), (0.0, 3.0))
+  @test_throws ArgumentError History(Events{SEIR}([-Inf], [NaN], [-Inf]), (0.0, 3.0))
+  @test_throws ArgumentError History(Events{SIR}([1.0], [-Inf]), (0.0, 3.0))
+end

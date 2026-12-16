@@ -118,6 +118,25 @@ end
     data = NodeRNA(leaves[2] => sequences[2], leaves[3] => sequences[3])
     @test Pathogen.PhyloModels.loglikelihood(tree, JC69(rate), data) ≈ expected
   end
+
+  @testset "Wholly unsampled initial lineage is pruned" begin
+    events = Events{SEI}([-Inf, -Inf, 2.0], [NaN, -Inf, 3.0])
+    sequences = Union{Nothing,RNASeq}[nothing, RNASeq("AC"), RNASeq("AG")]
+    observations = EventObservations{SEI}([NaN, -Inf, 4.0], sequences)
+    internal = falses(3, 3)
+    internal[2, 3] = true
+    network = TransmissionNetwork([true, true, false], internal)
+    tree, leaves = generate(Tree, events, observations, network)
+    # Prune person 1 and retain person 2's sample at -Inf and sampled descendant.
+    check_generated_tree(tree, leaves, [nothing, 4, 6], [
+      (1, 2, 0.0),
+      (2, 3, 0.0),
+      (3, 4, 0.0),
+      (3, 5, 0.0),
+      (5, 6, 2.0),
+    ])
+    @test sort(findleaves(tree)) == [4, 6]
+  end
 end
 
 @testset "Source sample simultaneous with transmission" begin
