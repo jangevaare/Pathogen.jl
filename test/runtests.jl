@@ -794,4 +794,6 @@ include("event_proposals.jl")
 
 include("network_probabilities.jl")
 
+include("resume.jl")
+
 include("tree_invariants.jl")

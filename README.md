@@ -84,12 +84,12 @@ sequences, chain initialization, proposals, and acceptance decisions. The same
 RNG-first convention applies to stochastic `generate` methods and the internal
 `initialize`, `update!`, and `_accept` methods.
 
-For multiple chains, `start!` and `iterate!` draw one `UInt64` seed per chain
-from the supplied RNG in chain order and create independent `MersenneTwister`
-streams on the workers. Results therefore do not depend on worker scheduling.
-A single chain uses the supplied RNG directly. Keep and reuse the RNG when
-continuing a run; chains do not store RNG state. Exact streams may differ across
-Julia and dependency versions, and between single-chain and multi-chain runs.
+With multiple chains, `start!` seeds independent initialization streams.
+The first call to `iterate!` draws one `UInt64` per chain in chain order.
+Each chain keeps its own `MersenneTwister` for later calls, independent of
+worker scheduling. A single chain uses the supplied RNG directly. Keep and
+reuse that RNG when continuing the chain. Exact streams may differ across
+Julia and dependency versions and between single-chain and multi-chain runs.
 
 ## Inference performance
 
