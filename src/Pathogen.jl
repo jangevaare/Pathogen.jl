@@ -77,6 +77,7 @@ module Pathogen
   include("inference/start!.jl")
   include("inference/iterate!.jl")
   include("inference/summary.jl")
+  include("inference/diagnostics.jl")
 
   # Visualization
   include("visualization/epidemic_curve.jl")
@@ -87,6 +88,7 @@ module Pathogen
   include("visualization/transmission_network_distribution.jl")
   include("visualization/degree_distribution.jl")
   include("visualization/trace.jl")
+  include("visualization/diagnostic_trace.jl")
 
   # re-export PhyloModels, DataFrames, Distributions
   for pkg in [PhyloModels, DataFrames, Distributions]
@@ -114,5 +116,6 @@ module Pathogen
     Events, EventObservations, EventExtents,
     observe,
     MCMC, start!, iterate!,
+    diagnostic_draws, diagnostic_values, diagnostic_movement, diagnostics, diagnostic_trace,
     summary, mean, mode, innerjoin, leftantijoin
 end

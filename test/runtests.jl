@@ -798,4 +798,8 @@ include("network_statistics.jl")
 
 include("resume.jl")
 
+include("diagnostics.jl")
+
+include("diagnostic_trace.jl")
+
 include("tree_invariants.jl")
