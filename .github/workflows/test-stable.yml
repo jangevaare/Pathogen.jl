@@ -47,6 +47,34 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  optional-samplers:
+    runs-on: ubuntu-latest
+    env:
+      JULIA_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '1'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      GKSwstype: '100'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/compiled
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/scratchspaces
+          key: optional-${{ runner.os }}-${{ hashFiles('**/Project.toml') }}
+      - name: Resolve optional dependencies in the benchmark project
+        run: julia --project=benchmark/mixing -e 'using Pkg; Pkg.instantiate()'
+      - name: Check conditional samplers and next-sweep continuation
+        run: julia --project=benchmark/mixing test/optional.jl
+      - name: Run the paired sampler example without replacing notebook output
+        run: julia --project=benchmark/mixing examples/sampler_swaps.jl --smoke
+
   # Only the upload job can request a short-lived Codecov credential.
   coverage:
     needs: test
