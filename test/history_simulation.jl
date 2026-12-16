@@ -90,3 +90,21 @@ end
   @test isfinite(sum(replay(m, sim.history; sources=sim.sources)))
   @test length(sim.sources) == length(collect(acquisitions(sim.history)))
 end
+
+@testset "Represent a network by person only when lossless" begin
+  g = DiseaseGraph(:SIS)
+  h = History(g, [:S, :S], (0, 5), [Occurrence(1, 1, :acquire, 1),
+                                     Occurrence(2, 2, :acquire, 2),
+                                     Occurrence(3, 1, :recover, 3)])
+  a, b = Episode(1, 1), Episode(2, 2)
+  links = [EpisodeLink(a, nothing), EpisodeLink(b, a)]
+  view = TransmissionNetwork(h, links)
+  @test view.external == [true, false]
+  @test view.internal == Bool[0 1; 0 0]
+  @test_throws ArgumentError TransmissionNetwork(h, [links[1]])
+  @test_throws ArgumentError TransmissionNetwork(retime(h, 1, 2.5), links)
+  h2 = History(g, h.initial, h.window, [h.events; Occurrence(4, 1, :acquire, 4)])
+  @test_throws ArgumentError TransmissionNetwork(h2, [links; EpisodeLink(Episode(1, 4), b)])
+  seir = History(DiseaseGraph(SEIR), [:E, :R, :I, :S], (0, 1))
+  @test TransmissionNetwork(seir, EpisodeLink[]).external == [true, true, true, false]
+end

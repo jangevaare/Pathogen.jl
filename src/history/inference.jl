@@ -1,0 +1,206 @@
+# The problem travels to a worker without the other chains' saved histories.
+struct HistoryProblem{M,L,D,P,R}
+  model::M
+  law::L
+  data::D
+  parameters::P
+  priors::R
+  hidden::Vector{Int}
+  nmax::Int
+end
+
+"""A supported history, its parameters, any retained links, and the target score."""
+struct HistoryDraw{P,L}
+  history::History
+  parameters::P
+  sources::L
+  score::HistoryScore
+end
+
+mutable struct HistoryChain{D}
+  current::D
+  draws::Vector{D}
+  chain_rng::MersenneTwister
+end
+Base.length(mc::HistoryChain) = length(mc.draws) - 1
+
+struct HistoryMCMC{P,C}
+  problem::P
+  markov_chains::Vector{C}
+end
+_model_only(fit::HistoryMCMC) = fit.problem
+
+function Base.show(io::IO, fit::HistoryMCMC)
+  print(io, fit.problem.model, ", ", length(fit.markov_chains), " history chains")
+end
+
+function _parameters_from_vector(p, priors, x)
+  length(x) == length(priors) || throw(DimensionMismatch("Expected a value per prior"))
+  return merge(p, NamedTuple{keys(priors)}(Tuple(Float64.(x))))
+end
+_parameter_vector(p, priors) = Float64[getproperty(p, k) for k in keys(priors)]
+
+"""
+    MCMC(model::EpidemicModel, [law, data]; parameters=NamedTuple(),
+         priors=NamedTuple(), hidden=eachindex(model.initial), nmax=100000)
+    MCMC(observations::HistoryObservations; kwargs...)
+
+Fit a complete roster over fixed follow-up. `hidden` contains the people
+whose entire paths can be resampled. For a subset, supply a supported
+history to `start!` to specify the other paths. An empty set fixes all
+paths. Observation data never implicitly fix a person's infection status.
+
+`parameters` contains fixed values and starting values. A named independent
+continuous prior in `priors` makes that scalar parameter uncertain. Rate and
+observation callbacks both receive the parameter named tuple. Starting
+values are never copied from a simulation by `MCMC(observations)`.
+"""
+function MCMC(m::EpidemicModel{M}, law=nothing, data=nothing;
+              parameters::NamedTuple=NamedTuple(), priors::NamedTuple=NamedTuple(),
+              hidden=eachindex(m.initial), nmax::Integer=100000) where M
+  law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
+  people = collect(Int, hidden)
+  allunique(people) && all(i -> 1 <= i <= length(m.initial), people) ||
+    throw(ArgumentError("Hidden individuals must be distinct roster indices"))
+  nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
+  for (key, prior) in pairs(priors)
+    haskey(parameters, key) || throw(ArgumentError("Missing starting value for $key"))
+    prior isa ContinuousUnivariateDistribution ||
+      throw(ArgumentError("Expected a continuous univariate prior for $key"))
+  end
+  p = _parameters_from_vector(parameters, priors, _parameter_vector(parameters, priors))
+  problem = HistoryProblem(m, law, data, p, priors, people, Int(nmax))
+  links = M == TNILM ? Vector{EpisodeLink} : Nothing
+  chain = HistoryChain{HistoryDraw{typeof(p),links}}
+  return HistoryMCMC(problem, chain[])
+end
+MCMC(obs::HistoryObservations; kwargs...) = MCMC(obs.model, obs.law, obs.data; kwargs...)
+
+function _candidate(work, problem, h, p)
+  score = _score!(work, problem.model, h, p, problem.law, problem.data, problem.priors)
+  isfinite(_marginal(score)) && _has_support(problem.model, h, p) || return nothing
+  return score
+end
+
+# A collapsed update in a joint chain must restore the current conditional
+# before another transition, diagnostic or saved draw can see the result.
+function _complete(rng, m::EpidemicModel{TNILM}, h, p, score)
+  links, term = _draw_sources(rng, m, h, p)
+  return HistoryDraw(h, p, links, _with_source(score, term))
+end
+function _complete(rng, m::EpidemicModel{ContinuousTimeILM}, h, p, score)
+  return HistoryDraw(h, p, nothing, _with_source(score, 0.0))
+end
+
+_snapshot(draw) = HistoryDraw(copy(draw.history), deepcopy(draw.parameters),
+  draw.sources === nothing ? nothing : copy(draw.sources), draw.score)
+
+function _start_history(rng, problem, history, parameters, attempts)
+  m = problem.model
+  work = HistoryWorkspace(m)
+  p = problem.parameters
+  if parameters !== nothing
+    all(k -> haskey(problem.priors, k), keys(parameters)) ||
+      throw(ArgumentError("Only parameters with priors can vary between starts"))
+    p = _parameters_from_vector(p, problem.priors, _parameter_vector(merge(p, parameters), problem.priors))
+  end
+  isfinite(_parameter_prior(p, problem.priors)) || throw(ArgumentError("Invalid initial parameters"))
+  if history === nothing
+    length(problem.hidden) == length(m.initial) ||
+      throw(ArgumentError("Supply the fixed paths in a starting history"))
+  else
+    _check_history(m, history)
+  end
+  for attempt in 1:attempts
+    h = history === nothing ? _propagate(rng, work, m, p, problem.nmax) : copy(history)
+    score = _candidate(work, problem, h, p)
+    if score !== nothing
+      draw = _complete(rng, m, h, p, score)
+      return HistoryChain(draw, [_snapshot(draw)], rng)
+    end
+    history === nothing || break
+  end
+  throw(ArgumentError("No supported starting history found. Supply a feasible history to start!"))
+end
+
+"""
+    start!([rng,] fit, chains=1; history=nothing, parameters=nothing,
+           attempts=1000, distributed=false)
+
+Start independent chains. A supplied history must be supported. Otherwise
+simulate paths until a supported one is found. For dispersed starts, call
+repeatedly with different histories or parameter overrides. The initial
+state is saved as row one, before any sweeps.
+"""
+function start!(rng::AbstractRNG, fit::HistoryMCMC, chains::Integer=1;
+                history=nothing, parameters=nothing, attempts::Integer=1000,
+                distributed::Bool=false)
+  chains > 0 && attempts > 0 || throw(ArgumentError("chains and attempts must be positive"))
+  problem = _model_only(fit)
+  seeds = rand(rng, UInt64, chains)
+  initialize_one(seed) = _start_history(MersenneTwister(seed), problem, history, parameters, attempts)
+  results = distributed ? pmap(initialize_one, seeds) : map(initialize_one, seeds)
+  append!(fit.markov_chains, results)
+  return fit
+end
+start!(fit::HistoryMCMC, args...; kwargs...) = start!(_default_rng(), fit, args...; kwargs...)
+
+"""Independently replay a saved history with the model, data and priors of its fit."""
+function replay(fit::HistoryMCMC, d::HistoryDraw; workspace=nothing)
+  prob = fit.problem
+  return replay(prob.model, d.history, d.parameters; law=prob.law, data=prob.data,
+                priors=prob.priors, sources=d.sources, workspace=workspace)
+end
+
+function _history_sweeps!(rng, mc, problem, n, moves)
+  work = HistoryWorkspace(problem.model)
+  for sweep in 1:n
+    state = mc.current
+    for move in moves
+      state = history_step(rng, move, problem, state, work)
+    end
+    mc.current = state
+    push!(mc.draws, _snapshot(state))
+  end
+  return mc
+end
+
+"""
+    iterate!([rng,] fit, n; moves=(WholePath(), ParameterMove()),
+             risk_update=nothing, distributed=false)
+
+Append `n` complete sweeps to each history chain. Each move returns a
+complete state. The default parameter proposal draws from the priors.
+A supplied `risk_update(rng, logdensity, current)` replaces that transition.
+Its vector is ordered by the keys in `priors` and its target integrates
+out the sources. Use either `moves` or `risk_update`.
+
+For one serial chain an explicit RNG drives the sweeps. Otherwise each
+chain continues its own stream from initialization, independent of worker
+placement. Load Pathogen and any named callbacks on all workers.
+"""
+function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false)
+  n >= 0 || throw(ArgumentError("Negative number of sweeps"))
+  moves !== nothing && risk_update !== nothing &&
+    throw(ArgumentError("Specify a ParameterMove within moves or use risk_update"))
+  steps = moves === nothing ? (WholePath(), ParameterMove(risk_update)) : moves
+  chains = fit.markov_chains
+  isempty(chains) && throw(ArgumentError("Call start! before iterate!"))
+  n == 0 && return fit
+  problem = _model_only(fit)
+  if length(chains) == 1 && !distributed && rng !== nothing
+    _history_sweeps!(rng, first(chains), problem, n, steps)
+  else
+    advance_one(mc) = _history_sweeps!(mc.chain_rng, mc, problem, n, steps)
+    if distributed
+      chains[:] = pmap(advance_one, chains)
+    else
+      foreach(advance_one, chains)
+    end
+  end
+  return fit
+end
+
+iterate!(rng::AbstractRNG, fit::HistoryMCMC, n::Integer; kwargs...) =
+  _iterate_history!(rng, fit, n; kwargs...)
+iterate!(fit::HistoryMCMC, n::Integer; kwargs...) = _iterate_history!(nothing, fit, n; kwargs...)

@@ -161,3 +161,65 @@ function _has_support(m, h, p)
   # a finite epidemic score with no prior.
   return m.tnprior === nothing || _each_source((child, logs) -> true, m, h, p)
 end
+
+function _initial_sources(h)
+  # Preserve the external flags for the four one-pass courses, including
+  # people latent or removed at entry. Other graphs can specify these flags.
+  for S in (SI, SIR, SEI, SEIR)
+    if issetequal(h.graph.transitions, _course(S)) && issetequal(h.graph.states, convert(Tuple, S))
+      return h.initial .!= State_S
+    end
+  end
+  return [s in h.graph.infectious for s in h.initial]
+end
+
+"""
+    TransmissionNetwork(history, links; initial=...)
+
+Build a person-level Boolean view of episode links if it is lossless.
+Repeated acquisitions, including reinfection after an initial episode,
+raise an error. For a custom graph, `initial` is an optional Boolean vector
+of episodes already present at entry. It defaults to infectious states.
+The four one-pass courses retain all initial nonsusceptible cases.
+
+This conversion checks episode identities and infectious states. Use
+`replay` to check rate support under a particular model and parameters.
+"""
+function TransmissionNetwork(h::History, links::AbstractVector{EpisodeLink};
+                             initial::AbstractVector{Bool}=_initial_sources(h))
+  n = individuals(h)
+  length(initial) == n || throw(DimensionMismatch("Initial flags must match the roster"))
+  network = TransmissionNetwork(n)
+  network.external .= initial
+  assignments = Dict{Episode,_Source}()
+  for link in links
+    haskey(assignments, link.child) && throw(ArgumentError("Duplicate child episode"))
+    assignments[link.child] = link.source
+  end
+  active = zeros(Int, n)
+  states = copy(h.initial)
+  for e in h
+    edge = transition(h.graph, e.transition)
+    i = e.individual
+    if edge.acquisition
+      !initial[i] && active[i] == 0 ||
+        throw(ArgumentError("Repeated episodes require an edge list"))
+      child = Episode(i, e.id)
+      haskey(assignments, child) || throw(ArgumentError("Missing source for $child"))
+      source = pop!(assignments, child)
+      if source === nothing
+        network.external[i] = true
+      else
+        j = source.individual
+        1 <= j <= n && i != j && states[j] in h.graph.infectious &&
+          source.id == active[j] && (source.id != 0 || initial[j]) ||
+          throw(ArgumentError("Ineligible source episode $source"))
+        network.internal[j, i] = true
+      end
+      active[i] = e.id
+    end
+    states[i] = edge.to
+  end
+  isempty(assignments) || throw(ArgumentError("Links contain an unknown acquisition"))
+  return network
+end

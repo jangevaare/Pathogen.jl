@@ -1,0 +1,98 @@
+@testset "Joint, collapsed and temporarily augmented transitions" begin
+  rng = MersenneTwister(620)
+  for family in (TNILM, ContinuousTimeILM)
+    fit, known = history_fixture(family)
+    start!(rng, fit; history=known)
+    moves = family == TNILM ? (WholePath(), ShiftTime(0.25), RefreshSources()) :
+                               (WholePath(), WithSources(ShiftTime(0.25)))
+    iterate!(rng, fit, 150; moves=moves)
+    mc = first(fit.markov_chains)
+    @test any(d -> length(d.history) > 1, mc.draws)
+    @test any(d -> length(d.history) == 1, mc.draws[2:end])
+    @test all(d -> sum(replay(fit, d)) ≈ sum(d.score), mc.draws)
+    @test all(d -> (d.sources === nothing) == (family == ContinuousTimeILM), mc.draws)
+    @test all(d -> collect(events_for(d.history, 2)) == known.events, mc.draws)
+    if family == TNILM
+      @test all(d -> length(d.sources) == length(collect(acquisitions(d.history))), mc.draws)
+      @test any(d -> any(l -> l.child.individual == 2 && l.source !== nothing, d.sources), mc.draws)
+      @test_throws ArgumentError iterate!(fit, 1; moves=(WithSources(ShiftTime(1)),))
+    else
+      @test all(d -> d.score.source == 0.0, mc.draws)
+      @test !isempty(sample_sources(rng, fit, last(mc.draws)))
+    end
+    @test Pathogen._time_edit(known, first(known), -1.0) === nothing
+    # Even an accidental edit of a chain's active vector cannot modify saved draws.
+    saved = copy(last(mc.draws).history.events)
+    empty!(mc.current.history.events)
+    @test last(mc.draws).history.events == saved
+  end
+end
+
+@testset "Impossible edits, rejection, and a fresh conditional" begin
+  m = EpidemicModel(ContinuousTimeILM, DiseaseGraph(SI), Population(DataFrame(id=[1])),
+                    [:S], (0, 1), (infection=0.7,))
+  h = History(m.graph, m.initial, m.window, [Occurrence(1, 1, :infection, 0.5)])
+  # Exact times have zero probability under a continuous unconstrained proposal.
+  pinned = CallbackObservation((rng, h, p) -> h.events, (h, data, p) -> 0.0;
+                               support=(path, data, p) -> path.events == data)
+  fit = MCMC(m, pinned, h.events)
+  rng = MersenneTwister(43)
+  @test_throws ArgumentError start!(rng, fit; history=History(m.graph, m.initial, m.window))
+  start!(rng, fit; history=h)
+  iterate!(rng, fit, 10; moves=(WholePath(), ShiftTime(0.1)))
+  @test all(d -> d.history.events == h.events, first(fit.markov_chains).draws)
+  @test all(d -> d.score == replay(fit, d), first(fit.markov_chains).draws)
+
+  law = VisitSchedule([(1, 1)]; sensitivity=(i, t, p) -> p.s, specificity=0.9)
+  prior = Beta(9, 2)
+  measured = MCMC(m, law, [true]; hidden=Int[], parameters=(s=0.6,), priors=(s=prior,))
+  start!(rng, measured; history=h)
+  # Saved scores contain a positive prior log density, including after a callback
+  # that evaluates an unsupported point last.
+  function probe(rng, logdensity, current)
+    @test isfinite(logdensity(current))
+    @test logdensity([0.9]) ≈ sum(replay(m, h)) + log(0.9) + logpdf(prior, 0.9)
+    @test logdensity([1.2]) == -Inf
+    return current
+  end
+  iterate!(rng, measured, 2; risk_update=probe)
+  chain = first(measured.markov_chains)
+  @test chain.current.parameters.s == 0.6
+  @test_throws ArgumentError iterate!(rng, measured, 1; risk_update=(r, target, x) -> [1.2])
+  @test length(chain) == 2
+  @test sum(chain.current.score) ≈ sum(replay(measured, chain.current))
+  iterate!(rng, measured, 2100)
+  rows = history_draws(measured, 1; burnin=103)
+  @test abs(mean(rows.s) - 10/12) < 6 * history_batch_error(rows.s)
+  @test all(d -> d.score == replay(measured, d), chain.draws[1:100:end])
+  @test any(d -> d.score.prior > 0, chain.draws)
+  @test_throws ArgumentError MCMC(m; priors=(s=prior,))
+  @test_throws ArgumentError MCMC(m; hidden=[1, 1])
+  @test_throws ArgumentError MCMC(m; hidden=[2])
+  @test_throws ArgumentError start!(measured; parameters=(other=1,), history=h)
+end
+
+@testset "History workers and resumable streams" begin
+  for M in (ContinuousTimeILM, TNILM)
+    serial, known = history_fixture(M)
+    parallel = deepcopy(serial)
+    start!(MersenneTwister(550), serial, 2; history=known)
+    start!(MersenneTwister(550), parallel, 2; history=known, distributed=true)
+    iterate!(serial, 12)
+    iterate!(parallel, 3; distributed=true)
+    iterate!(parallel, 9; distributed=true)
+    @test typeof(Pathogen._model_only(serial).model) == typeof(parallel.problem.model)
+    @test :markov_chains ∉ propertynames(Pathogen._model_only(parallel))
+    for k in 1:2
+      a, b = serial.markov_chains[k], parallel.markov_chains[k]
+      @test a !== b
+      @test [d.history.events for d in a.draws] == [d.history.events for d in b.draws]
+      @test [d.sources for d in a.draws] == [d.sources for d in b.draws]
+      @test [d.score for d in a.draws] == [d.score for d in b.draws]
+      @test rand(copy(a.chain_rng)) == rand(copy(b.chain_rng))
+    end
+    a, b = parallel.markov_chains
+    @test a.current.history.events !== b.current.history.events
+    @test rand(copy(a.chain_rng)) != rand(copy(b.chain_rng))
+  end
+end

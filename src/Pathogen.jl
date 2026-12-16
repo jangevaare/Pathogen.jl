@@ -88,6 +88,9 @@ module Pathogen
   include("history/sources.jl")
   include("history/replay.jl")
   include("history/simulation.jl")
+  include("history/inference.jl")
+  include("history/moves.jl")
+  include("history/summary.jl")
 
   # Visualization
   include("visualization/epidemic_curve.jl")
@@ -118,6 +121,7 @@ module Pathogen
     HistoryWorkspace, HistoryScore, HistoryObservations, replay,
     VisitSchedule, DelayedReports, Report, CallbackObservation, observation_loglikelihood,
     Episode, EpisodeLink, source_probabilities, sample_sources,
+    HistoryDraw, history_draws, history_step, WholePath, ParameterMove, ShiftTime, RefreshSources, WithSources,
     RiskFunctions, RiskParameters, RiskPriors,
     Population,
     AbstractTransmissionNetwork,
