@@ -20,12 +20,20 @@ StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
 SubstitutionModels = "8365b1bb-bd83-58ee-a267-f2965fc81c73"
 
 [weakdeps]
+AbstractMCMC = "80f14c24-f653-4e6a-9b94-39d6b0f70001"
+LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
+SliceSampling = "43f4d3e8-9711-4a8c-bd1b-03ac73a255cf"
 MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
 
 [extensions]
+PathogenLogDensityProblemsExt = "LogDensityProblems"
+PathogenSliceSamplingExt = ["SliceSampling", "LogDensityProblems", "AbstractMCMC"]
 PathogenMCMCDiagnosticToolsExt = "MCMCDiagnosticTools"
 
 [compat]
+AbstractMCMC = "5.18"
+LogDensityProblems = "2"
+SliceSampling = "0.7.12"
 MCMCDiagnosticTools = "0.3.15"
 DataFrames = "^0.19, 0.20, 0.21, 0.22, 1.0"
 Distributions = "0.20, 0.21, 0.22, 0.23, 0.24, 0.25"
@@ -38,6 +46,9 @@ SubstitutionModels = "0.5, 0.6"
 julia = "^1.1"
 
 [extras]
+AbstractMCMC = "80f14c24-f653-4e6a-9b94-39d6b0f70001"
+LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
+SliceSampling = "43f4d3e8-9711-4a8c-bd1b-03ac73a255cf"
 MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
 Distances = "b4f34e82-e78d-54a5-968a-f98e89d6e8f7"
 Distributed = "8ba89e20-285c-5b6f-9357-94700520ee1b"
