@@ -1,0 +1,110 @@
+using Test, Pathogen, Random
+
+@testset "Occurrence labels are editing handles, not evidence" begin
+  rng = MersenneTwister(114)
+  g = DiseaseGraph(SI)
+  m = EpidemicModel(ContinuousTimeILM, g, Population(DataFrame(id=[1])), [:S], (0, 1),
+                    (infection=1.0,))
+  h = History(g, m.initial, m.window, [Occurrence(90, 1, :infection, 0.5)])
+  # An observation of the first onset should stay possible when a replacement
+  # is drawn. Arbitrary user IDs must never change the likelihood.
+  law = CallbackObservation((rng, h, p) -> first(h).id, (h, x, p) -> log(first(h).id);
+                            support=(h, x, p) -> length(h) == 1 && first(h).id == x)
+  @test observe(rng, h, law) == 1
+  @test observation_loglikelihood(h, law, 1) == 0.0
+  @test first(h).id == first(retime(h, 90, 0.1)).id == 90
+  fit = MCMC(m, law, 1)
+  start!(rng, fit; history=h)
+  iterate!(rng, fit, 40)
+  draws = first(fit.markov_chains).draws
+  @test length(unique([first(d.history).time for d in draws])) > 2
+  @test all(d -> d.score == replay(fit, d), draws)
+  @test first(first(draws).history).id == 90
+
+  pair = History(g, [:S, :S], (0, 1), [Occurrence(84, 2, :infection, 0.25),
+                                       Occurrence(77, 1, :infection, 0.5)])
+  reporting = DelayedReports([:infection], Dict(1 => [(0, 1)], 2 => [(0, 1)]);
+    delay=(path, e, p) -> Uniform(0.0, e.id / 10),
+    detection=(path, e, p) -> first(path).id == 2 && e.id == e.individual ? 1.0 : 0.0)
+  data = observe(rng, pair, reporting)
+  @test length(data) == 2
+  @test observation_loglikelihood(pair, reporting, data) ≈ log(50)
+  @test first(pair).id == 84
+end
+
+@testset "Explicit path bounds reject proposals with no reverse support" begin
+  rng = MersenneTwister(91)
+  g = DiseaseGraph(:SIS)
+  for family in (ContinuousTimeILM, TNILM)
+    rates = (acquire=SourceRates(5.0, zeros(2, 2)), recover=4.0)
+    m = EpidemicModel(family, g, Population(DataFrame(id=1:2)), [:S, :S], (0, 1), rates)
+    h = History(g, m.initial, m.window, [Occurrence(3, 2, :acquire, 0.2)])
+    over = History(g, m.initial, m.window, [h.events; Occurrence(4, 1, :acquire, 0.5)])
+    fit = MCMC(m; hidden=[1], nmax=0)
+    @test_throws ArgumentError start!(rng, fit; history=over)
+    @test isempty(fit.markov_chains)
+    start!(rng, fit; history=h)
+    iterate!(rng, fit, 5)
+    iterate!(rng, fit, 10)
+    chain = first(fit.markov_chains)
+    @test length(chain) == 15
+    @test all(d -> d.history.events == h.events, chain.draws)
+    @test all(d -> d.score == replay(fit, d), chain.draws)
+    other = MCMC(m; hidden=[1])
+    start!(rng, other; history=over)
+    @test sum(replay(fit, first(other.markov_chains).current)) == -Inf
+  end
+
+  # The bound is per hidden person even for automatically simulated starts.
+  m = EpidemicModel(ContinuousTimeILM, DiseaseGraph(SI), Population(DataFrame(id=1:2)),
+                    [:S, :S], (0, 1), (infection=100.0,))
+  fit = MCMC(m; nmax=1)
+  start!(rng, fit; attempts=2)
+  @test length(first(fit.markov_chains).current.history) == 2
+  @test_throws ArgumentError start!(rng, MCMC(m; nmax=0); attempts=2)
+end
+
+@testset "Simulation conditions on source support" begin
+  graph, pop = DiseaseGraph(SI), Population(DataFrame(id=[1]))
+  m = EpidemicModel(TNILM, graph, pop, [:S], (0, 1),
+                    (infection=SourceRates(2.0, zeros(1, 1)),);
+                    tnprior=TNPrior([0.0], zeros(1, 1)))
+  sim = simulate!(MersenneTwister(11), Simulation(m))
+  @test isempty(sim.history.events) && isempty(sim.sources)
+  @test sum(replay(m, sim.history; sources=sim.sources)) == -2
+  @test_throws ArgumentError simulate!(MersenneTwister(11), sim; attempts=0)
+  @test isempty(sim.history.events)
+end
+
+@testset "SIRS returns to susceptibility" begin
+  g = DiseaseGraph(:SIRS)
+  m = EpidemicModel(ContinuousTimeILM, g, Population(DataFrame(id=[1])), [:S], (0, 5),
+                    (acquire=5.0, recover=5.0, wane=5.0))
+  h = simulate!(MersenneTwister(104), Simulation(m)).history
+  @test length(collect(acquisitions(h))) > 1
+  @test [e.transition for e in h.events[1:4]] == [:acquire, :recover, :wane, :acquire]
+  @test state_at(h, 1, h.events[3].time) == :S
+  @test sum(replay(m, h)) ≈ length(h) * log(5.0) - 25
+end
+
+@testset "A reversed SEIR link can invalidate an inherited child" begin
+  g = DiseaseGraph(SEIR)
+  m = EpidemicModel(TNILM, g, Population(DataFrame(id=1:3)), fill(:S, 3), (0, 1),
+                    (exposure=SourceRates(0.1, ones(3, 3)), infection=2.0, removal=1.0))
+  A, B, C = Episode(1, 1), Episode(2, 3), Episode(3, 5)
+  function course(a, i, b, j)
+    return History(g, m.initial, m.window, [
+      Occurrence(1, 1, :exposure, a), Occurrence(2, 1, :infection, i),
+      Occurrence(3, 2, :exposure, b), Occurrence(4, 2, :infection, j),
+      Occurrence(5, 3, :exposure, 0.6), Occurrence(6, 3, :infection, 0.75)])
+  end
+  before = course(0.15, 0.2, 0.5, 0.8)
+  old = [EpisodeLink(A, nothing), EpisodeLink(B, A), EpisodeLink(C, A)]
+  @test isfinite(sum(replay(m, before; sources=old)))
+  proposed = course(0.5, 0.9, 0.15, 0.3)
+  reversed = [EpisodeLink(B, nothing), EpisodeLink(A, B), EpisodeLink(C, A)]
+  score = replay(m, proposed; sources=reversed)
+  @test isfinite(score.epidemic)
+  @test score.source == -Inf
+  @test isfinite(sum(replay(m, proposed; sources=[reversed[1:2]; EpisodeLink(C, B)])))
+end

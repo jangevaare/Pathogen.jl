@@ -135,6 +135,7 @@ probability of attempting a report. Either may be a callable
 `(history, onset, parameters) -> value`, for example to vary ascertainment by
 severity or a covariate. A report is observed if its time lies in coverage
 and precedes the individual's first subsequent `suppress_on` transition.
+Callbacks see the same canonical IDs as [`CallbackObservation`](@ref).
 With `force=true`, the delay law is conditioned on occurring before that
 transition when present. Detection and coverage still apply. If the required
 conditioning has zero mass for a detectable onset, generation raises an
@@ -250,7 +251,28 @@ function _unobserved_delay_logmass(delay, windows, onset, stop, domain_end)
   return _report_logadd(logmass, _report_interval_logmass(delay, cursor, domain_end))
 end
 
+# Raw occurrence IDs are editing handles. A likelihood depending on those
+# handles would introduce an extra random variable with no proposal law.
+# Give callbacks the same deterministic IDs for every copy of a physical path.
+function _observation_history(h)
+  path = copy(h)
+  n = individuals(h)
+  counts = zeros(Int, n)
+  for (k, e) in enumerate(h)
+    i = e.individual
+    path.events[k] = Occurrence(i + n * counts[i], i, e.transition, e.time)
+    counts[i] += 1
+  end
+  return path
+end
+
+function _report_history(h, law)
+  law.detection isa Real && law.delay isa UnivariateDistribution && return h
+  return _observation_history(h)
+end
+
 function observe(rng::AbstractRNG, h::History, law::DelayedReports, parameters=NamedTuple())
+  h = _report_history(h, law)
   reports = Report[]
   for (onset, stop) in _report_onsets(h, law)
     detection = _observation_probability(_observation_value(law.detection, h, onset, parameters))
@@ -274,6 +296,7 @@ end
 
 function observation_loglikelihood(h::History, law::DelayedReports, data::AbstractVector,
                                    parameters=NamedTuple())
+  h = _report_history(h, law)
   onsets = _report_onsets(h, law)
   reports = Dict{Int,Float64}()
   for report in data
@@ -316,6 +339,9 @@ An observation law defined by `simulate(rng, history, parameters)` and
 conditional log likelihood, respectively. An optional `support(history, data,
 parameters)` predicate defines hard constraints. Unsupported data score `-Inf`.
 Callbacks receive the epidemic history without transmission sources.
+The `k`th jump of person `i` has canonical ID `i + (k-1)*n` in every
+callback, where `n` is the roster size. Original occurrence IDs remain
+on stored histories and episode links and carry no statistical information.
 """
 struct CallbackObservation{G,L,S}
   simulate::G
@@ -329,6 +355,7 @@ _observation_supported(law::CallbackObservation, h, data, p) =
   law.support === nothing || law.support(h, data, p)
 
 function observe(rng::AbstractRNG, h::History, law::CallbackObservation, parameters=NamedTuple())
+  h = _observation_history(h)
   data = law.simulate(rng, h, parameters)
   _observation_supported(law, h, data, parameters) ||
     throw(ArgumentError("generated observation falls outside the law's support"))
@@ -336,5 +363,6 @@ function observe(rng::AbstractRNG, h::History, law::CallbackObservation, paramet
 end
 
 function observation_loglikelihood(h::History, law::CallbackObservation, data, parameters=NamedTuple())
+  h = _observation_history(h)
   return _observation_supported(law, h, data, parameters) ? law.score(h, data, parameters) : -Inf
 end

@@ -56,6 +56,7 @@ Extend this function to compose a complete invariant transition with the
 built-in moves. Treat problem and draw as read-only. Workspace contents
 may be overwritten and are never part of the accepted state. Return a
 supported state with a fresh score and, in a TN-ILM, all source links.
+Preserve fixed paths and any explicit jump bound on hidden paths.
 """
 function history_step(rng, ::WholePath, problem, draw, work)
   m, h, p = problem.model, draw.history, draw.parameters
@@ -63,7 +64,7 @@ function history_step(rng, ::WholePath, problem, draw, work)
     return _complete(rng, m, h, p, draw.score)
   end
   i = rand(rng, problem.hidden)
-  proposed = _propagate(rng, work, m, p, problem.nmax, i, h)
+  proposed = _propagate(rng, work, m, p, problem.nmax, i, h; fitting=true)
   score = _candidate(work, problem, proposed, p)
   if score !== nothing
     # q is a density on ordered jump times with discrete transition marks.

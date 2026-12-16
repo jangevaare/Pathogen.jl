@@ -42,13 +42,15 @@ _parameter_vector(p, priors) = Float64[getproperty(p, k) for k in keys(priors)]
 
 """
     MCMC(model::EpidemicModel, [law, data]; parameters=NamedTuple(),
-         priors=NamedTuple(), hidden=eachindex(model.initial), nmax=100000)
+         priors=NamedTuple(), hidden=eachindex(model.initial), nmax=typemax(Int))
     MCMC(observations::HistoryObservations; kwargs...)
 
 Fit a complete roster over fixed follow-up. `hidden` contains the people
 whose entire paths can be resampled. For a subset, supply a supported
 history to `start!` to specify the other paths. An empty set fixes all
 paths. Observation data never implicitly fix a person's infection status.
+An optional finite `nmax` restricts the target to at most that many jumps
+per hidden person. Exceeding it rejects a proposal. Fixed paths are exempt.
 
 `parameters` contains fixed values and starting values. A named independent
 continuous prior in `priors` makes that scalar parameter uncertain. Rate and
@@ -57,7 +59,7 @@ values are never copied from a simulation by `MCMC(observations)`.
 """
 function MCMC(m::EpidemicModel{M}, law=nothing, data=nothing;
               parameters::NamedTuple=NamedTuple(), priors::NamedTuple=NamedTuple(),
-              hidden=eachindex(m.initial), nmax::Integer=100000) where M
+              hidden=eachindex(m.initial), nmax::Integer=typemax(Int)) where M
   law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
   people = collect(Int, hidden)
   allunique(people) && all(i -> 1 <= i <= length(m.initial), people) ||
@@ -76,7 +78,18 @@ function MCMC(m::EpidemicModel{M}, law=nothing, data=nothing;
 end
 MCMC(obs::HistoryObservations; kwargs...) = MCMC(obs.model, obs.law, obs.data; kwargs...)
 
+function _within_limit(problem, h)
+  length(h) <= problem.nmax && return true
+  counts = zeros(Int, individuals(h))
+  for e in h
+    counts[e.individual] += 1
+  end
+  return all(i -> counts[i] <= problem.nmax, problem.hidden)
+end
+
 function _candidate(work, problem, h, p)
+  h === nothing && return nothing
+  _within_limit(problem, h) || return nothing
   score = _score!(work, problem.model, h, p, problem.law, problem.data, problem.priors)
   isfinite(_marginal(score)) && _has_support(problem.model, h, p) || return nothing
   return score
@@ -112,7 +125,7 @@ function _start_history(rng, problem, history, parameters, attempts)
     _check_history(m, history)
   end
   for attempt in 1:attempts
-    h = history === nothing ? _propagate(rng, work, m, p, problem.nmax) : copy(history)
+    h = history === nothing ? _propagate(rng, work, m, p, problem.nmax; fitting=true) : copy(history)
     score = _candidate(work, problem, h, p)
     if score !== nothing
       draw = _complete(rng, m, h, p, score)
@@ -148,6 +161,7 @@ start!(fit::HistoryMCMC, args...; kwargs...) = start!(_default_rng(), fit, args.
 """Independently replay a saved history with the model, data and priors of its fit."""
 function replay(fit::HistoryMCMC, d::HistoryDraw; workspace=nothing)
   prob = fit.problem
+  _within_limit(prob, d.history) || return HistoryScore(0, 0, 0, -Inf, 0)
   return replay(prob.model, d.history, d.parameters; law=prob.law, data=prob.data,
                 priors=prob.priors, sources=d.sources, workspace=workspace)
 end
@@ -165,20 +179,6 @@ function _history_sweeps!(rng, mc, problem, n, moves)
   return mc
 end
 
-"""
-    iterate!([rng,] fit, n; moves=(WholePath(), ParameterMove()),
-             risk_update=nothing, distributed=false)
-
-Append `n` complete sweeps to each history chain. Each move returns a
-complete state. The default parameter proposal draws from the priors.
-A supplied `risk_update(rng, logdensity, current)` replaces that transition.
-Its vector is ordered by the keys in `priors` and its target integrates
-out the sources. Use either `moves` or `risk_update`.
-
-For one serial chain an explicit RNG drives the sweeps. Otherwise each
-chain continues its own stream from initialization, independent of worker
-placement. Load Pathogen and any named callbacks on all workers.
-"""
 function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false)
   n >= 0 || throw(ArgumentError("Negative number of sweeps"))
   moves !== nothing && risk_update !== nothing &&
@@ -201,6 +201,20 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, dist
   return fit
 end
 
+"""
+    iterate!([rng,] fit::HistoryMCMC, n; moves=(WholePath(), ParameterMove()),
+             risk_update=nothing, distributed=false)
+
+Append `n` complete sweeps to each history chain. Each move returns a
+complete state. The default parameter proposal draws from the priors.
+A supplied `risk_update(rng, logdensity, current)` replaces that transition.
+Its vector is ordered by the keys in `priors` and its target integrates
+out the sources. Use either `moves` or `risk_update`.
+
+For one serial chain an explicit RNG drives the sweeps. Otherwise each
+chain continues its own stream from initialization, independent of worker
+placement. Load Pathogen and any named callbacks on all workers.
+"""
 iterate!(rng::AbstractRNG, fit::HistoryMCMC, n::Integer; kwargs...) =
   _iterate_history!(rng, fit, n; kwargs...)
 iterate!(fit::HistoryMCMC, n::Integer; kwargs...) = _iterate_history!(nothing, fit, n; kwargs...)
