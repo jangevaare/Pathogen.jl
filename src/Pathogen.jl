@@ -79,6 +79,7 @@ module Pathogen
   include("inference/update!.jl")
   include("inference/sir_conditional.jl")
   include("inference/sir_reversal.jl")
+  include("inference/parent_exchange.jl")
   include("inference/sir_time_moves.jl")
   include("inference/loglikelihood.jl")
   include("inference/logprior.jl")

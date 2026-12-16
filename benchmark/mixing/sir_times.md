@@ -195,3 +195,27 @@ a fixed number of times is reversible for the joint epidemic distribution,
 so only the sequence ratio is needed in this last decision. A reversal by
 itself leaves the mean infection time unchanged. Examine individual dates,
 order indicators and source probabilities as well.
+
+## Reassigning several children at fixed dates in PhyloILM
+
+Narrow observation windows can rule out reversals. Two sources may still
+compete to explain several recipients. A single change can produce a tree
+with low sequence likelihood while changing both sources together is
+plausible. `ParentMove(exchanges=16)` tries 16 such updates following its
+ordinary single-recipient proposals. The default number of exchanges is zero.
+
+Choose an acquired case k uniformly. If k has an internal source j, list
+the direct children of j or k that have strictly positive source weights
+from **both** people. Exclude j and k. With fewer than two candidates,
+stay put. Otherwise, with equal probability choose either the whole group
+or a uniformly selected pair within it. Replace j by k and k by j for
+each chosen child. A pair may start with the same source.
+
+The edge j → k stays fixed. Each child still has one of these two parents,
+and dates, rates and any network prior are unchanged. Thus both directions
+choose k and the affected subset with identical probabilities. Restricting
+the initial draw to eligible edges could break this symmetry. The log
+acceptance ratio is the change in sequence log likelihood plus the change
+in **all** affected conditional parent log probabilities. Each accepted
+move replaces the complete source terms and sequence score before the next
+proposal. The epidemic replay still describes the same rates and dates.

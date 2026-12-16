@@ -15,25 +15,32 @@ ConditionalNetworkDraw(; condition_on_network::Bool=false) =
   ConditionalNetworkDraw(condition_on_network)
 
 """
-    ParentMove(; coupled=false, proposals=1)
+    ParentMove(; coupled=false, proposals=1, exchanges=0)
 
 PhyloILM update of one parent at a time, with a sequence-likelihood correction.
 Set `proposals` to repeat this step within a sweep. Each step independently
 chooses a recipient, so a parent may change twice within a sweep.
+Set `exchanges` to try reassigning two or more children together between
+a parent and its own source. Each attempt draws a recipient uniformly
+even when its source cannot participate. Eligible exchanges account for
+all changed source probabilities and the full sequence likelihood.
 With `coupled=true`, parents are proposed along with their acquisition
-dates in the same batch. Leave `proposals=1` for this mode.
+dates in the same batch. Leave `proposals=1, exchanges=0` for this mode.
 """
 struct ParentMove <: AbstractNetworkUpdate
   coupled::Bool
   proposals::Int
-  function ParentMove(coupled::Bool, proposals::Integer=1)
+  exchanges::Int
+  function ParentMove(coupled::Bool, proposals::Integer=1, exchanges::Integer=0)
     proposals >= 1 || throw(ArgumentError("Use at least one parent proposal"))
-    coupled && proposals != 1 &&
+    exchanges >= 0 || throw(ArgumentError("The number of exchanges must be nonnegative"))
+    coupled && (proposals != 1 || exchanges != 0) &&
       throw(ArgumentError("Coupled parents are updated in event batches"))
-    return new(coupled, Int(proposals))
+    return new(coupled, Int(proposals), Int(exchanges))
   end
 end
-ParentMove(; coupled::Bool=false, proposals::Integer=1) = ParentMove(coupled, proposals)
+ParentMove(; coupled::Bool=false, proposals::Integer=1, exchanges::Integer=0) =
+  ParentMove(coupled, proposals, exchanges)
 
 """
     EpidemicSampler(; risk_parameters=AdaptiveMH(), event_times=BatchedEventMoves(),
