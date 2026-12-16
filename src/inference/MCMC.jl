@@ -1,3 +1,14 @@
+"""
+    MCMC(observations, extents, population, [initial,] risk_functions, priors; tnprior=nothing)
+    MCMC(observations, extents, population, [initial,] risk_functions, priors,
+         substitution_model, substitution_priors; tnprior=nothing)
+
+Fit a one-pass course with fixed case occurrence and hard date bounds.
+[`EventObservations`](@ref) determines the model. The first finite jump
+is conditioned on the total hazard, and replay ends at the final jump.
+Initial states default to susceptible. Use a fixed-window `EpidemicModel`
+to include survival through a specified endpoint or infer hidden paths.
+"""
 mutable struct MCMC{S <: DiseaseStateSequence, M <: ILM}
   event_observations::EventObservations{S, M}
   event_extents::EventExtents{S}

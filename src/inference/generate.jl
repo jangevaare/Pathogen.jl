@@ -109,12 +109,14 @@ function generate(
         events.exposure[i] = e_lb == e_ub ? e_lb : rand(rng, Uniform(e_lb, e_ub))
       end
     end
-    if State_R ∈ T && !isnan(events.infection[i])
+    if State_R ∈ T && !isnan(obs.removal[i])
+      isnan(events.infection[i]) &&
+        throw(ArgumentError("A removal report needs a known initial infection or an onset report for individual $i"))
       report = obs.removal[i]
       if events.removal[i] == -Inf
-        (report == -Inf || isnan(report)) ||
+        report == -Inf ||
           throw(ArgumentError("Removal report conflicts with starting state for individual $i"))
-      elseif !isnan(report)
+      else
         isfinite(report) ||
           throw(ArgumentError("Expected a finite removal report for individual $i"))
         r_lb, r_ub = _removal_report_bounds(i, extents, obs)

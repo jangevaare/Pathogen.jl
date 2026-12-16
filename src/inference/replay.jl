@@ -13,9 +13,10 @@ function _course_observation_score(m::MCMC{S}, events) where S
       if !pending
         t == -Inf || return -Inf
         (state == State_E || report == -Inf || isnan(report)) || return -Inf
-      elseif isnan(report) || (state == State_R && isnan(events.infection[i]))
+      elseif isnan(report)
         isnan(t) || return -Inf
       else
+        state == State_R && isnan(events.infection[i]) && return -Inf
         isfinite(t) && isfinite(report) || return -Inf
         lo, hi = _bounds(i, state, ee, obs, events)
         lo <= t <= hi || return -Inf

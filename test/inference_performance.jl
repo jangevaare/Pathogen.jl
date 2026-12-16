@@ -55,11 +55,19 @@ end
     end
     times = [collect(0.0:n-1) fill(NaN, n)]
     times[network.external, 1] .= -Inf
-    for observed in (Int[], [n], [2, 5, n])
+    for observed in (Int[], [1], [n], [2, 5, n], [1, n])
       times[:, 2] .= NaN
       times[observed, 2] = observed .+ 1.0
-      expected = [times[i, 1] == -Inf || any(times[Pathogen._pathway_from(i, network), 2] .>= times[i, 1]) for i in 1:n]
+      1 in observed && (times[1, 2] = -Inf)
+      # Enumerate each subtree independently. An acquisition at entry
+      # needs a sampled descendant or its own sample, including at -Inf.
+      expected = [any(j -> !isnan(times[j, 2]) && times[j, 2] >= times[i, 1],
+                      Pathogen._pathway_from(i, network)) for i in 1:n]
       @test Pathogen._significant_transmissions(times, network, children) == expected
+      @test expected[1] == any(j -> j in observed, Pathogen._pathway_from(1, network))
+      if shape == :forest
+        @test expected[7] == (n in observed)
+      end
     end
   end
   cyclic = TransmissionNetwork(2)

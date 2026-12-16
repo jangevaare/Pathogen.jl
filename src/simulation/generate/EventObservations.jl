@@ -101,6 +101,17 @@ function generate(rng::AbstractRNG,
   end
 end
 
+"""
+    observe([rng,] sim::Simulation, onset_delay[, removal_delay]; kwargs...)
+
+Generate compact [`EventObservations`](@ref) with the simulation's model
+choice. For SIR and SEIR, `force=true` truncates onset delays at removal
+when it occurs. Otherwise a report delayed until removal or later
+suppresses both reports. Delays can extend beyond the simulation stop.
+Use `seq_len` for PhyloILM. The resulting one-pass fit uses hard bounds.
+For normalized reporting probabilities and surveillance windows, use
+[`DelayedReports`](@ref) on a fixed-window simulation.
+"""
 observe(rng::AbstractRNG, x::Simulation, y::UnivariateDistribution, z::UnivariateDistribution; kwargs...) = generate(rng, EventObservations, x, y, z; kwargs...)
 observe(rng::AbstractRNG, x::Simulation, y::UnivariateDistribution; kwargs...) = generate(rng, EventObservations, x, y; kwargs...)
 

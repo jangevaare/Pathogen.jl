@@ -1,3 +1,19 @@
+"""
+    EventObservations{S}(onsets[, removals])
+    EventObservations{S}(ContinuousTimeILM, onsets[, removals])
+    EventObservations{S}(onsets[, removals], sequences)
+
+Reported dates in roster order for the four compact courses. Include
+removals for SIR and SEIR. Use `-Inf` for stages reached before entry
+and `NaN` for absent reports. Pass matching initial states to `MCMC`.
+A removal needs a reported onset or a known infection at entry.
+
+Non-sequence observations select TN-ILM unless explicitly tagged
+`ContinuousTimeILM`. Supplying sequences selects PhyloILM. A `nothing`
+sequence leaves the onset in the epidemic data without adding a sample
+to the tree. See [`VisitSchedule`](@ref) and [`DelayedReports`](@ref)
+for models that can infer the occurrence of unobserved episodes.
+"""
 struct EventObservations{S <: DiseaseStateSequence, M <: ILM}
   infection::Vector{Float64}
   removal::Union{Nothing, Vector{Float64}}

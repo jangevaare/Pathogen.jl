@@ -1,3 +1,14 @@
+"""
+    Simulation(population, [initial,] risk_functions, risk_parameters)
+    Simulation(ContinuousTimeILM, population, [initial,] risk_functions, risk_parameters)
+    Simulation(population, [initial,] risk_functions, risk_parameters, substitution_model)
+
+Set up a one-pass TN-ILM, conventional ILM or PhyloILM. Initial states
+default to susceptible. The conventional simulation adds contributing
+rates on demand and leaves both the network and pair-rate storage empty.
+Use `Simulation(model::EpidemicModel, parameters)` for a finite graph
+with explicit process follow-up. Call [`simulate!`](@ref) to run.
+"""
 mutable struct Simulation{S <: DiseaseStateSequence, M <: ILM}
   time::Float64
   iterations::Int64

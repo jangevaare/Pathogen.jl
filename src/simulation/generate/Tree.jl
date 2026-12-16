@@ -325,5 +325,16 @@ function generate(
   network::TransmissionNetwork) where {
   S <: DiseaseStateSequence,
   M <:ILM}
-  return generate(Tree, events, obs.infection, network)
+  obs.seq === nothing && return generate(Tree, events, obs.infection, network)
+  # An onset report can be present without a sequence. It still informs
+  # the epidemic, but only sampled people contribute leaves to the tree.
+  dates = copy(obs.infection)
+  for i in eachindex(dates)
+    if obs.seq[i] === nothing
+      dates[i] = NaN
+    elseif isnan(dates[i])
+      throw(ArgumentError("A sequence needs a sample date for individual $i"))
+    end
+  end
+  return generate(Tree, events, dates, network)
 end

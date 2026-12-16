@@ -24,13 +24,7 @@ function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
                                     tx, mcmc.starting_states)
   base_posterior + sum(terms) > max_lposterior || return nothing
   if M <: PhyloILM
-    tree, obs_nodes = generate(Tree, events, mcmc.event_observations, network)
-    leaf_data = Dict{Int64, RNASeq}()
-    for k in eachindex(obs_nodes)
-      if !isnothing(obs_nodes[k])
-        leaf_data[obs_nodes[k]] = mcmc.event_observations.seq[k]
-      end
-    end
+    tree, leaf_data = _sequence_data(events, mcmc.event_observations, network)
     base_posterior += PhyloModels.loglikelihood(tree, sm, leaf_data)
   end
   base_posterior + sum(terms) > max_lposterior || return nothing

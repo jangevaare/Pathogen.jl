@@ -159,6 +159,7 @@ function _sequence_data(events, observations, network)
       leaf_data[obs_nodes[k]] = observations.seq[k]
     end
   end
+  isempty(leaf_data) && throw(ArgumentError("PhyloILM requires at least one sequence. Use TNILM for reports alone"))
   return tree, leaf_data
 end
 

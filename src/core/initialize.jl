@@ -26,8 +26,6 @@ function _initialize!(tr::TransmissionRates, states::DiseaseStates,
   infectious = findall(==(State_I), states)
   for i in eachindex(states)
     states[i] == State_S || continue
-    # External exposure
-    #tr.external[i] = rf.susceptibility(rp.susceptibility, pop, i) * rf.sparks(rp.sparks, pop, i)
     tr.external[i] = rf.sparks(rp.sparks, pop, i)
     # Internal exposure
     susceptibility = rf.susceptibility(rp.susceptibility, pop, i)
@@ -65,20 +63,23 @@ end
 # When no sources are requested, evaluate contributions as needed without
 # storing any pair matrix. The same callback order is used in the TN model.
 function _course_pair(rf, rp, pop, i, j)
-  return rf.susceptibility(rp.susceptibility, pop, i) *
-         rf.infectivity(rp.infectivity, pop, i, j) *
-         rf.transmissibility(rp.transmissibility, pop, j)
+  return Float64(rf.susceptibility(rp.susceptibility, pop, i) *
+                 rf.infectivity(rp.infectivity, pop, i, j) *
+                 rf.transmissibility(rp.transmissibility, pop, j))
 end
 
 _pressure(tr::TransmissionRates, states, pop, rf, rp, i) = sum(tr, i)
 function _pressure(::Nothing, states, pop, rf, rp, i)
-  value = rf.sparks(rp.sparks, pop, i)
+  # Match the Float64 storage and separate spark in TransmissionRates,
+  # even if the supplied callbacks return integers or Float32 values.
+  external = Float64(rf.sparks(rp.sparks, pop, i))
+  value = 0.0
   for j in eachindex(states)
     if states[j] == State_I
       value += _course_pair(rf, rp, pop, i, j)
     end
   end
-  return value
+  return external + value
 end
 
 function _initialize!(rates::EventRates{T}, tr::Union{TransmissionRates,Nothing},

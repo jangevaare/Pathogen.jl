@@ -130,7 +130,7 @@ function update!(tr::Union{Nothing,TransmissionRates}, rates::EventRates{T},
       if states[i] == State_S
         previous = target[i]
         if tr === nothing
-          external = rf.sparks(rp.sparks, pop, i)
+          external = Float64(rf.sparks(rp.sparks, pop, i))
           departing = _course_pair(rf, rp, pop, i, event.individual)
         else
           external = tr.external[i]

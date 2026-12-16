@@ -1,3 +1,12 @@
+"""
+    Events{S}(initial)
+    Events{S}(times)
+
+Compact one-pass dates for SI, SIR, SEI or SEIR. Columns are the
+destinations in course order. `-Inf` marks stages reached before entry,
+and `NaN` marks stages that have not been reached. For recurrent or
+branching histories, use [`History`](@ref).
+"""
 struct Events{T <: DiseaseStateSequence}
   exposure::Union{Nothing, Vector{Float64}}
   infection::Vector{Float64}
