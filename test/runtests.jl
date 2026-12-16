@@ -800,6 +800,8 @@ include("resume.jl")
 
 include("diagnostics.jl")
 
+include("parameter_updates.jl")
+
 include("diagnostic_trace.jl")
 
 include("tree_invariants.jl")

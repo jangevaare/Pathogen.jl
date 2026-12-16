@@ -64,6 +64,7 @@ module Pathogen
   include("inference/RiskPriors.jl")
   include("inference/EventExtents.jl")
   include("inference/LikelihoodWorkspace.jl")
+  include("inference/parameter_updates.jl")
   include("inference/MarkovChain.jl")
   include("inference/MCMC.jl")
   include("inference/_accept.jl")
@@ -116,6 +117,7 @@ module Pathogen
     Events, EventObservations, EventExtents,
     observe,
     MCMC, start!, iterate!,
+    ParameterTarget, AbstractParameterUpdate, AdaptiveMH, TransformedMH, SliceUpdate, parameter_step,
     diagnostic_draws, diagnostic_values, diagnostic_movement, diagnostics, diagnostic_trace,
     summary, mean, mode, innerjoin, leftantijoin
 end
