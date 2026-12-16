@@ -61,6 +61,9 @@ function _run_chain!(rng, mc::MarkovChain{S}, mcmc, n, initial, σ;
                      adapt_cov::Int=100, adapt_until::Int=typemax(Int),
                      regularization::Real=1e-6, progress::Bool=true,
                      progress_channel=nothing, kwargs...) where S
+  if σ isa SIRTimeGibbs && !(mcmc isa MCMC{SIR,<:TNILM})
+    throw(ArgumentError("SIRTimeGibbs requires an SIR TN-ILM"))
+  end
   if adapt_cov < 0
     @warn "Negative adapt_cov disables adaptation. Use adapt_cov=0 for a fixed proposal."
     adapt_cov = 0
@@ -148,7 +151,8 @@ _initial_covariances(m::MCMC{S,M}) where {S, M <: PhyloILM} = (_initial_Σrp(m),
 
 Append `n` completed sweeps. The standard deviation `σ` applies to event
 times. Pass a risk covariance (and a substitution covariance for PhyloILM)
-before `σ` to choose the initial parameter proposals.
+before `σ` to choose the initial parameter proposals. For SIR TN-ILMs,
+pass [`SIRTimeGibbs`](@ref) in place of `σ` to update dates conditionally.
 
 With positive `adapt_cov`, update proposals every `adapt_cov` completed sweeps
 and once at `adapt_until`. The latter is a cumulative sweep number. Set it to
@@ -161,17 +165,17 @@ For serial continuation, keep the same advancing RNG. With multiple chains
 the first call seeds a separate stream for each chain and later calls resume
 those streams. Use the same settings on both sides of a restart.
 """
-function iterate!(rng::AbstractRNG, mcmc::MCMC, n::Int, σ::Float64; kwargs...)
+function iterate!(rng::AbstractRNG, mcmc::MCMC, n::Int, σ::Union{Float64,SIRTimeGibbs}; kwargs...)
   return _run_chains!(rng, mcmc, n, _initial_covariances(mcmc), σ; kwargs...)
 end
 
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
-                  n::Int, σ::Float64; kwargs...) where {S,M}
+                  n::Int, σ::Union{Float64,SIRTimeGibbs}; kwargs...) where {S,M}
   return _run_chain!(rng, mc, mcmc, n, _initial_covariances(mcmc), σ; kwargs...)
 end
 
 function iterate!(rng::AbstractRNG, mcmc::MCMC{S,M}, n::Int, Σrp::Matrix{Float64},
-                  σ::Float64; kwargs...) where {S,M <: TNILM}
+                  σ::Union{Float64,SIRTimeGibbs}; kwargs...) where {S,M <: TNILM}
   return _run_chains!(rng, mcmc, n, (Σrp,), σ; kwargs...)
 end
 
@@ -182,7 +186,7 @@ function iterate!(rng::AbstractRNG, mcmc::MCMC{S,M}, n::Int,
 end
 
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
-                  n::Int, Σrp::Matrix{Float64}, σ::Float64,
+                  n::Int, Σrp::Matrix{Float64}, σ::Union{Float64,SIRTimeGibbs},
                   channel::Union{Nothing,RemoteChannel}=nothing; kwargs...) where {S,M <: TNILM}
   return _run_chain!(rng, mc, mcmc, n, (Σrp,), σ; progress_channel=channel, kwargs...)
 end

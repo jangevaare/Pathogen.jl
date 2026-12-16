@@ -1,0 +1,407 @@
+"""
+    SIRTimeGibbs(; link_rate=Inf)
+
+Pass in place of the event standard deviation in `iterate!` for an SIR
+TN-ILM with no network prior. Draw each finite infection and removal time
+conditional on the current parents. The risk step also conditions on these
+parents. The sweep ends with the usual full network redraw.
+
+A finite `link_rate` adds a joint shift of infection dates in each group
+connected by parent edges with transmission rate at least `link_rate`
+(in inverse time units). Individual draws still change the gaps within
+groups. Initial infections stay fixed.
+
+Requires finite, nonnegative delay bounds and time-independent, finite,
+nonnegative rates for every possible source and recipient. The set of
+observed events stays fixed. Omit `event_batches` for this update.
+"""
+struct SIRTimeGibbs
+  link_rate::Float64
+  function SIRTimeGibbs(; link_rate::Real=Inf)
+    link_rate >= 0 || throw(ArgumentError("The link rate must be nonnegative"))
+    return new(Float64(link_rate))
+  end
+end
+
+function _sir_plan(rng, m, e, condition_on_network, event_batches)
+  condition_on_network || throw(ArgumentError("SIRTimeGibbs requires condition_on_network=true"))
+  event_batches === nothing || throw(ArgumentError("Omit event_batches with SIRTimeGibbs"))
+  m.transmission_network_prior === nothing ||
+    throw(ArgumentError("SIRTimeGibbs does not support a network prior"))
+  for bounds in (m.event_extents.infection, m.event_extents.removal)
+    0 <= bounds[1] <= bounds[2] && isfinite(bounds[2]) ||
+      throw(ArgumentError("SIRTimeGibbs requires finite nonnegative delay bounds"))
+  end
+  # Replay starts from the supplied states. The integrated hazard uses
+  # event dates, so the two descriptions of the initial risk set must agree.
+  for i in eachindex(m.starting_states)
+    initial = m.starting_states[i]
+    infected, removed = e.infection[i], e.removal[i]
+    valid = if initial == State_S
+      (isnan(infected) && isnan(removed)) ||
+        (isfinite(infected) && (isnan(removed) || (isfinite(removed) && infected <= removed)))
+    elseif initial == State_I
+      infected == -Inf && (isnan(removed) || isfinite(removed))
+    else
+      initial == State_R && infected == removed == -Inf
+    end
+    valid || throw(ArgumentError("SIR event dates do not match starting state for individual $i"))
+  end
+  return (findall(isfinite, e.infection), shuffle!(rng, findall(isfinite, e.removal)))
+end
+
+# Use only the fixed rates and parents to form the groups. Choosing them
+# by current gaps or slack would also change the reverse proposal.
+function _infection_groups(infections, events, network, children, rates, threshold)
+  groups = [[i] for i in infections]
+  isfinite(threshold) || return groups
+  for id in infections
+    source = _source(id, network)
+    if source !== nothing && isfinite(events.infection[source]) &&
+       rates.pair[source, id] >= threshold
+      continue
+    end
+    group = [id]
+    k = 1
+    while k <= length(group)
+      parent = group[k]
+      for child in children[parent]
+        rates.pair[parent, child] >= threshold && push!(group, child)
+      end
+      k += 1
+    end
+    length(group) > 1 && push!(groups, group)
+  end
+  return groups
+end
+
+# Conditional on a parent for each infection, with no additional network
+# prior, the total infection rate at a jump cancels its denominator in the
+# parent probability. All selected jump rates are constant on legal times.
+# Thus only the integrated total hazard from the first to the last finite
+# event varies. Its negative is piecewise linear in a date displacement.
+
+# Carry small rates through large changes of slope. A near neighbour can
+# contribute many orders of magnitude more than the other hazards combined.
+struct _RateSum
+  main::Float64
+  residual::Float64
+end
+_RateSum() = _RateSum(0.0, 0.0)
+function _add_rate(a::_RateSum, b)
+  s = a.main + b
+  error = abs(a.main) >= abs(b) ? (a.main - s) + b : (b - s) + a.main
+  return _RateSum(s, a.residual + error)
+end
+
+function _sir_rate(x)
+  x = Float64(x)
+  isfinite(x) && x >= 0 || throw(ArgumentError("SIR time updates need finite nonnegative rates"))
+  return x
+end
+
+# The replay cache stores only some pairs. An infection can move past
+# another infection, making a previously unused directed rate relevant.
+function _sir_rates(rf::RiskFunctions{SIR}, rp, pop, e::Events{SIR}, cache=nothing)
+  n = individuals(e)
+  sparks, removal, pair = zeros(n), zeros(n), zeros(n, n)
+  initial, final = _RateSum(), _RateSum()
+  for j in 1:n
+    if !isnan(e.infection[j]) && e.removal[j] != -Inf
+      removal[j] = _sir_rate(rf.removal(rp.removal, pop, j))
+      e.infection[j] == -Inf && (initial = _add_rate(initial, removal[j]))
+      isnan(e.removal[j]) && (final = _add_rate(final, removal[j]))
+    end
+  end
+  for i in 1:n
+    e.infection[i] == -Inf && continue
+    sparks[i] = _sir_rate(rf.sparks(rp.sparks, pop, i))
+    initial = _add_rate(initial, sparks[i])
+    isnan(e.infection[i]) && (final = _add_rate(final, sparks[i]))
+    susceptibility = rf.susceptibility(rp.susceptibility, pop, i)
+    for j in 1:n
+      (j == i || isnan(e.infection[j]) || e.removal[j] == -Inf) && continue
+      w = cache === nothing ? nothing : cache.internal[j, i]
+      if w === nothing
+        w = _sir_rate(susceptibility * rf.infectivity(rp.infectivity, pop, i, j) *
+                      rf.transmissibility(rp.transmissibility, pop, j))
+        cache === nothing || (cache.internal[j, i] = w)
+      end
+      pair[j, i] = _sir_rate(w)
+      e.infection[j] == -Inf && (initial = _add_rate(initial, w))
+      if isnan(e.infection[i]) && isnan(e.removal[j])
+        final = _add_rate(final, w)
+      end
+    end
+  end
+  return (sparks=sparks, removal=removal, pair=pair, initial=initial, final=final)
+end
+
+struct _SIRSegment
+  left::Float64
+  right::Float64
+  slope::Float64
+  logmass::_RateSum
+end
+
+# Draw a single date in absolute time. Subtracting a very distant
+# current date and adding it back could erase a short waiting time.
+# Multiple infections instead share a single displacement.
+mutable struct _SIRLine
+  lower::Float64
+  upper::Float64
+  slope::_RateSum
+  knots::Vector{Tuple{Float64,Float64}}
+  segments::Vector{_SIRSegment}
+  moving::BitVector
+  bounds::Vector{Tuple{Float64,Float64}}
+  translation_rate::Float64
+end
+_SIRLine(n) = _SIRLine(-Inf, Inf, _RateSum(), Tuple{Float64,Float64}[],
+                       _SIRSegment[], falses(n), fill((-Inf, Inf), n), 0.0)
+
+function _reset_line!(line, lo, hi, current)
+  isfinite(lo) && isfinite(hi) && lo <= current <= hi ||
+    throw(ArgumentError("The current event is outside a finite conditional window"))
+  line.lower, line.upper = lo, hi
+  line.slope = _RateSum()
+  line.translation_rate = 0.0
+  empty!(line.knots)
+  empty!(line.segments)
+  return line
+end
+
+# Values at a knot have measure zero. Initialize the slope immediately
+# inside the left boundary, then apply only the interior jumps.
+function _before!(l, t, rate)
+  if t > l.lower && !iszero(rate)
+    l.slope = _add_rate(l.slope, rate)
+    t < l.upper && push!(l.knots, (t, -rate))
+  end
+end
+function _after!(l, t, rate)
+  if t < l.upper && !iszero(rate)
+    if t <= l.lower
+      l.slope = _add_rate(l.slope, rate)
+    else
+      push!(l.knots, (t, rate))
+    end
+  end
+end
+
+# Replay conditions on the first event and stops at the last. When
+# either endpoint moves, undo any survival outside that interval.
+function _endpoints!(line, rates, first_fixed, last_fixed, first_moving, last_moving)
+  if first_fixed == Inf
+    # All finite dates translate together. With no endpoint survival
+    # terms the conditional is uniform, including for a sole finite date.
+    empty!(line.knots)
+    line.slope = _RateSum()
+  else
+    _before!(line, first_fixed - first_moving, rates.initial.main)
+    _before!(line, first_fixed - first_moving, rates.initial.residual)
+    _after!(line, last_fixed - last_moving, -rates.final.main)
+    _after!(line, last_fixed - last_moving, -rates.final.residual)
+  end
+  return _segments!(line)
+end
+
+_until_time(t) = isnan(t) ? Inf : t
+
+# A single removal. The current observation model requires detection by
+# the latent removal time. An initial case can have a finite removal.
+function _sir_line!(l, rates, e, extents, obs, network, children, id::Int)
+  detected = isnan(obs.infection[id]) ? -Inf : obs.infection[id]
+  lower = max(obs.removal[id] - extents.removal[2], detected, e.infection[id])
+  for child in children[id]
+    lower = max(lower, e.infection[child])
+  end
+  upper = obs.removal[id] - extents.removal[1]
+  _reset_line!(l, lower, upper, e.removal[id])
+  l.slope = _add_rate(l.slope, -rates.removal[id])
+  a, b = Inf, -Inf
+  for k in eachindex(e.infection)
+    i, r = e.infection[k], e.removal[k]
+    if isfinite(i)
+      a, b = min(a, i), max(b, i)
+    end
+    if id != k && isfinite(r)
+      a, b = min(a, r), max(b, r)
+    end
+    _before!(l, _until_time(i), -rates.pair[id, k])
+  end
+  return _endpoints!(l, rates, a, b, 0.0, 0.0)
+end
+
+# Move one or more infection dates together, leaving all removals fixed.
+function _sir_line!(l, rates, e, extents, obs, network, children, group)
+  fill!(l.moving, false)
+  for j in group
+    l.moving[j] = true
+  end
+  current = length(group) == 1 ? e.infection[first(group)] : 0.0
+  lo, hi = -Inf, Inf
+  u, v = Inf, -Inf
+  for j in group
+    ij = e.infection[j] - current
+    u, v = min(u, ij), max(v, ij)
+    lower = obs.infection[j] - extents.infection[2]
+    upper = min(obs.infection[j] - extents.infection[1], _until_time(e.removal[j]))
+    parent = _source(j, network)
+    if parent !== nothing
+      # Even if the parent moves with j, its removal stays put.
+      l.moving[parent] || (lower = max(lower, e.infection[parent]))
+      upper = min(upper, _until_time(e.removal[parent]))
+    end
+    for child in children[j]
+      l.moving[child] || (upper = min(upper, e.infection[child]))
+    end
+    l.bounds[j] = (lower, upper)
+    lo, hi = max(lo, lower - ij), min(hi, upper - ij)
+  end
+  _reset_line!(l, lo, hi, current)
+  # Bound the log density error from rounding a group translation.
+  l.translation_rate = rates.initial.main + rates.final.main
+  a, b = Inf, -Inf
+  for k in eachindex(e.infection)
+    i, r = e.infection[k], e.removal[k]
+    if !l.moving[k] && isfinite(i)
+      a, b = min(a, i), max(b, i)
+    end
+    if isfinite(r)
+      a, b = min(a, r), max(b, r)
+    end
+  end
+  for j in group
+    ij = e.infection[j] - current
+    l.slope = _add_rate(_add_rate(l.slope, rates.removal[j]), -rates.sparks[j])
+    l.translation_rate += rates.removal[j] + rates.sparks[j]
+    for k in eachindex(e.infection)
+      j == k && continue
+      ik = _until_time(e.infection[k])
+      l.translation_rate += rates.pair[j, k] + rates.pair[k, j]
+      if l.moving[k]
+        # The internal infection gap is fixed. Its contribution changes
+        # only when that exposure ends at a fixed removal instead.
+        if ij < ik && isfinite(e.removal[j])
+          _after!(l, e.removal[j] - ik, rates.pair[j, k])
+        end
+      else
+        _before!(l, ik - ij, rates.pair[j, k])
+        rk = _until_time(e.removal[k])
+        if ik - ij < hi && rk - ij > lo
+          _after!(l, ik - ij, -rates.pair[k, j])
+          _after!(l, rk - ij, rates.pair[k, j])
+        end
+      end
+    end
+  end
+  return _endpoints!(l, rates, a, b, u, v)
+end
+
+function _add_segment!(line, left, right, slope, f)
+  width = right - left
+  width > 0.0 || return f
+  s = slope.main + slope.residual
+  # Evaluate each integral relative to its higher endpoint. Keep the
+  # small difference between two large log masses until normalization.
+  rise = slope.main * width
+  error = fma(slope.main, width, -rise) + slope.residual * width
+  g = _add_rate(_add_rate(f, rise), error)
+  z = abs(s) * width
+  scale = z <= eps(Float64) ? log(width) : log(-expm1(-z)) - log(abs(s))
+  mass = _add_rate(s > 0 ? g : f, scale)
+  isfinite(mass.main) && isfinite(mass.residual) ||
+    throw(ArgumentError("Nonfinite SIR conditional mass"))
+  push!(line.segments, _SIRSegment(left, right, s, mass))
+  return g
+end
+
+function _segments!(line)
+  sort!(line.knots; by=first)
+  left, slope, f = line.lower, line.slope, _RateSum()
+  for (right, change) in line.knots
+    f = _add_segment!(line, left, right, slope, f)
+    left = right
+    slope = _add_rate(slope, change)
+  end
+  _add_segment!(line, left, line.upper, slope, f)
+  return line
+end
+
+_log_difference(a::_RateSum, b::_RateSum) = (a.main - b.main) + (a.residual - b.residual)
+
+# Draw the distance from the higher-density endpoint, so exp is evaluated
+# only at nonpositive arguments, including for a very steep segment.
+function _draw_sir_time(rng, line)
+  segments = line.segments
+  isempty(segments) && return nothing
+  if length(segments) == 1
+    segment = first(segments)
+  else
+    best = first(segments).logmass
+    for s in segments
+      _log_difference(s.logmass, best) > 0 && (best = s.logmass)
+    end
+    weights = Weights([exp(_log_difference(s.logmass, best)) for s in segments])
+    segment = sample(rng, segments, weights)
+  end
+  lo, hi, slope = segment.left, segment.right, segment.slope
+  width = hi - lo
+  z = abs(slope) * width
+  p = rand(rng)
+  d = z <= eps(Float64) ? p * width : -log1p(p * expm1(-z)) / abs(slope)
+  x = slope > 0 ? hi - d : lo + d
+  return line.lower < x < line.upper ? x : nothing
+end
+
+_set_sir_time!(e, line, id::Int, date) = (e.removal[id] = date)
+
+function _set_sir_time!(e, line, group, draw)
+  if length(group) == 1
+    e.infection[first(group)] = draw
+    return
+  end
+  shift = draw
+  lo, hi = Inf, -Inf
+  for (j, id) in enumerate(group)
+    t = e.infection[id]
+    x = t + shift
+    # Check the absolute limits. Reconstructing them from a displacement
+    # can round a date onto a parent or observation boundary.
+    lower, upper = line.bounds[id]
+    lower < x < upper && x != t || return
+    # TwoSum recovers the rounding error of each addition. Unequal errors
+    # can change a fixed gap enough to matter for very large rates.
+    d = x - t
+    residual = (t - (x - d)) + (shift - d)
+    lo, hi = min(lo, residual), max(hi, residual)
+    for k in 1:j-1
+      other = e.infection[group[k]]
+      # Signed zeros can tie numerically while sorting in a different order.
+      t == other && !isequal(t, other) && return
+      isapprox(x - (other + shift), t - other) || return
+    end
+  end
+  hi != lo && (hi - lo) * line.translation_rate > sqrt(eps(Float64)) && return
+  for id in group
+    e.infection[id] += shift
+  end
+end
+
+function _sir_times(rng, move, m, rp, events, network, cache, plan)
+  infections, removals = plan
+  isempty(infections) && isempty(removals) && return events
+  e = copy(events)
+  rates = _sir_rates(m.risk_functions, rp, m.population, e, cache)
+  children = _children(network)
+  line = _SIRLine(individuals(e))
+  groups = _infection_groups(infections, e, network, children, rates, move.link_rate)
+  shuffle!(rng, groups)
+  for steps in (removals, groups), step in steps
+    _sir_line!(line, rates, e, m.event_extents, m.event_observations, network, children, step)
+    draw = _draw_sir_time(rng, line)
+    draw === nothing || _set_sir_time!(e, line, step, draw)
+  end
+  return e
+end

@@ -47,7 +47,9 @@ function loglikelihood(rp::RiskParameters{T},
         break
       end
       if last_time === nothing
-        ll += log(event_rate / total)
+        # A positive first-event probability can underflow before taking its log.
+        fraction = event_rate / total
+        ll += fraction < floatmin(Float64) ? log(event_rate) - log(total) : log(fraction)
       else
         ll += log(event_rate) - total * (time - last_time)
       end
