@@ -84,9 +84,6 @@ function generate(
       if exposed_state
         update!(events, Event{T}(-Inf, i, State_E))
       end
-      if removed_state && obs.removal[i] == -Inf
-        update!(events, Event{T}(-Inf, i, State_R))
-      end
     elseif !isnan(obs.infection[i])
       i_lb = obs.infection[i] - extents.infection[2]
       i_ub = obs.infection[i] - extents.infection[1]
@@ -98,12 +95,16 @@ function generate(
         e_time = rand(rng, Uniform(e_lb, e_ub))
         update!(events, Event{T}(e_time, i, State_E))
       end
-      if removed_state && !isnan(obs.removal[i])
-        r_lb = maximum([obs.infection[i]; obs.removal[i] - extents.removal[2]])
-        r_ub = obs.removal[i] - extents.removal[1]
-        r_time = rand(rng, Uniform(r_lb, r_ub))
-        update!(events, Event{T}(r_time, i, State_R))
-      end
+    else
+      continue
+    end
+    # Conditioning on infection at the start leaves a later observed removal
+    # in the history. Omitting it would keep the initial source infectious.
+    if removed_state && !isnan(obs.removal[i])
+      r_lb = max(obs.infection[i], obs.removal[i] - extents.removal[2])
+      r_ub = obs.removal[i] - extents.removal[1]
+      r_time = r_lb == r_ub ? r_lb : rand(rng, Uniform(r_lb, r_ub))
+      update!(events, Event{T}(r_time, i, State_R))
     end
   end
   return events
