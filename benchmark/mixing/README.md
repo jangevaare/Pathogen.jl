@@ -10,6 +10,7 @@ julia --project=benchmark/mixing -e 'using Pkg; Pkg.instantiate(); using Pathoge
 julia --project=benchmark/mixing test/optional.jl
 julia --project=benchmark/mixing examples/sampler_swaps.jl --smoke /tmp/pathogen-demo
 julia --project=benchmark/mixing examples/sampler_swaps.jl --smoke --phylo /tmp/pathogen-phylo-demo
+julia --project=benchmark/mixing benchmark/mixing/compare.jl /tmp/pathogen-check --smoke
 ```
 
 The [example](../../examples/sampler_swaps.jl) switches one block between
@@ -145,3 +146,160 @@ the first transition into production. A batch can change many dates. A
 whole-network redraw can leave a particular edge fixed. Coupled parent
 updates share the time-block decision. `diagnostic_movement` recovers
 movement from old draws when counters are missing.
+
+## Reproduce comparisons
+
+```sh
+julia --project=benchmark/mixing benchmark/mixing/compare.jl /tmp/pathogen-comparison
+```
+
+This runs the following three experiments. To choose a subset, append the
+desired names, for example `fixed risk`. Each uses four chains with 10,000
+sweeps and a 2,000-sweep warmup. Initialization for full fits uses 5,000
+candidate histories per chain. The first stream continues after simulating
+the common data with seed 11235. The others start at 11236–11238. Input and
+starting state fingerprints must agree across paired variants.
+
+| Experiment | What varies |
+| --- | --- |
+| `events` | Five or twenty truncated-normal batches, single-date SIR draws, linked groups, and an optional common shift |
+| `fixed` | Four risk kernels on the same simulated SIR history and parents, checked against numerical integration of the full replay likelihood |
+| `risk` | The same four kernels inside full TN-ILM sweeps, plus ordinary Pathogen Metropolis as a reference |
+
+For the additional history and metric checks, pass one or more of the
+following names. The PhyloILM fits use 5,000 sweeps, including 1,000 warmup
+sweeps. All synthetic joint fits start with 5,000 initialization attempts.
+
+| Experiment | What varies |
+| --- | --- |
+| `pairs` | A linked update alone or with a date exchange at rate thresholds 0.1, 1 and 2 |
+| `stress` | Five batches, linked updates and exchanges at 1 with deliberately early and late starts |
+| `reversal` | A hundred joint reversals with and without a marginal date exchange in TN-ILM |
+| `metric` | NUTS with diagonal or unit metric, slice sampling and ordinary Metropolis in full TN-ILM sweeps |
+| `combined` | Early and late starts, linked dates and 100 joint reversals. Compare ordinary, raw and transformed Metropolis, slice, and diagonal NUTS targeting 90% acceptance |
+| `phylo` | Batch size, splitting parameter decisions, restricted infection moves, repeated parent proposals and joint reversals |
+| `ascertained` | One or four parent proposals with linked moves on a separate fully observed simulation |
+
+A second
+fixed-history run below changes the sampling seeds, keeps the same data and
+four starting points, and adds the diagonal metric before running the
+original methods in reverse order.
+
+```sh
+julia --project=benchmark/mixing benchmark/mixing/compare.jl /tmp/check-more pairs stress reversal metric combined phylo ascertained
+julia --project=benchmark/mixing benchmark/mixing/run.jl /tmp/check-rates tn 10000 5000 linked_rev100 group0.1_rev100 group10_rev100
+julia --project=benchmark/mixing benchmark/mixing/continuous.jl /tmp/fixed-repeat 42000 2000 12235 --diagonal
+```
+
+The four risk methods are raw and transformed adaptive Metropolis, random-order
+coordinate slice and conditional NUTS. For the comparison they share one
+[specialized evaluator](sir_density.jl) for the notebook's smooth SIR risk
+functions, fixed event presence, retained parents and no additional network
+prior. The [NUTS adapter](nuts.jl) uses analytic derivatives and a unit metric
+by default. `nuts_diag` uses AdvancedHMC's windowed diagonal mass adaptation
+and dual averaging during a finite warmup, then freezes both settings.
+It refreshes the phase point after every change to the conditioning variables.
+`nuts_diag90` increases the target acceptance from 0.8 to 0.9 during warmup.
+The generic package kernels also work with ordinary user-supplied functions
+that accept only Float64. Transformed Metropolis, slice and NUTS require
+interior starting values. They use log distance from a one-sided bound or
+scaled logits on a bounded interval, adding the inverse log Jacobian once.
+All stored risk draws and summaries use the original units.
+
+The [SIR date update](sir_times.md) needs fixed parents during the time block,
+nonnegative finite rates and bounded reporting delays. Only use it when
+the initial states agree with the `-Inf` event dates. It cannot be combined
+with a network prior, marginalized parents or coupled parent proposals.
+A linked group is chosen from the current parents and rates, independently
+of the time gaps. The individual draws still update the gaps. In PhyloILM
+a sequence-likelihood decision corrects each shuffled infection batch.
+A common shift is available only for TN-ILM.
+
+The individual runners also support other experiments. Each invocation
+uses a fresh destination. The first integer is total sweeps per chain and
+the second is initialization attempts.
+
+```sh
+julia --project=benchmark/mixing benchmark/mixing/run.jl /tmp/tn tn 10000 5000 b5 scale b20 shift marginal gibbs linked linked_shift group0.1 group10
+julia --project=benchmark/mixing benchmark/mixing/run.jl /tmp/phylo phylo 5000 5000 b5 scale b20 split gibbs5 linked5 linked10 linked20
+julia --project=benchmark/mixing benchmark/mixing/run.jl /tmp/control phylo_ascertained 5000 5000 linked5_parents4 linked5_parents4_exchange16
+julia --project=benchmark/mixing benchmark/mixing/dispersed.jl /tmp/early-late tn 50000 50000 b5 linked linked_rev100
+julia --project=benchmark/mixing benchmark/mixing/field_runs.jl /tmp/hag hagelloch 5000 2500 raw pilot pilot_fixed pilot_ridge transformed plain_log reference_distance
+julia --project=benchmark/mixing benchmark/mixing/field_runs.jl /tmp/tomato tomato 800 1500 raw pilot transformed
+julia --project=benchmark/mixing benchmark/mixing/summarize.jl /tmp/tn/diagnostics.csv /tmp/tn/{b5,b20,gibbs,linked}
+julia --project=benchmark/mixing benchmark/mixing/costs.jl /tmp/tn/costs.csv /tmp/tn/{b5,b20,gibbs,linked}
+julia --project=benchmark/mixing benchmark/mixing/plots.jl /tmp/tn/plots /tmp/tn/{b5,b20,gibbs,linked}
+```
+
+`b5` and `b20` use σ = 1. `scale` keeps five batches and uses σ = 0.25 for
+TN-ILM or 0.15 for PhyloILM. `shift` and `marginal` modify `b20` separately.
+`split` gives PhyloILM separate risk and substitution moves at twenty batches.
+`gibbs` updates individual dates. `linked` adds groups with transmission
+rate at least 1. `group0.1` and `group10` change that cutoff. `swap1` adds
+one marginal date-exchange proposal to `linked`, with minimum transmission
+rate 1 in both directions. It is specific to TN-ILM. Numeric suffixes
+on the PhyloILM Gibbs configurations choose the number of infection batches.
+For example, `window0.5` limits each infection displacement using an auxiliary
+interval of width 0.5 and `window0.5x10` also uses ten sequence batches.
+Use `_rev80` to attempt 80 joint parent and child reversals in the event
+block. Both models can use these moves. They leave the mean time fixed.
+The suffix `_parents4` uses four sequential single-parent proposals in place
+of one, as in `window0.5_rev80_parents4`. To try reassigning several children
+together at fixed times, append `_exchange16` after the parent count. For
+example, `linked5_parents4_exchange16` makes 16 attempts after those four
+proposals. Each decision uses the tree left by the preceding decision.
+See the [exchange ratio](sir_times.md#reassigning-several-children-at-fixed-dates-in-phyloilm).
+
+The optional `dispersed.jl` check starts the first two chains earlier and the
+other two later. After ordinary initialization, move each finite infection
+80%, 40%, 40% or 80% of the way to its current feasible endpoint, in seed
+order. Change parents' times first when moving earlier, children's first
+when moving later. Keep parents, removals, parameters and random streams
+fixed. Charge this work and a full score refresh to initialization.
+
+The original PhyloILM fit includes a prior-only sparks parameter and misses
+some infections. The ascertained fixture omits that parameter and uses new,
+independent observation delays within the fitted bounds. These are different
+data. The [field pilots](field.md) use a 50% cutoff and separate paired starts.
+
+## Timing and files
+
+Each run writes `settings.toml`, `status.txt`, sparse `progress.log` entries
+and `error.log` on failure. Each finished chain writes starting scalars,
+a fingerprint, all sweep summaries, kernel counters, block totals, phase
+timings and measured chunk durations. The preflight uses disposable state.
+For SIR Gibbs updates, `events-SEED.csv` distinguishes sequence decisions on
+infection batches from individual reversal decisions and the number kept
+after any final sequence correction. Opposite reversals can cancel within
+one sweep. When enabled, `network-SEED.csv` records exchange attempts,
+eligible proposals, acceptances and the number of reassignments, counting
+multiple changes to the same child separately. The network row's `changes`
+counts its own changed proposals.
+Its `changed_parents` and `changed_internal_edges` count net differences
+between saved sweeps, including any reassignments in the time update.
+Use the net changes in dates and parents to assess movement.
+Initialization is measured once and charged equally to every paired full fit.
+Production seconds sum the wall time of all four serial sampling loops,
+including sweep storage and garbage collection. Data simulation, compilation
+preflight, state copying, file export and table construction are outside that
+clock. Total fit seconds add all initializations and warmups. Allocations
+measure total bytes allocated, which can greatly exceed peak resident memory.
+The clocks include any remaining compilation within these phases. A replay
+count includes calls that refresh rates without returning a likelihood.
+
+`equal_sweeps` uses the whole retained sample. `production_cap` also truncates
+each method to its longest measured prefix within the smallest production
+budget. `fit_cap` charges setup and warmup against the smallest fit budget.
+All chains in a prefix stop at the same sweep. Actual seconds can fall short
+of the cap by one chunk. If a budget cannot hold even one chunk for a
+method the corresponding comparison is skipped. Conditional-only fits
+exclude epidemic updates. Full fits include them. Keep all run directories
+outside Git.
+
+In every row, including `fit_cap`, `seconds`, `bulk_per_second` and
+`tail_per_second` refer to production. For rates including initialization
+and warmup use `total_seconds`, `bulk_per_total_second` and
+`tail_per_total_second`. Equal-sweep rows use the outer production clock.
+Time caps sum the measured chunks, which exclude a small amount of loop
+overhead. The sweep numbers in exported files start at 1, so a warmup of
+`b` ends just before CSV sweep `b+1`, corresponding to Julia row `b+2`.
