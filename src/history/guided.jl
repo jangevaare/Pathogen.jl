@@ -1,5 +1,5 @@
 """
-    GuidedStart(; proposals=4, backtracks=64, refinement=1, disperse=true)
+    GuidedStart(; proposals=4, backtracks=64, refinement=1, disperse=true, max_grid=100000)
 
 Construct supported starting paths from hard event constraints, visits,
 reports and dated samples. Local paths can include hidden exposures. When
@@ -10,19 +10,22 @@ hidden roster. The result is verified against the fitted model.
 `backtracks` limits upstream revisions per attempt. Each refinement pass
 updates the hidden roster before saving the starting draw. Set
 `disperse=false` to use the model's starting parameter values, or supply
-parameter overrides to `start!`.
+parameter overrides to `start!`. The per-person grid safety limit
+`max_grid` also applies to refinement. See [`ConditionalPath`](@ref).
 """
 struct GuidedStart
   proposals::Int
   backtracks::Int
   refinement::Int
   disperse::Bool
+  max_grid::Int
 
   function GuidedStart(; proposals::Integer=4, backtracks::Integer=64,
-                       refinement::Integer=1, disperse::Bool=true)
+                       refinement::Integer=1, disperse::Bool=true, max_grid::Integer=100000)
     proposals > 0 && backtracks >= 0 && refinement >= 0 ||
       throw(ArgumentError("Use positive proposals and nonnegative backtracks and refinement"))
-    return new(proposals, backtracks, refinement, disperse)
+    max_grid > 0 || throw(ArgumentError("Use a positive max_grid"))
+    return new(proposals, backtracks, refinement, disperse, max_grid)
   end
 end
 
@@ -168,7 +171,7 @@ function _guide_local(rng, work, problem, h, p, i, evidence, indices, initialize
   candidates = Pair{History,Float64}[]
   for _ in 1:attempts
     path = _conditional_history(rng, work, problem, h, p, i, indices, evidence.requirements,
-                                visits; guided=extras, affected=affected)
+                                visits; guided=extras, affected=affected, max_grid=initializer.max_grid)
     path === nothing && continue
     problem.nmax >= count(_ -> true, events_for(path, i)) || continue
     isempty(evidence.reports) && return path

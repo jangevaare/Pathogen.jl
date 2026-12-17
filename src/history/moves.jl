@@ -4,7 +4,9 @@
 Uniformly select one of the fixed `hidden` roster indices. Simulate its
 entire path with all other paths held fixed. Metropolis correction uses
 both proposal densities and the change in every person's risk. This can
-change the number of events, including to or from zero.
+change the number of events, including to or from zero. A forward draw
+cannot move a path with exact date constraints. Use [`ConditionalPath`](@ref)
+for those people.
 """
 struct ResamplePath end
 

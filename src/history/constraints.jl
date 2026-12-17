@@ -51,6 +51,9 @@ function _constraints(model, constraints)
   return result
 end
 
+_hidden_pins(problem) = any(w -> w.lower == w.upper && w.individual in problem.hidden,
+                            problem.constraints)
+
 function _satisfies(h, constraints)
   for w in constraints
     count = 0

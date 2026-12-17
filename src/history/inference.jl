@@ -203,7 +203,7 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
     end
     if guided
       for pass in 1:initializer.refinement, i in shuffle(rng, problem.hidden)
-        draw = apply_move(rng, ConditionalPath(i), problem, draw, work)
+        draw = apply_move(rng, ConditionalPath(i; max_grid=initializer.max_grid), problem, draw, work)
       end
     end
     # Always validate the start independently of any proposal scratch.
@@ -219,22 +219,27 @@ end
 
 """
     start!([rng,] fit, chains=1; history=nothing, parameters=nothing,
-           attempts=1000, distributed=false, initializer=:simulation, sources=nothing)
+           attempts=1000, distributed=false, initializer=:auto, sources=nothing)
 
 Start independent chains. Supply a supported history and optionally
-its transmission links, or use forward simulation. For strong evidence,
+its transmission links, or use forward simulation. With no history,
+`:auto` selects guided initialization if a hidden event is pinned to
+an exact date and forward simulation otherwise. For strong evidence,
 `initializer=GuidedStart()` constructs hidden paths from observations.
 With guided starts a supplied history specifies only the non-hidden paths.
 Fixed paths must agree across starts. The first row is initialization.
 """
 function start!(rng::AbstractRNG, fit::MCMC{DiseaseGraph}, chains::Integer=1;
                 history=nothing, parameters=nothing, attempts::Integer=1000,
-                distributed::Bool=false, initializer=:simulation, sources=nothing)
+                distributed::Bool=false, initializer=:auto, sources=nothing)
   chains > 0 && attempts > 0 || throw(ArgumentError("chains and attempts must be positive"))
   problem = _model_only(fit)
   if history !== nothing
     _same_fixed_paths(fit, history) ||
       throw(ArgumentError("Fixed paths differ from the first start. Use a separate fit for different data"))
+  end
+  if initializer === :auto
+    initializer = history === nothing && _hidden_pins(problem) ? GuidedStart() : :simulation
   end
   seeds = rand(rng, UInt64, chains)
   initialize_one(seed) = _start_history(MersenneTwister(seed), problem, history, parameters,
@@ -361,7 +366,9 @@ function _history_sweeps!(rng, mc, problem, n, moves, save_every, interval, unti
 end
 
 function _default_moves(problem, risk_update, split_parameters)
-  steps = (ResamplePath(),)
+  # An unconstrained forward simulation would miss an exact date
+  # with probability one, leaving even the person's free dates fixed.
+  steps = _hidden_pins(problem) ? (ConditionalPath(),) : (ResamplePath(),)
   if split_parameters
     problem.model isa EpidemicModel{PhyloILM} ||
       throw(ArgumentError("split_parameters requires PhyloILM"))
@@ -414,14 +421,16 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, dist
 end
 
 """
-    iterate!([rng,] fit::MCMC{DiseaseGraph}, n; moves=(ResamplePath(), UpdateParameters()),
+    iterate!([rng,] fit::MCMC{DiseaseGraph}, n; moves=nothing,
              risk_update=nothing, distributed=false, save_every=1,
              split_parameters=false, adapt_cov=100, adapt_until=0, regularization=1e-6)
 
 Run `n` complete sweeps of each chain. Retain initialization and every
 `save_every`th completed sweep. Zero saves no additional draws. The
 current state always advances, including on a distributed worker. Each move returns a
-complete state. The default parameter proposal draws from the priors.
+complete state. The default path move is [`ResamplePath`](@ref), or
+[`ConditionalPath`](@ref) if any hidden path has an exact event date.
+The default parameter proposal draws from the priors.
 A supplied `risk_update(rng, logdensity, current)` replaces that transition.
 Its vector follows prior order and integrates out sources when possible.
 With genetic evidence it holds the links fixed. With `split_parameters=true`

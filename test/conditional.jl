@@ -101,3 +101,45 @@ end
   @test all(d -> collect(events_for(d.history, 3)) == [downstream], draws)
   @test all(d -> isfinite(d.score.genetic) && sum(d.score) ≈ sum(replay(fit, d)), draws)
 end
+
+@testset "Pinned acquisitions leave subsequent recovery uncertain" begin
+  rng = StableRNG(8163)
+  m = EpidemicModel(ILM, DiseaseGraph(:SIS), Population(DataFrame(id=[1])), [:S],
+                    (0, 1), (acquire=1.0, recover=1.0))
+  fit = MCMC(m; constraints=[EventWindow(1, :acquire, 0.5)])
+  start!(rng, fit; attempts=1)
+  @test first(Pathogen._default_moves(fit.problem, nothing, false)) isa ConditionalPath
+  iterate!(rng, fit, 48)
+  draws = first(fit.markov_chains).draws
+  @test all(d -> first(d.history).time == 0.5, draws)
+  @test any(d -> length(d.history) > 1, draws)
+  @test any(d -> length(d.history) == 1, draws)
+  @test all(d -> d.score ≈ replay(fit, d), draws)
+  # Unit rates make the number of jumps after the pin Poisson(1/2).
+  # A hard pin contributes the density of its marked jump.
+  for n in 0:2
+    d = History(m.graph, m.initial, m.window,
+       [Event(j, 1, isodd(j) ? :acquire : :recover, 0.5 + 0.1*(j-1)) for j in 1:n+1])
+    @test replay(m,d).epidemic == -1
+  end
+  before = first(fit.markov_chains).current
+  @test_throws ArgumentError iterate!(rng, fit, 1; moves=(ConditionalPath(; max_grid=1),))
+  @test first(fit.markov_chains).current === before
+  @test_throws ArgumentError start!(rng, MCMC(m); initializer=GuidedStart(max_grid=0))
+  @test_throws ArgumentError ConditionalPath(1; max_grid=-1)
+end
+
+using SparseArrays
+
+@testset "The focal survival term survives cancellation" begin
+  # A third person has a very large, constant hazard. It has no bearing
+  # on the first person's path. Only a rate of 2 to person 2 varies.
+  pop = Population(DataFrame(id=1:3))
+  m = EpidemicModel(ILM, DiseaseGraph(:SIS), pop, fill(:S,3), (0,1),
+    (acquire=SourceRates([0.5,0.1,1e20], sparse([1],[2],[2.0],3,3)),recover=0.5))
+  work = LikelihoodWorkspace(m)
+  rates, exits, other = Pathogen._trajectory_rates!(work, m, NamedTuple(), 1, 1, true)
+  @test rates == exits == [0.5,0.5]
+  @test other == [0.0,2.0]
+  @test work.updates.reverse[1][1] == [2]
+end

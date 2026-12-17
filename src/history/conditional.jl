@@ -1,5 +1,5 @@
 """
-    ConditionalPath([individual])
+    ConditionalPath([individual]; max_grid=100000)
 
 Resample a complete trajectory by auxiliary uniformization. The proposal uses
 the person's exposure, test results, pinned and bounded events, and both the
@@ -7,12 +7,18 @@ jump rates and waiting times of other people. Select a person uniformly from
 the hidden roster, or supply a fixed hidden index. The continuous-time draw
 can change the number of jumps. Other evidence, including delayed reports
 and sequence data, can require a Metropolis correction.
+
+The safety limit `max_grid` counts both fixed boundaries and auxiliary
+points during one update. Exceeding it stops the calculation with an
+error. It does not restrict the target or reject a long path as evidence.
 """
 struct ConditionalPath
   individual::Int
-  function ConditionalPath(individual::Integer=0)
+  max_grid::Int
+  function ConditionalPath(individual::Integer=0; max_grid::Integer=100000)
     individual >= 0 || throw(ArgumentError("Use a positive individual index or omit it"))
-    return new(individual)
+    max_grid > 0 || throw(ArgumentError("Use a positive max_grid"))
+    return new(individual, max_grid)
   end
 end
 
@@ -92,13 +98,59 @@ struct _PathStep
   pinned::Bool
 end
 
+# For a state-local model, only new exposure from the focal person
+# changes the waiting law for the rest of the roster. Accumulate this
+# directly. Subtracting two population totals could erase it completely.
+function _outgoing(row, m, p, states, period, i, k, r)
+  r isa SourceRates || return 0.0
+  from = m.graph.transitions[k].from
+  total = _RateSum()
+  for j in _recipients(row, states, i)
+    j != i && states[j] === from || continue
+    total = _add_rate(total, _pair_rate(r.pair, p, m.population, j, i, states, period))
+  end
+  return _checked_rate(_value(total))
+end
+
+function _focal_rates!(states, m, p, i, period, reverse)
+  graph = m.graph
+  rates = zeros(length(graph.transitions))
+  other_exit = zeros(length(graph.states))
+  exit = similar(other_exit)
+  for (s, state) in enumerate(graph.states)
+    states[i] = state
+    focal = 0.0
+    for k in graph.outgoing[state]
+      r = getproperty(m.rates, graph.transitions[k].name)
+      rates[k] = _hazard(r, m, p, i, states, period, nothing, nothing)
+      focal += rates[k]
+    end
+    exit[s] = _checked_rate(focal)
+    if reverse !== nothing && state in graph.infectious
+      for (k, r) in enumerate(values(m.rates))
+        other_exit[s] += _outgoing(reverse[k], m, p, states, period, i, k, r)
+      end
+    end
+  end
+  other_exit .-= minimum(other_exit)
+  return rates, exit, other_exit
+end
+
 function _trajectory_rates!(work, m, p, i, period, include_others)
+  if !include_others
+    return _focal_rates!(work.states, m, p, i, period, nothing)
+  end
+  table = _configure!(work.updates, m)
+  if table !== nothing
+    return _focal_rates!(work.states, m, p, i, period, table.reverse)
+  end
+  # A rate without a dependency declaration may read anyone's state.
   rates = zeros(length(m.graph.transitions))
   other_exit = zeros(length(m.graph.states))
   exit = similar(other_exit)
   for (s, state) in enumerate(m.graph.states)
     work.states[i] = state
-    _rates!(work, m, p, period, include_others ? 0 : i)
+    _rates!(work, m, p, period)
     focal = 0.0
     others = 0.0
     for a in eachindex(work.rates)
@@ -113,18 +165,19 @@ function _trajectory_rates!(work, m, p, i, period, include_others)
     exit[s] = focal
     other_exit[s] = others
   end
-  # State-independent survival is common to every conditional trajectory.
   other_exit .-= minimum(other_exit)
   return rates, exit, other_exit
 end
 
 function _trajectory_jump!(work, m, p, i, period, event)
   rates = zeros(length(m.graph.states))
-  k = m.graph.index[event.transition]
+  edge = transition(m.graph, event.transition)
+  r = getproperty(m.rates, event.transition)
+  j = event.individual
   for (s, state) in enumerate(m.graph.states)
     work.states[i] = state
-    _rates!(work, m, p, period, event.individual)
-    rates[s] = _jump_rate(work, event.individual, k)
+    work.states[j] === edge.from || continue
+    rates[s] = _hazard(r, m, p, j, work.states, period, nothing, nothing)
   end
   return rates
 end
@@ -153,10 +206,16 @@ function _uniformization(g, rates, exit, extras=0, duration=1.0)
   return omega, _PathKernel(edges, hold)
 end
 
-function _path_grid!(rng, grid, start, stop, rate, extras=0)
+function _check_grid(needed, available)
+  needed <= available || throw(ArgumentError(
+    "Conditional path grid exceeds max_grid. Check rates and time units, or increase max_grid."))
+end
+
+function _path_grid!(rng, grid, start, stop, rate, extras, available)
   mass = (stop - start) * rate
-  isfinite(mass) || throw(ArgumentError("Uniformization count exceeds floating-point range"))
+  mass <= typemax(Int) ÷ 2 || throw(ArgumentError("Uniformization count exceeds integer range"))
   count = mass > 0 ? rand(rng, Poisson(mass)) + extras : extras
+  _check_grid(count, available - length(grid))
   for _ in 1:count
     t = start + (stop - start) * rand(rng)
     start < t < stop && push!(grid, t)
@@ -167,24 +226,24 @@ end
 # For MCMC the only new grid points are virtual jumps drawn from their
 # conditional Poisson process. An initializer can supply extra opportunities
 # as it only needs to construct a supported path.
-function _opportunities!(rng, grid, g, known, j, s, lo, hi, omega, exit, extras, indices)
+function _opportunities!(rng, grid, g, known, j, s, lo, hi, omega, exit, extras, indices, available)
   empty!(grid)
   time = lo
   while j <= length(known) && known[j].time < hi
     e = known[j]
-    _path_grid!(rng, grid, time, e.time, omega - exit[s])
+    _path_grid!(rng, grid, time, e.time, omega - exit[s], 0, available - 1)
     push!(grid, e.time)
     s = indices[transition(g, e.transition).to]
     time = e.time
     j += 1
   end
-  _path_grid!(rng, grid, time, hi, omega - exit[s], extras)
+  _path_grid!(rng, grid, time, hi, omega - exit[s], extras, available)
   sort!(unique!(grid))
   return j, s
 end
 
 function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
-                     guided=0, affected=nothing)
+                     guided=0, affected=nothing, max_grid=100000)
   a, b = m.window
   g = m.graph
   initial = indices[m.initial[i]]
@@ -203,6 +262,7 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
   end
   deleteat!(bounds, findall(==(a), bounds))
   sort!(unique!(map!(_path_date, bounds, bounds)))
+  _check_grid(length(bounds), max_grid)
   _reset!(work, m)
   s, j, period, lo = initial, 1, 1, a
   grid = Float64[]
@@ -211,7 +271,8 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
     rates, exit, other_exit = _trajectory_rates!(work, m, p, i, period, include_others)
     omega, kernel = _uniformization(g, rates, exit, guided, hi - lo)
     extras = omega > 0 ? guided : 0
-    j, s = _opportunities!(rng, grid, g, known, j, s, lo, hi, omega, exit, extras, indices)
+    available = max_grid - length(steps) - 1
+    j, s = _opportunities!(rng, grid, g, known, j, s, lo, hi, omega, exit, extras, indices, available)
     time = lo
     for t in grid
       push!(steps, _PathStep(t, t - time, other_exit, kernel, zeroes, false))
@@ -367,12 +428,12 @@ function _path_history(h, g, i, events)
 end
 
 function _conditional_history(rng, work, problem, h, p, i, indices, requirements, visits;
-                              guided=0, affected=nothing)
+                              guided=0, affected=nothing, max_grid=100000)
   initial = indices[h.initial[i]]
   at_start = get(visits, _path_date(h.window[1]), nothing)
   at_start !== nothing && !isfinite(at_start[initial]) && return nothing
   steps = _path_steps(rng, work, problem.model, h, p, i, indices, requirements, visits;
-                      guided=guided, affected=affected)
+                      guided=guided, affected=affected, max_grid=max_grid)
   steps === nothing && return nothing
   g = problem.model.graph
   events = _filter_trajectory(rng, g, steps, initial, indices, Tuple(requirements))
@@ -390,7 +451,8 @@ function apply_move(rng, move::ConditionalPath, problem, draw, work)
   visits = _path_visits(problem, p, i)
   _sample_emissions(problem, i, visits)
   requirements = _path_requirements(problem, i)
-  proposed = _conditional_history(rng, work, problem, h, p, i, indices, requirements, visits)
+  proposed = _conditional_history(rng, work, problem, h, p, i, indices, requirements, visits;
+                                  max_grid=move.max_grid)
   proposed === nothing && return _path_accept(rng, work, problem, draw, nothing, 0.0)
   visitdiff = _path_visit_score(h, visits, i, indices) - _path_visit_score(proposed, visits, i, indices)
   if m.conditioning === :fixed
