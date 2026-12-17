@@ -31,9 +31,7 @@ function _adapted_covariance(moments, initial, previous, regularization)
   return all(isfinite, proposal) && isposdef(proposal) ? proposal : fallback
 end
 
-function _adapt!(mc, initial, interval, until, regularization, adapt_risk)
-  i = mc.iterations
-  (interval == 0 || i > until) && return
+function _adapt!(mc, initial, refresh, regularization, adapt_risk)
   # The initial row is not a sweep. Fitting one row at a time preserves even
   # an incomplete window on return to the caller, without double counting.
   if adapt_risk
@@ -44,7 +42,7 @@ function _adapt!(mc, initial, interval, until, regularization, adapt_risk)
     sm = mc.current.parameters.substitution
     OnlineStats.fit!(mc.Σsm, Float64[getproperty(sm, θ) for θ in propertynames(sm)])
   end
-  if i % interval == 0 || i == until
+  if refresh
     if adapt_risk
       mc.tuning.adapted_Σrp = _adapted_covariance(mc.Σrp, initial[1], mc.adapted_Σrp, regularization)
     end
@@ -59,6 +57,69 @@ function _proposal_covariances(mc, initial, interval)
   mc.Σsm === nothing && return (rp,)
   sm = interval == 0 || mc.adapted_Σsm === nothing ? initial[2] : mc.adapted_Σsm
   return rp, sm
+end
+
+# Chain-local scratch is created on the worker. Jobs never close over a
+# fitted model containing other chains or their accumulated draws.
+function _chain_jobs(run, jobs, distributed, progress, steps, description)
+  schedule = distributed ? pmap : map
+  progress || return schedule(job -> run(job, nothing), jobs)
+  meter = Progress(steps * length(jobs); desc=description)
+  channel = RemoteChannel(() -> Channel{Bool}(32), myid())
+  reader = @async begin
+    while take!(channel)
+      next!(meter)
+    end
+  end
+  try
+    return schedule(job -> run(job, channel), jobs)
+  finally
+    # The caller also closes the progress display if a worker fails
+    # before it has started the first transition.
+    put!(channel, false)
+    wait(reader)
+    close(channel)
+    finish!(meter)
+  end
+end
+
+function _advance_chains!(run, rng, fit, n, distributed, progress)
+  chains = fit.markov_chains
+  isempty(chains) && throw(ArgumentError("Call start! before iterate!"))
+  n >= 0 || throw(ArgumentError("The number of sweeps must be nonnegative"))
+  n == 0 && return fit
+  if length(chains) == 1 && !distributed
+    mc = first(chains)
+    run(rng === nothing ? mc.chain_rng : rng, mc, progress, nothing)
+    return fit
+  end
+  for mc in chains
+    if mc.chain_rng === nothing
+      mc.chain_rng = MersenneTwister(rand(rng, UInt64))
+    end
+  end
+  jobs = distributed ? _checkpoint.(chains) : chains
+  chunks = _chain_jobs(jobs, distributed, progress, n, "MCMC progress") do mc, channel
+    run(mc.chain_rng, mc, false, channel)
+  end
+  distributed && foreach(_append_chunk!, chains, chunks)
+  return fit
+end
+
+# A transition returns a complete supported draw. Only the outer loop
+# records it and advances the absolute clock for adaptation and thinning.
+function _sweeps!(transition, adapt, mc, n, save_every, interval, until, progress, channel)
+  meter = progress && channel === nothing ? Progress(n; desc="MCMC progress") : nothing
+  for i in 1:n
+    _advance!(mc, transition(), save_every)
+    if interval > 0 && mc.iterations <= until
+      adapt(mc.iterations % interval == 0 || mc.iterations == until)
+    end
+    meter === nothing || next!(meter)
+    channel === nothing || put!(channel, true)
+    @logmsg LogLevel(-5000) "MCMC progress" progress=i/n
+  end
+  return mc
 end
 
 function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
@@ -78,66 +139,27 @@ function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
     throw(ArgumentError("regularization must be finite and nonnegative"))
   n >= 0 || throw(ArgumentError("The number of sweeps must be nonnegative"))
   n == 0 && return mc
-  meter = progress && progress_channel === nothing ? Progress(n; desc="MCMC progress") : nothing
   cache = M == ILM ? nothing : TransmissionRateCache(individuals(mcmc.population))
   work = LikelihoodWorkspace(S, individuals(mcmc.population), M)
-  for i in 1:n
+  function transition()
     proposal = _proposal_covariances(mc, initial, adapt_cov)
-    update!(rng, mc, mcmc, proposal..., σ; transmission_rate_cache=cache,
-            likelihood_workspace=work, risk_update=risk_update, save_every=save_every, kwargs...)
-    _adapt!(mc, initial, adapt_cov, adapt_until, Float64(regularization), risk_update === nothing)
-    meter === nothing || next!(meter)
-    progress_channel === nothing || put!(progress_channel, true)
-    @logmsg LogLevel(-5000) "MCMC progress" progress=i/n
+    return _course_transition(rng, mc, mcmc, proposal..., σ; transmission_rate_cache=cache,
+                              likelihood_workspace=work, risk_update=risk_update, kwargs...)
   end
-  return mc
+  adapt(refresh) = _adapt!(mc, initial, refresh, Float64(regularization), risk_update === nothing)
+  return _sweeps!(transition, adapt, mc, n, save_every, adapt_cov, adapt_until, progress, progress_channel)
 end
 
-# Workers need the model inputs and their own chain. Sending the other chains'
-# complete histories on every resume makes a long run needlessly expensive.
 _model_only(m::MCMC{<:DiseaseStateSequence}) = typeof(m)(m.problem, similar(m.markov_chains, 0))
 
-function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true, kwargs...)
-  chains = mcmc.markov_chains
-  isempty(chains) && throw(ArgumentError("Call start! before iterate!"))
-  n >= 0 || throw(ArgumentError("The number of sweeps must be nonnegative"))
-  n == 0 && return mcmc
-  if length(chains) == 1
-    _run_chain!(rng, chains[1], mcmc, n, initial, σ; progress=progress, kwargs...)
-    return mcmc
-  end
-
+function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true,
+                      distributed::Bool=length(mcmc.markov_chains)>1, kwargs...)
   model = _model_only(mcmc)
-  channel = progress ? RemoteChannel(()->Channel{Bool}(10), myid()) : nothing
-  jobs = Future[]
   options = (; kwargs...)
-  for mc in chains
-    if mc.chain_rng === nothing
-      mc.chain_rng = MersenneTwister(rand(rng, UInt64))
-    end
-    chunk = _checkpoint(mc)
-    push!(jobs, @spawn try
-      _run_chain!(chunk.chain_rng, chunk, model, n, initial, σ;
-                  progress=false, progress_channel=channel, options...)
-    finally
-      channel === nothing || put!(channel, false)
-    end)
+  return _advance_chains!(rng, mcmc, n, distributed, progress) do stream, mc, show, channel
+    _run_chain!(stream, mc, model, n, initial, σ;
+                progress=show, progress_channel=channel, options...)
   end
-  if progress
-    meter = Progress(n * length(chains); desc="MCMC progress")
-    completed = 0
-    while completed < length(jobs)
-      if take!(channel)
-        next!(meter)
-      else
-        completed += 1
-      end
-    end
-    close(channel)
-    finish!(meter)
-  end
-  foreach(_append_chunk!, chains, fetch.(jobs))
-  return mcmc
 end
 
 function _initial_covariances(m, risk_update=nothing)
@@ -184,7 +206,9 @@ proposal throughout the call.
 
 For serial continuation, keep the same advancing RNG. With multiple chains
 the first call seeds a separate stream for each chain and later calls resume
-those streams. Use the same settings on both sides of a restart.
+those streams. The default distributes multiple one-pass chains to Julia
+workers. Set `distributed=false` to run them in order on this process.
+Use the same settings on both sides of a restart.
 """
 function iterate!(rng::AbstractRNG, mcmc::MCMC, n::Int, σ::Union{Float64,SIRTimeGibbs};
                   risk_update=nothing, kwargs...)

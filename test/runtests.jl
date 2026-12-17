@@ -706,7 +706,8 @@ end
 function rng_snapshot(mc)
   (mc.iterations, [convert(Array{Float64, 2}, e) for e in mc.events],
    [convert(Vector{Float64}, rp) for rp in mc.risk_parameters],
-   [(tn.external, tn.internal) for tn in mc.transmission_network],
+   mc.transmission_network === nothing ? nothing :
+     [(tn.external, tn.internal) for tn in mc.transmission_network],
    mc.substitution_model === nothing ? nothing :
      [Tuple(getproperty(sm, f) for f in propertynames(sm)) for sm in mc.substitution_model],
    mc.log_posterior)

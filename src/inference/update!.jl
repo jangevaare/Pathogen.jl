@@ -73,12 +73,11 @@ function _update_risk(rng, update, m, rp, events, network, work, initial_base)
   return accepted.risk, accepted.base, accepted.terms, cache
 end
 
-function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
+function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
                  mcmc::MCMC{T, M}, Σ::Array{Float64, 2}, σ::Union{Float64,SIRTimeGibbs};
                  condition_on_network::Bool=σ isa SIRTimeGibbs, risk_update=nothing,
                  event_batches::Union{Nothing,Int64}=nothing,
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
-                 save_every::Integer=1,
                  likelihood_workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where {
                  T <: DiseaseStateSequence, M <: _NonSequenceILM}
   conventional = M == ILM
@@ -164,8 +163,8 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
   end
   if conventional
     # No latent parents, pair cache, or conditional source term in this chain.
-    return _advance_course!(mc, mcmc, new_events, new_rp, nothing, nothing,
-                            new_base, nothing, 0.0, save_every)
+    return _course_draw(mc, mcmc, new_events, new_rp, nothing, nothing,
+                            new_base, nothing, 0.0)
   end
   if σ isa SIRTimeGibbs
     new_events = _sir_times(rng, σ, mcmc, new_rp, new_events, new_network, new_tr_cache, plan, mc)
@@ -190,8 +189,8 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
                                         transmissions, mcmc.starting_states)
   isfinite(sum(new_terms)) || error("Sampled network has zero conditional probability")
   _retain_cache!(transmission_rate_cache, new_tr_cache)
-  return _advance_course!(mc, mcmc, new_events, new_rp, nothing, new_network,
-                          new_base, new_terms, 0.0, save_every)
+  return _course_draw(mc, mcmc, new_events, new_rp, nothing, new_network,
+                          new_base, new_terms, 0.0)
 end
 
 # Given the dates and parents, changing the substitution parameters only
@@ -214,13 +213,12 @@ function _update_substitution(rng, m, events, network, sm, Σsm, base)
   return sm, base, sequence, false, isfinite(prior_ratio)
 end
 
-function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
+function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
                  mcmc::MCMC{T, M}, Σrp::Array{Float64, 2}, Σsm::Array{Float64, 2}, σ::Float64;
                  event_batches::Int64=1,
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
                  DA_couple::Bool=false,
                  split_parameters::Bool=false, risk_update=nothing,
-                 save_every::Integer=1,
                  likelihood_workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where {
                  T <: DiseaseStateSequence, M <: PhyloILM}
   risk_update === nothing || split_parameters ||
@@ -348,19 +346,25 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
     end
   end
   _retain_cache!(transmission_rate_cache, new_tr_cache)
-  return _advance_course!(mc, mcmc, new_events, new_rp, new_sm, new_network,
-                          new_base, new_terms, sequence, save_every)
+  return _course_draw(mc, mcmc, new_events, new_rp, new_sm, new_network,
+                      new_base, new_terms, sequence)
 end
 
-function _advance_course!(mc, fit, events, risk, substitution, network,
-                          base, terms, genetic, save_every)
+function _course_draw(mc, fit, events, risk, substitution, network,
+                      base, terms, genetic)
   prior = logprior(risk, fit.risk_priors)
   substitution === nothing || (prior += logprior(substitution, fit.substitution_model_prior))
   source = terms === nothing ? 0.0 : sum(terms)
   score = HistoryScore(base - prior - genetic, source, 0.0, prior, genetic)
   state = HistoryDraw(events, (risk=risk, substitution=substitution), network, score)
   mc.tuning.network_logprobabilities = terms
-  return _advance!(mc, state, save_every)
+  return state
+end
+
+function update!(rng::AbstractRNG, mc::MarkovChain{S}, args...; save_every::Integer=1,
+                 kwargs...) where S<:DiseaseStateSequence
+  save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
+  return _advance!(mc, _course_transition(rng, mc, args...; kwargs...), save_every)
 end
 
 update!(mc::MarkovChain, args...; kwargs...) = update!(_default_rng(), mc, args...; kwargs...)

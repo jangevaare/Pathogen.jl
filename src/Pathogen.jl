@@ -69,7 +69,6 @@ module Pathogen
   include("inference/LikelihoodWorkspace.jl")
   include("inference/MarkovChain.jl")
   include("inference/MCMC.jl")
-  include("inference/_accept.jl")
   include("inference/_bounds.jl")
   include("inference/network_logprobability.jl")
   include("inference/generate.jl")

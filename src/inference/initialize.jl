@@ -41,7 +41,7 @@ end
 function initialize(rng::AbstractRNG, ::Type{MarkovChain},
                     mcmc::MCMC{S, M},
                     progress_channel::Union{Nothing, RemoteChannel}=nothing;
-                    attempts::Int64=1000) where {
+                    attempts::Int64=1000, progress::Bool=true) where {
                     S <: DiseaseStateSequence,
                     M <: AbstractILM}
   if attempts <= 0
@@ -52,14 +52,15 @@ function initialize(rng::AbstractRNG, ::Type{MarkovChain},
   workspace = LikelihoodWorkspace(S, individuals(mcmc.population), M)
   max_lposterior = -Inf
   markov_chain = nothing
-  pmeter = progress_channel === nothing ? Progress(attempts; desc="Initialization progress") : nothing
+  pmeter = progress && progress_channel === nothing ? Progress(attempts; desc="Initialization progress") : nothing
   for i in 1:attempts
     initialization = _initialization_attempt(rng, mcmc, max_lposterior, workspace)
     if initialization !== nothing
       markov_chain = initialization
       max_lposterior = markov_chain.log_posterior[1]
     end
-    progress_channel === nothing ? next!(pmeter) : put!(progress_channel, true)
+    pmeter === nothing || next!(pmeter)
+    progress_channel === nothing || put!(progress_channel, true)
   end
   pmeter === nothing || finish!(pmeter)
   markov_chain === nothing && @error "Failed to initialize Markov Chain"

@@ -72,3 +72,31 @@ end
     @test_throws ArgumentError iterate!(fit, 1; save_every=-1)
   end
 end
+
+@testset "Serial and worker schedules can continue the same one-pass fit" begin
+  for family in (ILM, TNILM, PhyloILM)
+    original, priors, bounds, states = rng_fixture(SIR, family === PhyloILM)
+    args = (original.population, states, original.risk_functions, original.risk_parameters)
+    sim = family === PhyloILM ? Simulation(family, args..., JC69(0.05)) : Simulation(family, args...)
+    simulate!(StableRNG(814), sim; tmax=10.0)
+    obs = rng_observe(StableRNG(815), sim)
+    fit = rng_mcmc(obs, sim, priors, bounds, states)
+    parallel = deepcopy(fit)
+    start!(StableRNG(816), fit, 2; distributed=false, attempts=25, progress=false)
+    start!(StableRNG(816), parallel, 2; distributed=true, attempts=25, progress=false)
+    settings = (adapt_cov=3, adapt_until=4, save_every=2, progress=false)
+    a, b = StableRNG(817), StableRNG(817)
+    iterate!(a, fit, 7, 0.04; distributed=false, settings...)
+    iterate!(b, parallel, 3, 0.04; distributed=true, settings...)
+    iterate!(b, parallel, 4, 0.04; distributed=false, settings...)
+    @test length(fit.markov_chains) == length(parallel.markov_chains) == 2
+    for (left, right) in zip(fit.markov_chains, parallel.markov_chains)
+      @test left.saved_sweeps == right.saved_sweeps == [0, 2, 4, 6]
+      @test isequal(rng_snapshot(left), rng_snapshot(right))
+      @test left.current.score == right.current.score
+      @test left.adapted_Σrp == right.adapted_Σrp
+      @test rand(copy(left.chain_rng)) == rand(copy(right.chain_rng))
+      @test sum(right.current.score) ≈ sum(replay(parallel, right.current))
+    end
+  end
+end

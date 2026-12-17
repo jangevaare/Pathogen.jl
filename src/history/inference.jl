@@ -261,7 +261,9 @@ function start!(rng::AbstractRNG, fit::MCMC{DiseaseGraph}, chains::Integer=1;
   seeds = rand(rng, UInt64, chains)
   initialize_one(seed) = _start_history(MersenneTwister(seed), problem, history, parameters,
                                          attempts, initializer, sources)
-  results = distributed ? pmap(initialize_one, seeds) : map(initialize_one, seeds)
+  results = _chain_jobs(seeds, distributed, false, 1, "Initialization progress") do seed, channel
+    initialize_one(seed)
+  end
   append!(fit.markov_chains, results)
   return fit
 end
@@ -321,11 +323,11 @@ function _prepare_move(mc, problem, move, index)
   return (move=move, stats=stats, block=nothing)
 end
 
-function _adapt_block!(block, draw, sweep, interval, until, regularization)
-  (block === nothing || interval == 0 || sweep > until) && return
+function _adapt_block!(block, draw, refresh, regularization)
+  block === nothing && return
   x = Float64[getproperty(draw.parameters, k) for k in block.names]
   OnlineStats.fit!(block.moments, x)
-  if sweep % interval == 0 || sweep == until
+  if refresh
     block.covariance = _adapted_covariance(block.moments, block.initial,
                                            block.covariance, regularization)
   end
@@ -356,12 +358,13 @@ function _apply_step(rng, step, problem, old, work, interval)
   return state
 end
 
-function _history_sweeps!(rng, mc, problem, n, moves, save_every, interval, until, regularization)
+function _history_sweeps!(rng, mc, problem, n, moves, save_every, interval, until,
+                          regularization, progress=false, channel=nothing)
   work = LikelihoodWorkspace(problem.model)
   steps = map(enumerate(moves)) do pair
     _prepare_move(mc, problem, last(pair), first(pair))
   end
-  for sweep in 1:n
+  function transition()
     state = mc.current
     for step in steps
       state = _apply_step(rng, step, problem, state, work, interval)
@@ -374,12 +377,14 @@ function _history_sweeps!(rng, mc, problem, n, moves, save_every, interval, unti
       isfinite(sum(score)) || error("The current history has no support under full replay")
       state = HistoryDraw(state.history, state.parameters, state.sources, score)
     end
-    _advance!(mc, state, save_every)
+    return state
+  end
+  function adapt(refresh)
     for step in steps
-      _adapt_block!(step.block, state, mc.iterations, interval, until, regularization)
+      _adapt_block!(step.block, mc.current, refresh, regularization)
     end
   end
-  return mc
+  return _sweeps!(transition, adapt, mc, n, save_every, interval, until, progress, channel)
 end
 
 function _default_moves(problem, risk_update, split_parameters)
@@ -418,6 +423,7 @@ function _default_moves(problem, risk_update, split_parameters)
 end
 
 function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false,
+                           progress::Bool=false,
                            save_every::Integer=1, adapt_cov::Int=100, adapt_until::Int=0,
                            regularization::Real=1e-6, split_parameters::Bool=false)
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
@@ -428,28 +434,15 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, dist
     throw(ArgumentError("Use explicit UpdateParameters moves or the default schedule options"))
   problem = _model_only(fit)
   steps = moves === nothing ? _default_moves(problem, risk_update, split_parameters) : moves
-  chains = fit.markov_chains
-  isempty(chains) && throw(ArgumentError("Call start! before iterate!"))
-  n == 0 && return fit
-  advance(stream, mc) = _history_sweeps!(stream, mc, problem, n, steps, save_every, adapt_cov,
-                                         adapt_until, Float64(regularization))
-  if length(chains) == 1 && !distributed && rng !== nothing
-    advance(rng, first(chains))
-  else
-    advance_one(mc) = advance(mc.chain_rng, mc)
-    if distributed
-      chunks = pmap(advance_one, _checkpoint.(chains))
-      foreach(_append_chunk!, chains, chunks)
-    else
-      foreach(advance_one, chains)
-    end
+  return _advance_chains!(rng, fit, n, distributed, progress) do stream, mc, show, channel
+    _history_sweeps!(stream, mc, problem, n, steps, save_every, adapt_cov, adapt_until,
+                     Float64(regularization), show, channel)
   end
-  return fit
 end
 
 """
     iterate!([rng,] fit::MCMC{DiseaseGraph}, n; moves=nothing,
-             risk_update=nothing, distributed=false, save_every=1,
+             risk_update=nothing, distributed=false, progress=false, save_every=1,
              split_parameters=false, adapt_cov=100, adapt_until=0, regularization=1e-6)
 
 Run `n` complete sweeps of each chain. Retain initialization and every
