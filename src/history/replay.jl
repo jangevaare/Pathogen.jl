@@ -14,7 +14,7 @@ _next_change(m, period) = period <= length(m.changes) ? m.changes[period] : Inf
 function _path_logdensity!(work, m, h, p, person=0;
                            conditioning=person == 0 ? m.conditioning : :fixed)
   _reset!(work, m)
-  time, stop = m.window
+  time, stop = h.window
   period = 1
   ll = 0.0
   first_jump = conditioning === :legacy

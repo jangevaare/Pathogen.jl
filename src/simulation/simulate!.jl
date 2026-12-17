@@ -16,33 +16,11 @@ function simulate!(rng::AbstractRNG,
   nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
   pmax > 0 || throw(ArgumentError("pmax must be positive"))
   (tmax == sim.time || sim.iterations >= nmax) && return sim
-  stoptime = time() + pmax
-  while true
-    # Generate the new event and associated specific transmission when applicable
-    event = generate(rng, Event, sim.event_rates, sim.time)
-    if event === nothing
-      # There is no later change in the time-homogeneous one-pass model.
-      isfinite(tmax) && (sim.course.time = tmax)
-      break
-    end
-    transmission = sim.transmission_rates === nothing ? nothing :
-      generate(rng, Transmission, sim.transmission_rates, event, T)
-    if event.time > tmax
-      sim.course.time = tmax
-      @debug "Simulation stopped: simulation time maximum reached"
-      break
-    else
-      update!(sim, event, transmission)
-    end
-    if sim.iterations >= nmax
-      @debug "Simulation stopped: iteration maximum reached"
-      break
-    elseif pmax < Inf && time() >= stoptime
-      @debug "Simulation stopped: processing time maximum reached"
-      break
-    end
-  end
-  return sim
+  m = _course_process(sim.event_rates, sim.risk_functions, sim.population,
+                      sim.disease_states, sim.transmission_rates)
+  work = (states=sim.disease_states,)
+  return _run_process!(rng, sim, work, sim.event_rates.table, m, sim.parameters, sim.time,
+                       tmax, nmax; deadline=time() + pmax)
 end
 
 simulate!(sim::Simulation; kwargs...) = simulate!(_default_rng(), sim; kwargs...)

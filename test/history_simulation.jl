@@ -129,3 +129,31 @@ end
     @test replay(m,h; sources=[Transmission(link.child,nothing)]).source == -Inf
   end
 end
+
+@testset "A longer window retains earlier events and sources" begin
+  pop = Population(DataFrame(id=1:3))
+  g = DiseaseGraph(:SIS)
+  pressure(p,pop,i,states,k) = k == 2 ? 0.0 : 3.0
+  rates = (acquire=SourceRates(LocalRate(pressure), zeros(3,3)), recover=1.0)
+  for family in (ILM, TNILM)
+    model(b, changes) = EpidemicModel(family, g, pop, [:I,:S,:S], (0,b), rates; changes=changes)
+    early = simulate!(StableRNG(84), Simulation(model(1.0,Float64[])))
+    start = copy(early.history.events)
+    @test !isempty(start)
+    sim = Simulation(model(4.0,[1.0,2.0]))
+    simulate!(StableRNG(85), sim; from=early)
+    @test sim.history.events[1:length(start)] == start == early.history.events
+    @test all(e -> e.transition != :acquire || !(1 <= e.time < 2), sim.history)
+    @test isfinite(sum(replay(sim.model, sim.history; sources=sim.sources)))
+    if family === TNILM
+      @test !isempty(early.sources)
+      @test sim.sources[1:length(early.sources)] == early.sources
+    else
+      @test sim.sources === nothing
+    end
+    saved = sim.history
+    @test_throws ArgumentError simulate!(sim; from=early, nmax=0)
+    @test_throws ArgumentError simulate!(sim; from=sim)
+    @test sim.history === saved
+  end
+end

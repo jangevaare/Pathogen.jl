@@ -10,9 +10,11 @@ function _require_sources(m)
   end
 end
 
-function _check_history(m, h)
-  h.initial == m.initial && h.window == m.window ||
-    throw(ArgumentError("History and model need the same initial states and follow-up"))
+function _check_history(m, h; prefix=false)
+  window = prefix ? h.window[1] == m.window[1] && h.window[2] < m.window[2] : h.window == m.window
+  h.initial == m.initial && window ||
+    throw(ArgumentError(prefix ? "Continuation needs the same initial states, start date and a later endpoint" :
+                        "History and model need the same initial states and follow-up"))
   g, other = m.graph, h.graph
   g === other && return
   # State and transition declaration order and plot settings are immaterial.
@@ -87,11 +89,18 @@ function source_probabilities(m::EpidemicModel, h::History, p=NamedTuple())
   return probabilities
 end
 
-function _draw_sources(rng, m, h, p)
+function _draw_sources(rng, m, h, p, retained=nothing)
+  fixed = retained === nothing ? nothing : Dict(l.child => l.source for l in retained)
   links = Transmission[]
   term = 0.0
   supported = _each_source(m, h, p) do child, logs
-    selected = _draw_origin(rng, logs)
+    if fixed !== nothing && haskey(fixed, child)
+      k = findfirst(pair -> first(pair) === fixed[child], logs)
+      k === nothing && return false
+      selected = logs[k]
+    else
+      selected = _draw_origin(rng, logs)
+    end
     push!(links, Transmission(child, first(selected)))
     term += last(selected)
     return true
