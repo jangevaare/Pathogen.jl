@@ -1,17 +1,15 @@
-abstract type IndividualLevelModel end
-const ILM = IndividualLevelModel
+"""Common supertype for individual-level models."""
+abstract type AbstractILM end
 
-abstract type TransmissionNetworkILM <: ILM end
-const TNILM = TransmissionNetworkILM
+"""Conventional continuous-time model, integrating over who infected whom."""
+struct ILM <: AbstractILM end
 
-abstract type PhylodynamicILM <: ILM end
-const PhyloILM = PhylodynamicILM
+"""Transmission network model, retaining the source of each acquisition."""
+struct TNILM <: AbstractILM end
 
-"""
-    ContinuousTimeILM
+"""Transmission network model with dated sequence evidence."""
+struct PhyloILM <: AbstractILM end
 
-Select the continuous-time likelihood with transmission sources integrated
-out. The existing `ILM` name remains the abstract model family.
-"""
-abstract type ContinuousTimeILM <: ILM end
-const _NonSequenceILM = Union{TNILM,ContinuousTimeILM}
+const TransmissionNetworkILM = TNILM
+const PhylodynamicILM = PhyloILM
+const _NonSequenceILM = Union{TNILM,ILM}

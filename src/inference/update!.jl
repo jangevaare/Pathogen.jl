@@ -40,7 +40,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
                  likelihood_workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where {
                  T <: DiseaseStateSequence, M <: _NonSequenceILM}
-  conventional = M == ContinuousTimeILM
+  conventional = M == ILM
   conventional && (condition_on_network || σ isa SIRTimeGibbs) &&
     throw(ArgumentError("Network-conditioned moves require a TNILM"))
   work = likelihood_workspace === nothing ? LikelihoodWorkspace(T, individuals(mcmc.population), M) : likelihood_workspace

@@ -1,7 +1,7 @@
 function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
                                  max_lposterior::Float64, workspace=nothing) where {
                                  S <: DiseaseStateSequence,
-                                 M <: ILM}
+                                 M <: AbstractILM}
   events = generate(rng, Events, mcmc)
   rparams = generate(rng, RiskParameters, mcmc)
   lprior = logprior(rparams, mcmc.risk_priors)
@@ -15,7 +15,7 @@ function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
   base_posterior = llikelihood + lprior
   # Network and sequence log probabilities cannot increase this upper bound.
   base_posterior > max_lposterior || return nothing
-  if M == ContinuousTimeILM
+  if M == ILM
     return MarkovChain{S, M}(events, rparams, base_posterior)
   end
   _has_network_support(tr, mcmc.transmission_network_prior, tx) || return nothing
@@ -42,7 +42,7 @@ function initialize(rng::AbstractRNG, ::Type{MarkovChain},
                     progress_channel::Union{Nothing, RemoteChannel}=nothing;
                     attempts::Int64=1000) where {
                     S <: DiseaseStateSequence,
-                    M <: ILM}
+                    M <: AbstractILM}
   if attempts <= 0
     throw(ErrorException("Must have at least 1 initialization attempt"))
   end

@@ -9,22 +9,22 @@ function attribution(rng=MersenneTwister(671); sweeps=5000)
     window = (0.0, 3.0)
     weights = [0.0 99.0 0.0; 99.0 0.0 0.0; 1.0 1.0 0.0] # source rows
     rates = (infection=SourceRates(0.0, weights),)
-    marginal = EpidemicModel(ContinuousTimeILM, graph, pop, initial, window, rates)
+    marginal = EpidemicModel(ILM, graph, pop, initial, window, rates)
     joint = EpidemicModel(TNILM, graph, pop, initial, window, rates)
 
     # Condition on the two dates without specifying their order. An edge
     # from an initial episode uses ID zero. Keep order and source separate.
-    c = Episode(3, 0)
+    c = EpisodeID(3, 0)
     scores = Float64[]
     for (earlier, later) in ((1, 2), (2, 1))
-        h = History(graph, initial, window, [Occurrence(1, earlier, :infection, 1.0),
-                                             Occurrence(2, later, :infection, 2.0)])
-        first_case, second_case = Episode(earlier, 1), Episode(later, 2)
+        h = History(graph, initial, window, [Event(1, earlier, :infection, 1.0),
+                                             Event(2, later, :infection, 2.0)])
+        first_case, second_case = EpisodeID(earlier, 1), EpisodeID(later, 2)
         ll = sum(replay(marginal, h))
         conditional = source_probabilities(marginal, h)
         @assert conditional[second_case][first_case] ≈ 0.99
         for parent in (first_case, c)
-            links = [EpisodeLink(first_case, c), EpisodeLink(second_case, parent)]
+            links = [Transmission(first_case, c), Transmission(second_case, parent)]
             push!(scores, sum(replay(joint, h; sources=links)))
         end
         @assert sum(exp.(scores[end-1:end] .- ll)) ≈ 1
@@ -40,11 +40,11 @@ function attribution(rng=MersenneTwister(671); sweeps=5000)
     function fit_orders(model)
         fit = MCMC(model; hidden=[1, 2])
         for (earlier, later) in ((1, 2), (2, 1), (1, 2), (2, 1))
-            h = History(graph, initial, window, [Occurrence(1, earlier, :infection, 1.0),
-                                                Occurrence(2, later, :infection, 2.0)])
+            h = History(graph, initial, window, [Event(1, earlier, :infection, 1.0),
+                                                Event(2, later, :infection, 2.0)])
             start!(rng, fit; history=h)
         end
-        iterate!(fit, sweeps; moves=(ExchangePaths(),))
+        iterate!(fit, sweeps; moves=(SwapPaths(),))
         return fit
     end
     fit, tn = fit_orders(marginal), fit_orders(joint)

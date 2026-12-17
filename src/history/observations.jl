@@ -191,7 +191,7 @@ function _report_onsets(h::History, law::DelayedReports)
         throw(ArgumentError("coverage lies outside process follow-up"))
     end
   end
-  onsets = Tuple{Occurrence,Float64}[]
+  onsets = Tuple{Event,Float64}[]
   positions = Dict{Int,Int}()
   for event in h.events
     i = event.individual
@@ -260,7 +260,7 @@ function _observation_history(h)
   counts = zeros(Int, n)
   for (k, e) in enumerate(h)
     i = e.individual
-    path.events[k] = Occurrence(i + n * counts[i], i, e.transition, e.time)
+    path.events[k] = Event(i + n * counts[i], i, e.transition, e.time)
     counts[i] += 1
   end
   return path

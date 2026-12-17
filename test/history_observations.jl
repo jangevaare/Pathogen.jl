@@ -6,9 +6,9 @@ using Test, Random, Pathogen
                                   Transition(:recovery, :I, :S)]; infectious=[:I])
   T = log(4.0)
   never = History(graph, [:S], (0.0, T))
-  infectious = History(graph, [:S], (0.0, T), [Occurrence(1, 1, :infection, 0.5)])
-  recovered = History(graph, [:S], (0.0, T), [Occurrence(1, 1, :infection, 0.5),
-                                             Occurrence(2, 1, :recovery, 1.0)])
+  infectious = History(graph, [:S], (0.0, T), [Event(1, 1, :infection, 0.5)])
+  recovered = History(graph, [:S], (0.0, T), [Event(1, 1, :infection, 0.5),
+                                             Event(2, 1, :recovery, 1.0)])
   visits = [(1, T)]
   law = VisitSchedule(visits; sensitivity=0.8, specificity=0.9)
 
@@ -70,10 +70,10 @@ end
   rng = MersenneTwister(512)
   graph = DiseaseGraph([:S, :I], [Transition(:infection, :S, :I; acquisition=true),
                                   Transition(:recovery, :I, :S)]; infectious=[:I])
-  h = History(graph, [:S, :S, :S], (0.0, 8.0), [Occurrence(1, 1, :infection, 1.0),
-                                                 Occurrence(2, 2, :infection, 2.0),
-                                                 Occurrence(3, 1, :recovery, 4.0),
-                                                 Occurrence(4, 1, :infection, 5.0)])
+  h = History(graph, [:S, :S, :S], (0.0, 8.0), [Event(1, 1, :infection, 1.0),
+                                                 Event(2, 2, :infection, 2.0),
+                                                 Event(3, 1, :recovery, 4.0),
+                                                 Event(4, 1, :infection, 5.0)])
   no_events = History(graph, [:S, :S, :S], (0.0, 8.0))
   delay = Exponential(2.0)
   detection = 0.65
@@ -105,7 +105,7 @@ end
   censored = DelayedReports([:infection], complete; delay=Uniform(7.1, 10.0))
   @test isempty(observe(rng, h, censored))
   @test likelihood(censored, silent) == 1
-  long_followup = History(graph, [:S], (0.0, 1001.0), [Occurrence(1, 1, :infection, 1.0)])
+  long_followup = History(graph, [:S], (0.0, 1001.0), [Event(1, 1, :infection, 1.0)])
   tail = DelayedReports([:infection], Dict(1 => [(0.0, 1001.0)]); delay=Exponential(1.0))
   @test observation_loglikelihood(long_followup, tail, silent) ≈ -1000.0
   @test_throws ArgumentError observe(rng, h, DelayedReports([:onset], complete; delay=delay))
@@ -155,7 +155,7 @@ end
   law = DelayedReports([:acquire], Dict(1 => [(0.0, 2.0)]);
                        delay=delay, suppress_on=[:recover], force=true)
   path(stop) = History(graph, [:S], (0.0, 2.0),
-    [Occurrence(1, 1, :acquire, 1.0), Occurrence(2, 1, :recover, stop)])
+    [Event(1, 1, :acquire, 1.0), Event(2, 1, :recover, stop)])
   stop = 1.001
   h = path(stop)
   @test cdf(delay, stop - 1.0) == 0.0
@@ -237,7 +237,7 @@ end
 
 @testset "Custom observation support" begin
   graph = DiseaseGraph([:at_risk, :isolated], [Transition(:isolation, :at_risk, :isolated)])
-  h = History(graph, [:at_risk], (0.0, 2.0), [Occurrence(1, 1, :isolation, 1.0)])
+  h = History(graph, [:at_risk], (0.0, 2.0), [Event(1, 1, :isolation, 1.0)])
   law = CallbackObservation((rng, history, p) -> state_at(history, 1, p.time),
                             (history, datum, p) -> 0.0;
                             support=(history, datum, p) -> state_at(history, 1, p.time) == datum)

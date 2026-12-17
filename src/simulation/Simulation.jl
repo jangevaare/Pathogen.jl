@@ -1,6 +1,6 @@
 """
     Simulation(population, [initial,] risk_functions, risk_parameters)
-    Simulation(ContinuousTimeILM, population, [initial,] risk_functions, risk_parameters)
+    Simulation(ILM, population, [initial,] risk_functions, risk_parameters)
     Simulation(population, [initial,] risk_functions, risk_parameters, substitution_model)
 
 Set up a one-pass TN-ILM, conventional ILM or PhyloILM. Initial states
@@ -9,7 +9,7 @@ rates on demand and leaves both the network and pair-rate storage empty.
 Use `Simulation(model::EpidemicModel, parameters)` for a finite graph
 with explicit process follow-up. Call [`simulate!`](@ref) to run.
 """
-mutable struct Simulation{S <: DiseaseStateSequence, M <: ILM}
+mutable struct Simulation{S <: DiseaseStateSequence, M <: AbstractILM}
   time::Float64
   iterations::Int64
   population::Population
@@ -39,10 +39,10 @@ mutable struct Simulation{S <: DiseaseStateSequence, M <: ILM}
         error("All states in initial disease state vector must be valid within specified epidemic model")
       end
     end
-    tr = M == ContinuousTimeILM ? nothing : initialize(TransmissionRates, states, pop, rf, rp)
+    tr = M == ILM ? nothing : initialize(TransmissionRates, states, pop, rf, rp)
     rates = initialize(EventRates, tr, states, pop, rf, rp)
     events = Events{S}(states)
-    net = M == ContinuousTimeILM ? nothing : TransmissionNetwork(states)
+    net = M == ILM ? nothing : TransmissionNetwork(states)
     return new{S, M}(time, 0, pop, rf, rp, nothing, copy(states), tr, rates, events, net)
   end
 
@@ -103,7 +103,7 @@ function Base.show(
   io::IO,
   x::Simulation{S, M}) where {
     S <: DiseaseStateSequence,
-    M <: ILM}
+    M <: AbstractILM}
   y = "$S $M epidemic simulation @ time = $(round(x.time, digits=2))\n"
   for s in convert(DiseaseStates, S)
     y *= "\n$s = $(sum(x.disease_states .== Ref(s)))"

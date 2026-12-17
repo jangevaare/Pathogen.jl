@@ -1,43 +1,36 @@
-function update!(events::Events{T},
-                 event::Event{T}) where T <: DiseaseStateSequence
-  events[event.new_state][event.individual] = event.time
+function update!(events::Events{T}, event::Event) where T
+  events[_course_edge(T, event).to][event.individual] = event.time
   return events
 end
 
-function update!(states::DiseaseStates,
-                 event::Event{T}) where T <: DiseaseStateSequence
-  states[event.individual] = event.new_state
+function update!(states::DiseaseStates, event::Event, ::Type{T}) where T <: DiseaseStateSequence
+  states[event.individual] = _course_edge(T, event).to
   return states
 end
 
-function update!(net::TransmissionNetwork,
-                 xfer::ExogenousTransmission)
-  net.external[xfer.individual] = true
+function update!(net::TransmissionNetwork, link::Transmission)
+  i = link.child.individual
+  if link.source === nothing
+    net.external[i] = true
+  else
+    net.internal[link.source.individual, i] = true
+  end
   return net
 end
 
-function update!(net::TransmissionNetwork,
-                 xfer::EndogenousTransmission)
-  net.internal[xfer.source, xfer.individual] = true
-  return net
-end
-
-function update!(net::TransmissionNetwork,
-                 xfer::NoTransmission)
-  return net
-end
+update!(net::TransmissionNetwork, ::Nothing) = net
 
 function update!(tr::TransmissionRates,
-                 event::Event{T}, states::DiseaseStates, pop::Population,
+                 event::Event, states::DiseaseStates, pop::Population,
                  rf::RiskFunctions{T}, rp::RiskParameters{T};
                  xzero::Bool=false,
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing) where T <: DiseaseStateSequence
   id = event.individual
-  if _new_transmission(event) && xzero
+  if _course_edge(T, event).acquisition && xzero
     tr.external[id] = 0.0
     tr.internal[:, id] .= 0.0
   end
-  if event.new_state == State_I
+  if _course_edge(T, event).to == State_I
     transmissibility = nothing
     for i in eachindex(states)
       states[i] == State_S || continue
@@ -55,7 +48,7 @@ function update!(tr::TransmissionRates,
         tr.internal[id, i] = cached
       end
     end
-  elseif event.new_state == State_R
+  elseif _course_edge(T, event).to == State_R
     for i in eachindex(states)
       if states[i] == State_S
         tr.internal[id, i] = 0.0
@@ -68,17 +61,17 @@ end
 # Return the change in the global hazard while updating individual hazards.
 # Standalone calls retain the historical convention that tr is updated first.
 function _update_event_rates!(rates::EventRates{T}, tr::Union{Nothing,TransmissionRates},
-                              event::Event{T}, states::DiseaseStates,
+                              event::Event, states::DiseaseStates,
                               pop::Population, rf::RiskFunctions{T},
                               rp::RiskParameters{T}) where T <: DiseaseStateSequence
   id = event.individual
   delta = 0.0
-  if event.new_state == State_E
+  if _course_edge(T, event).to == State_E
     delta -= rates.exposure[id]
     rates.exposure[id] = 0.0
     rates.infection[id] = rf.latency(rp.latency, pop, id)
     delta += rates.infection[id]
-  elseif event.new_state == State_I
+  elseif _course_edge(T, event).to == State_I
     delta -= rates.infection[id]
     rates.infection[id] = 0.0
     if State_R ∈ T
@@ -93,7 +86,7 @@ function _update_event_rates!(rates::EventRates{T}, tr::Union{Nothing,Transmissi
         delta += added
       end
     end
-  elseif event.new_state == State_R
+  elseif _course_edge(T, event).to == State_R
     delta -= rates.removal[id]
     rates.removal[id] = 0.0
     target = State_E ∈ T ? rates.exposure : rates.infection
@@ -109,19 +102,19 @@ function _update_event_rates!(rates::EventRates{T}, tr::Union{Nothing,Transmissi
 end
 
 function update!(rates::EventRates{T}, tr::TransmissionRates,
-                 event::Event{T}, states::DiseaseStates, pop::Population,
+                 event::Event, states::DiseaseStates, pop::Population,
                  rf::RiskFunctions{T}, rp::RiskParameters{T}) where T <: DiseaseStateSequence
   _update_event_rates!(rates, tr, event, states, pop, rf, rp)
   return rates
 end
 
 function update!(tr::Union{Nothing,TransmissionRates}, rates::EventRates{T},
-                 event::Event{T}, states::DiseaseStates, pop::Population,
+                 event::Event, states::DiseaseStates, pop::Population,
                  rf::RiskFunctions{T}, rp::RiskParameters{T};
                  xzero::Bool=false,
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
                  rate_total::Union{Nothing, Base.RefValue{Float64}}=nothing) where T <: DiseaseStateSequence
-  if event.new_state == State_R
+  if _course_edge(T, event).to == State_R
     # Subtract before clearing; preserve historical columns for infected people.
     target = State_E ∈ T ? rates.exposure : rates.infection
     delta = -rates.removal[event.individual]

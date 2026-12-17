@@ -3,7 +3,7 @@
 Use a history model when people can pass through a disease state more than
 once, or when a visit tells you only something about their status on that
 day. Start with a known roster, initial states and a process window.
-Choose `ContinuousTimeILM` to fit risks and histories with sources integrated
+Choose `ILM` to fit risks and histories with sources integrated
 out. Choose `TNILM` to keep an assignment for every acquisition. The
 [migration guide](migration.md) compares these fits with one-pass TN-ILM
 and PhyloILM workflows.
@@ -31,7 +31,7 @@ acquire(p, pop, i, states, period) =
     p.spark + p.contact * count(j -> j != i && states[j] === :I, eachindex(states))
 recover(p, pop, i, states, period) = p.recovery
 
-model = EpidemicModel(ContinuousTimeILM, graph, pop, initial, window,
+model = EpidemicModel(ILM, graph, pop, initial, window,
                       (acquire=acquire, recover=recover))
 sim = simulate!(rng, Simulation(model, p))
 ```
@@ -146,7 +146,7 @@ start at zero for every person. Call `iterate!` again to continue the
 same chains. For distributed starts and sweeps, load Pathogen and
 any named callbacks on each worker and pass `distributed=true`.
 
-`WholePath()` selects uniformly from the fixed set of hidden roster
+`ResamplePath()` selects uniformly from the fixed set of hidden roster
 indices and simulates the selected person's whole path while holding
 the other paths fixed. Think of those paths as a time-varying environment
 for this proposal. The forward and reverse densities include the
@@ -177,29 +177,29 @@ per hidden person, including progression and recovery. A proposal that
 exceeds this bound is rejected immediately, without retrying until it
 fits. The default is `typemax(Int)`. There is no bound on fixed paths.
 
-The default `ParameterMove()` proposes from the supplied priors and
+The default `UpdateParameters()` proposes from the supplied priors and
 corrects for the likelihood. You can replace the parameter transition
 with `iterate!(fit, n; risk_update=update)` where
 `update(rng, logdensity, current)` returns a parameter vector in prior
 key order. That step must preserve the conditional target supplied by
-`logdensity`. `ShiftTime(width)` can supplement whole-path proposals
-through `moves=(WholePath(), ShiftTime(width), ParameterMove())`.
+`logdensity`. `ShiftEventTime(width)` can supplement whole-path proposals
+through `moves=(ResamplePath(), ShiftEventTime(width), UpdateParameters())`.
 It moves an existing event, preserves event identities and within-person
 order, and rejects edits outside the target support. In a TN fit a
 shift also has to keep the retained links valid. Whole-path and parameter
 steps evaluate proposed changes with sources integrated out, then draw
 assignments conditional on the resulting path and parameter values.
 
-`ExchangePaths()` chooses two hidden people independently and uniformly.
+`SwapPaths()` chooses two hidden people independently and uniformly.
 For matching initial states it can exchange entire trajectories. It is
 useful when the dates are known but their order by person is uncertain.
 The [source and order example](../examples/Source%20Attribution/attribution.jl) enumerates the
 target and compares both fits on this restricted space.
-`RefreshSources()` redraws a joint chain's links. In a decomposable
-conventional fit, `WithSources(ShiftTime(width))` temporarily samples links,
+`ResampleSources()` redraws a joint chain's links. In a decomposable
+conventional fit, `WithSources(ShiftEventTime(width))` temporarily samples links,
 applies a time shift with that joint target, then discards the links.
 
-A custom `history_step(rng, move, problem, draw, workspace)` must leave
+A custom `apply_move(rng, move, problem, draw, workspace)` must leave
 the intended distribution invariant and return a complete, supported
 `HistoryDraw`. Keep the model and accepted draw read-only. Scratch storage
 is private to a chain. A collapsed transition in a joint chain must restore
@@ -275,7 +275,7 @@ external(p, pop, i, states, period) = p.spark
 infectivity(p, pop, j, states, period) = p.contact
 parts = (acquire=SourceRates(external, FactorizedRates(1.0, infectivity)),
          recover=recover)
-marginal = EpidemicModel(ContinuousTimeILM, graph, pop, initial, window, parts)
+marginal = EpidemicModel(ILM, graph, pop, initial, window, parts)
 joint = EpidemicModel(TNILM, graph, pop, initial, window, parts)
 
 sources = sample_sources(rng, marginal, draw.history, draw.parameters)
@@ -330,13 +330,13 @@ total hazards has no conditional source probabilities unless you can
 provide a compatible decomposition, as above.
 
 `sample_sources` gives one edge list from one complete history and its
-matched parameters. Each `EpisodeLink` has a child `Episode` and a
-source `Episode` or `nothing` for external pressure. An episode key is
+matched parameters. Each `Transmission` has a child `EpisodeID` and a
+source `EpisodeID` or `nothing` for external pressure. An episode key is
 the pair of person and acquisition occurrence ID. ID zero identifies
 an episode acquired before the process window, including an initial
 exposed state that becomes infectious later. Mark transitions that
 start new episodes so Pathogen can identify their sources later on.
-Occurrence IDs are local to a history. A's first episode can infect B,
+Event IDs are local to a history. A's first episode can infect B,
 then B can infect A on her second episode. Pathogen keeps the edge list
 in ordinary Julia vectors. Convert the episode keys and `source → child`
 edges to a graph with Graphs.jl for component or degree analysis. Keep one
@@ -345,7 +345,7 @@ by person discards which episode transmitted.
 
 ```julia
 edges = [(link.source, link.child) for link in sources if link.source !== nothing]
-outdegree = Dict{Episode,Int}()
+outdegree = Dict{EpisodeID,Int}()
 for (parent, child) in edges
     outdegree[parent] = get(outdegree, parent, 0) + 1
 end

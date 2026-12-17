@@ -1,13 +1,13 @@
 function generate(rng::AbstractRNG,
                   ::Type{Transmission},
                   tr::TransmissionRates,
-                  event::Event{T}) where T <: DiseaseStateSequence
+                  event::Event, ::Type{T}) where T <: DiseaseStateSequence
   id = event.individual
-  if _new_transmission(event)
+  if _course_edge(T, event).acquisition
     external_or_internal = Weights([tr.external[id]; sum(tr.internal[:,id])])
     if sum(external_or_internal) == 0.0
       @error "All transmission rates = 0.0, No transmission can be generated"
-      return NoTransmission()
+      return nothing
     elseif sample(rng, [true; false], external_or_internal)
       @debug "Exogenous transmission generated"
       return ExogenousTransmission(id)
@@ -18,13 +18,6 @@ function generate(rng::AbstractRNG,
     end
   else
     @debug "No transmission generated"
-    return NoTransmission()
+    return nothing
   end
-end
-
-function generate(rng::AbstractRNG,
-                  ::Type{Transmission},
-                  tr::TransmissionRates,
-                  event::NoEvent)
-  return NoTransmission()
 end

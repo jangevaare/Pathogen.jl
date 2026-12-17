@@ -42,7 +42,7 @@ function replay(m::MCMC{S,M}, mc::MarkovChain{S,M}, row::Integer=length(mc)+1) w
   prior = logprior(rp, m.risk_priors)
   observation = _course_observation_score(m, events)
   source, genetic = 0.0, 0.0
-  if M != ContinuousTimeILM
+  if M != ILM
     net = mc.transmission_network[row]
     source = sum(_network_logprobabilities(net, tr, m.transmission_network_prior, tx,
                                            m.starting_states))
@@ -71,14 +71,14 @@ Generate one transmission network conditional on a saved conventional
 one-pass history and its parameters. Dense pairwise scratch is allocated
 only when reconstruction is requested.
 """
-function sample_sources(rng::AbstractRNG, m::MCMC{S,ContinuousTimeILM},
-                        mc::MarkovChain{S,ContinuousTimeILM}, row::Integer=length(mc)+1) where S
+function sample_sources(rng::AbstractRNG, m::MCMC{S,ILM},
+                        mc::MarkovChain{S,ILM}, row::Integer=length(mc)+1) where S
   work = LikelihoodWorkspace(S, individuals(m.population))
   rates, ids = _retrospective_rates(m, mc, row, work)
   return generate(rng, TransmissionNetwork, m.starting_states, rates, nothing, ids)
 end
 
-sample_sources(m::MCMC{S,ContinuousTimeILM}, mc::MarkovChain{S,ContinuousTimeILM},
+sample_sources(m::MCMC{S,ILM}, mc::MarkovChain{S,ILM},
                row::Integer=length(mc)+1) where S = sample_sources(_default_rng(), m, mc, row)
 
 """
@@ -88,7 +88,7 @@ Return a `TNDistribution` of mean conditional source probabilities for
 a conventional one-pass fit. All draws have the same case set. The
 result and reconstruction workspace use dense pairwise storage.
 """
-function source_probabilities(m::MCMC{S,ContinuousTimeILM}; burnin::Integer=0, thin::Integer=1) where S
+function source_probabilities(m::MCMC{S,ILM}; burnin::Integer=0, thin::Integer=1) where S
   n = individuals(m.population)
   work = LikelihoodWorkspace(S, n)
   external, internal = zeros(n), zeros(n, n)

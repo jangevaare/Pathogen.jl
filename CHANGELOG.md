@@ -6,7 +6,8 @@
   Track repeated episodes, competing causes and returns to susceptibility
   on a fixed roster. The state names `State_S` through `State_R` now refer
   to symbols. The old state bits and numeric conversions have been removed.
-- Use `ContinuousTimeILM` for marginal inference without sampling networks.
+- Use `AbstractILM` for dispatch across model families. Use `ILM` for
+  marginal inference without sampling networks.
   Reconstruct sources on demand when individual contributions are available.
   Existing one-pass constructors still select TN-ILM or PhyloILM.
 - Simulate and replay complete fixed windows with piecewise-constant rates,

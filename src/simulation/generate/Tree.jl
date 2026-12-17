@@ -324,7 +324,7 @@ function generate(
   obs::EventObservations{S, M},
   network::TransmissionNetwork) where {
   S <: DiseaseStateSequence,
-  M <:ILM}
+  M <:AbstractILM}
   obs.seq === nothing && return generate(Tree, events, obs.infection, network)
   # An onset report can be present without a sequence. It still informs
   # the epidemic, but only sampled people contribute leaves to the tree.

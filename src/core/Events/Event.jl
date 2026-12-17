@@ -1,41 +1,34 @@
-abstract type AbstractEvent end
+"""
+    Event(id, individual, transition, time)
 
-struct NoEvent <: AbstractEvent
-end
-
-struct Event{T <: DiseaseStateSequence} <: AbstractEvent
+One jump. The positive `id` is unique within a history and does not encode
+the position of the jump in time order.
+"""
+struct Event
+  id::Int
+  individual::Int
+  transition::Symbol
   time::Float64
-  individual::Int64
-  new_state::DiseaseState
 
-  function Event{T}(time::Float64, id::Int64, new_state::DiseaseState) where T <: DiseaseStateSequence
-    new_state in _destinations(T) || throw(ArgumentError("Invalid destination for $T"))
-    return new{T}(time, id, new_state)
-  end
-
-  function Event(new_time::Float64, event::Event{T}) where T <: DiseaseStateSequence
-    return new{T}(new_time, event.individual, event.new_state)
+  function Event(id::Integer, individual::Integer, transition::Symbol, time::Real)
+    id > 0 && individual > 0 || throw(ArgumentError("IDs must be positive"))
+    isfinite(Float64(time)) || throw(ArgumentError("Event times must be finite"))
+    return new(id, individual, transition, time)
   end
 end
 
-function _time(x::Event{T}) where T <: DiseaseStateSequence
-  return x.time
+Event(time::Real, event::Event) = Event(event.id, event.individual, event.transition, time)
+
+# In the one-pass date view a column and person give a stable event ID.
+function _course_event(::Type{S}, time, i, state, n) where S <: DiseaseStateSequence
+  k = findfirst(t -> t.to === state, _course(S))
+  k === nothing && throw(ArgumentError("Invalid destination for $S"))
+  return Event((k-1)*n+i, i, _course(S)[k].name, time)
 end
 
-function _time(x::NoEvent)
-  return Inf
-end
-
-_new_transmission(e::Event{T}) where T = any(t -> t.to == e.new_state && t.acquisition, _course(T))
-
-function _individual(x::Event{T}) where T <: DiseaseStateSequence
-  return x.individual
-end
-
-function _new_state(x::Event{T}) where T <: DiseaseStateSequence
-  return x.new_state
-end
-
-function Base.show(io::IO, x::Event{T}) where T <: DiseaseStateSequence
-  return print(io, "Transition of individual $(x.individual) into $(x.new_state) state at t = $(x.time)")
+function _course_edge(::Type{S}, e::Event) where S <: DiseaseStateSequence
+  for edge in _course(S)
+    edge.name === e.transition && return edge
+  end
+  throw(ArgumentError("Unknown transition $(e.transition) in $S"))
 end

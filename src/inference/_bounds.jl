@@ -25,7 +25,7 @@ function _bounds(
   events::Events{T},
   network::TransmissionNetwork) where {
     T <: DiseaseStateSequence,
-    M <: ILM}
+    M <: AbstractILM}
 
   if new_state == State_E
     lowerbounds = [events.infection[id] - extents.exposure[2]]
@@ -93,16 +93,16 @@ end
 
 
 function _bounds(
-  last_event::Event{T},
+  last_event::Event,
   extents::EventExtents{T},
   obs::EventObservations{T, M},
   events::Events{T},
   network::TransmissionNetwork) where {
     T <: DiseaseStateSequence,
-    M <: ILM}
+    M <: AbstractILM}
 
   return _bounds(last_event.individual,
-                 last_event.new_state,
+                 _course_edge(T, last_event).to,
                  extents, obs, events, network)
 end
 
@@ -114,7 +114,7 @@ function _bounds(
   obs::EventObservations{T, M},
   events::Events{T}) where {
     T <: DiseaseStateSequence,
-    M<: ILM}
+    M<: AbstractILM}
 
   lowerbound, upperbound = if new_state == State_E
     (events.infection[id] - extents.exposure[2], events.infection[id] - extents.exposure[1])
@@ -132,14 +132,14 @@ end
 
 
 function _bounds(
-  last_event::Event{T},
+  last_event::Event,
   extents::EventExtents{T},
   obs::EventObservations{T, M},
   events::Events{T}) where {
     T <: DiseaseStateSequence,
-    M <: ILM}
+    M <: AbstractILM}
 
   return _bounds(last_event.individual,
-                 last_event.new_state,
+                 _course_edge(T, last_event).to,
                  extents, obs, events)
 end

@@ -1,3 +1,11 @@
+@testset "Individual-level model families" begin
+  @test ILM <: AbstractILM
+  @test TNILM <: AbstractILM && !(TNILM <: ILM)
+  @test PhyloILM <: AbstractILM && !(PhyloILM <: ILM)
+  @test TransmissionNetworkILM === TNILM
+  @test PhylodynamicILM === PhyloILM
+end
+
 @testset "Transition identities and finite histories" begin
   states = [:at_risk, :infected, :mild, :severe, :recovered, :protected,
             :ward, :isolating, :released]
@@ -7,9 +15,9 @@
            Transition(:clear, :mild, :at_risk), Transition(:admit, :severe, :ward)]
   graph = DiseaseGraph(states, edges; infectious=[:mild, :severe],
                        labels=Dict(:at_risk => "At risk"), colors=Dict(:at_risk => :gray))
-  events = [Occurrence(12, 1, :local, 0.2), Occurrence(5, 2, :imported, 0.4),
-            Occurrence(2, 1, :improve, 0.5), Occurrence(1, 1, :clear, 1.0),
-            Occurrence(3, 1, :imported, 1.5)]
+  events = [Event(12, 1, :local, 0.2), Event(5, 2, :imported, 0.4),
+            Event(2, 1, :improve, 0.5), Event(1, 1, :clear, 1.0),
+            Event(3, 1, :imported, 1.5)]
   h = History(graph, fill(:at_risk, 2), (0, 2), reverse(events))
   @test collect(h) == events
   @test [e.id for e in events_for(h, 1)] == [12, 2, 1, 3]
@@ -40,10 +48,10 @@
   @test_throws ArgumentError History(graph, [:absent], (0, 2))
   @test_throws ArgumentError History(graph, [:mild], (0, Inf))
   @test_throws ArgumentError History(graph, [:mild], (-floatmax(Float64), floatmax(Float64)))
-  @test_throws ArgumentError History(graph, [:mild], (0, 2), [Occurrence(1, 1, :onset, 1)])
+  @test_throws ArgumentError History(graph, [:mild], (0, 2), [Event(1, 1, :onset, 1)])
   @test_throws ArgumentError History(graph, [:mild], (0, 2), [
-    Occurrence(1, 1, :clear, 1), Occurrence(1, 1, :local, 2)])
-  @test_throws ArgumentError Occurrence(1, 1, :mild, NaN)
+    Event(1, 1, :clear, 1), Event(1, 1, :local, 2)])
+  @test_throws ArgumentError Event(1, 1, :mild, NaN)
   @test_throws ArgumentError DiseaseGraph([:a, :a], Transition[])
   @test_throws ArgumentError DiseaseGraph([:a, :b], edges)
   @test_throws ArgumentError DiseaseGraph(states, [edges; edges])
@@ -91,7 +99,7 @@ end
   rf = RiskFunctions{SI}((p, pop, i) -> 1.0, (p, pop, i) -> 1.0,
                          (p, pop, i, j) -> 0.0, (p, pop, i) -> 1.0)
   rp = RiskParameters{SI}(fill(Float64[], 4)...)
-  for family in (ContinuousTimeILM, TNILM)
+  for family in (ILM, TNILM)
     sim = Simulation(family, Population(DataFrame(id=1:2)), rf, rp)
     rng = MersenneTwister(127)
     untouched = copy(rng)

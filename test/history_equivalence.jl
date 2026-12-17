@@ -76,7 +76,7 @@ function recurrent_fixture()
   population = Population(DataFrame(person=["A", "B", "bystander", "D"]))
   jumps = [(0.5, 1, :infectious), (1.0, 2, :infectious), (1.25, 1, :susceptible),
            (2.0, 1, :infectious), (2.5, 2, :susceptible), (2.75, 1, :susceptible)]
-  events = [Occurrence(id, i, next === :infectious ? :acquire : :clear, time)
+  events = [Event(id, i, next === :infectious ? :acquire : :clear, time)
             for (id, (time, i, next)) in enumerate(jumps)]
   return graph, initial, population, jumps, events
 end
@@ -91,8 +91,8 @@ end
   augmented_jumps = [jumps; (0.25, 4, :infectious); (2.875, 4, :susceptible);
                      (0.375, 3, :infectious); (2.625, 3, :susceptible)]
   augmented = History(graph, initial, followup,
-                      [events; Occurrence(7, 4, :acquire, 0.25); Occurrence(8, 4, :clear, 2.875);
-                       Occurrence(9, 3, :acquire, 0.375); Occurrence(10, 3, :clear, 2.625)])
+                      [events; Event(7, 4, :acquire, 0.25); Event(8, 4, :clear, 2.875);
+                       Event(9, 3, :acquire, 0.375); Event(10, 3, :clear, 2.625)])
   no_events = History(graph, initial, followup)
   inactive = [:susceptible, :susceptible, :inactive, :susceptible]
   inactive_history = History(graph, inactive, followup, events)
@@ -106,8 +106,8 @@ end
   for (name, acquire) in pairs(rate_forms())
     @testset "$name" begin
       rates = (acquire=acquire, clear=clear)
-      model = EpidemicModel(ContinuousTimeILM, graph, population, initial, followup, rates; changes=[change])
-      inactive_model = EpidemicModel(ContinuousTimeILM, graph, population, inactive, followup, rates; changes=[change])
+      model = EpidemicModel(ILM, graph, population, initial, followup, rates; changes=[change])
+      inactive_model = EpidemicModel(ILM, graph, population, inactive, followup, rates; changes=[change])
       workspace = HistoryWorkspace(model)
       for (candidate, candidate_jumps, p) in ((history, jumps, (scale=1.0,)),
                                               (edited, edited_jumps, (scale=1.0,)),
@@ -143,12 +143,12 @@ end
   graph, initial, population, jumps, events = recurrent_fixture()
   history = History(graph, initial, followup, events)
   edited = retime(history, 1, 1.125)
-  a1, b1, a2 = Episode(1, 1), Episode(2, 2), Episode(1, 4)
+  a1, b1, a2 = EpisodeID(1, 1), EpisodeID(2, 2), EpisodeID(1, 4)
   clear(p, pop, i, states, period) = recovery[period]
   p = (scale=1.0,)
   for acquire in (rate_forms().full, rate_forms().sparse, rate_forms().dense, rate_forms().factorized)
     rates = (acquire=acquire, clear=clear)
-    marginal = EpidemicModel(ContinuousTimeILM, graph, population, initial, followup, rates; changes=[change])
+    marginal = EpidemicModel(ILM, graph, population, initial, followup, rates; changes=[change])
     joint = EpidemicModel(TNILM, graph, population, initial, followup, rates; changes=[change])
 
     probabilities = source_probabilities(marginal, history, p)
@@ -162,14 +162,14 @@ end
 
     scores = Float64[]
     for bsource in (nothing, a1), asource in (nothing, b1)
-      links = [EpisodeLink(a1, nothing), EpisodeLink(b1, bsource), EpisodeLink(a2, asource)]
+      links = [Transmission(a1, nothing), Transmission(b1, bsource), Transmission(a2, asource)]
       score = replay(joint, history, p; sources=links)
       @test score.epidemic ≈ independent_sis_score(initial, jumps, p.scale)
       @test score.source ≈ log(probabilities[b1][bsource]) + log(probabilities[a2][asource])
       push!(scores, sum(score))
     end
     @test log_sum_exp(scores) ≈ sum(replay(marginal, history, p))
-    original_links = [EpisodeLink(a1, nothing), EpisodeLink(b1, a1), EpisodeLink(a2, b1)]
+    original_links = [Transmission(a1, nothing), Transmission(b1, a1), Transmission(a2, b1)]
     workspace = HistoryWorkspace(joint)
     original_score = replay(joint, history, p; sources=original_links, workspace=workspace)
     @test exp(original_score.source) ≈ 0.64
@@ -182,7 +182,7 @@ end
   end
 
   total_rates = (acquire=rate_forms().total, clear=clear)
-  total_model = EpidemicModel(ContinuousTimeILM, graph, population, initial, followup, total_rates; changes=[change])
+  total_model = EpidemicModel(ILM, graph, population, initial, followup, total_rates; changes=[change])
   @test_throws ArgumentError source_probabilities(total_model, history, p)
 end
 
@@ -193,18 +193,18 @@ end
   population = Population(DataFrame(person=["A", "B", "C"]))
   weights = [0.0 99.0 0.0; 99.0 0.0 0.0; 1.0 1.0 0.0]
   rates = (acquire=SourceRates(0.0, weights),)
-  marginal = EpidemicModel(ContinuousTimeILM, graph, population, initial, followup, rates)
+  marginal = EpidemicModel(ILM, graph, population, initial, followup, rates)
   joint = EpidemicModel(TNILM, graph, population, initial, followup, rates)
-  c = Episode(3, 0)
+  c = EpisodeID(3, 0)
   marginal_scores = Float64[]
   joint_scores = Float64[]
   for (first, second) in ((1, 2), (2, 1))
     history = History(graph, initial, followup,
-                      [Occurrence(1, first, :acquire, 1.0), Occurrence(2, second, :acquire, 2.0)])
-    first_episode, second_episode = Episode(first, 1), Episode(second, 2)
+                      [Event(1, first, :acquire, 1.0), Event(2, second, :acquire, 2.0)])
+    first_episode, second_episode = EpisodeID(first, 1), EpisodeID(second, 2)
     push!(marginal_scores, sum(replay(marginal, history)))
     for source in (first_episode, c)
-      links = [EpisodeLink(first_episode, c), EpisodeLink(second_episode, source)]
+      links = [Transmission(first_episode, c), Transmission(second_episode, source)]
       push!(joint_scores, sum(replay(joint, history; sources=links)))
     end
     probabilities = source_probabilities(marginal, history)
@@ -218,16 +218,16 @@ end
   @test exp.(joint_scores .- log_sum_exp(joint_scores)) ≈ [0.495, 0.005, 0.495, 0.005]
 
   history = History(graph, initial, followup,
-                    [Occurrence(1, 1, :acquire, 1.0), Occurrence(2, 2, :acquire, 2.0)])
-  a, b = Episode(1, 1), Episode(2, 2)
+                    [Event(1, 1, :acquire, 1.0), Event(2, 2, :acquire, 2.0)])
+  a, b = EpisodeID(1, 1), EpisodeID(2, 2)
   prior_weights = ones(3, 3)
   prior_weights[3, 2] = 0.0
   prior = TNPrior(zeros(3), prior_weights)
   constrained = EpidemicModel(TNILM, graph, population, initial, followup, rates; tnprior=prior)
-  direct = replay(constrained, history; sources=[EpisodeLink(a, c), EpisodeLink(b, a)])
+  direct = replay(constrained, history; sources=[Transmission(a, c), Transmission(b, a)])
   @test sum(direct) ≈ marginal_scores[1]
   @test direct.source == 0.0
-  @test replay(constrained, history; sources=[EpisodeLink(a, c), EpisodeLink(b, c)]).source == -Inf
+  @test replay(constrained, history; sources=[Transmission(a, c), Transmission(b, c)]).source == -Inf
 end
 
 @testset "Factorized acquisition excludes an infectious recipient as a source" begin
@@ -235,13 +235,13 @@ end
                        [Transition(:acquire, :colonized, :coinfected; acquisition=true)]; infectious=[:colonized])
   initial = [:colonized, :colonized]
   population = Population(DataFrame(person=["A", "B"]))
-  history = History(graph, initial, followup, [Occurrence(1, 1, :acquire, 0.5)])
+  history = History(graph, initial, followup, [Event(1, 1, :acquire, 0.5)])
   # Subtracting a dominating self contribution from the pooled rate would
   # discard the true hazard of 1.0 for A.
   rates = (acquire=SourceRates(0.0, FactorizedRates([1.0, 0.0], [1e20, 1.0])),)
-  model = EpidemicModel(ContinuousTimeILM, graph, population, initial, followup, rates)
+  model = EpidemicModel(ILM, graph, population, initial, followup, rates)
   @test sum(replay(model, history)) ≈ -0.5
-  @test source_probabilities(model, history)[Episode(1, 1)] == Dict(Episode(2, 0) => 1.0)
+  @test source_probabilities(model, history)[EpisodeID(1, 1)] == Dict(EpisodeID(2, 0) => 1.0)
 end
 
 @testset "Factorized source sum overflow preserves finite pair rates" begin
@@ -249,22 +249,22 @@ end
                        [Transition(:acquire, :susceptible, :infectious; acquisition=true)]; infectious=[:infectious])
   initial = [:susceptible, :infectious, :infectious]
   population = Population(DataFrame(person=["A", "B", "C"]))
-  history = History(graph, initial, followup, [Occurrence(1, 1, :acquire, 1.0)])
+  history = History(graph, initial, followup, [Event(1, 1, :acquire, 1.0)])
   recipient, source = 1e-308, 1e308
   rates = (acquire=SourceRates(0.0, FactorizedRates(recipient, source)),)
-  model = EpidemicModel(ContinuousTimeILM, graph, population, initial, followup, rates)
+  model = EpidemicModel(ILM, graph, population, initial, followup, rates)
   total = 2 * (recipient * source)
   @test sum(replay(model, history)) ≈ log(total) - total
-  @test source_probabilities(model, history)[Episode(1, 1)] == Dict(Episode(2, 0) => 0.5, Episode(3, 0) => 0.5)
+  @test source_probabilities(model, history)[EpisodeID(1, 1)] == Dict(EpisodeID(2, 0) => 0.5, EpisodeID(3, 0) => 0.5)
 end
 
 @testset "A pooled rate must have at least one representable source" begin
   graph = DiseaseGraph(SI)
   initial = [:S, :I, :I, :I, :I]
   population = Population(DataFrame(person=1:5))
-  history = History(graph, initial, followup, [Occurrence(1, 1, :infection, 1.0)])
+  history = History(graph, initial, followup, [Event(1, 1, :infection, 1.0)])
   rates = (infection=SourceRates(0.0, FactorizedRates(1e-124, 1e-200)),)
-  model = EpidemicModel(ContinuousTimeILM, graph, population, initial, followup, rates)
+  model = EpidemicModel(ILM, graph, population, initial, followup, rates)
   @test sum(replay(model, history)) == -Inf
   @test_throws ArgumentError source_probabilities(model, history)
 end
@@ -281,11 +281,11 @@ end
   population = Population(DataFrame(person=["A", "B", "C"]))
   initial = [:carrier, :active, :carrier]
   window = (0.0, 2.0)
-  history = History(graph, initial, window, [Occurrence(1, 1, :acquire, 0.5)])
+  history = History(graph, initial, window, [Event(1, 1, :acquire, 0.5)])
   weights = [1e20 0.0 0.0; 1.0 0.0 0.0; 0.25 0.0 1e20]
-  pair = EpidemicModel(ContinuousTimeILM, graph, population, initial, window,
+  pair = EpidemicModel(ILM, graph, population, initial, window,
                        (acquire=SourceRates(0.0, weights),))
-  total = EpidemicModel(ContinuousTimeILM, graph, population, initial, window,
+  total = EpidemicModel(ILM, graph, population, initial, window,
                         (acquire=TotalRate([1.25, 0.0, 0.0]),))
   pair_work, total_work = HistoryWorkspace(pair), HistoryWorkspace(total)
   @test pair_work.infectious isa Vector{Int}

@@ -1,21 +1,21 @@
 @testset "Joint, collapsed and temporarily augmented transitions" begin
   rng = MersenneTwister(620)
-  for family in (TNILM, ContinuousTimeILM)
+  for family in (TNILM, ILM)
     fit, known = history_fixture(family)
     start!(rng, fit; history=known)
-    moves = family == TNILM ? (WholePath(), ShiftTime(0.25), RefreshSources()) :
-                               (WholePath(), WithSources(ShiftTime(0.25)))
+    moves = family == TNILM ? (ResamplePath(), ShiftEventTime(0.25), ResampleSources()) :
+                               (ResamplePath(), WithSources(ShiftEventTime(0.25)))
     iterate!(rng, fit, 150; moves=moves)
     mc = first(fit.markov_chains)
     @test any(d -> length(d.history) > 1, mc.draws)
     @test any(d -> length(d.history) == 1, mc.draws[2:end])
     @test all(d -> sum(replay(fit, d)) ≈ sum(d.score), mc.draws)
-    @test all(d -> (d.sources === nothing) == (family == ContinuousTimeILM), mc.draws)
+    @test all(d -> (d.sources === nothing) == (family == ILM), mc.draws)
     @test all(d -> collect(events_for(d.history, 2)) == known.events, mc.draws)
     if family == TNILM
       @test all(d -> length(d.sources) == length(collect(acquisitions(d.history))), mc.draws)
       @test any(d -> any(l -> l.child.individual == 2 && l.source !== nothing, d.sources), mc.draws)
-      @test_throws ArgumentError iterate!(fit, 1; moves=(WithSources(ShiftTime(1)),))
+      @test_throws ArgumentError iterate!(fit, 1; moves=(WithSources(ShiftEventTime(1)),))
     else
       @test all(d -> d.score.source == 0.0, mc.draws)
       @test !isempty(sample_sources(rng, fit, last(mc.draws)))
@@ -29,9 +29,9 @@
 end
 
 @testset "Impossible edits, rejection, and a fresh conditional" begin
-  m = EpidemicModel(ContinuousTimeILM, DiseaseGraph(SI), Population(DataFrame(id=[1])),
+  m = EpidemicModel(ILM, DiseaseGraph(SI), Population(DataFrame(id=[1])),
                     [:S], (0, 1), (infection=0.7,))
-  h = History(m.graph, m.initial, m.window, [Occurrence(1, 1, :infection, 0.5)])
+  h = History(m.graph, m.initial, m.window, [Event(1, 1, :infection, 0.5)])
   # Exact times have zero probability under a continuous unconstrained proposal.
   pinned = CallbackObservation((rng, h, p) -> h.events, (h, data, p) -> 0.0;
                                support=(path, data, p) -> path.events == data)
@@ -39,7 +39,7 @@ end
   rng = MersenneTwister(43)
   @test_throws ArgumentError start!(rng, fit; history=History(m.graph, m.initial, m.window))
   start!(rng, fit; history=h)
-  iterate!(rng, fit, 10; moves=(WholePath(), ShiftTime(0.1)))
+  iterate!(rng, fit, 10; moves=(ResamplePath(), ShiftEventTime(0.1)))
   @test all(d -> d.history.events == h.events, first(fit.markov_chains).draws)
   @test all(d -> d.score == replay(fit, d), first(fit.markov_chains).draws)
 
@@ -75,7 +75,7 @@ end
 end
 
 @testset "History workers and resumable streams" begin
-  for M in (ContinuousTimeILM, TNILM)
+  for M in (ILM, TNILM)
     serial, known = history_fixture(M)
     parallel = deepcopy(serial)
     start!(MersenneTwister(550), serial, 2; history=known)
@@ -118,8 +118,8 @@ end
       push!(expected, (a, b))
     end
     for (x, y) in ((1, 2), (42, 7), (991, 833))
-      h = History(graph, initial, (0, 3), [Occurrence(x, 1, :infection, 1),
-                                         Occurrence(y, 2, :infection, 2)])
+      h = History(graph, initial, (0, 3), [Event(x, 1, :infection, 1),
+                                         Event(y, 2, :infection, 2)])
       rng = MersenneTwister(647)
       parent(link) = link.source === nothing ? 0 : link.source.individual
       draws = [Tuple(parent.(sample_sources(rng, m, h))) for k in 1:64]
@@ -133,8 +133,8 @@ end
   graph = DiseaseGraph(SI)
   pop = Population(DataFrame(id=1:3))
   initial = [:S, :S, :I]
-  h = History(graph, initial, (0, 3), [Occurrence(1, 1, :infection, 1),
-                                      Occurrence(2, 2, :infection, 2)])
+  h = History(graph, initial, (0, 3), [Event(1, 1, :infection, 1),
+                                      Event(2, 2, :infection, 2)])
   weights = [0.0 99.0 0.0; 99.0 0.0 0.0; 1.0 1.0 0.0]
   rates = (infection=SourceRates(0.0, weights),)
   @test Pathogen._exchange(Pathogen._exchange(h, 1, 2), 1, 2).events == h.events
@@ -142,7 +142,7 @@ end
   model = EpidemicModel(TNILM, graph, pop, initial, h.window, rates)
   fit = MCMC(model; hidden=[1, 2])
   start!(MersenneTwister(21), fit; history=h)
-  iterate!(fit, 32; moves=(ExchangePaths(),))
+  iterate!(fit, 32; moves=(SwapPaths(),))
   mc = first(fit.markov_chains)
   order = [first(d.history).individual == 1 for d in mc.draws[2:end]]
   @test any(order) && !all(order)
@@ -152,9 +152,9 @@ end
   for history in (h, Pathogen._exchange(h, 1, 2))
     links = source_probabilities(model, history)
     first_case, second_case = history.events
-    child = Episode(second_case.individual, second_case.id)
-    append!(weights_by_order, [links[child][Episode(first_case.individual, first_case.id)],
-                                links[child][Episode(3,0)]] ./ 2)
+    child = EpisodeID(second_case.individual, second_case.id)
+    append!(weights_by_order, [links[child][EpisodeID(first_case.individual, first_case.id)],
+                                links[child][EpisodeID(3,0)]] ./ 2)
   end
   @test weights_by_order ≈ [0.495, 0.005, 0.495, 0.005]
   kernel = repeat(transpose(weights_by_order), 4, 1)

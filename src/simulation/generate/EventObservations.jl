@@ -55,7 +55,7 @@ function generate(rng::AbstractRNG,
                   seq_len::Union{Nothing, Int64}=nothing,
                   force::Bool = false) where {
                     S <: Union{SEIR, SIR},
-                    M <: ILM,
+                    M <: AbstractILM,
                     D <: Distributions.ValueSupport}
   infection = fill(NaN, individuals(sim.events))
   removal = fill(NaN, individuals(sim.events))
@@ -124,7 +124,7 @@ function generate(rng::AbstractRNG,
                   delay_infection::UnivariateDistribution{D};
                   seq_len::Union{Nothing, Int64}=nothing) where {
                     S <: Union{SEI, SI},
-                    M <: ILM,
+                    M <: AbstractILM,
                     D <: Distributions.ValueSupport}
   infection = fill(NaN, individuals(sim.events))
   @simd for i in findall(.!isnan.(sim.events.infection))

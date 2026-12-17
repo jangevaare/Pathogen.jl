@@ -1,15 +1,15 @@
 @testset "One-pass conventional ILM from simulation to sources" for S in (SI, SIR, SEI, SEIR)
   original, priors, extents, states = rng_fixture(S, false)
   pop, rf, rp = original.population, original.risk_functions, original.risk_parameters
-  sim = Simulation(ContinuousTimeILM, pop, states, rf, rp)
-  @test sim isa Simulation{S,ContinuousTimeILM}
+  sim = Simulation(ILM, pop, states, rf, rp)
+  @test sim isa Simulation{S,ILM}
   @test sim.transmission_rates === sim.transmission_network === nothing
   simulate!(MersenneTwister(66), sim; tmax=50.0)
   # The dense reference reconstructs the starting and subsequent hazards
   # independently of the on-demand calculation.
   n = length(states)
   args = (rp, rf, sim.events, pop, states)
-  work = Pathogen.LikelihoodWorkspace(S, n, ContinuousTimeILM)
+  work = Pathogen.LikelihoodWorkspace(S, n, ILM)
   ll, tr, tx = Pathogen.loglikelihood(args...; workspace=work)
   @test tr === tx === nothing
   @test ll ≈ perf_reference_ll(sim)
@@ -19,12 +19,12 @@
   @test work.proposal_cache === work.transmission_rates === nothing
 
   obs = rng_observe(MersenneTwister(28), sim)
-  @test obs isa EventObservations{S,ContinuousTimeILM}
+  @test obs isa EventObservations{S,ILM}
   matrix = convert(Matrix{Float64}, obs)
-  @test EventObservations{S}(ContinuousTimeILM, matrix) isa typeof(obs)
+  @test EventObservations{S}(ILM, matrix) isa typeof(obs)
   @test EventObservations{S}(matrix) isa EventObservations{S,TNILM}
   fit = MCMC(obs, extents, pop, states, rf, priors)
-  @test Pathogen._model_only(fit) isa MCMC{S,ContinuousTimeILM}
+  @test Pathogen._model_only(fit) isa MCMC{S,ILM}
   @test_throws ArgumentError MCMC(obs, extents, pop, states, rf, priors;
                                   tnprior=TNPrior(ones(n), ones(n, n)))
   start!(MersenneTwister(79), fit; attempts=30)
@@ -66,13 +66,13 @@
 end
 
 @testset "Conventional work and worker streams" begin
-  w1 = Pathogen.LikelihoodWorkspace(SIR, 100, ContinuousTimeILM)
-  w2 = Pathogen.LikelihoodWorkspace(SIR, 1000, ContinuousTimeILM)
+  w1 = Pathogen.LikelihoodWorkspace(SIR, 100, ILM)
+  w2 = Pathogen.LikelihoodWorkspace(SIR, 1000, ILM)
   @test Base.summarysize(w2) < 12 * Base.summarysize(w1)
   pop = Population(DataFrame(id=1:2))
   rf = RiskFunctions{SI}(_constant, _one, perf_pair, _one)
   rp = RiskParameters{SI}([0.9], Float64[], [1.0], Float64[])
-  sim = Simulation(ContinuousTimeILM, pop, rf, rp)
+  sim = Simulation(ILM, pop, rf, rp)
   rng = MersenneTwister(91)
   reference = copy(rng)
   e = Pathogen.generate(reference, Pathogen.Event, sim.event_rates, 0.0)
@@ -81,7 +81,7 @@ end
   @test rand(rng) == rand(reference) # No draw for a source, even with spark-only pressure.
 
   original, priors, extents, states = rng_fixture(SIR, false)
-  sim = Simulation(ContinuousTimeILM, original.population, states,
+  sim = Simulation(ILM, original.population, states,
                    original.risk_functions, original.risk_parameters)
   simulate!(MersenneTwister(452), sim; tmax=100.0)
   obs = rng_observe(MersenneTwister(177), sim)

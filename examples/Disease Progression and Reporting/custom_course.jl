@@ -24,7 +24,7 @@ function custom_course(rng=MersenneTwister(921))
     rates = (household=SourceRates(0.0, same_home), community=0.08, mild_onset=0.6,
              severe_onset=0.2, isolate=0.1, admit=0.6, improve=0.2, return_home=0.15,
              clear=0.4, recover=0.5, wane=0.25)
-    model = EpidemicModel(ContinuousTimeILM, graph, pop, fill(:at_risk, 40), (0, 30), rates)
+    model = EpidemicModel(ILM, graph, pop, fill(:at_risk, 40), (0, 30), rates)
     simulation = simulate!(rng, Simulation(model))
     h = simulation.history
     @assert isfinite(sum(replay(model, h)))

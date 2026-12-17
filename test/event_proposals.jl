@@ -128,7 +128,7 @@ end
     @test e.infection == obs.infection
     @test e.removal == obs.removal
     @test e.exposure === nothing || e.exposure == e.infection
-    event = Pathogen.Event{T}(1.0, 2, State_I)
+    event = Pathogen._course_event(T, 1.0, 2, State_I, 2)
     @test generate(rng, Pathogen.Event, event, 1.0, extents, obs, e) === event
     @test generate(rng, Pathogen.Event, event, 1.0, extents, obs, e, network) === event
     for fixed in (nothing, network)

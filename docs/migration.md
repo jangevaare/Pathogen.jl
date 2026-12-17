@@ -1,20 +1,18 @@
 # Moving an analysis to Pathogen 0.6
 
-The four worked notebooks are the starting point for existing TN-ILM and
-PhyloILM users. Their calls and saved outputs are unchanged from
-the handoff at `b61b50b` and the updated base at `f795a89`. To keep
-the same likelihood, retain the course, observations, bounds, initial
-states and model choice. The new fixed-window interface changes how
-follow-up is scored.
+The familiar `Simulation`, `observe`, `MCMC`, `start!` and `iterate!` calls
+still work for the four one-pass courses. Rebuild serialized fits and
+simulations from the original data and settings. To keep the same likelihood,
+retain the observations, bounds, initial states and process conditioning.
 
 ## Choose the analysis
 
 | Model and data | Simulation and replay | Inference | Plots and attribution |
 | --- | --- | --- | --- |
 | SI, SIR, SEI or SEIR with `EventObservations` | One-pass TN-ILM by default. Replay conditions on the first finite event. | Fixed cases, uncertain dates and risks, retained networks. SIR can use Gibbs dates, linked shifts and reversals. | Existing counts, intervals, traces, population and network plots. |
-| Same four courses with `ContinuousTimeILM` | The same one-pass convention with source rates summed on demand. | Fixed cases, uncertain dates and risks, marginal draws. | Same date and risk summaries. Reconstruct parents from the fit on request. |
+| Same four courses with `ILM` | The same one-pass convention with source rates summed on demand. | Fixed cases, uncertain dates and risks, marginal draws. | Same date and risk summaries. Reconstruct parents from the fit on request. |
 | Same four courses with sequence observations | PhyloILM, including trees and sequence simulation. | Fixed cases, dates, parents, risks and substitution parameters. Joint or split parameter steps. | Existing plots, networks and trees. |
-| A `DiseaseGraph` with total rates | `ContinuousTimeILM` over a fixed process window, including its endpoints. | Unknown paths on a known roster, or fixed paths. Continuous scalar parameters with independent priors. | History curves, posterior count bands and named numeric draws. Attribution requires a decomposition. |
+| A `DiseaseGraph` with total rates | `ILM` over a fixed process window, including its endpoints. | Unknown paths on a known roster, or fixed paths. Continuous scalar parameters with independent priors. | History curves, posterior count bands and named numeric draws. Attribution requires a decomposition. |
 | A `DiseaseGraph` with `SourceRates` for all acquisitions | Same fixed window. Choose conventional or TN-ILM explicitly. | Marginal or joint steps, including whole-person path replacement. | The same history plots plus source probabilities and episode edge lists. Person networks only where lossless. |
 
 Use `replay(fit, chain, row)` for the compact courses and
@@ -25,14 +23,27 @@ Row one is the starting point. After `b` warmup sweeps, use
 
 ## Keep a transmission network, or integrate it out
 
-`ILM` still means the abstract family `IndividualLevelModel`. Existing
-non-sequence calls select `TNILM`. The conventional model is an explicit
-choice. The following alternatives use the same Hagelloch records.
+Use `AbstractILM` for dispatch on all three families. `ILM` now selects
+a conventional model with sources integrated out. `TNILM` retains the
+transmission network. `PhyloILM` also uses sequence evidence. Older
+non-sequence calls without a model tag still select `TNILM`. The long
+spellings `TransmissionNetworkILM` and `PhylodynamicILM` remain aliases.
+
+| Earlier call | Version 0.6 | Reason |
+| --- | --- | --- |
+| `M <: ILM` | `M <: AbstractILM` | Dispatch on the common family. |
+| `EpidemicModel(ContinuousTimeILM, …)` in the development version | `EpidemicModel(ILM, …)` | All three models use continuous time. |
+| `Occurrence(id, i, name, t)` | `Event(id, i, name, t)` | One jump representation covers presets and custom graphs. |
+| `Episode(i, id)`, `EpisodeLink(child, parent)` | `EpisodeID(i, id)`, `Transmission(child, parent)` | Links identify episodes in a single draw. Use `nothing` for an external source. |
+| `WholePath()`, `ShiftTime(σ)`, `ExchangePaths()` | `ResamplePath()`, `ShiftEventTime(σ)`, `SwapPaths()` | Distinguish the operations on a trajectory. |
+| `RefreshSources()`, `ParameterMove(f)`, `history_step` | `ResampleSources()`, `UpdateParameters(f)`, `apply_move` | Each operation returns a complete state. |
+
+The following alternatives use the same Hagelloch records.
 
 | Task | Existing TN call | Conventional call |
 | --- | --- | --- |
-| Simulate | `Simulation(pop, states, rf, rp)` | `Simulation(ContinuousTimeILM, pop, states, rf, rp)` |
-| Supply case dates | `EventObservations{SEIR}(onset, removed)` | `EventObservations{SEIR}(ContinuousTimeILM, onset, removed)` |
+| Simulate | `Simulation(pop, states, rf, rp)` | `Simulation(ILM, pop, states, rf, rp)` |
+| Supply case dates | `EventObservations{SEIR}(onset, removed)` | `EventObservations{SEIR}(ILM, onset, removed)` |
 | Set up inference | `MCMC(obs, ee, pop, rf, priors)` | `MCMC(obs, ee, pop, rf, priors)` |
 | Update dates | `iterate!(rng, fit, n, Σ, 1.0; condition_on_network=true, event_batches=10)` | `iterate!(rng, fit, n, Σ, 1.0; event_batches=10)` |
 | Average sources | `TransmissionNetworkPosterior(fit; burnin=b+1)` | `source_probabilities(fit; burnin=b+1)` |

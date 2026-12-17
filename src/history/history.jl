@@ -1,22 +1,3 @@
-"""
-    Occurrence(id, individual, transition, time)
-
-One jump. The positive `id` is unique within a history and does not encode
-the position of the jump in time order.
-"""
-struct Occurrence
-  id::Int
-  individual::Int
-  transition::Symbol
-  time::Float64
-
-  function Occurrence(id::Integer, individual::Integer, transition::Symbol, time::Real)
-    id > 0 && individual > 0 || throw(ArgumentError("IDs must be positive"))
-    isfinite(Float64(time)) || throw(ArgumentError("Occurrence times must be finite"))
-    return new(id, individual, transition, time)
-  end
-end
-
 function _window(window)
   length(window) == 2 || throw(ArgumentError("Specify the process start and stop"))
   a, b = Float64.(window)
@@ -32,7 +13,7 @@ function _initial(g, initial)
 end
 
 """
-    History(graph, initial, (start, stop), events=Occurrence[])
+    History(graph, initial, (start, stop), events=Event[])
 
 A complete path on a fixed roster, conditional on the state at the start.
 Events occur in `(start, stop]`. Construction sorts a copy and rejects ties,
@@ -43,12 +24,12 @@ struct History
   graph::DiseaseGraph
   initial::Vector{Symbol}
   window::Tuple{Float64,Float64}
-  events::Vector{Occurrence}
+  events::Vector{Event}
 
-  function History(graph::DiseaseGraph, initial, window, events=Occurrence[])
+  function History(graph::DiseaseGraph, initial, window, events=Event[])
     start, stop = _window(window)
     states = _initial(graph, initial)
-    ordered = sort!(collect(Occurrence, events), by=e -> e.time)
+    ordered = sort!(collect(Event, events), by=e -> e.time)
     current = copy(states)
     ids = Set{Int}()
     last = start
@@ -71,7 +52,7 @@ end
 individuals(h::History) = length(h.initial)
 Base.length(h::History) = length(h.events)
 Base.iterate(h::History, args...) = iterate(h.events, args...)
-Base.eltype(::Type{History}) = Occurrence
+Base.eltype(::Type{History}) = Event
 Base.copy(h::History) = History(h.graph, h.initial, h.window, h.events)
 
 """Iterate over a person's jumps in time order."""
@@ -113,7 +94,7 @@ function retime(h::History, id::Integer, time::Real)
   index === nothing && throw(ArgumentError("Unknown occurrence ID $id"))
   events = copy(h.events)
   e = events[index]
-  events[index] = Occurrence(id, e.individual, e.transition, time)
+  events[index] = Event(id, e.individual, e.transition, time)
   return History(h.graph, h.initial, h.window, events)
 end
 

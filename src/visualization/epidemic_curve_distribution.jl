@@ -105,7 +105,7 @@ end
   burnin=0,
   bychain=false) where {
     S <: DiseaseStateSequence,
-    M <: ILM}
+    M <: AbstractILM}
   for s in convert(Tuple, S)
     @series begin
       credibleinterval := credibleinterval

@@ -12,7 +12,7 @@ function severity_reports(rng=MersenneTwister(204);
     n = 20
     population = Population(DataFrame(id=1:n))
     rates = (mild_onset=0.25, severe_onset=0.15, mild_recovery=0.30, severe_recovery=0.10)
-    model = EpidemicModel(ContinuousTimeILM, graph, population, fill(:susceptible, n), (0, 8), rates)
+    model = EpidemicModel(ILM, graph, population, fill(:susceptible, n), (0, 8), rates)
     simulation = Simulation(model)
     simulate!(rng, simulation)
 

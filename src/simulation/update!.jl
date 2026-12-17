@@ -1,12 +1,12 @@
 function update!(sim::Simulation{T, M},
-                 event::Event{T},
-                 transmission::Union{Nothing,Transmission}) where {T <: DiseaseStateSequence, M <: ILM}
-  if _time(event) < sim.time
+                 event::Event,
+                 transmission::Union{Nothing,Transmission}) where {T <: DiseaseStateSequence, M <: AbstractILM}
+  if event.time < sim.time
     error("Time of a new event must be >= that of the previous event")
-  elseif _time(event) < Inf
+  elseif event.time < Inf
     update!(sim.events, event)
-    M == ContinuousTimeILM || update!(sim.transmission_network, transmission)
-    update!(sim.disease_states, event)
+    M == ILM || update!(sim.transmission_network, transmission)
+    update!(sim.disease_states, event, T)
     update!(sim.transmission_rates,
             sim.event_rates,
             event,
@@ -18,6 +18,6 @@ function update!(sim::Simulation{T, M},
     sim.iterations += 1
   end
   # Update simulation time
-  sim.time = _time(event)
+  sim.time = event.time
   return sim
 end

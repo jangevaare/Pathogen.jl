@@ -30,7 +30,7 @@ function check_examples()
 
     migration = hagelloch_ilm()
     fit = migration.fit
-    sim = Simulation(ContinuousTimeILM, fit.population, fit.starting_states,
+    sim = Simulation(ILM, fit.population, fit.starting_states,
                      fit.risk_functions, last(first(fit.markov_chains).risk_parameters))
     simulate!(MersenneTwister(304), sim; tmax=10.0)
     @assert length(plot(sim, 5.0).series_list) == 4

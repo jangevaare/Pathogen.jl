@@ -1,11 +1,11 @@
 include("interaction_oracle.jl")
 
-function history_fixture(M=ContinuousTimeILM)
+function history_fixture(M=ILM)
   population = Population(DataFrame(id=[1, 2]))
   rates = (acquire=SourceRates(0.5, [0.0 1.0; 1.0 0.0]), recover=0.5)
   T, u = log(4.0), 0.6762752085397787
   model = EpidemicModel(M, DiseaseGraph(:SIS), population, [:S, :S], (0, T), rates)
-  known = History(model.graph, model.initial, model.window, [Occurrence(1, 2, :acquire, u)])
+  known = History(model.graph, model.initial, model.window, [Event(1, 2, :acquire, u)])
   law = VisitSchedule([(1, T/3), (1, 2T/3), (1, T), (2, T/3), (2, T)];
                       missed=[false, true, false, false, false], sensitivity=0.8, specificity=0.9)
   data = [false, missing, false, false, true]
@@ -16,7 +16,7 @@ end
   T = log(4.0)
   g = DiseaseGraph(:SIS)
   function total_only(n)
-    return EpidemicModel(ContinuousTimeILM, g, Population(DataFrame(id=1:n)), fill(:S, n),
+    return EpidemicModel(ILM, g, Population(DataFrame(id=1:n)), fill(:S, n),
                           (0, T), (acquire=0.5, recover=0.5))
   end
   m = total_only(1)
@@ -26,7 +26,7 @@ end
   @test Pathogen._model_only(MCMC(observe(rng, sim, law))).model === m
   @test m.population.distances === nothing
   @test_throws ArgumentError sample_sources(rng, m, sim.history)
-  @test_throws ArgumentError replay(m, sim.history; sources=EpisodeLink[])
+  @test_throws ArgumentError replay(m, sim.history; sources=Transmission[])
 
   fit = MCMC(m, law, [false])
   empty = History(g, [:S], (0, T))
@@ -46,8 +46,8 @@ end
   @test [d.history.events for d in chain.draws[1:11]] == [d.history.events for d in saved]
   @test rand(rng) == rand(stream)
   @test_throws ArgumentError source_probabilities(fit, 1)
-  @test_throws ArgumentError iterate!(fit, 1; moves=(WithSources(ShiftTime(1.0)),))
-  @test_throws ArgumentError iterate!(fit, 1; moves=(RefreshSources(),))
+  @test_throws ArgumentError iterate!(fit, 1; moves=(WithSources(ShiftEventTime(1.0)),))
+  @test_throws ArgumentError iterate!(fit, 1; moves=(ResampleSources(),))
   @test_throws ArgumentError summary(fit; burnin=30)
   @test_throws ArgumentError summary(fit; thin=0)
   @test history_draws(fit, 1; burnin=2, thin=3).sweep == collect(2:3:29)
@@ -85,7 +85,7 @@ end
   fit, known = history_fixture()
   @test_throws ArgumentError start!(rng, fit)
   start!(rng, fit; history=known)
-  h = History(known.graph, known.initial, known.window, [Occurrence(2, 1, :acquire, 0.2); known.events])
+  h = History(known.graph, known.initial, known.window, [Event(2, 1, :acquire, 0.2); known.events])
   work = HistoryWorkspace(fit.problem.model)
   function others(path)
     m = fit.problem.model
@@ -142,13 +142,13 @@ end
   end
   pair(p, pop, i, j, states, period) = j * period / 4
   rates = (acquire=SourceRates(external, pair), recover=1.0)
-  jumps = [Occurrence(50, 1, :acquire, 0.1), Occurrence(9, 2, :acquire, 0.2),
-           Occurrence(27, 1, :recover, 0.3), Occurrence(40, 2, :recover, 0.4),
-           Occurrence(8, 2, :acquire, 0.5), Occurrence(3, 1, :acquire, 0.6),
-           Occurrence(17, 3, :recover, 0.7)]
+  jumps = [Event(50, 1, :acquire, 0.1), Event(9, 2, :acquire, 0.2),
+           Event(27, 1, :recover, 0.3), Event(40, 2, :recover, 0.4),
+           Event(8, 2, :acquire, 0.5), Event(3, 1, :acquire, 0.6),
+           Event(17, 3, :recover, 0.7)]
   paths = [History(graph, start, (0, 1), jumps[ids])
            for ids in (1:7, [1, 2, 3, 6, 7], 1:3)]
-  for family in (TNILM, ContinuousTimeILM)
+  for family in (TNILM, ILM)
     prior = family == TNILM ? TNPrior(ones(3), fill(0.5, 3, 3)) : nothing
     model = EpidemicModel(family, graph, pop, start, (0, 1), rates;
                           changes=[0.55], tnprior=prior)
@@ -157,14 +157,14 @@ end
     for h in paths
       start!(rng, fit; history=h)
     end
-    full = [source_probabilities(model, h)[Episode(1, 3)] for h in paths[1:2]]
+    full = [source_probabilities(model, h)[EpisodeID(1, 3)] for h in paths[1:2]]
     empty!(calls)
     result = source_probabilities(fit, 1; episode=2, burnin=0)
     @test calls == [1, 1]
     @test result.occurrence == 2/3
-    @test result.probabilities[(2, 2)] ≈ full[1][Episode(2, 8)] / 2
-    @test result.probabilities[(2, 1)] ≈ full[2][Episode(2, 9)] / 2
-    @test result.probabilities[(3, 0)] ≈ mean(w[Episode(3, 0)] for w in full)
+    @test result.probabilities[(2, 2)] ≈ full[1][EpisodeID(2, 8)] / 2
+    @test result.probabilities[(2, 1)] ≈ full[2][EpisodeID(2, 9)] / 2
+    @test result.probabilities[(3, 0)] ≈ mean(w[EpisodeID(3, 0)] for w in full)
     @test result.probabilities[nothing] ≈ mean(w[nothing] for w in full)
     @test sum(values(result.probabilities)) ≈ 1.0
     empty!(calls)

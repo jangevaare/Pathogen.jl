@@ -31,8 +31,8 @@ function loglikelihood(rp::RiskParameters{T},
     time = events[new_state][id]
     time == -Inf && continue
     isnan(time) && break
-    event = Event{T}(time, id, new_state)
-    if tr !== nothing && transmissions_output && _new_transmission(event)
+    event = _course_event(T, time, id, new_state, n)
+    if tr !== nothing && transmissions_output && _course_edge(T, event).acquisition
       push!(work.transmissions, id)
     end
     if loglikelihood_output
@@ -61,7 +61,7 @@ function loglikelihood(rp::RiskParameters{T},
       end
     end
     last_time = time
-    update!(work.disease_states, event)
+    update!(work.disease_states, event, T)
     update!(tr, rates, event, work.disease_states, pop, rf, rp;
             transmission_rate_cache=transmission_rate_cache, rate_total=work.rate_total)
   end

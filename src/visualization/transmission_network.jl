@@ -56,8 +56,8 @@ end
   show_individuals=true,
   show_states=true) where {
   T <: DiseaseStateSequence,
-  M <: ILM}
-  if M == ContinuousTimeILM
+  M <: AbstractILM}
+  if M == ILM
     if show_individuals
       show_states ? (sim.population, sim.events, time) : (sim.population,)
     end

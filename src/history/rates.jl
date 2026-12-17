@@ -52,7 +52,7 @@ function _validate_rate(r, n)
 end
 
 """
-    EpidemicModel(ContinuousTimeILM, graph, population, initial, window, rates; changes=[])
+    EpidemicModel(ILM, graph, population, initial, window, rates; changes=[])
     EpidemicModel(TNILM, graph, population, initial, window, rates; changes=[], tnprior=nothing)
 
 Define a piecewise-constant process on a finite window. Supply a named tuple
@@ -66,7 +66,7 @@ starts at the left endpoint. Each change takes effect at that instant.
 Continuous variation within these intervals is unsupported. Source
 assignments cannot affect subsequent hazards or observations.
 """
-struct EpidemicModel{M<:ILM,P,R,N}
+struct EpidemicModel{M<:AbstractILM,P,R,N}
   graph::DiseaseGraph
   population::P
   initial::Vector{Symbol}
@@ -77,8 +77,8 @@ struct EpidemicModel{M<:ILM,P,R,N}
 end
 
 function EpidemicModel(::Type{M}, graph::DiseaseGraph, pop::Population, initial,
-                       window, rates::NamedTuple; changes=Float64[], tnprior=nothing) where M<:ILM
-  M in (ContinuousTimeILM, TNILM) || throw(ArgumentError("Use ContinuousTimeILM or TNILM for a disease graph"))
+                       window, rates::NamedTuple; changes=Float64[], tnprior=nothing) where M<:AbstractILM
+  M in (ILM, TNILM) || throw(ArgumentError("Use ILM or TNILM for a disease graph"))
   n = individuals(pop)
   length(initial) == n || throw(DimensionMismatch("One initial state per person is required"))
   states, span = _initial(graph, initial), _window(window)

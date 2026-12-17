@@ -16,8 +16,8 @@ perf_covariate_rate(p, pop, i) = pop.risks[i, :rate]
   tr = Pathogen.initialize(Pathogen.TransmissionRates, states, pop, rf, rp)
   rates = Pathogen.initialize(Pathogen.EventRates, tr, states, pop, rf, rp)
   total = Ref(sum(rates))
-  event = Pathogen.Event{SIR}(0.0, 1, State_R)
-  Pathogen.update!(states, event)
+  event = Pathogen._course_event(SIR, 0.0, 1, State_R, length(states))
+  Pathogen.update!(states, event, SIR)
   Pathogen.update!(tr, rates, event, states, pop, rf, rp; rate_total=total)
   @test rates.infection[3] == 1.0
   @test total[] == sum(rates) == 2.0
@@ -80,7 +80,7 @@ end
     states = convert(DiseaseStates, S)[2:end]
     original = Events{S}((fill(Float64(i), 4) for i in eachindex(states))...)
     proposal = copy(original)
-    Pathogen.update!(proposal, Pathogen.Event{S}(12.0, 2, states[1]))
+    Pathogen.update!(proposal, Pathogen._course_event(S, 12.0, 2, states[1], Pathogen.individuals(proposal)))
     @test original[states[1]][2] == 1.0
     @test proposal[states[1]][2] == 12.0
     for state in states
@@ -224,13 +224,13 @@ end
     history = [(0.1, 2, State_I), (0.2, 1, State_R), (0.3, 3, State_I), (0.4, 2, State_R), (0.5, 3, State_R)]
     for (t, id, state) in history
       if S == SEIR && state == State_I
-        exposure = Pathogen.Event{S}(t-0.01, id, State_E)
-        Pathogen.update!(states, exposure)
+        exposure = Pathogen._course_event(S, t-0.01, id, State_E, length(states))
+        Pathogen.update!(states, exposure, S)
         Pathogen.update!(tr, rates, exposure, states, sim.population, sim.risk_functions, sim.risk_parameters)
       end
       historical = copy(tr.internal[:, states .!= Ref(State_S)])
-      event = Pathogen.Event{S}(t, id, state)
-      Pathogen.update!(states, event)
+      event = Pathogen._course_event(S, t, id, state, length(states))
+      Pathogen.update!(states, event, S)
       Pathogen.update!(tr, rates, event, states, sim.population, sim.risk_functions, sim.risk_parameters)
       expected_tr = Pathogen.initialize(Pathogen.TransmissionRates, states, sim.population, sim.risk_functions, sim.risk_parameters)
       expected = Pathogen.initialize(Pathogen.EventRates, expected_tr, states, sim.population, sim.risk_functions, sim.risk_parameters)

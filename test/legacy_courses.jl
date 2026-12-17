@@ -59,17 +59,17 @@
   pressure = SourceRates(1.0, population.distances)
   rates = has_latency ? (exposure=pressure, infection=0.25) : (infection=pressure,)
   has_removal && (rates = merge(rates, (removal=0.5,)))
-  conventional = EpidemicModel(ContinuousTimeILM, h.graph, population, states, h.window, rates)
+  conventional = EpidemicModel(ILM, h.graph, population, states, h.window, rates)
   joint = EpidemicModel(TNILM, h.graph, population, states, h.window, rates)
   first_total = has_removal ? 6.5 : 6.0
   last_total = has_removal ? 1.0 : 4.0
   adjusted = score + log(first_total) - first_total * first(h).time -
              last_total * (h.window[2] - last(h.events).time)
   @test replay(conventional, h).epidemic ≈ adjusted
-  child = Episode(2, first(acquisitions(h)).id)
+  child = EpisodeID(2, first(acquisitions(h)).id)
   for (parent, net, terms) in ((nothing, external, external_terms),
-                               (Episode(1, 0), internal, internal_terms))
-    links = [EpisodeLink(child, parent)]
+                               (EpisodeID(1, 0), internal, internal_terms))
+    links = [Transmission(child, parent)]
     s = replay(joint, h; sources=links)
     @test s.epidemic ≈ adjusted
     @test s.source ≈ sum(terms)
@@ -139,7 +139,7 @@ end
 end
 
 @testset "Initially exposed people retain their initial stage" for course in (SEI, SEIR),
-    model in (TNILM, ContinuousTimeILM, PhyloILM)
+    model in (TNILM, ILM, PhyloILM)
   simulation, priors, _, _ = rng_fixture(course, model == PhyloILM)
   initial = [State_E, State_E, State_S, State_S, State_S]
   onset = [1.5, NaN, 4.0, NaN, NaN]
@@ -161,7 +161,7 @@ end
   first_draw = first(chain.events)
   expected_bounds = (onset[1] - 0.4, onset[1] - 0.1)
   @test Pathogen._bounds(1, State_I, extents, observations, first_draw) == expected_bounds
-  if model != ContinuousTimeILM
+  if model != ILM
     network = first(chain.transmission_network)
     @test Pathogen._bounds(1, State_I, extents, observations, first_draw, network) == expected_bounds
     @test network.external[1:2] == [true, true]

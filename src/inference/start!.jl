@@ -4,7 +4,7 @@ function start!(
   n_chains::Int64;
   attempts::Int64=5000) where {
   S <: DiseaseStateSequence,
-  M <: ILM}
+  M <: AbstractILM}
   if n_chains == 1
     return start!(rng, mcmc; attempts=attempts)
   else
@@ -45,7 +45,7 @@ function start!(
   mcmc::MCMC{S, M};
   attempts::Int64=5000) where {
   S <: DiseaseStateSequence,
-  M <: ILM}
+  M <: AbstractILM}
   mc = initialize(rng, MarkovChain, mcmc, attempts=attempts)
   if mc !== nothing
     push!(mcmc.markov_chains, mc)

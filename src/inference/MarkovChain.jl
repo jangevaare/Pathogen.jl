@@ -1,4 +1,4 @@
-mutable struct MarkovChain{S <: DiseaseStateSequence, M <: ILM}
+mutable struct MarkovChain{S <: DiseaseStateSequence, M <: AbstractILM}
   iterations::Int64
   events::Vector{Events{S}}
   transmission_network::Union{Nothing,Vector{TransmissionNetwork}}
@@ -18,9 +18,9 @@ mutable struct MarkovChain{S <: DiseaseStateSequence, M <: ILM}
   # A distributed chain advances its own stream across calls on any worker.
   chain_rng::Union{Nothing, MersenneTwister}
 
-  function MarkovChain{S, ContinuousTimeILM}(e::Events{S}, rp::RiskParameters{S},
+  function MarkovChain{S, ILM}(e::Events{S}, rp::RiskParameters{S},
                                             lp::Float64) where S <: DiseaseStateSequence
-    return new{S, ContinuousTimeILM}(0, [e], nothing, [rp], nothing, [lp], lp, nothing,
+    return new{S, ILM}(0, [e], nothing, [rp], nothing, [lp], lp, nothing,
                                      OnlineStats.CovMatrix(), nothing, nothing, nothing, nothing)
   end
 
@@ -56,7 +56,7 @@ end
 
 function Base.show(io::IO, x::MarkovChain{S, M}) where {
                    S <: DiseaseStateSequence,
-                   M <: ILM}
+                   M <: AbstractILM}
   return print(io, "$S $M Markov chain (iterations = $(length(x)))")
 end
 

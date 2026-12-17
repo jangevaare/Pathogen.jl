@@ -35,8 +35,8 @@ module Pathogen
   include("core/DiseaseState.jl")
   include("core/Population.jl")
   include("history/graph.jl")
-  include("history/history.jl")
   include("core/Events/Event.jl")
+  include("history/history.jl")
   include("core/Events/Events.jl")
   include("history/courses.jl")
   include("core/Events/EventRates.jl")
@@ -112,18 +112,18 @@ module Pathogen
   end
 
   export
-    ILM, TransmissionNetworkILM, TNILM, PhylodynamicILM, PhyloILM,
+    AbstractILM, ILM, TNILM, PhyloILM, TransmissionNetworkILM, PhylodynamicILM,
     SEIR, SEI, SIR, SI, DiseaseStateSequence,
     DiseaseState, DiseaseStates,
-    DiseaseGraph, Transition, Occurrence, History, transition,
+    DiseaseGraph, Transition, Event, History, transition,
     acquisitions, events_for, state_at, state_counts, retime,
     State_S, State_E, State_I, State_R,
-    ContinuousTimeILM, EpidemicModel, SourceRates, FactorizedRates,
+    EpidemicModel, SourceRates, FactorizedRates,
     HistoryWorkspace, HistoryScore, HistoryObservations, replay,
     VisitSchedule, DelayedReports, Report, CallbackObservation, observation_loglikelihood,
-    Episode, EpisodeLink, source_probabilities, sample_sources,
-    HistoryDraw, history_draws, history_step, WholePath, ParameterMove,
-    ShiftTime, ExchangePaths, RefreshSources, WithSources,
+    EpisodeID, Transmission, source_probabilities, sample_sources,
+    HistoryDraw, history_draws, apply_move, ResamplePath, UpdateParameters,
+    ShiftEventTime, SwapPaths, ResampleSources, WithSources,
     RiskFunctions, RiskParameters, RiskPriors,
     Population,
     AbstractTransmissionNetwork,
@@ -131,7 +131,7 @@ module Pathogen
     TransmissionNetworkDistribution, TNDistribution,
     TransmissionNetworkPrior, TNPrior,
     TransmissionNetworkPosterior, TNPosterior,
-    EndogenousTransmission, ExogenousTransmission, NoTransmission,
+    EndogenousTransmission, ExogenousTransmission,
     Simulation,
     next!, simulate!, generate,
     Events, EventObservations, EventExtents,

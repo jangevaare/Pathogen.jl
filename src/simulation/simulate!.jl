@@ -8,10 +8,10 @@ Calling again with a larger limit continues from the current state.
 These stopping rules do not define the follow-up of a one-pass likelihood.
 """
 function simulate!(rng::AbstractRNG,
-                   sim::Simulation;
+                   sim::Simulation{T};
                    tmax::Float64=Inf,
                    nmax::Int64=100000,
-                   pmax::Float64=Inf)
+                   pmax::Float64=Inf) where T <: DiseaseStateSequence
   tmax >= sim.time || throw(ArgumentError("tmax cannot precede the current time"))
   nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
   pmax > 0 || throw(ArgumentError("pmax must be positive"))
@@ -20,14 +20,14 @@ function simulate!(rng::AbstractRNG,
   while true
     # Generate the new event and associated specific transmission when applicable
     event = generate(rng, Event, sim.event_rates, sim.time)
-    if event isa NoEvent
+    if event === nothing
       # There is no later change in the time-homogeneous one-pass model.
       isfinite(tmax) && (sim.time = tmax)
       break
     end
     transmission = sim.transmission_rates === nothing ? nothing :
-      generate(rng, Transmission, sim.transmission_rates, event)
-    if _time(event) > tmax
+      generate(rng, Transmission, sim.transmission_rates, event, T)
+    if event.time > tmax
       sim.time = tmax
       @debug "Simulation stopped: simulation time maximum reached"
       break

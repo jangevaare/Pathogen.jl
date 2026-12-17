@@ -19,7 +19,7 @@ own state names, competing transitions and recurrent episodes.
 
 ![Simulated SIR counts and the middle 95% of sampled counts across four chains](examples/SIR%20Simulation/posterior.png)
 
-Choose `ContinuousTimeILM` for histories and risks with sources integrated
+Choose `ILM` for histories and risks with sources integrated
 out. A TN-ILM also retains who infected whom. For a decomposable conventional
 fit, you can recover source probabilities afterwards. A PhyloILM checks
 proposed links against sequence data on the derived tree. It supports the
@@ -57,7 +57,7 @@ entire SIS history is uncertain. The fit uses total rates directly.
 using Pathogen, Random
 T = log(4.0)
 pop = Population(DataFrame(id=[1]))
-model = EpidemicModel(ContinuousTimeILM, DiseaseGraph(:SIS), pop, [:S],
+model = EpidemicModel(ILM, DiseaseGraph(:SIS), pop, [:S],
                       (0, T), (acquire=0.5, recover=0.5))
 tests = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
 fit = MCMC(model, tests, [false])

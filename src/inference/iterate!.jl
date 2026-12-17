@@ -1,6 +1,6 @@
 function _initial_Σrp(mcmc::MCMC{S, M}) where {
                       S <: DiseaseStateSequence,
-                      M <: ILM}
+                      M <: AbstractILM}
   rp = mcmc.risk_priors
   return Float64[i == j ? var(rp[i]) : 0.0 for i in 1:length(rp), j in 1:length(rp)]/(10 * length(rp))
 end
@@ -78,7 +78,7 @@ function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
   n >= 0 || throw(ArgumentError("The number of sweeps must be nonnegative"))
   n == 0 && return mc
   meter = progress && progress_channel === nothing ? Progress(n; desc="MCMC progress") : nothing
-  cache = M == ContinuousTimeILM ? nothing : TransmissionRateCache(individuals(mcmc.population))
+  cache = M == ILM ? nothing : TransmissionRateCache(individuals(mcmc.population))
   work = LikelihoodWorkspace(S, individuals(mcmc.population), M)
   for i in 1:n
     proposal = _proposal_covariances(mc, initial, adapt_cov)

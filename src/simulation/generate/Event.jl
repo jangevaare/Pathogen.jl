@@ -7,14 +7,14 @@ function generate(rng::AbstractRNG,
   if sum(totals) == Inf
     new_state = sample(rng, destinations, totals)
     id = sample(rng, 1:individuals(rates), Weights(rates[new_state]))
-    return Event{T}(time, id, new_state)
+    return _course_event(T, time, id, new_state, individuals(rates))
   elseif sum(totals) == 0.0
-    return NoEvent()
+    return nothing
   else
     # Generate new state
     new_state = sample(rng, destinations, totals)
     # Generate event individual
     id = sample(rng, 1:individuals(rates), Weights(rates[new_state]))
-    return Event{T}(time + rand(rng, Exponential(1.0 / sum(totals))), id, new_state)
+    return _course_event(T, time + rand(rng, Exponential(1.0 / sum(totals))), id, new_state, individuals(rates))
   end
 end

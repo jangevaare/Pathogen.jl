@@ -34,7 +34,7 @@ function hagelloch_ilm(rng=MersenneTwister(4321); attempts=500, sweeps=100)
 
     # The notebook uses EventObservations{SEIR}(onset, removed) for a TN fit.
     # Use the same case roster and delay bounds with sources integrated out.
-    obs = EventObservations{SEIR}(ContinuousTimeILM, onset, removed)
+    obs = EventObservations{SEIR}(ILM, onset, removed)
     fit = MCMC(obs, extents, pop, rf, priors)
     start!(rng, fit; attempts=attempts)
     widths = [0.0005, 0.8, 0.12, 0.003, 0.03, 0.006, 0.006]

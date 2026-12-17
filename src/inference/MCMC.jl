@@ -9,7 +9,7 @@ is conditioned on the total hazard, and replay ends at the final jump.
 Initial states default to susceptible. Use a fixed-window `EpidemicModel`
 to include survival through a specified endpoint or infer hidden paths.
 """
-mutable struct MCMC{S <: DiseaseStateSequence, M <: ILM}
+mutable struct MCMC{S <: DiseaseStateSequence, M <: AbstractILM}
   event_observations::EventObservations{S, M}
   event_extents::EventExtents{S}
   population::Population
@@ -31,7 +31,7 @@ mutable struct MCMC{S <: DiseaseStateSequence, M <: ILM}
     tnprior::Union{Nothing, TNPrior}=nothing) where {
     S <: DiseaseStateSequence,
     M <: _NonSequenceILM}
-    if M == ContinuousTimeILM && tnprior !== nothing
+    if M == ILM && tnprior !== nothing
       throw(ArgumentError("A network prior requires a source-aware model"))
     end
     return new{S, M}(obs, ee, pop, states, rf, rp, nothing, nothing, tnprior, MarkovChain{S, M}[])
@@ -83,7 +83,7 @@ end
 
 function Base.show(io::IO, x::MCMC{S, M}) where {
                    S <: DiseaseStateSequence,
-                   M <: ILM}
+                   M <: AbstractILM}
   return print(io, "$S $M MCMC with $(length(x.markov_chains)) Markov chains")
 end
 

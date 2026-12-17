@@ -10,7 +10,7 @@ using Pathogen, Random, Test
   events = Events{SI}([-Inf, -Inf, 1.0, NaN])
   small = 2 * Float64(4f-8)
   expected = log((1.0 + small) / (2.0 + small))
-  for family in (TNILM, ContinuousTimeILM)
+  for family in (TNILM, ILM)
     sim = Simulation(family, pop, initial, rf, rp)
     @test sim.event_rates.infection[3] == 1.0 + small
     work = Pathogen.LikelihoodWorkspace(SI, 4, family)
@@ -24,7 +24,7 @@ end
   pop = Population(DataFrame(id=[1]))
   unit(p, pop, i) = 1.0
   pair(p, pop, i, j) = 1.0
-  for course in (SIR, SEIR), family in (TNILM, ContinuousTimeILM)
+  for course in (SIR, SEIR), family in (TNILM, ILM)
     extents = course == SIR ? EventExtents{SIR}(0.2, 0.5) : EventExtents{SEIR}(0.3, 0.2, 0.5)
     obs = EventObservations{course}(family, [NaN], [1.5])
     rf = course == SIR ? RiskFunctions{SIR}(unit, unit, pair, unit, unit) :

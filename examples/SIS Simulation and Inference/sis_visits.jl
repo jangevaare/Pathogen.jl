@@ -22,19 +22,19 @@ function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
 
     # Disperse the four starts across zero, one and two acquisitions.
     # IDs of known events remain unchanged throughout the fit.
-    function start_paths!(fit, model, known=Occurrence[])
+    function start_paths!(fit, model, known=Event[])
         for times in ((), (0.7T,), (0.1T, 0.4T), (0.2T, 0.3T, 0.8T))
             events = copy(known)
             offset = isempty(known) ? 0 : maximum(e.id for e in known)
             for (k, t) in enumerate(times)
-                push!(events, Occurrence(offset + k, 1, isodd(k) ? :acquire : :recover, t))
+                push!(events, Event(offset + k, 1, isodd(k) ? :acquire : :recover, t))
             end
             start!(rng, fit; history=History(graph, model.initial, model.window, events))
         end
     end
 
     population = Population(DataFrame(id=[1]))
-    one = EpidemicModel(ContinuousTimeILM, graph, population, [:S], (0, T),
+    one = EpidemicModel(ILM, graph, population, [:S], (0, T),
                         (acquire=0.5, recover=0.5))
     law = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
     fit = MCMC(one, law, [false])
@@ -49,7 +49,7 @@ function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
     # separate population. The data stream is independent of the fit, so
     # changing warmup or rerunning inference need not change the observations.
     pair = [0.0 1.0; 1.0 0.0]
-    two = EpidemicModel(ContinuousTimeILM, graph, Population(DataFrame(id=[1, 2])),
+    two = EpidemicModel(ILM, graph, Population(DataFrame(id=[1, 2])),
                          [:S, :S], (0, T), (acquire=SourceRates(0.5, pair), recover=0.5))
     sim = simulate!(data_rng, Simulation(two))
     visits = [(1, T/3), (1, 2T/3), (1, T), (2, T/3), (2, T)]

@@ -1,21 +1,4 @@
-"""
-    Episode(individual, id)
-
-An episode is identified by a person and the occurrence ID of its
-acquisition. ID zero denotes an episode already present at the start.
-"""
-struct Episode
-  individual::Int
-  id::Int
-end
-
-"""One directed link to a child episode. `nothing` denotes external pressure."""
-struct EpisodeLink
-  child::Episode
-  source::Union{Nothing,Episode}
-end
-
-const _Source = Union{Nothing,Episode}
+const _Source = Union{Nothing,EpisodeID}
 const _SourceWeights = Dict{_Source,Float64}
 const _SourceLog = Pair{_Source,Float64}
 
@@ -54,7 +37,7 @@ function _source_logs(m, r::SourceRates, p, states, active, i, period)
     value = _pair_rate(r.pair, p, m.population, i, j, states, period)
     weight = prior === nothing ? 1.0 : prior.internal[j, i]
     if value > 0 && weight > 0
-      push!(weights, _SourceLog(Episode(j, active[j]), log(value) + log(weight)))
+      push!(weights, _SourceLog(EpisodeID(j, active[j]), log(value) + log(weight)))
     end
   end
   isempty(weights) && return weights
@@ -86,7 +69,7 @@ function _each_source(f, m, h, p, request=nothing)
         period = 1 + searchsortedlast(m.changes, e.time)
         logs = _source_logs(m, r, p, states, active, i, period)
         isempty(logs) && return false
-        f(Episode(i, e.id), logs) || return false
+        f(EpisodeID(i, e.id), logs) || return false
         request === nothing || return true
       end
       active[i] = e.id
@@ -105,7 +88,7 @@ hazards and no additional source-dependent evidence.
 """
 function source_probabilities(m::EpidemicModel, h::History, p=NamedTuple())
   _check_history(m, h)
-  probabilities = Dict{Episode,_SourceWeights}()
+  probabilities = Dict{EpisodeID,_SourceWeights}()
   supported = _each_source(m, h, p) do child, logs
     probabilities[child] = _SourceWeights(source => exp(value) for (source, value) in logs)
     return true
@@ -115,7 +98,7 @@ function source_probabilities(m::EpidemicModel, h::History, p=NamedTuple())
 end
 
 function _draw_sources(rng, m, h, p)
-  links = EpisodeLink[]
+  links = Transmission[]
   term = 0.0
   supported = _each_source(m, h, p) do child, logs
     u = rand(rng)
@@ -127,7 +110,7 @@ function _draw_sources(rng, m, h, p)
         break
       end
     end
-    push!(links, EpisodeLink(child, first(selected)))
+    push!(links, Transmission(child, first(selected)))
     term += last(selected)
     return true
   end
@@ -138,7 +121,7 @@ end
 """
     sample_sources([rng,] model, history, parameters=NamedTuple())
 
-Draw a coherent vector of [`EpisodeLink`](@ref)s for one supported
+Draw a coherent vector of [`Transmission`](@ref)s for one supported
 history. Use a single retained history and its matching parameters for
 each network, including for questions about entire clusters. Draws use
 external pressure first, then the candidate list (roster order by default).
@@ -151,7 +134,7 @@ end
 sample_sources(m::EpidemicModel, h::History, p=NamedTuple()) = sample_sources(_default_rng(), m, h, p)
 
 function _source_score(m, h, p, links)
-  assignments = Dict{Episode,_Source}()
+  assignments = Dict{EpisodeID,_Source}()
   for link in links
     haskey(assignments, link.child) && return -Inf
     assignments[link.child] = link.source
@@ -201,13 +184,13 @@ The four one-pass courses retain all initial nonsusceptible cases.
 This conversion checks episode identities and infectious states. Use
 `replay` to check rate support under a particular model and parameters.
 """
-function TransmissionNetwork(h::History, links::AbstractVector{EpisodeLink};
+function TransmissionNetwork(h::History, links::AbstractVector{Transmission};
                              initial::AbstractVector{Bool}=_initial_sources(h))
   n = individuals(h)
   length(initial) == n || throw(DimensionMismatch("Initial flags must match the roster"))
   network = TransmissionNetwork(n)
   network.external .= initial
-  assignments = Dict{Episode,_Source}()
+  assignments = Dict{EpisodeID,_Source}()
   for link in links
     haskey(assignments, link.child) && throw(ArgumentError("Duplicate child episode"))
     assignments[link.child] = link.source
@@ -220,7 +203,7 @@ function TransmissionNetwork(h::History, links::AbstractVector{EpisodeLink};
     if edge.acquisition
       !initial[i] && active[i] == 0 ||
         throw(ArgumentError("Repeated episodes require an edge list"))
-      child = Episode(i, e.id)
+      child = EpisodeID(i, e.id)
       haskey(assignments, child) || throw(ArgumentError("Missing source for $child"))
       source = pop!(assignments, child)
       if source === nothing

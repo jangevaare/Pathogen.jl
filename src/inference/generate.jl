@@ -4,7 +4,7 @@ function generate(rng::AbstractRNG, ::Type{Transmission}, tr::TransmissionRates,
   external_or_internal = Weights([_transmission_weight(tr, prior, 0, id), sum(internal)])
   if sum(external_or_internal) == 0.0
     @error "All transmission rates = 0.0, No transmission generated" external_or_internal
-    return NoTransmission()
+    return nothing
   elseif sample(rng, [true; false], external_or_internal)
     return ExogenousTransmission(id)
   else
@@ -141,17 +141,17 @@ function _event_distribution(event, σ, extents, obs, events, network=nothing)
   # An exactly observed date has a point mass. A continuous truncated
   # normal over an interval of width zero would have no normalizer.
   lower == upper == event.time && return nothing
-  return truncated(Normal(_time(event), σ), lower, upper)
+  return truncated(Normal(event.time, σ), lower, upper)
 end
 
-function generate(rng::AbstractRNG, ::Type{Event}, last_event::Event{T},
+function generate(rng::AbstractRNG, ::Type{Event}, last_event::Event,
                   σ::Float64, extents::EventExtents{T}, obs::EventObservations,
                   events::Events{T}) where T <: DiseaseStateSequence
   proposal = _event_distribution(last_event, σ, extents, obs, events)
   return proposal === nothing ? last_event : Event(rand(rng, proposal), last_event)
 end
 
-function generate(rng::AbstractRNG, ::Type{Event}, last_event::Event{T},
+function generate(rng::AbstractRNG, ::Type{Event}, last_event::Event,
                   σ::Float64, extents::EventExtents{T}, obs::EventObservations,
                   events::Events{T}, network::TransmissionNetwork) where T <: DiseaseStateSequence
   proposal = _event_distribution(last_event, σ, extents, obs, events, network)
@@ -169,7 +169,7 @@ function _propose_events(rng::AbstractRNG, current::Events{T}, indices,
   log_forward = 0.0
   for index in indices
     id, state = mod1(index, n), states[fld(index-1, n)+1]
-    event = Event{T}(proposed[state][id], id, state)
+    event = _course_event(T, proposed[state][id], id, state, n)
     distribution = _event_distribution(event, σ, extents, obs, proposed, network)
     distribution === nothing && continue
     time = rand(rng, distribution)
@@ -187,7 +187,7 @@ function _event_logproposal(target::Events{T}, source::Events{T}, indices,
   log_density = 0.0
   for index in indices
     id, state = mod1(index, n), states[fld(index-1, n)+1]
-    event = Event{T}(intermediate[state][id], id, state)
+    event = _course_event(T, intermediate[state][id], id, state, n)
     time = target[state][id]
     if σ == 0.0
       time == event.time || return -Inf

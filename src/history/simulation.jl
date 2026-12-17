@@ -14,7 +14,7 @@ simulation never draws sources. The model and the parameters are retained
 for generating observations.
 """
 function Simulation(m::EpidemicModel{M}, p=NamedTuple()) where M
-  links = M == TNILM ? EpisodeLink[] : nothing
+  links = M == TNILM ? Transmission[] : nothing
   return HistorySimulation{typeof(m),typeof(p),typeof(links)}(m, p, nothing, links)
 end
 
@@ -34,7 +34,7 @@ end
 # by _path_logdensity! for a whole-person replacement.
 function _propagate(rng, work, m, p, nmax, person=0, fixed=nothing; fitting=false)
   _reset!(work, m)
-  events = Occurrence[]
+  events = Event[]
   start, stop = m.window
   time, period = start, 1
   j = 1
@@ -69,7 +69,7 @@ function _propagate(rng, work, m, p, nmax, person=0, fixed=nothing; fitting=fals
       while reserved !== nothing && nextid in reserved
         nextid += 1
       end
-      push!(events, Occurrence(nextid, i, edge.name, jump))
+      push!(events, Event(nextid, i, edge.name, jump))
       work.states[i] = edge.to
       nextid += 1
       time = jump

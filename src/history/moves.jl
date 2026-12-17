@@ -1,43 +1,43 @@
 """
-    WholePath()
+    ResamplePath()
 
 Uniformly select one of the fixed `hidden` roster indices. Simulate its
 entire path with all other paths held fixed. Metropolis correction uses
 both proposal densities and the change in every person's risk. This can
 change the number of events, including to or from zero.
 """
-struct WholePath end
+struct ResamplePath end
 
 """
-    ParameterMove([update])
+    UpdateParameters([update])
 
 A complete transition on the scalar parameters that have priors. By
 default propose independently from all their priors. A callback accepts
 `(rng, logdensity, current)` and must leave that conditional invariant.
 """
-struct ParameterMove{F}
+struct UpdateParameters{F}
   update::F
 end
-ParameterMove() = ParameterMove(nothing)
+UpdateParameters() = UpdateParameters(nothing)
 
 """
-    ShiftTime(width)
+    ShiftEventTime(width)
 
 Move one uniformly selected event of a hidden person by a centered
 Gaussian increment of standard deviation `width`. Keep the same event
 identities, within-person order and, in a joint chain, source assignments.
 This move alone cannot change infection status or event count.
 """
-struct ShiftTime
+struct ShiftEventTime
   width::Float64
-  function ShiftTime(width::Real)
+  function ShiftEventTime(width::Real)
     isfinite(width) && width > 0 || throw(ArgumentError("Use a positive finite width"))
     return new(width)
   end
 end
 
 """Resample every source from its conditional distribution in a TN-ILM."""
-struct RefreshSources end
+struct ResampleSources end
 
 """
     WithSources(move)
@@ -50,7 +50,7 @@ struct WithSources{T}
 end
 
 """
-    history_step(rng, move, problem, draw, workspace) -> HistoryDraw
+    apply_move(rng, move, problem, draw, workspace) -> HistoryDraw
 
 Extend this function to compose a complete invariant transition with the
 built-in moves. Treat problem and draw as read-only. Workspace contents
@@ -58,7 +58,7 @@ may be overwritten and are never part of the accepted state. Return a
 supported state with a fresh score and, in a TN-ILM, all source links.
 Preserve fixed paths and any explicit jump bound on hidden paths.
 """
-function history_step(rng, ::WholePath, problem, draw, work)
+function apply_move(rng, ::ResamplePath, problem, draw, work)
   m, h, p = problem.model, draw.history, draw.parameters
   if isempty(problem.hidden)
     return _complete(rng, m, h, p, draw.score)
@@ -82,7 +82,7 @@ function history_step(rng, ::WholePath, problem, draw, work)
   return _complete(rng, m, h, p, draw.score)
 end
 
-function history_step(rng, move::ParameterMove, problem, draw, work)
+function apply_move(rng, move::UpdateParameters, problem, draw, work)
   priors = problem.priors
   isempty(priors) && return draw
   m, h, p = problem.model, draw.history, draw.parameters
@@ -124,7 +124,7 @@ function _time_edit(h, e, time)
   return retime(h, e.id, time)
 end
 
-function history_step(rng, move::ShiftTime, problem, draw, work)
+function apply_move(rng, move::ShiftEventTime, problem, draw, work)
   h = draw.history
   options = [e for e in h if e.individual in problem.hidden]
   isempty(options) && return draw
@@ -139,24 +139,24 @@ function history_step(rng, move::ShiftTime, problem, draw, work)
   return draw
 end
 
-function history_step(rng, ::RefreshSources, problem, draw, work)
-  draw.sources === nothing && throw(ArgumentError("RefreshSources needs a TNILM"))
+function apply_move(rng, ::ResampleSources, problem, draw, work)
+  draw.sources === nothing && throw(ArgumentError("ResampleSources needs a TNILM"))
   return _complete(rng, problem.model, draw.history, draw.parameters, draw.score)
 end
 
-function history_step(rng, step::WithSources, problem, draw, work)
+function apply_move(rng, step::WithSources, problem, draw, work)
   draw.sources === nothing || throw(ArgumentError("WithSources needs a conventional ILM"))
   m = problem.model
   joint = EpidemicModel(TNILM, m.graph, m.population, m.initial, m.window, m.rates; changes=m.changes)
   spec = HistoryProblem(joint, problem.law, problem.data, problem.parameters, problem.priors,
                         problem.hidden, problem.nmax)
   state = _complete(rng, joint, draw.history, draw.parameters, draw.score)
-  result = history_step(rng, step.move, spec, state, work)
+  result = apply_move(rng, step.move, spec, state, work)
   return _complete(rng, m, result.history, result.parameters, result.score)
 end
 
 """
-    ExchangePaths()
+    SwapPaths()
 
 Choose two hidden roster indices independently and uniformly. For two
 distinct people with the same initial state, exchange their entire paths,
@@ -164,7 +164,7 @@ including their event times. Recompute the marginal target and restore
 sources if needed. This symmetric move can change case order while
 preserving the population's unordered event times.
 """
-struct ExchangePaths end
+struct SwapPaths end
 
 function _exchange(h, i, j)
   (i == j || h.initial[i] != h.initial[j]) && return nothing
@@ -173,13 +173,13 @@ function _exchange(h, i, j)
     e = events[k]
     who = e.individual
     if who == i || who == j
-      events[k] = Occurrence(e.id, who == i ? j : i, e.transition, e.time)
+      events[k] = Event(e.id, who == i ? j : i, e.transition, e.time)
     end
   end
   return History(h.graph, h.initial, h.window, events)
 end
 
-function history_step(rng, ::ExchangePaths, problem, draw, work)
+function apply_move(rng, ::SwapPaths, problem, draw, work)
   m, h, p = problem.model, draw.history, draw.parameters
   isempty(problem.hidden) && return _complete(rng, m, h, p, draw.score)
   i, j = rand(rng, problem.hidden), rand(rng, problem.hidden)

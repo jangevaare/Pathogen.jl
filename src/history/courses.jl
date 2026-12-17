@@ -23,7 +23,7 @@ function History(events::Events{S}, window) where S
   n = individuals(events)
   course = _course(S)
   initial = fill(first(course).from, n)
-  jumps = Occurrence[]
+  jumps = Event[]
   for (k, edge) in enumerate(course), i in 1:n
     t = events[edge.to][i]
     if t == -Inf
@@ -31,7 +31,7 @@ function History(events::Events{S}, window) where S
         throw(ArgumentError("Initial event dates must form a prefix of the course for individual $i"))
       initial[i] = edge.to
     elseif !isnan(t)
-      push!(jumps, Occurrence((k - 1) * n + i, i, edge.name, t))
+      push!(jumps, Event((k - 1) * n + i, i, edge.name, t))
     end
   end
   return History(DiseaseGraph(S), initial, window, jumps)

@@ -91,7 +91,7 @@ end
 Recompute all terms of a path density over the model's fixed interval,
 including both endpoint waiting times. A `TNILM` needs exactly one source
 per acquisition. An impossible assignment has log probability `-Inf`.
-For a `ContinuousTimeILM`, sources are integrated out. The optional
+For a `ILM`, sources are integrated out. The optional
 `priors` named tuple maps parameter names to independent distributions.
 """
 function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
@@ -100,7 +100,7 @@ function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
   _check_history(m, h)
   law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
   if M == TNILM
-    sources isa AbstractVector{EpisodeLink} || throw(ArgumentError("TNILM needs episode links"))
+    sources isa AbstractVector{Transmission} || throw(ArgumentError("TNILM needs episode links"))
   elseif sources !== nothing
     throw(ArgumentError("Sources require a TNILM"))
   end

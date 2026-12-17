@@ -72,7 +72,7 @@ function MCMC(m::EpidemicModel{M}, law=nothing, data=nothing;
   end
   p = _parameters_from_vector(parameters, priors, _parameter_vector(parameters, priors))
   problem = HistoryProblem(m, law, data, p, priors, people, Int(nmax))
-  links = M == TNILM ? Vector{EpisodeLink} : Nothing
+  links = M == TNILM ? Vector{Transmission} : Nothing
   chain = HistoryChain{HistoryDraw{typeof(p),links}}
   return HistoryMCMC(problem, chain[])
 end
@@ -113,7 +113,7 @@ function _complete(rng, m::EpidemicModel{TNILM}, h, p, score)
   links, term = _draw_sources(rng, m, h, p)
   return HistoryDraw(h, p, links, _with_source(score, term))
 end
-function _complete(rng, m::EpidemicModel{ContinuousTimeILM}, h, p, score)
+function _complete(rng, m::EpidemicModel{ILM}, h, p, score)
   return HistoryDraw(h, p, nothing, _with_source(score, 0.0))
 end
 
@@ -206,7 +206,7 @@ function _history_sweeps!(rng, mc, problem, n, moves)
   for sweep in 1:n
     state = mc.current
     for move in moves
-      state = history_step(rng, move, problem, state, work)
+      state = apply_move(rng, move, problem, state, work)
     end
     mc.current = state
     push!(mc.draws, _snapshot(state))
@@ -217,8 +217,8 @@ end
 function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false)
   n >= 0 || throw(ArgumentError("Negative number of sweeps"))
   moves !== nothing && risk_update !== nothing &&
-    throw(ArgumentError("Specify a ParameterMove within moves or use risk_update"))
-  steps = moves === nothing ? (WholePath(), ParameterMove(risk_update)) : moves
+    throw(ArgumentError("Specify a UpdateParameters within moves or use risk_update"))
+  steps = moves === nothing ? (ResamplePath(), UpdateParameters(risk_update)) : moves
   chains = fit.markov_chains
   isempty(chains) && throw(ArgumentError("Call start! before iterate!"))
   n == 0 && return fit
@@ -237,7 +237,7 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, dist
 end
 
 """
-    iterate!([rng,] fit::HistoryMCMC, n; moves=(WholePath(), ParameterMove()),
+    iterate!([rng,] fit::HistoryMCMC, n; moves=(ResamplePath(), UpdateParameters()),
              risk_update=nothing, distributed=false)
 
 Append `n` complete sweeps to each history chain. Each move returns a
