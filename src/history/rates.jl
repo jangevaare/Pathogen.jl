@@ -157,6 +157,21 @@ function _pair_rate(w::FactorizedRates, p, pop, i, j, states, period)
          _individual_rate(w.source, p, pop, j, states, period)
 end
 
+# For a difference of exit rates, keep external and pair terms separate.
+# Subtracting rounded hazards can erase a small change in exposure.
+function _add_exit(total, m, p, states, period, r, i, sign)
+  local_rate = r isa SourceRates ? r.external : r
+  value = _individual_rate(local_rate, p, m.population, i, states, period)
+  total = _add_rate(total, sign * value)
+  r isa SourceRates || return total
+  for j in _candidates(r, i, states)
+    _eligible(m, states, i, j) || continue
+    w = _pair_rate(r.pair, p, m.population, i, j, states, period)
+    total = _add_rate(total, sign * w)
+  end
+  return total
+end
+
 function _candidates(r, i, states)
   r.candidates === nothing || return r.candidates[i]
   if r.pair isa SparseMatrixCSC

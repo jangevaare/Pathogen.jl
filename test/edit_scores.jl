@@ -113,3 +113,48 @@ end
     @test any(d -> first(d.history).time != T/2, rows)
   end
 end
+
+@testset "Shared jumps update pair exposure in both directions" begin
+  g = DiseaseGraph([:well,:mild,:severe], [
+    Transition(:acquire,:well,:mild; acquisition=true),
+    Transition(:worsen,:mild,:severe), Transition(:recover,:severe,:well)
+  ]; infectious=[:mild,:severe])
+  # Moving one onset changes the source's weight. Moving the recovery
+  # changes both eligibility and incoming exposure from later cases.
+  pop = Population(DataFrame(id=1:6))
+  support = [[2,3],[1,4],[1,2],[1],[2,4],[1,2,3]]
+  function varying(p, pop, i, j, states, period)
+    j in support[i] || error("pair outside declared support")
+    return (states[j] == :mild ? 0.2 : 0.7) * i / (j + period)
+  end
+  matrix = [j in support[i] ? i / (j + 1) : 0.0 for j in 1:6, i in 1:6]
+  events = Event[Event(1,1,:worsen,0.2), Event(2,1,:recover,1.0)]
+  for n in 1:14
+    i = mod1(n, 4) + 1
+    t = 0.3n
+    append!(events, (Event(3n,i,:acquire,t), Event(3n+1,i,:worsen,t+0.04),
+                     Event(3n+2,i,:recover,t+0.08)))
+  end
+  initial = [:mild; fill(:well,5)]
+  h = History(g, initial, (0,5), events)
+  changes = [0.3,0.7]
+  for rate in (SourceRates(0.1, LocalRate(varying); candidates=support),
+               SourceRates(0.1, matrix), SourceRates(0.1, sparse(matrix)),
+               SourceRates(0.1, FactorizedRates(collect(1.0:6), 0.25)))
+    model = EpidemicModel(ILM, g, pop, initial, h.window,
+                          (acquire=rate, worsen=0.1, recover=1.5); changes=changes)
+    fit = MCMC(model)
+    start!(StableRNG(2), fit; history=h)
+    draw = first(fit.markov_chains).current
+    work = LikelihoodWorkspace(model)
+    long = retime(h, 2, 4.7)
+    for path in (retime(h,1,0.8), long, retime(long,1,4.6),
+                 History(g, initial, h.window, [e for e in long if e.individual != 3]))
+      proposal = Pathogen._rescore(work, fit.problem, draw, path)
+      @test proposal.score ≈ replay(fit, proposal)
+      @test Pathogen._rescore(work, fit.problem, proposal, h).score ≈ draw.score
+    end
+    @test work.updates.edits == 8
+    @test draw.score == replay(fit, draw)
+  end
+end

@@ -278,3 +278,11 @@ end
                                suppress_on=[:recover], force=true)
   @test exp(observation_loglikelihood(h, suppressed, [Report(1, 1.5, 1)])) ≈ 0.5
 end
+
+@testset "A simulated report must have a representable delay" begin
+  t = 2.0^53
+  graph = DiseaseGraph(SI)
+  h = History(graph, [:S], (t, t+8), [Event(1, 1, :infection, t+2)])
+  law = DelayedReports([:infection], Dict(1=>[(t,t+8)]); delay=Uniform(1.0,1.5), detection=1.0)
+  @test_throws ArgumentError observe(StableRNG(72), h, law)
+end

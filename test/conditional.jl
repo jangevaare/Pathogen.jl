@@ -179,3 +179,34 @@ end
   @test any(x -> !isempty(x), paths(base))
   @test paths(base) == paths(both)
 end
+
+@testset "Small contributions survive inside a single rate or reporting law" begin
+  # The external risk and the focal contribution are for the same
+  # bystander. A general callback must agree with an equivalent matrix.
+  pop = Population(DataFrame(i=1:2))
+  for pair in ([0.0 2.0; 0.0 0.0], (p, pop, i, j, states, period) -> 2.0)
+    m = EpidemicModel(ILM, SI, pop, [:S,:S], (0,1),
+      (infection=SourceRates([1.0,1e20], pair),))
+    _, _, other = Pathogen._trajectory_rates!(LikelihoodWorkspace(m), m, NamedTuple(), 1, 1, true)
+    @test other == [0.0, 2.0]
+  end
+
+  # The unit delay density exp(t - 1) cancels the epidemic density
+  # exp(-t) for person 1. Person 2 contributes a large common log term.
+  limit = 1e20
+  model = EpidemicModel(ILM, SI, pop, [:S,:S], (0,limit),
+    (infection=LocalRate((p, pop, i, states, period) -> period == 1 ? 1.0 : 0.0),);
+    changes=[1.0])
+  h = History(model.graph, model.initial, model.window,
+              [Event(1,1,:infection,0.25), Event(2,2,:infection,0.5)])
+  proposed = retime(h, 1, 0.75)
+  law = DelayedReports([:infection], Dict(i=>[(0.0,limit)] for i=1:2);
+                       delay=Exponential(), detection=1.0)
+  data = [Report(1,1.0), Report(2,limit)]
+  fit = MCMC(model, law, data; hidden=[1])
+  p = NamedTuple()
+  @test observation_loglikelihood(h,law,data) == observation_loglikelihood(proposed,law,data)
+  change = Pathogen._observation_difference(fit.problem, h, p, proposed, p; skip_visits=true)
+  @test change ≈ 0.5
+  @test change + replay(model,proposed).epidemic ≈ replay(model,h).epidemic
+end

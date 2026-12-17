@@ -143,17 +143,17 @@ function _trajectory_rates!(work, m, p, i, period, include_others)
   states = work.states
   rates, exit, other_exit = _focal_rates!(states, m, p, i, period, nothing)
   totals = fill(_RateSum(), length(other_exit))
+  exits = similar(totals)
   for (k, r) in enumerate(values(m.rates))
     from = m.graph.transitions[k].from
     for j in eachindex(states)
       j != i && states[j] === from || continue
       for (s, state) in enumerate(m.graph.states)
         states[i] = state
-        other_exit[s] = _hazard(r, m, p, j, states, period, nothing, nothing)
+        exits[s] = _add_exit(_RateSum(), m, p, states, period, r, j, 1.0)
       end
-      common = minimum(other_exit)
       for s in eachindex(totals)
-        totals[s] = _add_rate(totals[s], other_exit[s] - common)
+        totals[s] = _add_rate(totals[s], _log_difference(exits[s], first(exits)))
       end
     end
   end

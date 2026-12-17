@@ -1,40 +1,66 @@
 # Compare the proposed path with the accepted one over their union of
-# event times. Keep just two state vectors and the people in different
-# states. There are no accepted rate buffers to undo on rejection.
-function _rate_difference(delta, m, p, left, right, different, period, k, r, reverse, gap)
-  from = m.graph.transitions[k].from
+# event times. Keep two state vectors and the people in different states.
+# The signed rate is the old total minus the new total, so integrating
+# it adds the proposed log survival minus the accepted log survival.
+function _changed_exits(total, m, p, states, different, period, from, r, reverse, sign)
   for i in different
-    # Include *all* sources for a changed recipient, even when a proposed
-    # date makes a formerly ineligible pair contribute for the first time.
-    old = left[i] === from ? _hazard(r, m, p, i, left, period, nothing, nothing) : 0.0
-    new = right[i] === from ? _hazard(r, m, p, i, right, period, nothing, nothing) : 0.0
-    delta = _exposure_difference(delta, old, new, gap)
+    states[i] === from || continue
+    total = _add_exit(total, m, p, states, period, r, i, sign)
   end
-  r isa SourceRates || return delta
+  r isa SourceRates || return total
+  # Include never-infected bystanders. Changed recipients already entered
+  # above, with every source, so they must not be counted a second time.
   for j in different
-    before, after = left[j] in m.graph.infectious, right[j] in m.graph.infectious
-    before || after || continue
-    before && after && r.pair isa AbstractMatrix && continue
-    # The other recipients include never-infected bystanders. Skip
-    # changed recipients because their full exits have already entered.
-    for i in _recipients(reverse, left, j)
-      i in different && continue
-      left[i] === from || continue
-      old = before ? _pair_rate(r.pair, p, m.population, i, j, left, period) : 0.0
-      new = after ? _pair_rate(r.pair, p, m.population, i, j, right, period) : 0.0
-      delta = _exposure_difference(delta, old, new, gap)
+    states[j] in m.graph.infectious || continue
+    for i in _recipients(reverse, states, j)
+      states[i] === from && !(i in different) || continue
+      w = _pair_rate(r.pair, p, m.population, i, j, states, period)
+      total = _add_rate(total, sign * w)
     end
   end
-  return delta
+  return total
 end
 
-function _waiting_difference(delta, m, p, left, right, different, period, table, gap)
-  (isempty(different) || iszero(gap)) && return delta
+function _exit_difference(m, p, left, right, different, period, table)
+  total = _RateSum()
   for (k, r) in enumerate(values(m.rates))
-    delta = _rate_difference(delta, m, p, left, right, different, period,
-                             k, r, table.reverse[k], gap)
+    from = m.graph.transitions[k].from
+    reverse = table.reverse[k]
+    total = _changed_exits(total, m, p, left, different, period, from, r, reverse, 1.0)
+    total = _changed_exits(total, m, p, right, different, period, from, r, reverse, -1.0)
   end
-  return delta
+  return total
+end
+
+# When the same person jumps in both paths, the only changes to the
+# difference in exits are pairs between that person and a changed person.
+# Explicit candidate lists may exclude pairs for which the callback is undefined.
+function _incident_pairs(total, m, p, states, different, period, from, r, j, sign)
+  r isa SourceRates || return total
+  receives = states[j] === from
+  sends = states[j] in m.graph.infectious
+  receives || sends || return total
+  for i in different
+    if receives && states[i] in m.graph.infectious &&
+       (r.candidates === nothing || i in r.candidates[j])
+      w = _pair_rate(r.pair, p, m.population, j, i, states, period)
+      total = _add_rate(total, sign * w)
+    end
+    if sends && states[i] === from && (r.candidates === nothing || j in r.candidates[i])
+      w = _pair_rate(r.pair, p, m.population, i, j, states, period)
+      total = _add_rate(total, sign * w)
+    end
+  end
+  return total
+end
+
+function _incident_difference(total, m, p, left, right, different, period, j, sign)
+  for (k, r) in enumerate(values(m.rates))
+    from = m.graph.transitions[k].from
+    total = _incident_pairs(total, m, p, left, different, period, from, r, j, sign)
+    total = _incident_pairs(total, m, p, right, different, period, from, r, j, -sign)
+  end
+  return total
 end
 
 function _edited_jump!(m, p, states, event, period)
@@ -78,32 +104,56 @@ function _edit_delta(m, p, current, proposed, table, edited)
   time = a > 1 ? old[a-1].time : m.window[1]
   period = _period(m, time)
   delta = _RateSum()
+  slope = _RateSum()
+  updates = 0
   while time < m.window[2]
     t_old = a > length(old) ? Inf : old[a].time
     t_new = b > length(new) ? Inf : new[b].time
     change = _next_change(m, period)
     boundary = min(t_old, t_new, change, m.window[2])
-    delta = _waiting_difference(delta, m, p, left, right, different, period, table, boundary-time)
+    if !isempty(different)
+      delta = _exposure_difference(delta, slope.main, -slope.residual, boundary - time)
+    end
     time = boundary
     change == time && (period += 1)
-    # A fixed jump inside a changed interval may have a different hazard.
     same = t_old == time && t_new == time && old[a] === new[b]
-    if same && isempty(different)
+    refresh = true
+    if same
       e = old[a]
-      left[e.individual] = right[e.individual] = transition(m.graph, e.transition).to
+      j = e.individual
+      previous = _value(slope)
+      track = !isempty(different) && change != time && updates < 32
+      if track
+        slope = _incident_difference(slope, m, p, left, right, different, period, j, -1.0)
+      end
+      # Local exits cancel. A shared acquisition may have different
+      # incoming pressure even though the person makes the same jump.
+      if !isempty(different) && getproperty(m.rates, e.transition) isa SourceRates
+        before = _edited_jump!(m, p, left, e, period)
+        after = _edited_jump!(m, p, right, e, period)
+        isfinite(after) || return -Inf
+        delta = _add_rate(delta, after - before)
+      else
+        left[j] = right[j] = transition(m.graph, e.transition).to
+      end
+      if track
+        slope = _incident_difference(slope, m, p, left, right, different, period, j, 1.0)
+        refresh = _cancellation(abs(previous), abs(_value(slope)))
+        updates += 1
+      end
       a += 1
       b += 1
     else
       if t_old == time
         event = old[a]
-        same || push!(edited, event.individual)
+        push!(edited, event.individual)
         delta = _add_rate(delta, -_edited_jump!(m, p, left, event, period))
         _mark_difference!(different, left, right, event.individual)
         a += 1
       end
       if t_new == time
         event = new[b]
-        same || push!(edited, event.individual)
+        push!(edited, event.individual)
         jump = _edited_jump!(m, p, right, event, period)
         isfinite(jump) || return -Inf
         delta = _add_rate(delta, jump)
@@ -111,7 +161,12 @@ function _edit_delta(m, p, current, proposed, table, edited)
         b += 1
       end
     end
-    a > last_old && b > last_new && isempty(different) && break
+    if isempty(different)
+      a > last_old && b > last_new && break
+    elseif refresh && time < m.window[2]
+      slope = _exit_difference(m, p, left, right, different, period, table)
+      updates = 0
+    end
   end
   return _value(delta)
 end
@@ -149,13 +204,13 @@ function _observation_index(law, data)
   end
 end
 
-function _personal_reports(h, component, i, p)
+function _personal_reports(h, component, i, p, T=Float64)
   law = component.law
   haskey(law.coverage, i) || return 0.0
   rows = get(component.rows, i, ())
   reports = (component.data[k] for k in rows)
   onsets = _report_onsets(h, law, i)
-  return _report_score(h, law, onsets, reports, p)
+  return _report_score(h, law, onsets, reports, p, T)
 end
 
 # Subtract each independent observation term before adding differences.
@@ -169,14 +224,20 @@ function _observation_difference(problem, h, p, proposed, q; skip_visits=false)
     next = observation_loglikelihood(proposed, law, data, q)
     isfinite(next) || return -Inf
     previous = observation_loglikelihood(h, law, data, p)
-    delta = _add_rate(delta, next - previous)
+    # Very long delays for other people can round away the entire
+    # contribution of the path being updated within one reporting law.
+    if law isa DelayedReports && _wide_replay(previous)
+      previous = _report_loglikelihood(h, law, data, p, BigFloat)
+      next = _report_loglikelihood(proposed, law, data, q, BigFloat)
+    end
+    delta = _add_rate(delta, Float64(next - previous))
   end
   return _value(delta)
 end
 
 function _observation_change(problem, draw, h, p, score)
   old = draw.score.observation
-  if problem.law isa IndependentObservations && _wide_replay(old)
+  if problem.law isa Union{IndependentObservations,DelayedReports} && _wide_replay(old)
     return _observation_difference(problem, draw.history, draw.parameters, h, p)
   end
   return score - old
@@ -202,7 +263,9 @@ function _observation_edit(problem, draw, proposed, edited)
         difference = _add_rate(difference, increase)
       end
     else
-      increase = _personal_reports(proposed, component, i, p) - _personal_reports(h, component, i, p)
+      T = _wide_replay(draw.score.observation) ? BigFloat : Float64
+      increase = Float64(_personal_reports(proposed, component, i, p, T) -
+                         _personal_reports(h, component, i, p, T))
       isfinite(increase) || return -Inf, -Inf
       difference = _add_rate(difference, increase)
     end

@@ -337,6 +337,8 @@ function observe(rng::AbstractRNG, h::History, law::DelayedReports, parameters=N
     time = forced ? _forced_report_time(rng, delay, onset.time, stop, logmass) :
                     onset.time + rand(rng, delay)
     if _report_time_supported(time, onset.time, stop, law.coverage[onset.individual])
+      isfinite(logpdf(delay, time - onset.time)) ||
+        throw(ArgumentError("The delay cannot be represented at this time scale. Recenter the dates."))
       push!(reports, Report(onset.individual, time, law.recurrent ? order : 0))
     end
   end
@@ -363,7 +365,7 @@ function _report_term(h, law, onset, stop, time, p)
   return log(detection) + logpdf(delay, time - u) - normalizer
 end
 
-function _report_score(h, law, onsets, reports, p)
+function _report_score(h, law, onsets, reports, p, ::Type{T}=Float64) where T
   length(reports) <= length(onsets) || return -Inf
   labelled = Dict{Int,Float64}()
   unknown = Float64[]
@@ -376,18 +378,18 @@ function _report_score(h, law, onsets, reports, p)
       labelled[k] = r.time
     end
   end
-  score = 0.0
+  score = zero(T)
   # The keys record which anonymous report dates have already been used.
   # Each path through the recursion is a different matching. Emission times
   # are dated, so there is no extra factorial for observing the sorted list.
-  mass = isempty(unknown) ? nothing : Dict(BitSet() => 0.0)
+  mass = isempty(unknown) ? nothing : Dict(BitSet() => zero(T))
   for (onset, stop, k) in onsets
     term = _report_term(h, law, onset, stop, get(labelled, k, nothing), p)
     if haskey(labelled, k) || mass === nothing
       score += term
     else
       matched = [_report_term(h, law, onset, stop, t, p) for t in unknown]
-      next = Dict{BitSet,Float64}()
+      next = Dict{BitSet,T}()
       for (used, weight) in mass
         if term > -Inf
           next[used] = _report_logadd(get(next, used, -Inf), weight + term)
@@ -406,6 +408,10 @@ end
 
 function observation_loglikelihood(h::History, law::DelayedReports, data::AbstractVector,
                                    parameters=NamedTuple())
+  return _report_loglikelihood(h, law, data, parameters, Float64)
+end
+
+function _report_loglikelihood(h, law, data, parameters, ::Type{T}) where T
   h = _report_history(h, law)
   group = Dict{Int,Vector{Tuple{Event,Float64,Int}}}()
   for row in _report_onsets(h, law)
@@ -416,9 +422,9 @@ function observation_loglikelihood(h::History, law::DelayedReports, data::Abstra
     r isa Report && haskey(group, r.individual) || return -Inf
     push!(get!(Vector{Report}, reports, r.individual), r)
   end
-  score = 0.0
+  score = zero(T)
   for (i, onsets) in group
-    score += _report_score(h, law, onsets, get(reports, i, ()), parameters)
+    score += _report_score(h, law, onsets, get(reports, i, ()), parameters, T)
   end
   return score
 end
