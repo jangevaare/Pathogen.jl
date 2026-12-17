@@ -793,6 +793,7 @@ include("inference_performance.jl")
 include("risk_specialization.jl")
 
 include("event_proposals.jl")
+include("latency_constraints.jl")
 
 include("network_probabilities.jl")
 

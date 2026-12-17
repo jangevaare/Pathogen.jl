@@ -1,10 +1,35 @@
+_onset_bounds(id, extents, obs) = (obs.infection[id] - extents.infection[2],
+                                  obs.infection[id] - extents.infection[1])
+
 function _infection_report_bounds(id, extents, obs, events::Events{T}) where T
-  lower = obs.infection[id] - extents.infection[2]
-  upper = obs.infection[id] - extents.infection[1]
+  lower, upper = _onset_bounds(id, extents, obs)
   # An initial exposure has no known start time for the latent-period bound.
   if State_E ∈ T && events.exposure[id] != -Inf
     lower = max(lower, events.exposure[id] + extents.exposure[1])
     upper = min(upper, events.exposure[id] + extents.exposure[2])
+  end
+  return lower, upper
+end
+
+function _instantaneous_onset_bounds(id, extents, obs, events, network)
+  lower, upper = _onset_bounds(id, extents, obs)
+  removals = events.removal
+  if removals !== nothing && !isnan(removals[id])
+    upper = min(upper, removals[id])
+  end
+  network === nothing && return lower, upper
+
+  parent = _source(id, network)
+  network.external[id] || parent !== nothing || error("Event inconsistent with TransmissionNetwork")
+  if parent !== nothing
+    # At equal dates exposure precedes both onset and removal.
+    lower = max(lower, nextfloat(events.infection[parent]))
+    if removals !== nothing && !isnan(removals[parent])
+      upper = min(upper, removals[parent])
+    end
+  end
+  for child in _pathway_from(id, network; depth=1, include_id=false)
+    upper = min(upper, prevfloat(events.exposure[child]))
   end
   return lower, upper
 end

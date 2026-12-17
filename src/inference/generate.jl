@@ -138,7 +138,11 @@ function _event_bounds(event, extents, obs, events, network)
 end
 
 function _event_distribution(event, σ, extents, obs, events, network=nothing)
-  lower, upper = _event_bounds(event, extents, obs, events, network)
+  return _event_distribution(event, σ, _event_bounds(event, extents, obs, events, network))
+end
+
+function _event_distribution(event, σ, bounds)
+  lower, upper = bounds
   # An exactly observed date has a point mass. A continuous truncated
   # normal over an interval of width zero would have no normalizer.
   lower == upper == event.time && return nothing
@@ -159,6 +163,29 @@ function generate(rng::AbstractRNG, ::Type{Event}, last_event::Event,
   return proposal === nothing ? last_event : Event(rand(rng, proposal), last_event)
 end
 
+# With zero latency, exposure and onset are one time coordinate. When
+# both columns are in a batch, apply the move at their first position.
+function _batch_indices(indices, extents, events)
+  extents.exposure == (0.0, 0.0) || return indices
+  n = individuals(events)
+  return unique(index -> index <= n ? index + n : index, indices)
+end
+
+_linked_latency(id, state, extents, events) =
+  extents.exposure == (0.0, 0.0) && state in (State_E, State_I) && isfinite(events.exposure[id])
+
+_batch_bounds(event, linked, extents, obs, events, network) =
+  linked ? _instantaneous_onset_bounds(event.individual, extents, obs, events, network) :
+           _event_bounds(event, extents, obs, events, network)
+
+function _set_batch_time!(events, event, time, linked)
+  if linked
+    events.exposure[event.individual] = events.infection[event.individual] = _time_key(time)
+  else
+    update!(events, Event(time, event))
+  end
+end
+
 # A batch is a sequence of conditional proposals. Its reverse density uses the
 # same index order, starting at the proposed history and restoring the old times.
 function _propose_events(rng::AbstractRNG, current::Events{T}, indices,
@@ -168,14 +195,17 @@ function _propose_events(rng::AbstractRNG, current::Events{T}, indices,
   states = _destinations(T)
   n = individuals(current)
   log_forward = 0.0
-  for index in indices
+  for index in _batch_indices(indices, extents, current)
     id, state = mod1(index, n), states[fld(index-1, n)+1]
     event = _course_event(T, proposed[state][id], id, state, n)
-    distribution = _event_distribution(event, σ, extents, obs, proposed, network)
+    linked = _linked_latency(id, state, extents, proposed)
+    bounds = _batch_bounds(event, linked, extents, obs, proposed, network)
+    linked && !(bounds[1] <= event.time <= bounds[2]) && return proposed, -Inf
+    distribution = _event_distribution(event, σ, bounds)
     distribution === nothing && continue
     time = rand(rng, distribution)
     log_forward += logpdf(distribution, time)
-    update!(proposed, Event(time, event))
+    _set_batch_time!(proposed, event, time, linked)
   end
   return proposed, log_forward
 end
@@ -186,19 +216,22 @@ function _event_logproposal(target::Events{T}, source::Events{T}, indices,
   states = _destinations(T)
   n = individuals(source)
   log_density = 0.0
-  for index in indices
+  for index in _batch_indices(indices, extents, source)
     id, state = mod1(index, n), states[fld(index-1, n)+1]
     event = _course_event(T, intermediate[state][id], id, state, n)
     time = target[state][id]
+    linked = _linked_latency(id, state, extents, intermediate)
+    linked && target.exposure[id] != target.infection[id] && return -Inf
     if σ == 0.0
       time == event.time || return -Inf
       continue
     end
-    lower, upper = _event_bounds(event, extents, obs, intermediate, network)
+    lower, upper = _batch_bounds(event, linked, extents, obs, intermediate, network)
+    linked && !(lower <= event.time <= upper) && return -Inf
     lower == upper == time == event.time && continue
     lower < upper && lower <= time <= upper || return -Inf
     log_density += logpdf(truncated(Normal(event.time, σ), lower, upper), time)
-    update!(intermediate, Event(time, event))
+    _set_batch_time!(intermediate, event, time, linked)
   end
   return log_density
 end
