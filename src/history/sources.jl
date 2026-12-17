@@ -250,5 +250,12 @@ function _episode_links(h::History, net::TransmissionNetwork)
     ids[i] = e.id
     seen[i] = true
   end
+  # Only a finite acquisition may have a parent. Entry flags still
+  # distinguish initial cases from people who never had an episode.
+  for i in 1:n
+    ids[i] == 0 || continue
+    net.external[i] == seen[i] && !any(k -> nonzeros(net.internal)[k], nzrange(net.internal, i)) ||
+      throw(ArgumentError("Inconsistent entry or incoming link for individual $i"))
+  end
   return links
 end

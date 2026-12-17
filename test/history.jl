@@ -149,3 +149,16 @@ end
   fixed = EpidemicModel(ILM, tied.graph, pop, tied.initial, tied.window, x)
   @test replay(fixed, tied).epidemic == -Inf
 end
+
+@testset "Person networks distinguish entry episodes from bystanders" begin
+  h = History(DiseaseGraph(SIR), [:I, :S, :R], (0, 1))
+  net = TransmissionNetwork(h.initial)
+  @test isempty(Pathogen._episode_links(h, net))
+  for k in 1:3
+    bad = deepcopy(net)
+    bad.external[k] = !net.external[k]
+    @test_throws ArgumentError Pathogen._episode_links(h, bad)
+  end
+  net.internal[1, 2] = true
+  @test_throws ArgumentError Pathogen._episode_links(h, net)
+end
