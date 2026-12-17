@@ -26,28 +26,70 @@ function _person_draw(h, i, time)
           events=events, episodes=episodes, first_time=first_time)
 end
 
+_summary_end(fit::MCMC{DiseaseGraph}) = fit.problem.model.window[2]
+_summary_end(fit::MCMC{S}) where S<:DiseaseStateSequence = Inf
+
+_draw_names(fit::MCMC{DiseaseGraph}, p) = keys(fit.problem.priors)
+_draw_values(fit::MCMC{DiseaseGraph}, p) = _parameter_vector(p, fit.problem.priors)
+
+function _draw_names(fit::MCMC{S}, p) where S<:DiseaseStateSequence
+  names = _parameters(p.risk)
+  p.substitution === nothing || append!(names, _parameters(p.substitution))
+  return Symbol.(names)
+end
+
+function _draw_values(fit::MCMC{S}, p) where S<:DiseaseStateSequence
+  x = convert(Vector{Float64}, p.risk)
+  p.substitution === nothing || append!(x, (getproperty(p.substitution, k)
+                                           for k in propertynames(p.substitution)))
+  return x
+end
+
+# The compact representation has at most one acquisition per person.
+# Avoid unpacking every person's dates to read a single trace.
+function _person_draw(dates::Events{S}, i, time) where S
+  isnan(time) && throw(ArgumentError("Specify a time for the state query"))
+  state = state_at(dates, i, time)
+  events = 0
+  first_time = missing
+  for edge in _course(S)
+    t = dates[edge.to][i]
+    isfinite(t) && t <= time || continue
+    events += 1
+    edge.acquisition && (first_time = t)
+  end
+  acquired = !ismissing(first_time)
+  return (state=state, infectious=state === State_I, acquired=acquired,
+          events=events, episodes=Int(acquired), first_time=first_time)
+end
+
 """
     history_draws(fit, person; time=stop, burnin=1, thin=1)
 
 One named row per retained draw, with chain and completed sweep, status at
 `time`, events and acquisitions up to `time`, and the first acquisition
 time (missing if absent). `acquired` counts only episodes that began during
-follow-up. Estimated parameters use their prior names. The default drops
-the initialization row. To discard `k` warmup sweeps use `burnin=k+1`.
+follow-up. For one-pass reports the default time includes all finite
+dates. Status outside the observed dates holds the first or last state
+fixed. This does not predict future events. Parameter names match the
+prior names on a graph or the labels in `summary` for a one-pass fit.
+The default drops initialization. With every sweep saved, drop `k`
+warmup sweeps and initialization using `burnin=k+1`.
 """
-function history_draws(fit::MCMC{DiseaseGraph}, person::Integer;
-                       time=fit.problem.model.window[2], burnin::Integer=1, thin::Integer=1)
+function history_draws(fit::MCMC, person::Integer; time=_summary_end(fit),
+                       burnin::Integer=1, thin::Integer=1)
   result = DataFrame(chain=Int[], sweep=Int[], state=Symbol[], infectious=Bool[], acquired=Bool[],
                      events=Int[], episodes=Int[], first_time=Union{Missing,Float64}[],
                      log_posterior=Float64[])
-  params = keys(fit.problem.priors)
+  draws = _retained(fit, burnin, thin)
+  params = _draw_names(fit, first(fit.markov_chains).current.parameters)
   columns = Dict(k => Float64[] for k in params)
-  for (c, sweep, d) in _retained(fit, burnin, thin)
-    row = _person_draw(d.history, person, time)
+  for (c, sweep, d) in draws
+    row = _person_draw(getfield(d, :history), person, time)
     push!(result, (c, sweep, row.state, row.infectious, row.acquired, row.events, row.episodes,
                    row.first_time, sum(d.score)))
-    for k in params
-      push!(columns[k], getproperty(d.parameters, k))
+    for (k, value) in zip(params, _draw_values(fit, d.parameters))
+      push!(columns[k], value)
     end
   end
   for k in params
@@ -110,6 +152,11 @@ function Base.summary(fit::MCMC{DiseaseGraph}; time=fit.problem.model.window[2],
                    mean_episodes=episodes ./ draws, mean_first_time=conditional)
 end
 
+_draw_model(fit::MCMC{DiseaseGraph}, h, p) = fit.problem.model
+_draw_model(fit::MCMC{S}, h, p) where S<:DiseaseStateSequence = _course_model(fit, h, p)
+_roster(f::MCMC{DiseaseGraph}) = f.problem.model.initial
+_roster(f::MCMC{S}) where S<:DiseaseStateSequence = f.starting_states
+
 """
     source_probabilities(fit, person; episode=1, burnin=1, thin=1)
 
@@ -119,21 +166,21 @@ the source keys are `(individual, episode_number)` with zero for an initial
 episode and `nothing` for an external source. If no retained history has
 the requested acquisition, the conditional probabilities are missing.
 """
-function source_probabilities(fit::MCMC{DiseaseGraph}, i::Integer;
+function source_probabilities(fit::MCMC, i::Integer;
                               episode::Integer=1, burnin::Integer=1, thin::Integer=1)
-  m = fit.problem.model
-  _require_sources(m)
-  checkbounds(m.initial, i)
+  checkbounds(_roster(fit), i)
   episode > 0 || throw(ArgumentError("Use a positive episode number"))
   totals = Dict{Union{Nothing,Tuple{Int,Int}},Float64}()
-  ordinals = zeros(Int, length(m.initial))
+  ordinals = zeros(Int, length(_roster(fit)))
   request = (person=i, episode=episode, ordinals=ordinals)
   draws, count = 0, 0
   for (_, _, d) in _retained(fit, burnin, thin)
     draws += 1
-    supported = _each_source(m, d.history, d.parameters, request) do child, logs
+    h, p = d.history, d.parameters
+    m = _draw_model(fit, h, p)
+    supported = _each_source(m, h, p, request) do child, logs
       if m isa EpidemicModel{PhyloILM}
-        logs = _genetic_source_logs(m, d.history, d.parameters, d.sources, child, logs)
+        logs = _genetic_source_logs(m, h, p, d.sources, child, logs)
       end
       for (source, logweight) in logs
         key = source === nothing ? nothing : (source.individual, ordinals[source.individual])
@@ -151,11 +198,13 @@ function source_probabilities(fit::MCMC{DiseaseGraph}, i::Integer;
 end
 
 """Draw sources using the fit's fixed inputs and the draw's estimated parameters."""
-function sample_sources(rng::AbstractRNG, fit::MCMC{DiseaseGraph}, draw::HistoryDraw)
-  if fit.problem.model isa EpidemicModel{PhyloILM}
+function sample_sources(rng::AbstractRNG, fit::MCMC{S,M}, draw::HistoryDraw) where {S,M}
+  if M === PhyloILM
     isfinite(sum(replay(fit, draw))) || throw(ArgumentError("Expected a supported phylogenetic draw"))
     return copy(draw.sources)
   end
-  return sample_sources(rng, fit.problem.model, draw.history, _fit_parameters(fit.problem, draw))
+  h = draw.history
+  p = S === DiseaseGraph ? _fit_parameters(fit.problem, draw) : draw.parameters
+  return sample_sources(rng, _draw_model(fit, h, p), h, p)
 end
-sample_sources(fit::MCMC{DiseaseGraph}, draw::HistoryDraw) = sample_sources(_default_rng(), fit, draw)
+sample_sources(fit::MCMC, draw::HistoryDraw) = sample_sources(_default_rng(), fit, draw)

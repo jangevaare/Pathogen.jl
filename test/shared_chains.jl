@@ -41,6 +41,32 @@
     @test convert(Matrix{Float64}, chain.risk_parameters) isa Matrix
     @test convert(Matrix{Float64}, chain.events) isa Matrix
     @test summary(fit; burnin=1) isa DataFrame
+    rows = history_draws(fit, 2; time=2.0)
+    @test rows.sweep == [2, 4, 6]
+    @test rows.state == [state_at(e, 2, 2.0) for e in chain.events[2:end]]
+    @test rows.log_posterior == chain.log_posterior[2:end]
+    @test rows.Ωs₁ == [p.susceptibility[1] for p in chain.risk_parameters[2:end]]
+    @test all(ismissing, history_draws(fit, 1).first_time)  # Already infectious at entry.
+    @test source_probabilities(fit, 1).occurrence == 0
+    @test source_probabilities(fit, 2; episode=2).probabilities === missing
+    posterior = source_probabilities(fit, 2)
+    @test posterior.occurrence == mean(history_draws(fit, 2).acquired)
+    if posterior.occurrence > 0
+      @test sum(values(posterior.probabilities)) ≈ 1
+    end
+    links = sample_sources(StableRNG(93), fit, last(chain.draws))
+    @test length(links) == length(collect(acquisitions(last(chain.draws).history)))
+    if family === PhyloILM
+      @test links == last(chain.draws).sources
+      @test links !== last(chain.draws).sources
+      clock = first(propertynames(last(chain.substitution_model)))
+      @test rows[!, clock] == [getproperty(s, clock) for s in chain.substitution_model[2:end]]
+    elseif family === ILM
+      view = source_probabilities(fit; burnin=1)
+      if posterior.occurrence > 0
+        @test get(posterior.probabilities, (1, 0), 0.0) ≈ view.internal[1,2]
+      end
+    end
   end
 end
 
