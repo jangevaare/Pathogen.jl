@@ -1,21 +1,18 @@
-# Fixed-window epidemic histories
+# Epidemic histories and surveillance
 
-Use a history model when people can pass through a disease state more than
-once, or when a visit tells you only something about their status on that
-day. Start with a known roster, initial states and a process window.
-Choose `ILM` to fit risks and histories with sources integrated
-out. Choose `TNILM` to keep an assignment for every acquisition. The
-[migration guide](migration.md) compares these fits with one-pass TN-ILM
-and PhyloILM workflows.
+Use a fixed-window model to infer disease paths on a known roster with specified
+initial states. The paths can include infections between visits, repeat
+infections and infections in people with no observations. Choose `ILM` to
+integrate out sources, `TNILM` to retain a source for each acquisition or
+`PhyloILM` to fit sources and [dated sequence data](genetics.md). See the
+[migration guide](migration.md) for the one-pass interfaces.
 
-## Set up and observe an SIS process
+## Simulate an SIS process
 
-In SIS, an acquisition makes a susceptible person infectious and recovery
-makes that person susceptible again. `DiseaseGraph(:SIS)` defines
-the `:acquire` and `:recover` transitions. Each acquisition has an
-external rate plus an increment for each other person who is infectious.
-The model below supplies that total directly. Run the snippets in order
-from a Julia session using the Pathogen project.
+In SIS, a susceptible person becomes infectious at acquisition and susceptible
+again at recovery. This model supplies a total acquisition rate made up of
+external pressure and an increment for each other infectious person. Run the
+SIS snippets in order in the same session.
 
 ```julia
 using Pathogen, Random
@@ -36,399 +33,297 @@ model = EpidemicModel(ILM, graph, pop, initial, window,
 sim = simulate!(rng, Simulation(model, p))
 ```
 
-The process runs from day 0 to day 4, including between visits. A
-`History` stores the initial states and the timed transitions in
-`(start, stop]`. The graph supplies legal transitions, and each can
-have its own rate. Use `DiseaseGraph(SI)`, `DiseaseGraph(SIR)`,
-`DiseaseGraph(SEI)`, `DiseaseGraph(SEIR)` or `DiseaseGraph(:SIRS)`
-for other presets. To build a custom course, give the graph local symbol
-names and uniquely named `Transition`s. Use separate names even when
-two transitions have the same endpoints. Competing exits, absorbing
-states and returns to earlier states work with the same history API.
-The [nine-state example](../examples/Disease%20Progression%20and%20Reporting/custom_course.jl) defines two
-acquisition causes with the same endpoints, competing severity branches,
-waning protection and a discharge state with no outgoing transitions.
+Use `DiseaseGraph(SI)`, `DiseaseGraph(SIR)`, `DiseaseGraph(SEI)` and
+`DiseaseGraph(SEIR)` for the four one-pass courses, or
+`DiseaseGraph(:SIS)`, `DiseaseGraph(:SIRS)` and `DiseaseGraph(:SEIRS)` for
+recurrent courses. In a custom graph, name states with local symbols and give
+each `Transition(name, from, to)` a unique name, including parallel causes
+with the same endpoints. Competing exits, multiple infectious states and
+absorbing states share the same history interface. The [nine-state
+example](../examples/Disease%20Progression%20and%20Reporting/custom_course.jl)
+shows competing severity paths and waning protection.
 
-One rate per transition can be a number, a vector in roster order or
-a function with the signature shown above. Rates must be finite,
-nonnegative and constant between changes in state and declared clock
-times. For a known change in contact on day 2, set `changes=[2.0]`
-and use `period` to choose the rate. Period 1 starts at day 0 and
-period 2 starts at day 2. Rate callbacks receive the current states
-and must be deterministic and read-only. They cannot express a
-continuously varying hazard or dependence on unrecorded time since
-entry to a state. A piecewise approximation must be specified explicitly.
-Treat graph definitions, population columns, parameters and the state
-vector passed to a callback as read-only. The model must define valid
-rates and observation probabilities throughout the support of its priors.
+Give one rate per transition as a scalar, vector in roster order or callback
+with the signature above. Rates are finite and nonnegative. They stay constant
+between state jumps and declared times. To change contact at day 2, set
+`changes=[2.0]` and use `period` to choose the rate. Period 1 starts at
+entry, and period 2 applies from day 2 onward. Specify any piecewise
+approximation explicitly. These callbacks have no continuous clock or
+time-since-entry input. Keep them deterministic and treat their inputs, the
+population and the graph as read-only.
+
+`simulate!(sim; nmax=100_000)` sets a computational safety limit on total
+jumps and raises an error if the simulation would exceed it. To extend
+follow-up, construct a model with the same graph and entry conditions and a
+later endpoint, then pass `from=sim` to `simulate!` on the new simulation.
+The supplied history and links must have support under the extended model.
+The continuation is conditional on that prefix, and the limit counts the
+prefix jumps as well.
+
+## Process window and recorded evidence
+
+`History(graph, initial, window, events)` stores the entry states and the
+events in `(start, stop]`. The fixed-window process requires distinct event
+times across the roster. Compact one-pass conversion without an explicit
+window can preserve ties in transition-column and then roster order for legacy
+replay. If records are rounded, use time intervals to express that uncertainty.
+
+The default `conditioning=:fixed` scores every realized jump and survival over
+all of follow-up, including before the first and after the last jump. An empty
+history contributes the negative integrated total exit rate. A realized jump at
+zero rate has log density `-Inf`. Choose `conditioning=:legacy` to score
+the first jump's identity conditional on a jump and stop the score at the last
+jump. That convention requires a supplied history and fixes each person's
+transition labels and event count during inference. Use fixed follow-up to
+infer whether an episode occurred. Surveillance can start late, end early or
+have gaps under either convention.
+
+### Scheduled visits
 
 ```julia
 schedule = VisitSchedule([(1, 1.0), (2, 2.0), (2, 4.0)];
     sensitivity=(i, time, p) -> p.sensitivity, specificity=0.9,
     missed=[true, false, false])
 observed = observe(rng, sim, schedule)
-display(observed.data)
 ```
 
-The returned observations contain the model, law and generated data.
-In a fit to recorded tests, pass `MCMC(model, schedule, results; ...)`
-with one result per scheduled visit. Use `true` for positive, `false`
-for negative and `missing` for missed. Omit visits that were never in
-scope. The Boolean `missed` vector conditions on known attendance and
-assumes it is ignorable for disease inference. If attendance probabilities
-are modeled, results can also inform those parameters. Visits use the
-state just after any jump at the visit time. `positive_states` defaults
-to `[:I]` and can name any set of states in your graph.
+For recorded data, pass `MCMC(model, schedule, results; ...)` with a result
+per visit in order. Use `true` for positive, `false` for negative and
+`missing` for a missed visit. Omit dates outside scheduled coverage. A
+Boolean `missed` vector conditions on the known attendance pattern. A scalar
+or callback supplies the probability of absence given the person, date and
+parameters. Under this law, attendance is independent of the hidden path given
+those inputs. A missed visit contributes no test result and can inform parameters
+of an attendance model. Each test uses the state after any jump at that time.
+Set `positive_states` to the graph states the test targets. The default is
+`[:I]`.
 
-Surveillance can cover only part of the process window. With
-`DelayedReports` you can give different people different coverage
-intervals, vary detection by severity and allow a delay between
-onset and reporting. For onset at time *u*, detection probability *π*,
-delay CDF *F* and uninterrupted coverage from *u* to *T* without
-suppression, the probability of silence is `1 - π * F(T - u)`.
-With a gap, late entry or suppression, integrate over the delay times
-that would actually have been recorded. The built-in law considers the
-first selected onset per person and permits at most one report.
-`force=true` conditions the delay on occurring before any applicable
-suppression transition. Detection and coverage still determine whether
-a report is seen. The [severity example](../examples/Disease%20Progression%20and%20Reporting/severity_reports.jl)
-shows how to simulate reports and estimate an ascertainment parameter.
+### Delayed and recurrent reports
 
-For suppression at time *v*, the attempted report has density
-`π * f(t-u)` over covered times before *v*. With forcing, divide this
-density by `F(v-u)`. In either case the probability of no recorded report
-is one minus the integral over those covered times. A person with an
-unrecorded onset can therefore contribute information through silence.
-Someone outside surveillance contributes a factor of one. If no selected
-onset occurred, a recorded report is impossible under this law.
+`DelayedReports` selects onset transitions and specifies surveillance windows
+by person, a continuous nonnegative reporting delay and a probability of
+attempting a report. Detection and delay can depend on the history, onset and
+parameters. Use `suppress_on` to block a report from the first subsequent
+transition of a specified type. `force=true` conditions the delay on being
+shorter than the time to that transition. Detection and coverage still apply.
 
-Use `CallbackObservation(simulate, score; support=...)` for another
-surveillance design. Supply `simulate(rng, history, parameters)` and
-`score(history, data, parameters)` for the same law. The score should
-be the conditional log probability or log density of the recorded data,
-including silence or missingness where the law models them. An optional
-predicate `support(history, data, parameters)` can impose hard constraints.
-For continuous report times, a normalized density can exceed one and
-its log can be positive.
+For one onset at time *u*, detection probability *p*, delay CDF *F* and
+uninterrupted coverage from *u* to *T* without suppression, silence has
+probability `1 - p * F(T - u)`. With gaps or suppression, only delays that
+lead to a recorded report reduce that probability. Each selected onset can
+produce one report. The default selects the first qualifying onset per person.
+With `recurrent=true`, each qualifying onset can report independently given
+the path and parameters. Set `Report(i, t; occurrence=k)` if its qualifying
+onset ordinal is known. Without an ordinal, the likelihood sums over one-to-one
+matches and includes silence for unmatched onsets. This calculation can be
+exponential in the number of reports per person with unknown onset ordinals.
+An entry state alone produces no report. The law assumes no false-positive reports.
 
-The raw IDs of jumps in a stored history are handles for editing and
-linking episodes. They do not enter the statistical model. All callback
-arguments in `CallbackObservation` and `DelayedReports` use a consistent
-copy where jump number `k` of person `i` has ID `i + (k-1)*n`. Use this
-convention if observation data refer to individual jumps. A whole-path
-replacement can reuse IDs from the discarded path.
+```julia
+reports = DelayedReports([:acquire], Dict(1 => [(0.0, 4.0)]);
+                         delay=Uniform(0.0, 1.0), detection=0.6, recurrent=true)
+law = IndependentObservations(schedule, reports)
+recorded = (observed.data, [Report(1, 2.5)])
+reported_fit = MCMC(model, law, recorded; parameters=p)
+start!(rng, reported_fit; initializer=GuidedStart())
+```
 
-## Fit unknown paths
+The [severity example](../examples/Disease%20Progression%20and%20Reporting/severity_reports.jl)
+fits ascertainment when detection and delays vary with severity.
 
-`parameters` supplies fixed values and starting values. Give each
-unknown scalar its own named continuous prior with `priors`. Rate and
-observation callbacks receive the same parameter tuple, so prior names
-can refer to either part of the model. Supply the parameter values
-explicitly for both simulated and recorded observations.
+`IndependentObservations` multiplies the channel likelihoods conditional on
+the history and parameters. Supply the data as a tuple in law order and count
+each measurement once. For dependent channels or state-dependent attendance,
+use a joint `CallbackObservation(simulate, score; support=...)`.
+Define `simulate(rng, history, parameters)` and
+`score(history, data, parameters)` for the same law, including the probability
+of silence or missingness where applicable. The score is a normalized log
+probability or log density, with `-Inf` for unsupported data. An optional
+`support(history, data, parameters)` predicate can express hard constraints.
+Use `EventWindow` for exact epidemic dates that the built-in proposals must
+satisfy. Observation callbacks receive a copy whose *k*th jump for person *i*
+has ID `i + (k-1)*n` for roster size `n`. They receive the history and
+parameters independently of the assigned transmission links.
+
+## Fit a mix of known and unknown paths
 
 ```julia
 fit = MCMC(observed; parameters=p, priors=(sensitivity=Beta(17, 3),))
-start!(rng, fit, 4)
-iterate!(fit, 200)
-display(summary(fit; time=4.0, burnin=51))
-```
-
-All paths are eligible for replacement by default. Use `hidden=[1]`
-and pass a supported complete `history` to `start!` if the other
-person's path is known and fixed. Use `hidden=[]` to estimate parameters
-with every path fixed. When all paths are unknown, `start!` can simulate
-until it finds a supported history. Supply a feasible history yourself
-when the surveillance constraints make this search difficult. For dispersed
-starts, vary the paths of hidden individuals and the parameters with priors.
-Every chain must have identical transitions and dates for fixed individuals.
-The roster and initial states are fixed. Counts of acquisitions during follow-up
-start at zero for every person. Call `iterate!` again to continue the
-same chains. For distributed starts and sweeps, load Pathogen and
-any named callbacks on each worker and pass `distributed=true`.
-
-`ResamplePath()` selects uniformly from the fixed set of hidden roster
-indices and simulates the selected person's whole path while holding
-the other paths fixed. Think of those paths as a time-varying environment
-for this proposal. The forward and reverse densities include the
-selected person's jump rates and waiting times through the process end.
-The person-selection probabilities cancel. The proposal uses ordered
-jump times and discrete transition names, so there is no
-change-of-variables Jacobian. The Metropolis correction accounts for
-surveillance and for the change in the rest of the roster's risk,
-including survival for people with no events. This step can propose
-an empty path as well as a path with repeated episodes. Both paths
-need positive proposal density in their respective directions, and the
-new path needs posterior support. Very restrictive evidence or strong
-interactions can make single-person changes mix slowly. Exact event-time
-constraints need a proposal that satisfies the constraints, since a
-simulated continuous time hits a specified instant with probability zero.
-Hard constraints can also make the chain reducible. For example, if two
-final states must be equal, single-person changes cannot connect the
-both-susceptible and both-infectious possibilities. Such evidence needs a
-joint update with suitable support. The built-in proposal uses the
-unconditional forward process for one subject. More specialized methods
-can use observations in the proposal itself, as in
-[Fintzi et al.](https://doi.org/10.1080/10618600.2017.1328365).
-
-`simulate!(sim; nmax=...)` uses a safety limit on total jumps and raises
-an error if follow-up cannot be completed. The optional `MCMC(...; nmax=k)`
-has a different meaning. It restricts the target to at most `k` jumps
-per hidden person, including progression and recovery. A proposal that
-exceeds this bound is rejected immediately, without retrying until it
-fits. The default is `typemax(Int)`. There is no bound on fixed paths.
-
-The default `UpdateParameters()` proposes from the supplied priors and
-corrects for the likelihood. You can replace the parameter transition
-with `iterate!(fit, n; risk_update=update)` where
-`update(rng, logdensity, current)` returns a parameter vector in prior
-key order. That step must preserve the conditional target supplied by
-`logdensity`. `ShiftEventTime(width)` can supplement whole-path proposals
-through `moves=(ResamplePath(), ShiftEventTime(width), UpdateParameters())`.
-It moves an existing event, preserves event identities and within-person
-order, and rejects edits outside the target support. In a TN fit a
-shift also has to keep the retained links valid. Whole-path and parameter
-steps evaluate proposed changes with sources integrated out, then draw
-assignments conditional on the resulting path and parameter values.
-
-`SwapPaths()` chooses two hidden people independently and uniformly.
-For matching initial states it can exchange entire trajectories. It is
-useful when the dates are known but their order by person is uncertain.
-The [source and order example](../examples/Source%20Attribution/attribution.jl) enumerates the
-target and compares both fits on this restricted space.
-`ResampleSources()` redraws a joint chain's links. In a decomposable
-conventional fit, `WithSources(ShiftEventTime(width))` temporarily samples links,
-applies a time shift with that joint target, then discards the links.
-
-A custom `apply_move(rng, move, problem, draw, workspace)` must leave
-the intended distribution invariant and return a complete, supported
-`HistoryDraw`. Keep the model and accepted draw read-only. Scratch storage
-is private to a chain. A collapsed transition in a joint chain must restore
-conditional sources before any subsequent move or saved draw uses them.
-Reordering such steps can change the stationary distribution. See
-[van Dyk and Jiao](https://doi.org/10.1080/10618600.2014.930041).
-
-Fixed-window history models take a known roster and fixed initial
-states. A progression or reporting law that depends on the assigned
-source would require a different joint likelihood and sampler. Use the
-established one-pass PhyloILM interface for sequence inference.
-
-## Read and check the scores
-
-Each draw has a `HistoryScore` with epidemic, source, observation,
-prior and genetic fields. Its sum is the log density of the target up
-to the posterior normalizing constant. The epidemic term adds the log
-rate of every realized transition and subtracts the integrated sum of
-the hazards of all possible jumps over the whole process window. That
-includes waiting before the first jump and after the last. An empty
-history contributes just the integrated survival term with its minus
-sign. A period with zero hazard simply contributes zero. A jump at a
-time with zero rate has log density `-Inf`.
-
-The observation term is conditional on the complete history. The
-parameter prior term is the sum of the individual log prior densities.
-A conventional ILM has a zero source term, and fixed-window models
-have a zero genetic term. Proposal probabilities are used in the
-acceptance calculation and are absent from the saved score. Rerun
-the same target calculation with a fresh replay. Both `replay(fit, draw)`
-and `sample_sources(rng, fit, draw)` use the fixed parameters of `fit`
-and read the estimated parameters from `draw` by prior name. To supply
-different fixed values explicitly, use `replay(model, history, parameters)`
-with the desired observation law, data, priors and links.
-
-```julia
+start!(rng, fit, 4; initializer=GuidedStart())
+iterate!(fit, 200; moves=(ConditionalPath(), UpdateParameters()))
 draw = last(first(fit.markov_chains).draws)
 @assert sum(replay(fit, draw)) ≈ sum(draw.score)
 ```
 
-## Work with episodes and transmission links
+Supply fixed and initial values in `parameters` and an independent named
+continuous prior for each unknown scalar. Simulated observations carry the
+model, observation law and data. Provide parameter values explicitly when
+fitting.
 
-An event has a roster index, a named transition, a time and an occurrence
-ID unique within its history. In a source-aware graph, mark each transition
-that begins a new episode with `acquisition=true`. For SEIR that is the
-transition into the exposed state. Infectiousness starts later, when the
-person enters a state listed in the graph's `infectious` set. A potential
-source must be a different person, in an infectious state just before the
-acquisition, with a positive pair contribution. A pair rate can restrict
-eligibility further. At a declared rate change, the new period applies
-at that instant.
+All roster members are hidden by default. Use `hidden=[1]` to vary A's path
+and supply B's fixed path in the starting history. An empty `hidden` fixes
+every path. Use `constraints=[EventWindow(1, :acquire, 1.25)]` to pin A's
+first acquisition. `EventWindow(1, :recover, 1.5, 2.5; occurrence=2)`
+instead requires a second recovery in that window. Ordinals count transitions
+of the specified name. Exact pins require distinct times and a legal path.
 
-`events_for(history, i)` and `acquisitions(history, i)` iterate
-through one person's jumps or acquisitions. `state_at(history, i, t)`
-queries the state at time `t`. Pass `side=:left` for the state before
-a jump. A history sorts its events by time and rejects ties anywhere
-in the roster, illegal transitions and times outside the process
-window. `retime(history, id, t)` validates a proposed new time and
-keeps the occurrence ID. With Plots.jl, `plot(history)` shows the
-number of people in each state over time. To show pointwise count
-intervals for the pooled posterior, supply a time grid within follow-up.
-For the fit above, use `plot(fit, :I, 0:0.1:4; burnin=51, credibleinterval=0.95)`
-or omit `:I` to show all states. Bands use the quantiles at each grid
-point. They are not simultaneous intervals for an entire trajectory.
+```julia
+fixed = History(graph, initial, window, [Event(1, 2, :recover, 3.0)])
+pinned = MCMC(model; parameters=p, hidden=[1],
+              constraints=[EventWindow(1, :acquire, 1.25)])
+start!(rng, pinned; history=fixed, initializer=GuidedStart())
+iterate!(rng, pinned, 20)
+```
 
-To recover sources, supply a decomposition for every acquisition
-transition. Here a factorized pair rate reproduces the total hazard in
-the SIS model above. `FactorizedRates` multiplies a recipient term by a
-source term.
+With `GuidedStart()`, a supplied history specifies only the fixed people.
+Their paths must agree across chains. With the default `initializer=:auto`,
+a hidden exact pin selects guided initialization when no history is supplied.
+Otherwise the default validates a supplied complete history or searches by
+forward simulation. Use guided initialization explicitly for fixed people plus
+hidden pins, or for rare observations. The default move with hidden exact pins
+is `ConditionalPath()`, which can change the rest of a pinned path. See the
+[trajectory guide](trajectories.md) for guided search, pins and conditional
+updates.
+
+A finite `MCMC(...; nmax=k)` truncates the fitted target at `k` jumps per
+hidden person, including progression and recovery. Fixed paths are exempt.
+Proposals outside this bound are rejected. A `ConditionalPath(max_grid=...)`
+limit instead caps the computation for one update and raises an error when
+exceeded. It leaves the fitted target unchanged.
+
+## Read a draw and attribute infection
+
+`events_for(history, i)` and `acquisitions(history, i)` list a person's
+jumps and acquisitions. `state_at(history, i, t; side=:left)` queries the
+state just before time `t`. The default state query includes any jump at
+`t`. `retime(history, id, t)` validates the new history and preserves the
+event ID. IDs are editing handles local to one history.
+
+In a custom graph, mark the start of an infection with
+`Transition(name, from, to; acquisition=true)`. In SEIR this is exposure.
+The `infectious` states determine when a person can become someone else's
+source. The `episode_states` determine when a person occupies an episode and
+can include noninfectious states. By default these include acquisition
+destinations, infectious states and their precursors reached by tracing
+backward without crossing an acquisition. Someone latent at entry has an
+entry episode under the standard SEIR graph. Someone recovered at entry has
+none under that graph. Customize `episode_states` when a later state should
+still belong to an episode.
+
+## Choose how to compute rates
+
+Use the representation that matches the model. A pair with a small positive
+rate can become the only possible source after a date change.
+
+| Rates supplied to `EpidemicModel` | What Pathogen evaluates and stores |
+| --- | --- |
+| Individual total | `ILM` uses one exit rate per applicable transition and person. It needs no distances, pair buffer or source draws. Attribution requires additional information. |
+| `SourceRates(external, pair)` with a function | Compute pairs on demand. A full evaluation can visit all eligible sources for every susceptible person. |
+| `SourceRates(external, pair; candidates=lists)` | Store lists of potential sources and index their possible recipients. Use this when the omitted pairs are always zero. |
+| A sparse matrix as `pair` | Read the stored entries of each recipient's column. A dense matrix can be faster when almost everyone can contribute. |
+| `FactorizedRates(recipient, source)` as `pair` | Pool active weights for a full product. At each jump, update the pools for constant or vector factors in the normal numerical range with disjoint donor and recipient states. Self-transmission is excluded even when infectious people can acquire another infection. |
+| A dense matrix as `pair` or precomputed pair covariates | Pay for setup once. Each dense matrix has one entry per ordered pair, even with a network-free fit. |
+
+In a pair callback, capture a concrete covariate vector outside the inner
+loop when possible. For a column named `x`, capture `x = pop.risks[!, :x]` once
+and refer to `x[i]` and `x[j]` when computing the rate.
+
+For attribution, supply `SourceRates` for every acquisition. A different
+person can contribute while infectious just before the acquisition and with a
+positive pair rate. Use `pair[j, i]` or a callback
+`pair(p, pop, i, j, states, period)` for source `j` and recipient `i`.
+To restrict pairs, include every potentially positive source in
+`candidates[i]` across all histories and periods. `FactorizedRates` handles
+products of recipient and source terms. This decomposition reproduces the
+total hazard in the SIS example.
 
 ```julia
 external(p, pop, i, states, period) = p.spark
 infectivity(p, pop, j, states, period) = p.contact
-parts = (acquire=SourceRates(external, FactorizedRates(1.0, infectivity)),
-         recover=recover)
+parts = (acquire=SourceRates(LocalRate(external),
+                            FactorizedRates(1.0, LocalRate(infectivity))),
+         recover=LocalRate(recover))
 marginal = EpidemicModel(ILM, graph, pop, initial, window, parts)
 joint = EpidemicModel(TNILM, graph, pop, initial, window, parts)
+links = sample_sources(rng, marginal, draw.history, draw.parameters)
 
-sources = sample_sources(rng, marginal, draw.history, draw.parameters)
-marginal_score = replay(marginal, draw.history, draw.parameters)
-joint_score = replay(joint, draw.history, draw.parameters; sources=sources)
-@assert marginal_score.epidemic ≈ joint_score.epidemic
-@assert replay(model, draw.history, draw.parameters).epidemic ≈ marginal_score.epidemic
+score = replay(marginal, draw.history, draw.parameters)
+@assert score.epidemic ≈ replay(joint, draw.history, draw.parameters; sources=links).epidemic
+@assert score.epidemic ≈ replay(marginal, draw.history, draw.parameters; incremental=true).epidemic
 ```
 
-The joint score adds the sum of the log conditional source probabilities.
-With no additional source evidence, each probability is its external or
-eligible pair rate divided by the total acquisition rate. Those
-probabilities sum to one per acquisition, so summing the joint densities
-over assignments recovers the marginal density. A `TNPrior` multiplies
-source rates by its weights before this normalization. Zero weight
-excludes that source. If all weights on positive-rate sources are zero,
-the acquisition has no supported assignment. A joint replay with
-unsupported links scores `-Inf` in the source term.
-TN simulation retries unsupported paths up to `attempts` and therefore
-conditions on this support for the supplied parameter values. Fitting
-treats the support constraint as source evidence and retains the epidemic
-density. It does not correct for a sampling design that excluded
-outbreaks according to the network.
+With epidemic evidence alone, divide each origin's rate by the total
+acquisition rate to get its conditional source probability. Retaining sources
+adds the log of those probabilities to the epidemic score. Summing over the
+assignments recovers the marginal density where the weights normalize.
+`TNPrior` multiplies each origin's rate by its weight before normalization.
+If every positive-rate origin has zero weight, the acquisition has no allowed
+source. Simulation retries histories under this restriction. Fitting retains the
+epidemic density and uses the restriction as evidence. A sampling design that
+selects outbreaks by their networks needs its own likelihood.
 
-For reproducible draws, `sample_sources` considers external pressure
-first, followed by the supplied candidate list, or by the roster in
-index order when all pairs are considered. Renumbering the occurrences
-preserves this order. Reordering candidates can change the parents
-selected from the same random stream while preserving their probabilities.
+A `Transmission` joins a child `EpisodeID(person, acquisition_id)` to a
+source episode or `nothing` for external pressure. Acquisition ID zero
+identifies an entry episode. A sequence of links such as A₁ → B₁ → A₂ can occur
+in a recurrent model. `TransmissionNetwork(history, links)` gives a
+person-level view when each person has at most one episode, including entry.
+Supply its `initial` flags explicitly when custom entry states need them.
 
-Fit `marginal` to integrate out sources or `joint` to keep them with
-each draw. The same visit results and priors can be used either way.
+Reuse the visits and parameter priors to fit the model with retained links.
 
 ```julia
 tn_fit = MCMC(joint, schedule, observed.data;
               parameters=p, priors=(sensitivity=Beta(17, 3),))
-start!(rng, tn_fit; history=draw.history)
-iterate!(tn_fit, 200)
-display(source_probabilities(tn_fit, 1; burnin=51))
+start!(rng, tn_fit; history=draw.history, parameters=(sensitivity=draw.parameters.sensitivity,))
+iterate!(rng, tn_fit, 25)
+attribution = source_probabilities(tn_fit, 1; episode=1)
 ```
 
-For this decomposable fit,
-`source_probabilities(tn_fit, i; episode=1)` reports the probability that
-person `i` has a first acquisition and the mean source probabilities
-among the histories in which it occurs. If it is absent from every
-retained history, the conditional probabilities are `missing`. Source
-episodes are grouped by order of acquisition within each person. Pass
-`episode=2` to ask about a second acquisition. For this query, replay
-tracks earlier jumps and evaluates the source rates only at the second
-acquisition of person `i`. A fit that supplies only
-total hazards has no conditional source probabilities unless you can
-provide a compatible decomposition, as above.
-
-`sample_sources` gives one edge list from one complete history and its
-matched parameters. Each `Transmission` has a child `EpisodeID` and a
-source `EpisodeID` or `nothing` for external pressure. An episode key is
-the pair of person and acquisition occurrence ID. ID zero identifies
-an episode acquired before the process window, including an initial
-exposed state that becomes infectious later. Mark transitions that
-start new episodes so Pathogen can identify their sources later on.
-Event IDs are local to a history. A's first episode can infect B,
-then B can infect A on her second episode. Pathogen keeps the edge list
-in ordinary Julia vectors. Convert the episode keys and `source → child`
-edges to a graph with Graphs.jl for component or degree analysis. Keep one
-sampled network per draw for whole-cluster questions. Aggregating edges
-by person discards which episode transmitted.
-
-```julia
-edges = [(link.source, link.child) for link in sources if link.source !== nothing]
-outdegree = Dict{EpisodeID,Int}()
-for (parent, child) in edges
-    outdegree[parent] = get(outdegree, parent, 0) + 1
-end
-```
-
-This counts transmissions per parent episode. No graph library is needed.
-`A₁ → B₁ → A₂` is a valid chain of three episodes. To estimate its
-probability, check for both links within each sampled network. With
-conditionally independent assignments, you can also multiply the two
-conditional probabilities within each draw and average those products.
-Draws missing a required episode contribute zero to the probability of
-the whole chain.
-
-`TransmissionNetwork(history, links)` gives a Boolean person-level view
-only when a person has at most one episode, counting initial episodes.
-For a custom graph with latent cases at entry, supply the `initial`
-Boolean flags explicitly. The default flags cover initial infectious
-states for custom graphs and all initial nonsusceptible states for the
-one-pass presets.
-
-## Choose how to calculate risks
-
-- Supply a total rate directly for a conventional ILM when it is
-  convenient to calculate from covariates or group counts. There is
-  no required pair-rate array and no source draw.
-- Use a matrix with entry `pair[j, i]` when rates for all pairs are
-  already available. To avoid storing the matrix, supply a callback
-  `pair(p, pop, i, j, states, period)` for the rate from `j` to `i`.
-  Evaluating pairs on demand can still cost quadratic time.
-- Supply `candidates[i]` via `SourceRates(...; candidates=...)` when
-  some pair rates are structurally zero. Include every pair that
-  can contribute on any supported history or period. A proposed
-  history may make someone infectious earlier, later or at all.
-  Dropping a small positive rate changes the model.
-- Use `FactorizedRates(recipient, source)` when the pair term is a
-  product. The unrestricted factorization can reuse the sum of source
-  terms over infectious people. Explicit source attribution still has
-  to consider the individual contributions.
+The summary gives an occurrence probability and the source probabilities
+conditional on occurrence. Use `episode=2` to ask about the second acquisition
+during follow-up. Source episodes are grouped by person and
+acquisition order, with zero for entry. For a cluster or transmission chain,
+evaluate the links together within each draw with its own parameters. In a
+genetic fit, use the retained links because sequence evidence couples the
+assignments. A total hazard alone provides no source fractions.
 
 ## Check what the chains learned
 
-`summary(fit; time=t)` reports the probability of at least one
-acquisition by `t`, the probability of being infectious at `t`,
-mean event and episode counts and the mean first acquisition time
-among draws with an acquisition. For SIS, a person can recover and
-test negative after an acquisition. In `history_draws(fit, i; time=t)`,
-`first_time` is missing when there was no acquisition. Use
-`skipmissing` for a conditional date summary and retain the
-`acquired` indicator for the occurrence probability.
+A `HistoryScore` contains epidemic, source, observation, prior and genetic
+log terms. Their sum is the log density up to normalization. Proposal terms
+belong to the move's acceptance calculation. `replay(fit, draw)` independently
+rebuilds the score using the fit's data and fixed parameters and the draw's
+estimated values. Full replay recomputes the rates at every jump.
+`incremental=true` allows updates of affected rates for constants, arrays
+and callbacks declared with `LocalRate`. An individual `LocalRate` can read
+`states[i]`, and a pair `LocalRate` can also read `states[j]`. Keep callbacks
+that read other people as plain functions so the general replay is used.
 
-Each chain saves its starting history as the first row. Set
-`burnin=k+1` to remove initialization and `k` warmup sweeps.
-Use several dispersed supported starts and inspect traces by chain
-for risks, occurrence, event counts and dates conditional on occurrence.
-When order or attribution matters, track indicators for event order and
-source or estimate the source probabilities per draw. Compare
-rank-normalized split R̂, bulk and tail effective sample sizes, and
-Monte Carlo standard errors on the quantities you report. For example,
-convert an occurrence indicator to an iterations-by-chains matrix for
-diagnostics with MCMCDiagnosticTools.jl.
+For local rates, a proposed path is compared with the accepted path over
+the union of their event times. A change in one person's infectious period
+affects everyone exposed to them, even if that person caused no recorded
+infection. Between edits, a jump shared by both paths updates the difference
+in pair contributions. Changes of rate period refresh the affected hazards.
+Source probabilities and genealogies are checked separately. A long edit
+can cost more than replaying the proposed history from the start.
 
-```julia
-rows = history_draws(fit, 1; burnin=51)
-acquired = hcat([Float64.(chain.acquired) for chain in groupby(rows, :chain)]...)
-```
+`summary(fit; time=4.0, burnin=51)` reports acquisition and infectious
+probabilities, mean counts and mean first acquisition dates conditional on
+occurrence. Entry episodes are excluded from counts of acquisitions during
+follow-up. `history_draws(fit, i; burnin=51)` gives one row per retained draw.
+Its `first_time` is `missing` when an acquisition did not occur. With Plots.jl,
+`plot(fit, :I, 0:0.1:4; burnin=51)` shows pointwise posterior bands.
 
-The short run above checks the workflow. For a full recurrent example,
-including an exact one-person SIS calculation and a sensitivity check
-in the interacting population, see the [visit script](../examples/SIS%20Simulation%20and%20Inference/sis_visits.jl).
-The [notebook guide](examples.md#compare-fits) covers diagnostics
-and the difference between a posterior interval and Monte Carlo error.
+Each chain saves its starting state as row one. At the default save interval,
+`burnin=k+1` drops this row and `k` warmup sweeps. Check several dispersed
+chains on occurrence, event counts, dates and any source or order probabilities
+reported. A single-person update can mix poorly if supported histories require
+several people to change together. The [move guide](operators.md) explains
+how to combine updates, and the [examples guide](examples.md#compare-fits)
+covers diagnostics.
 
-### Repeating an analysis
-
-Record Julia and package versions along with seeds. A seed alone does not
-fix the random stream across Julia versions. Retain the visit schedule,
-results, known paths and initial states to compare inference on the same
-data. In the [SIS example](examples.md) you can also pass
-`data_rng=StableRNG(618)` to generate the data with StableRNGs.jl.
-
-For one serial chain, pass the same RNG object to each call to
-`iterate!(rng, fit, n)` to keep control of that stream. For multiple
-chains, `start!` seeds a separate `MersenneTwister` for each chain.
-Moving a chain to a worker keeps its stream. Compare estimates across
-Julia versions using exact results and Monte Carlo errors, since even
-a stable RNG cannot fix changes in the sampling algorithm.
+These inferences depend on the specified roster, initial states, graph, rates
+and surveillance law. A negative test can follow a cleared infection, and
+silence can reflect limited detection or coverage. Inference is limited to roster members and the specified follow-up. Entry
+infections have no inferred acquisition date, and mechanisms absent from
+the likelihood cannot be estimated.

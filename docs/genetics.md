@@ -65,7 +65,9 @@ part = first(genealogy(model, h, links))
 
 B has no sample but connects both episodes of A. The tree keeps this
 ancestry and prunes branches with no sampled descendants. In each
-component `part.leaves` maps sample IDs to nodes. With Plots installed,
+component `part.leaves` maps sample IDs to nodes. Sampling and transmission
+may share a date. A zero-length branch has the identity substitution
+matrix, so contradictory bases there have zero support. With Plots installed,
 `plot(part.tree)` shows branch lengths on the collection time scale.
 
 By default every entry episode and external introduction starts an
@@ -81,6 +83,10 @@ falling back to the earliest finite sample and then zero. An entry
 sample marked `-Inf` is placed at that origin. A report without a sequence
 adds no leaf. This convention permits a dated report after removal for
 the same one-pass episode. A finite sample before the origin is invalid.
+Selecting `root=:legacy` opts into both the report-date and clock
+conventions. It is available only for SI, SIR, SEI and SEIR. On a
+recurrent course a sample in a gap between episodes has zero support.
+Use an independent or explicitly dated shared root.
 
 ## Estimate the clock and sources
 

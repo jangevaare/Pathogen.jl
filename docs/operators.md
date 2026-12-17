@@ -1,10 +1,115 @@
-# Event-time and transmission moves
+# Choosing MCMC moves
 
-Use `EventTimeGibbs()` to update one jump time given all other jumps, its transition label, parameters, and any retained parents. It works directly on conventional `ILM` histories, including models that specify only total acquisition hazards. Use `LinkedShift`, `ReverseTransmission`, and `SubtreeMove` with retained episode links in a `TNILM` or `PhyloILM`. For a conventional `ILM` with decomposed acquisition hazards, `WithSources` draws temporary episode links and integrates them out again after the joint move.
+A sweep runs the moves in the `moves` tuple in order. Each move must preserve
+the fitted distribution. A single `ConditionalPath()` or `ResamplePath()`
+attempts one randomly selected hidden person's trajectory. Repeat path moves
+within a sweep or use `ConditionalPath(i)` to update a specified hidden person.
+Keep a move that can add and remove events when infection status or recurrence
+is uncertain. A time move can update dates and durations between path moves.
 
-These moves keep the number and labels of the events in each person's path. Use [`ConditionalPath()`](trajectories.md) or `ResamplePath()` alongside them when infection status, recurrence, or the order of an individual's transitions is uncertain. Individual time moves can change durations and transmission gaps between linked shifts.
+## Match the move to the evidence
 
-## A recurrent TNILM without sequence observations
+| Move | What it changes | When to use it |
+| --- | --- | --- |
+| `ConditionalPath()` | One person's trajectory, including event count and labels | Fixed follow-up. Uses visits, event windows, incoming risk and the effects of the proposed path on other people. It can move the free dates on a path with exact pins. |
+| `ResamplePath()` | One person's trajectory | Fixed follow-up with no exact dates on the selected path. Simulates with the other paths held fixed and applies a Metropolis–Hastings correction for the full target and proposal densities. |
+| `EventTimeGibbs()` | One event time, with labels and any retained links fixed | Untied histories under either follow-up convention. Uses the epidemic, scheduled visit and retained source terms to propose the date. |
+| `ShiftEventTime(width)` | One existing event time | Proposes a Gaussian displacement with standard deviation `width`, preserves within-person order and retained links, and corrects for the full target. Works with legacy conditioning. |
+| `SwapPaths()` | The paths assigned to two people | Exchanges paths of hidden people with the same initial state. Can change who acquired first while preserving the unordered dates. Observations and covariates stay with their original people. |
+| `ResampleSources()` | Parents in a joint fit | Redraws all parents for a TNILM. With sequences it draws one child's parent conditional on the other parents and the induced genealogy. |
+
+With only scheduled visits or no observation law,
+`EventTimeGibbs()` is a Gibbs step for an ILM or TNILM. It can use a TNILM
+with restricted source support because it conditions on the retained links
+and scores their probabilities. Other observation laws, including delayed
+reports and callbacks, and sequence evidence need a Metropolis–Hastings
+correction for those terms. Scheduled visits supplied through
+`IndependentObservations` still enter the time proposal.
+
+`ConditionalPath()` is an auxiliary-variable Gibbs step with an unrestricted
+jump count, no network prior or sequences, and scheduled visits or no
+observation law. A finite jump bound rejects paths outside the fitted support.
+A `TNPrior` can remove all eligible parents for an acquisition, so the
+trajectory proposal checks support before completing the draw. Reports and
+callbacks enter the Metropolis–Hastings correction. A PhyloILM also proposes
+links from the epidemic source probabilities and corrects for the resulting
+sequence likelihood. See the [trajectory guide](trajectories.md) for how the
+continuous-time proposal uses waiting times, jumps and observations.
+
+When scoring event times, visits use the state after a jump at their date and
+acquisitions use the source's state just before the jump. A declared rate
+change takes effect at its date. `EventTimeGibbs()` divides the feasible time
+range at fixed events, rate changes and visits. Within each resulting interval
+the log density used for the proposal is linear in the moving time. The move
+draws an interval by its integrated mass, then draws a truncated exponential
+within it. It respects event windows and within-person order and leaves exact
+pins in place. With first-jump conditioning the move normalizes the
+first jump in each order and omits survival outside the extreme dates.
+
+## Choose a schedule for a fixed case set
+
+For one-pass SIR case reports, use
+`iterate!(rng, fit, n, SIRTimeGibbs(link_rate=1.0, reversals=100))`
+where the [assumptions](migration.md) hold. In a graph fit, the same
+schedule can be an element of `moves`. It recognizes the single
+acquisition and removal by their endpoints, independent of their names
+or declaration order. Use `WithSources(SIRTimeGibbs())` for such an
+ILM with individual source rates. The optimized schedule has no
+correction for sequence evidence, a network prior or a reporting density.
+
+For the other one-pass courses, or when sequences inform the links,
+`extra_moves=(EventTimeGibbs(), LinkedShift(0.5), ReverseTransmission())`
+adds the general moves after the regular `iterate!` sweep. They respect
+the original first-jump conditioning and hard date bounds. Use distinct
+dates and keep exact tied jumps with the original batch proposals.
+Inspect order and both source directions as well as individual dates.
+A stable average date can conceal chains that never change order.
+
+## Coordinate dates and transmission links
+
+- `LinkedShift(width)` selects an acquisition and translates its episode path
+  and its parent's by the same displacement. Both episodes must have
+  acquisitions during follow-up and belong to hidden people. Each episode path
+  runs from its acquisition up to the next acquisition of that person and
+  includes any intervening jumps. The draw is uniform over the interval allowed
+  by the process window, event windows, within-person order and the width. The
+  default width is `Inf`. The correction uses the forward and reverse interval
+  lengths, and rescoring checks links to episodes outside the shifted pair.
+- `ReverseTransmission()` selects a linked pair of hidden episodes acquired
+  during follow-up, swaps their acquisition dates and keeps within-episode
+  offsets. The former child takes the former parent's incoming link and any
+  children of that parent with acquisition dates strictly between the two
+  original dates. The former parent then becomes its child. The inverse swaps
+  the dates back with the same selection probability and unit absolute
+  Jacobian. A reversal can fail if a new parent would still be latent when
+  a child acquires.
+- `SubtreeMove()` selects an acquisition and proposes an eligible new parent
+  outside its transmission subtree. This can include external pressure or an
+  entry episode. `SubtreeMove(width=0.25)` first translates the whole subtree's
+  paths, which must belong to hidden people, then proposes a parent at the
+  new dates. The correction uses the forward and reverse parent counts and the
+  shift interval lengths when dates move. An edit with zero reverse support is
+  rejected.
+
+For linked shifts and timed subtree moves, both displacements must lie
+strictly inside their proposal intervals. If a supplied date is exactly on
+a window boundary, use an individual time move to draw an interior date
+before translating the group. Exact pins stay fixed.
+
+These three moves use the full Metropolis–Hastings target in a TNILM or
+PhyloILM. A genetic edit keeps sample collection dates and derives their
+episode associations and the sequence likelihood from the proposed paths and
+links. A subtree of transmission episodes can span several branches of the
+genealogy. See [dated sequences and recurrent infections](genetics.md).
+
+For a conventional ILM with decomposed acquisition rates,
+`WithSources(LinkedShift(0.25))` draws temporary links, applies the joint move
+and integrates out the links again. A reversal or timed subtree move can also
+change the marginal history this way. A parent-only move with temporary links
+has no effect on the marginal history. An ILM with only total acquisition
+rates can use the direct path and time moves.
+
+## Run a recurrent TNILM without sequences
 
 ```julia
 using Pathogen, Random
@@ -14,53 +119,90 @@ graph = DiseaseGraph(:SIS)
 pop = Population(DataFrame(id=1:3))
 initial = [:S, :S, :I]
 window = (0.0, 5.0)
-rates = (acquire=SourceRates(0.2, fill(0.6, 3, 3)), recover=0.5)
+spark(p, pop, i, states, period) = p.spark
+recover(p, pop, i, states, period) = p.recovery
+rates = (acquire=SourceRates(LocalRate(spark), fill(0.6, 3, 3)),
+         recover=LocalRate(recover))
 model = EpidemicModel(TNILM, graph, pop, initial, window, rates)
 h = History(graph, initial, window, [
-  Event(1, 1, :acquire, 0.5),
-  Event(2, 2, :acquire, 1.25),
-  Event(3, 1, :recover, 1.75),
-  Event(4, 1, :acquire, 2.25),
-  Event(5, 2, :recover, 3.5),
+    Event(1, 1, :acquire, 0.5), Event(2, 2, :acquire, 1.25),
+    Event(3, 1, :recover, 1.75), Event(4, 1, :acquire, 2.25),
+    Event(5, 2, :recover, 3.5),
 ])
 visits = VisitSchedule([(1, 1.0), (1, 2.0), (2, 2.5)];
                        sensitivity=0.9, specificity=0.95)
-results = [true, false, true]
-fit = MCMC(model, visits, results)
-start!(rng, fit; history=h)
-iterate!(rng, fit, 40; moves=(ResamplePath(), EventTimeGibbs(), LinkedShift(0.25),
-                             ReverseTransmission(), SubtreeMove(),
-                             SubtreeMove(width=0.25), ResampleSources()))
-```
+p = (spark=0.2, recovery=0.5)
+priors = (spark=Gamma(2, 0.1), recovery=Gamma(2, 0.25))
+fit = MCMC(model, visits, [true, false, true]; parameters=p, priors=priors)
+start!(rng, fit, 2; history=h)
 
-To fit the same visits with sources marginalized, construct the model with `ILM` as its first argument and run the time update alongside `ResamplePath()` and `WithSources(LinkedShift(0.25))`. Temporary augmentation can change the marginalized history through a date edit. Reattaching a subtree at unchanged dates while using temporary links leaves the marginalized history unchanged.
-
-## Update parameters and retain selected draws
-
-`UpdateParameters()` proposes from the priors. A Gaussian random walk can work better when observations constrain a parameter to a small part of its prior range. Pass a block of parameter names and a covariance matrix in those units or use `covariance=:prior` to set the initial diagonal from prior variances. For example, when the model has priors named `spark` and `recovery`, run
-
-```julia
-moves = (ConditionalPath(), UpdateParameters(block=(:spark, :recovery), covariance=:prior))
-iterate!(fit, 1_000; moves=moves, adapt_cov=50, adapt_until=500, save_every=5)
+moves = (ConditionalPath(), EventTimeGibbs(), LinkedShift(0.25),
+         ReverseTransmission(), SubtreeMove(width=0.25), ResampleSources(),
+         UpdateParameters(block=(:spark, :recovery), covariance=:prior))
+iterate!(fit, 40; moves=moves, adapt_cov=5, adapt_until=20, save_every=2)
 move_diagnostics(fit)
 ```
 
-Each chain tracks a separate empirical covariance per block. Keep the schedule and adaptation settings the same when continuing a run. With these settings the covariance freezes after sweep 500 and `burnin=101` discards the initialization row and the 100 retained warmup rows. The Gaussian proposal is symmetric and the prior remains in the acceptance ratio. A custom callback receives a fresh conditional log density and the current vector in block order. It owns the entire transition. The returned point is scored independently of the last evaluation.
+This short run illustrates composition and adaptation. The schedule updates
+paths, dates, links and risks. For the same visits with sources integrated out,
+construct the model with `ILM` and use
+`(ConditionalPath(), EventTimeGibbs(), WithSources(LinkedShift(0.25)),
+UpdateParameters())`.
 
-For a graph PhyloILM, name the parameters that drive the substitution model with `MCMC(...; substitution_parameters=(:clock,))`. A default sweep with `split_parameters=true` updates that block and then the remaining uncertain parameters. The joint default updates all uncertain parameters at once. A parameter move in a genetic fit holds the parents fixed and includes their changed probabilities. A non-genetic TNILM restores the conditional parents after the collapsed update.
+## Update parameters and continue a fit
 
-`move_diagnostics` reports attempts, actual changes, infeasibility, time and Metropolis acceptances. A conditional draw can give the same value. A rejected collapsed move can still produce different sources. With `save_every=0` the chain advances without storing additional rows. Its `current` state contains the latest history and parameters. Retain paired histories and parameters for retrospective attribution. A summary of marginal dates cannot recover whole transmission networks.
+`UpdateParameters()` proposes jointly from the priors. A Gaussian random
+walk takes a covariance in the block's parameter units. Use a matrix or
+`covariance=:prior` for an initial diagonal based on prior variances. The
+prior remains in the Gaussian move's acceptance ratio. A custom
+`UpdateParameters(update; block=...)` receives
+`update(rng, logdensity, current)` with the parameter vector in block order.
+The callback owns a complete invariant transition, and the returned point is
+scored independently. If `hidden=Int[]`, the default
+schedule skips path proposals. A TNILM with both paths and parameters
+fixed still samples sources. Use explicit parameter moves when giving a
+`moves` tuple. With the default schedule, `risk_update=update` replaces
+the default parameter transition.
 
-## Proposals and corrections
+For a graph PhyloILM, set `substitution_parameters` in `MCMC` and use
+`split_parameters=true` with the default schedule to update that block and
+the remaining uncertain parameters separately. A genetic parameter update
+holds the links fixed and includes their probabilities and sequence evidence.
+After a collapsed path or parameter update in a TNILM, the chain draws
+compatible parents before another move or saved draw uses them. This applies
+on both the acceptance and rejection branches of a collapsed proposal.
 
-`EventTimeGibbs()` uses fixed follow-up. It keeps the chosen jump between the preceding and following jumps of the same person and respects its `EventWindow` constraints. Within this range, fixed jumps, rate changes, and visits divide time into intervals. On each interval the log epidemic density plus retained source and visit scores takes the form `a + b*t`. The slope is the total rate after the moving jump minus the total rate before it. The intercept accounts for fixed-event hazards, source assignments, and visits on either side. An interval can have zero mass, for example when a fixed child would acquire from a parent that is still latent. The move draws an interval by its integrated mass, then draws a truncated exponential time within it. The interval endpoints have zero probability. At an exact visit date, replay uses the state after the jump. At an exact transmission date, it uses the source state before acquisition. A declared rate change takes effect at its date.
+Each chain adapts Gaussian blocks separately up to the absolute sweep
+`adapt_until`. Updates occur every `adapt_cov` sweeps and at the cutoff.
+Keep the move schedule and adaptation settings when continuing. In the example,
+`burnin=11` discards the starting row and the ten saved warmup rows.
+`save_every=0` continues from each chain's current state and saves no
+additional draws. Load Pathogen and named callbacks on all workers before
+using `distributed=true` for initialization or continuation. Each chain
+keeps its own random stream across calls and workers. A supplied RNG to
+`iterate!` drives a single serial chain.
 
-The time update is a Gibbs step with fixed follow-up when the observation terms consist of scheduled visits alone or there are no observation terms, and the model has no genetic evidence. For other observation laws or genetic evidence, the integrated epidemic, source, and visit terms cancel from the Metropolis–Hastings ratio. The other observation terms and the reconstructed genetic likelihood supply the correction. Exact dates stay pinned. For the legacy single-pass SIR observation convention, use `SIRTimeGibbs` where its documented assumptions hold, or use `ShiftEventTime` with the full target.
+`move_diagnostics(fit)` reports attempts, actual changes, infeasibility,
+elapsed time and Metropolis acceptances. Reordering an unchanged list of
+transmissions or relabelling event IDs does not count as a change. Gibbs
+steps can draw the current value. A rejected collapsed proposal can still
+change the sources. Use posterior draws to assess changes in occurrence,
+event count, order and attribution. The first timing can include compilation.
 
-`LinkedShift(width)` uniformly chooses an acquisition with an explicit link. If the parent also acquired during follow-up, the parent and child episode paths are translated by the same displacement. Each episode path contains the acquisition and all jumps up to just before the next acquisition of that person. The translation interval is bounded by follow-up, event windows, the order of each person's jumps, and `[-width,width]`. The default `width=Inf` uses the full interval. Full rescoring checks the links that cross the translated set, including other children of either episode. The proposal ratio multiplies by forward interval length divided by reverse interval length.
+## Extend a schedule
 
-`ReverseTransmission()` chooses a retained acquisition uniformly. For a parent `A` that acquired during follow-up and then infected `B`, it exchanges their acquisition dates while holding the other dates in each path at their original offsets from acquisition. `B` inherits the incoming link to `A` and any children of `A` that acquired strictly between the two original acquisition dates. `A` becomes a child of `B`. The other edges retain their assignments. The inverse chooses `A` and has the same probability. Exchanging the two dates has unit absolute Jacobian in acquisition and offset coordinates. Rescoring checks all affected links and leaves covariates and observation records with their original individuals.
+Define `apply_move(rng, move, problem, draw, workspace)` for a custom move.
+Return a complete, supported `HistoryDraw` with a current score and the
+required episode links. Keep the supplied problem and accepted draw
+read-only. Treat the workspace as scratch for the chain, and preserve fixed
+paths, exact dates and the bounds on event counts. When adapting or composing
+moves, complete each transition before passing its state to the next one.
+A custom Metropolis–Hastings move needs the target ratio, both selection and
+proposal probabilities and any Jacobian.
 
-`SubtreeMove()` chooses a subtree root uniformly from retained acquisitions and chooses a different positive-weight source outside the subtree. External pressure and eligible entry episodes can be proposed. The descendants and their mutual links stay the same. `SubtreeMove(width=...)` with positive width first translates the subtree paths by a truncated uniform displacement. It then computes candidate parents at the proposed dates. The reverse proposal computes its candidate parents at the original dates, excluding the proposed parent. The proposal ratio includes the forward count divided by the reverse count and, for the timing variant, the two interval lengths as for `LinkedShift`. Proposals with zero reverse support are rejected.
-
-For all three joint Metropolis–Hastings moves, replay scores the epidemic, retained sources, observations, and genetic evidence over the proposed history. Samples retain their collection dates and their episode assignments are recomputed from the edited paths. A transmission subtree can contain episodes from the same individual or span several branches of the induced sequence tree.
+Use `replay(fit, draw)` to check a returned or saved state from the model
+inputs. The built-in moves can update affected rates and local observation
+terms for an edit. General rate and observation callbacks can require a full
+recalculation. Full replay provides an independent reference for the same
+score. See [epidemic histories and surveillance](histories.md#check-what-the-chains-learned)
+for the callback dependencies that enable incremental updates.

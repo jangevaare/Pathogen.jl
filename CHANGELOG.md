@@ -16,9 +16,21 @@
 - Generate and score scheduled tests, delayed reports or a custom observation
   law. Estimate observation parameters with explicit priors. The established
   `EventExtents` workflow continues to specify hard bounds.
-- Resample a hidden person's entire path, including occurrence and timing.
-  Save separate score components and episode links, and summarize occurrence
-  separately from state at a visit and from attribution given occurrence.
+- Start from visits, reports and pinned dates with `GuidedStart`. Use
+  `ConditionalPath` to add, remove or retime episodes. The proposal
+  includes the effect on others, including those who stay susceptible.
+- Link dated sequence samples to episodes in `PhyloILM`. Reconstruct
+  the genealogy after changing a date, infection history or parent.
+  Use independent introductions or specify a shared origin.
+- Choose event-time updates, linked shifts, transmission reversals and
+  subtree moves by their assumptions, including on custom graphs.
+  Add these to a one-pass fit with `extra_moves`.
+- Update affected rates and rescore changed intervals for local hazards.
+  Check any saved draw against full replay. Keep separate score components,
+  adaptation and move diagnostics, and use `save_every` to limit storage.
+- Summarize episode occurrence separately from state at a visit and
+  attribution given occurrence. Run the examples in the shared `docs`
+  environment. See [example setup](docs/examples.md).
 - Preserve initial exposures and removals, apply simulation stopping
   limits on continuation and check removal-only reports for compatibility
   with the initial states. Handle very small forced-delay probabilities
