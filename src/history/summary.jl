@@ -147,6 +147,7 @@ function source_probabilities(fit::HistoryMCMC, i::Integer;
   return (occurrence=count/draws, probabilities=count == 0 ? missing : totals)
 end
 
+"""Draw sources using the fit's fixed inputs and the draw's estimated parameters."""
 sample_sources(rng::AbstractRNG, fit::HistoryMCMC, draw::HistoryDraw) =
-  sample_sources(rng, fit.problem.model, draw.history, draw.parameters)
+  sample_sources(rng, fit.problem.model, draw.history, _fit_parameters(fit.problem, draw))
 sample_sources(fit::HistoryMCMC, draw::HistoryDraw) = sample_sources(_default_rng(), fit, draw)

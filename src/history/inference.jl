@@ -175,12 +175,29 @@ function start!(rng::AbstractRNG, fit::HistoryMCMC, chains::Integer=1;
 end
 start!(fit::HistoryMCMC, args...; kwargs...) = start!(_default_rng(), fit, args...; kwargs...)
 
-"""Independently replay a saved history with the model, data and priors of its fit."""
+# Fixed inputs belong to the receiving fit, even when a draw originated
+# elsewhere. Read only the estimated parameters in the fit's prior order.
+function _fit_parameters(prob::HistoryProblem, d::HistoryDraw)
+  isempty(prob.priors) && return prob.parameters
+  for key in keys(prob.priors)
+    haskey(d.parameters, key) || throw(ArgumentError("Draw is missing estimated parameter $key"))
+  end
+  x = _parameter_vector(d.parameters, prob.priors)
+  return _parameters_from_vector(prob.parameters, prob.priors, x)
+end
+
+"""
+    replay(fit::HistoryMCMC, draw::HistoryDraw; workspace=nothing)
+
+Independently replay a saved history with the fit's model, data, priors
+and fixed parameters. Only parameters with priors come from the draw.
+Use model-level replay to specify other fixed inputs.
+"""
 function replay(fit::HistoryMCMC, d::HistoryDraw; workspace=nothing)
   prob = fit.problem
   _within_limit(prob, d.history) && _same_fixed_paths(fit, d.history) ||
     return HistoryScore(0, 0, 0, -Inf, 0)
-  return replay(prob.model, d.history, d.parameters; law=prob.law, data=prob.data,
+  return replay(prob.model, d.history, _fit_parameters(prob, d); law=prob.law, data=prob.data,
                 priors=prob.priors, sources=d.sources, workspace=workspace)
 end
 

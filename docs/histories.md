@@ -229,7 +229,11 @@ parameter prior term is the sum of the individual log prior densities.
 A conventional ILM has a zero source term, and fixed-window models
 have a zero genetic term. Proposal probabilities are used in the
 acceptance calculation and are absent from the saved score. Rerun
-the same target calculation with a fresh replay.
+the same target calculation with a fresh replay. Both `replay(fit, draw)`
+and `sample_sources(rng, fit, draw)` use the fixed parameters of `fit`
+and read the estimated parameters from `draw` by prior name. To supply
+different fixed values explicitly, use `replay(model, history, parameters)`
+with the desired observation law, data, priors and links.
 
 ```julia
 draw = last(first(fit.markov_chains).draws)

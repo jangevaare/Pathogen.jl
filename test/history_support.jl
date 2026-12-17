@@ -102,6 +102,39 @@ end
   @test summary(fixed).p_acquired == [0.0, 0.0]
 end
 
+@testset "Replay and reconstruction use the receiving fit's fixed inputs" begin
+  rng = MersenneTwister(718)
+  pop = Population(DataFrame(id=[1, 2]))
+  rate(p, pop, i, states, period) = p.outside[i] * p.scale
+  pair(p, pop, i, j, states, period) = p.contact
+  m = EpidemicModel(ContinuousTimeILM, DiseaseGraph(SI), pop, [:S, :I], (0, 1),
+                    (infection=SourceRates(rate, pair),))
+  empty = History(m.graph, m.initial, m.window)
+  p = (outside=[1.0, 0.0], contact=0.0, scale=1.0)
+  other = (contact=2.0, outside=[0.0, 0.0], scale=1.5)
+  fit = MCMC(m; parameters=p)
+  foreign = MCMC(m; parameters=other)
+  start!(rng, fit; history=empty)
+  start!(rng, foreign; history=empty)
+  own = first(first(fit.markov_chains).draws)
+  d = first(foreign.markov_chains).current
+  @test own.parameters.outside !== p.outside
+  @test replay(fit, own) == own.score
+  @test sum(replay(fit, d)) == -1.0
+  @test sum(replay(m, empty, d.parameters)) == sum(replay(foreign, d)) == -2.0
+
+  uncertain = MCMC(m; parameters=p, priors=(scale=Uniform(1.0, 2.0),))
+  @test sum(replay(uncertain, d)) == -1.5
+  changes = History(m.graph, m.initial, m.window, [Occurrence(9, 1, :infection, 0.5)])
+  start!(rng, foreign; history=changes)
+  draw = last(foreign.markov_chains).current
+  @test first(sample_sources(rng, fit, draw)).source === nothing
+  @test first(sample_sources(rng, foreign, draw)).source == Episode(2, 0)
+  lacking = Pathogen.HistoryDraw(changes, (other=1.0,), nothing, d.score)
+  @test_throws ArgumentError replay(uncertain, lacking)
+  @test_throws ArgumentError sample_sources(rng, uncertain, lacking)
+end
+
 @testset "SIRS returns to susceptibility" begin
   g = DiseaseGraph(:SIRS)
   m = EpidemicModel(ContinuousTimeILM, g, Population(DataFrame(id=[1])), [:S], (0, 5),
