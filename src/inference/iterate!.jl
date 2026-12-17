@@ -125,7 +125,7 @@ end
 function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
                      adapt_cov::Int=100, adapt_until::Int=typemax(Int),
                      regularization::Real=1e-6, progress::Bool=true,
-                     progress_channel=nothing, risk_update=nothing, save_every::Integer=1, kwargs...) where {S,M}
+                     progress_channel=nothing, risk_update=nothing, save_every::Integer=1, extra_moves=(), kwargs...) where {S,M}
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
   if σ isa SIRTimeGibbs && !(mcmc isa MCMC{SIR,<:TNILM})
     throw(ArgumentError("SIRTimeGibbs requires an SIR TN-ILM"))
@@ -141,10 +141,12 @@ function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
   n == 0 && return mc
   cache = M == ILM ? nothing : TransmissionRateCache(individuals(mcmc.population))
   work = LikelihoodWorkspace(S, individuals(mcmc.population), M)
+  schedule = _course_schedule(mcmc, mc, extra_moves)
   function transition()
     proposal = _proposal_covariances(mc, initial, adapt_cov)
-    return _course_transition(rng, mc, mcmc, proposal..., σ; transmission_rate_cache=cache,
-                              likelihood_workspace=work, risk_update=risk_update, kwargs...)
+    state = _course_transition(rng, mc, mcmc, proposal..., σ; transmission_rate_cache=cache,
+                               likelihood_workspace=work, risk_update=risk_update, kwargs...)
+    return _apply_course_moves(rng, mc, state, schedule)
   end
   adapt(refresh) = _adapt!(mc, initial, refresh, Float64(regularization), risk_update === nothing)
   return _sweeps!(transition, adapt, mc, n, save_every, adapt_cov, adapt_until, progress, progress_channel)
@@ -170,7 +172,7 @@ end
 
 """
     iterate!([rng,] mcmc, n, σ; event_batches=1, risk_update=nothing, adapt_cov=100,
-             adapt_until=typemax(Int), regularization=1e-6, progress=true, save_every=1, ...)
+             adapt_until=typemax(Int), regularization=1e-6, progress=true, save_every=1, extra_moves=(), ...)
 
 Run `n` additional sweeps. With `save_every=k` retain initialization and
 multiples of `k` completed sweeps. With `save_every=0` only advance the
@@ -179,6 +181,13 @@ The standard deviation `σ` applies to event
 times. Pass a risk covariance (and a substitution covariance for PhyloILM)
 before `σ` to choose the initial parameter proposals. For SIR TN-ILMs,
 pass [`SIRTimeGibbs`](@ref) in place of `σ` to update dates conditionally.
+
+For distinct dates with finite report bounds, `extra_moves` runs a tuple
+of graph date and transmission moves after the standard one-pass transition,
+before recording the state. For instance, pass `event_batches=0` and
+`extra_moves=(EventTimeGibbs(), LinkedShift(1.0))` to use those date moves
+in a TNILM. Case status and the observation law remain fixed. For exact
+ties, including zero latency, use the original batch proposals.
 
 For PhyloILMs, `split_parameters=true` updates the substitution parameters
 and then the risk parameters in separate Metropolis steps. Rejection of

@@ -6,18 +6,21 @@ other events, its transition label, parameters and any retained sources.
 The proposal integrates the piecewise exponential epidemic density and
 scheduled visit probabilities over the feasible time intervals. It is a
 Gibbs update with these terms alone under either fixed follow-up or
-first-jump conditioning. Other observation laws and genetic evidence enter a Metropolis–Hastings correction. Exact
-dates stay fixed. Use with moves that can change event counts when needed.
+first-jump conditioning. Other observation laws and genetic evidence enter
+a Metropolis–Hastings correction. Exact dates stay fixed. Use with moves
+that can change event counts when needed.
 """
 struct EventTimeGibbs end
 
 _move_kind(::EventTimeGibbs, problem) =
   problem.model isa EpidemicModel{PhyloILM} ||
-  any(!(law isa VisitSchedule) for (law, _) in _observations(problem.law, problem.data)) ?
+  any(!(law isa Union{VisitSchedule,_CourseProblem}) for (law, _) in _observations(problem.law, problem.data)) ?
   :mh : :gibbs
 
+_date_support(law, h, e, limits) = limits
+
 function _conditional_time_bounds(problem, h, e)
-  lower, upper = _event_time_bounds(problem, h, e)
+  lower, upper = _date_support(problem.law, h, e, _event_time_bounds(problem, h, e))
   for other in events_for(h, e.individual)
     other.id == e.id && continue
     if other.time < e.time

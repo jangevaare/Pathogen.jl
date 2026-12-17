@@ -1,7 +1,7 @@
 # The compact courses keep their historical conditioning on the first
 # finite event and fixed set of observed cases. A hard delay bound contributes
 # zero within its support. It is not a fitted report-delay density.
-function _course_observation_score(m::MCMC{S}, events) where S
+function _course_observation_score(m, events::Events{S}) where S
   obs, ee = m.event_observations, m.event_extents
   for i in eachindex(obs.infection)
     pending = false
@@ -36,12 +36,17 @@ function _course_model(fit::MCMC{S,M}, h, parameters) where {S<:DiseaseStateSequ
                        tnprior=fit.transmission_network_prior)
 end
 
+function _parameter_prior(p, reports::_CourseProblem{S,M}) where {S,M}
+  prior = logprior(p.risk, reports.risk_priors)
+  M === PhyloILM && (prior += logprior(p.substitution, reports.substitution_model_prior))
+  return prior
+end
+
 function replay(fit::MCMC{S,M}, draw::HistoryDraw; workspace=nothing, incremental::Bool=false) where {S<:DiseaseStateSequence,M}
   h, p = draw.history, draw.parameters
   events = getfield(draw, :history) isa Events ? getfield(draw, :history) : Events{S}(h)
   observation = _course_observation_score(fit, events)
-  prior = logprior(p.risk, fit.risk_priors)
-  M === PhyloILM && (prior += logprior(p.substitution, fit.substitution_model_prior))
+  prior = _parameter_prior(p, fit.problem)
   h.initial == fit.starting_states || return HistoryScore(-Inf, 0, observation, prior, 0)
   model = _course_model(fit, h, p)
   score = replay(model, h, p; sources=draw.sources, workspace=workspace, incremental=incremental)
@@ -109,4 +114,95 @@ function source_probabilities(m::MCMC{S,ILM}; burnin::Integer=0, thin::Integer=1
   internal ./= count
   external[m.starting_states .!= State_S] .= 1.0
   return TNDistribution(external, internal)
+end
+
+# EventExtents give hard support for the recorded case set. In a single
+# date conditional, fix the other end of each latent interval as well.
+function observation_loglikelihood(h::History, reports::_CourseProblem{S}, ::Nothing, p) where S
+  return _course_observation_score(reports, Events{S}(h))
+end
+
+function _date_support(reports::_CourseProblem{S}, h, e, limits) where S
+  edge = transition(h.graph, e.transition)
+  lo, hi = _bounds(e.individual, edge.to, reports.event_extents, reports.event_observations,
+                   Events{S}(h))
+  return max(lo, first(limits)), min(hi, last(limits))
+end
+
+# Additional date and network moves use the general graph target. The
+# envelope is a function of the reports and their hard delay bounds,
+# independent of the current first and last event dates.
+function _report_windows(fit, events::Events{S}) where S
+  obs, ee = fit.event_observations, fit.event_extents
+  windows = EventWindow[]
+  for edge in _course(S), i in eachindex(obs.infection)
+    isfinite(events[edge.to][i]) || continue
+    lower, upper = if edge.to === State_E
+      lo, hi = _onset_bounds(i, ee, obs)
+      lo - ee.exposure[2], hi - ee.exposure[1]
+    elseif edge.to === State_I
+      _onset_bounds(i, ee, obs)
+    else
+      _removal_report_bounds(i, ee, obs)
+    end
+    push!(windows, EventWindow(i, edge.name, lower, upper))
+  end
+  span = isempty(windows) ? (0.0, 1.0) :
+         (prevfloat(minimum(w -> w.lower, windows)), maximum(w -> w.upper, windows))
+  return span, windows
+end
+
+function _course_schedule(fit::MCMC{S,M}, mc, moves) where {S,M}
+  isempty(moves) && return nothing
+  for move in moves
+    move isa WithSources && M !== ILM &&
+      throw(ArgumentError("WithSources needs a conventional ILM"))
+    move isa Union{LinkedShift,ReverseTransmission,SubtreeMove,ResampleSources} && M === ILM &&
+      throw(ArgumentError("This move needs retained links or WithSources"))
+    inner = move isa WithSources ? move.move : move
+    inner isa Union{ResamplePath,ConditionalPath,UpdateParameters} &&
+      throw(ArgumentError("Use extra_moves for dates and sources only. One-pass reports fix the case set."))
+  end
+  events = getfield(mc.current, :history)
+  span, windows = _report_windows(fit, events)
+  h = History(events, span)
+  # Read the current clock at every proposal, including after a split
+  # parameter transition. The sampling dates remain the report dates.
+  model = _course_model(fit, h, (substitution=p -> p.substitution,))
+  problem = InferenceProblem(model, fit.problem, nothing,
+    mc.current.parameters, fit.problem, collect(eachindex(h.initial)), typemax(Int),
+    windows, (), nothing)
+  steps = map(enumerate(moves)) do item
+    _prepare_move(mc, problem, last(item), first(item))
+  end
+  return (problem=problem, steps=steps, work=LikelihoodWorkspace(model))
+end
+
+function _apply_course_moves(rng, mc::MarkovChain{S,M}, draw, schedule) where {S,M}
+  schedule === nothing && return draw
+  problem = schedule.problem
+  h = History(getfield(draw, :history), problem.model.window)
+  links = M === ILM ? nothing : _episode_links(h, getfield(draw, :sources))
+  state = HistoryDraw(h, draw.parameters, links, draw.score)
+  for step in schedule.steps
+    state = _apply_step(rng, step, problem, state, schedule.work, 0)
+  end
+  state.parameters === draw.parameters ||
+    throw(ArgumentError("Additional one-pass moves must leave the parameters fixed"))
+  state.history === h && state.sources == links && return draw
+  _same_marks(h, state.history) || throw(ArgumentError("One-pass moves must preserve the case set"))
+  # Restore the conditional probabilities used by the next compact
+  # transition. Retiming can change the weights even for fixed links.
+  next, p = state.history, state.parameters
+  events = Events{S}(next)
+  net, terms = if M === ILM
+    nothing, nothing
+  else
+    by_person = zeros(length(next.initial))
+    logp = _source_score(problem.model, next, p, state.sources, by_person)
+    isfinite(logp) || error("The resulting one-pass network has zero support")
+    TransmissionNetwork(next, state.sources), by_person
+  end
+  mc.tuning.network_logprobabilities = terms
+  return HistoryDraw(events, p, net, state.score)
 end

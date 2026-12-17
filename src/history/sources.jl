@@ -126,7 +126,7 @@ function sample_sources(rng::AbstractRNG, m::EpidemicModel, h::History, p=NamedT
 end
 sample_sources(m::EpidemicModel, h::History, p=NamedTuple()) = sample_sources(_default_rng(), m, h, p)
 
-function _source_score(m, h, p, links)
+function _source_score(m, h, p, links, by_person=nothing)
   assignments = Dict{EpisodeID,_Source}()
   for link in links
     haskey(assignments, link.child) && return -Inf
@@ -138,6 +138,7 @@ function _source_score(m, h, p, links)
     source = pop!(assignments, child)
     for (candidate, value) in logs
       if candidate === source
+        by_person === nothing || (by_person[child.individual] = value)
         total += value
         return true
       end
