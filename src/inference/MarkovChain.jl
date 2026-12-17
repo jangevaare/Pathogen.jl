@@ -58,6 +58,39 @@ mutable struct _MoveStats
 end
 _MoveStats(kind) = _MoveStats(kind, 0, 0, 0, 0, 0)
 
+function _count_move!(stats, outcome, changed, start)
+  stats.attempts += 1
+  stats.accepted += outcome === :accepted
+  stats.infeasible += outcome === :infeasible
+  stats.changed += changed
+  stats.nanoseconds += time_ns() - start
+  return nothing
+end
+
+"""
+    move_diagnostics(fit)
+
+One row per chain and move. `attempts` includes infeasible selections.
+`accepted` counts accepted Metropolis proposals and is missing for
+Gibbs draws and callbacks. `changed` counts changes to the returned
+state, including a conditional redraw of sources after rejection.
+Elapsed seconds include the first invocation and any compilation.
+"""
+function move_diagnostics(fit)
+  rows = DataFrame(chain=Int[], move=String[], kind=Symbol[], attempts=Int[],
+                   accepted=Union{Int,Missing}[], changed=Int[], infeasible=Int[],
+                   seconds=Float64[])
+  for (i, mc) in enumerate(fit.markov_chains)
+    for name in sort!(collect(keys(mc.stats)))
+      s = mc.stats[name]
+      accepted = s.kind === :mh ? s.accepted : missing
+      push!(rows, (i, name, s.kind, s.attempts, accepted, s.changed,
+                   s.infeasible, s.nanoseconds / 1e9))
+    end
+  end
+  return rows
+end
+
 """
 A resumable chain. `current` is the most recent completed state.
 `draws` and `saved_sweeps` include initialization at sweep zero, then

@@ -395,7 +395,7 @@ function _set_sir_time!(e, line, group, draw)
   end
 end
 
-function _sir_times(rng, move, m, rp, events, network, cache, plan)
+function _sir_times(rng, move, m, rp, events, network, cache, plan, mc)
   infections, removals = plan
   isempty(infections) && isempty(removals) && return events
   e = copy(events)
@@ -405,12 +405,17 @@ function _sir_times(rng, move, m, rp, events, network, cache, plan)
   groups = _infection_groups(infections, e, network, children, rates, move.link_rate)
   shuffle!(rng, groups)
   for steps in (removals, groups), step in steps
+    started = time_ns()
+    first_date = step isa Integer ? e.removal[step] : e.infection[first(step)]
     _sir_line!(line, rates, e, m.event_extents, m.event_observations, network, children, step)
     draw = _draw_sir_time(rng, line)
     draw === nothing || _set_sir_time!(e, line, step, draw)
+    date = step isa Integer ? e.removal[step] : e.infection[first(step)]
+    label = step isa Integer ? "Removal" : length(step) == 1 ? "Infection" : "Linked shift"
+    _tally!(mc, label, :gibbs, true, first_date != date, started; feasible=draw !== nothing)
   end
   if move.reversals > 0 && !isempty(infections)
-    _sir_reversals!(rng, m, e, network, rates, infections, move.reversals)
+    _sir_reversals!(rng, m, e, network, rates, infections, move.reversals, mc)
   end
   return e
 end

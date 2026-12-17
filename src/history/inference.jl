@@ -1,5 +1,5 @@
 # The problem travels to a worker without the other chains' saved histories.
-struct InferenceProblem{M,L,D,P,R}
+struct InferenceProblem{M,L,D,P,R,B}
   model::M
   law::L
   data::D
@@ -8,7 +8,20 @@ struct InferenceProblem{M,L,D,P,R}
   hidden::Vector{Int}
   nmax::Int
   constraints::Vector{EventWindow}
+  substitution_parameters::B
 end
+
+# Each adaptive block has private moments and an absolute sweep counter.
+# A block is identified by its position, ordered parameters and initial scale.
+mutable struct _ParameterTuning
+  names::Tuple
+  initial::Matrix{Float64}
+  moments::OnlineStats.CovMatrix
+  covariance::Matrix{Float64}
+end
+
+const _ParameterBlocks = Dict{Int,_ParameterTuning}
+
 
 _model_only(fit::MCMC{DiseaseGraph}) = fit.problem
 
@@ -25,7 +38,7 @@ _parameter_vector(p, priors) = Float64[getproperty(p, k) for k in keys(priors)]
 """
     MCMC(model::EpidemicModel, [law, data]; parameters=NamedTuple(),
          priors=NamedTuple(), hidden=eachindex(model.initial), nmax=typemax(Int),
-         constraints=EventWindow[])
+         constraints=EventWindow[], substitution_parameters=())
     MCMC(observations::HistoryObservations; kwargs...)
 
 Fit a complete roster over fixed follow-up. `hidden` contains the people
@@ -41,10 +54,12 @@ part of a person's path.
 continuous prior in `priors` makes that scalar parameter uncertain. Rate and
 observation callbacks both receive the parameter named tuple. Starting
 values are never copied from a simulation by `MCMC(observations)`.
+In a PhyloILM, list the prior names for the substitution parameters in
+`substitution_parameters` to enable `split_parameters=true` during sampling.
 """
 function MCMC(m::EpidemicModel{M}, law=nothing, data=nothing;
               parameters::NamedTuple=NamedTuple(), priors::NamedTuple=NamedTuple(),
-              hidden=eachindex(m.initial), nmax::Integer=typemax(Int), constraints=EventWindow[]) where M
+              hidden=eachindex(m.initial), nmax::Integer=typemax(Int), constraints=EventWindow[], substitution_parameters=()) where M
   law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
   people = collect(Int, hidden)
   allunique(people) && all(i -> 1 <= i <= length(m.initial), people) ||
@@ -59,9 +74,15 @@ function MCMC(m::EpidemicModel{M}, law=nothing, data=nothing;
   if M === PhyloILM
     isempty(m.genetics.samples) && throw(ArgumentError("A genetic fit needs at least one sequence"))
   end
-  problem = InferenceProblem(m, law, data, p, priors, people, Int(nmax), _constraints(m, constraints))
+  block = Tuple(substitution_parameters)
+  if !isempty(block)
+    M === PhyloILM || throw(ArgumentError("Substitution parameters require a PhyloILM"))
+    allunique(block) && all(k -> k isa Symbol && haskey(priors, k), block) ||
+      throw(ArgumentError("Specify distinct substitution parameters with priors"))
+  end
+  problem = InferenceProblem(m, law, data, p, priors, people, Int(nmax), _constraints(m, constraints), block)
   links = M === ILM ? Nothing : Vector{Transmission}
-  chain = MarkovChain{DiseaseGraph,M,HistoryDraw{typeof(p),links,History},Nothing}
+  chain = MarkovChain{DiseaseGraph,M,HistoryDraw{typeof(p),links,History},_ParameterBlocks}
   return _fit(DiseaseGraph, M, problem, chain)
 end
 MCMC(obs::HistoryObservations; kwargs...) = MCMC(obs.model, obs.law, obs.data; kwargs...)
@@ -188,7 +209,7 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
                    data=problem.data, priors=problem.priors)
     isfinite(sum(check)) || error("Initialization returned an unsupported state")
     state = HistoryDraw(draw.history, p, draw.sources, check)
-    return _chain(DiseaseGraph, M, state, rng, nothing)
+    return _chain(DiseaseGraph, M, state, rng, _ParameterBlocks())
   end
   guided && throw(StartExhausted("Search stopped after $attempts attempts. $conflict"))
   throw(ArgumentError("$conflict. Supply a feasible history or choose GuidedStart()"))
@@ -249,39 +270,129 @@ function replay(fit::MCMC{DiseaseGraph}, d::HistoryDraw; workspace=nothing)
                 priors=prob.priors, sources=d.sources, workspace=workspace)
 end
 
-function _history_sweeps!(rng, mc, problem, n, moves, save_every)
+_move_name(move) = string(nameof(typeof(move)))
+_move_name(move::WithSources) = "WithSources(" * _move_name(move.move) * ")"
+function _move_name(move::UpdateParameters)
+  prefix = move.update === nothing ? "UpdateParameters" : "risk_update"
+  return move.block === nothing ? prefix : prefix * "(" * join(move.block, ", ") * ")"
+end
+
+function _prepare_move(mc, problem, move, index)
+  label = string(index, " ", _move_name(move))
+  kind = _move_kind(move, problem)
+  stats = get!(() -> _MoveStats(kind), mc.stats, label)
+  if move isa UpdateParameters
+    priors = _block_priors(move, problem.priors)
+    if move.covariance !== nothing && !isempty(priors)
+      initial = _block_covariance(move, priors)
+      names = keys(priors)
+      block = get(mc.tuning, index, nothing)
+      if block === nothing || block.names != names || block.initial != initial
+        block = _ParameterTuning(names, copy(initial), OnlineStats.CovMatrix(), copy(initial))
+        mc.tuning[index] = block
+      end
+      return (move=move, stats=stats, block=block)
+    end
+  end
+  return (move=move, stats=stats, block=nothing)
+end
+
+function _adapt_block!(block, draw, sweep, interval, until, regularization)
+  (block === nothing || interval == 0 || sweep > until) && return
+  x = Float64[getproperty(draw.parameters, k) for k in block.names]
+  OnlineStats.fit!(block.moments, x)
+  if sweep % interval == 0 || sweep == until
+    block.covariance = _adapted_covariance(block.moments, block.initial,
+                                           block.covariance, regularization)
+  end
+end
+
+function _state_changed(a, b)
+  a === b && return false
+  isequal(a.parameters, b.parameters) || return true
+  a.sources == b.sources || return true
+  a.history === b.history && return false
+  length(a.history) == length(b.history) || return true
+  for (x, y) in zip(a.history, b.history)
+    (x.transition == y.transition && x.individual == y.individual && x.time == y.time) || return true
+  end
+  return false
+end
+
+function _apply_step(rng, step, problem, old, work, interval)
+  move, block = step.move, step.block
+  if block !== nothing
+    covariance = interval == 0 ? block.initial : block.covariance
+    move = UpdateParameters(nothing, move.block, covariance)
+  end
+  work.outcome = :pending
+  t = time_ns()
+  state = apply_move(rng, move, problem, old, work)
+  _count_move!(step.stats, work.outcome, _state_changed(old, state), t)
+  return state
+end
+
+function _history_sweeps!(rng, mc, problem, n, moves, save_every, interval, until, regularization)
   work = LikelihoodWorkspace(problem.model)
+  steps = map(enumerate(moves)) do pair
+    _prepare_move(mc, problem, last(pair), first(pair))
+  end
   for sweep in 1:n
     state = mc.current
-    for move in moves
-      state = apply_move(rng, move, problem, state, work)
+    for step in steps
+      state = _apply_step(rng, step, problem, state, work, interval)
     end
     _advance!(mc, state, save_every)
+    for step in steps
+      _adapt_block!(step.block, state, mc.iterations, interval, until, regularization)
+    end
   end
   return mc
 end
 
-function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false, save_every::Integer=1)
+function _default_moves(problem, risk_update, split_parameters)
+  steps = (ResamplePath(),)
+  if split_parameters
+    problem.model isa EpidemicModel{PhyloILM} ||
+      throw(ArgumentError("split_parameters requires PhyloILM"))
+    substitution = problem.substitution_parameters
+    isempty(substitution) &&
+      throw(ArgumentError("Specify the substitution_parameters in MCMC, or provide explicit blocks"))
+    risk = Tuple(k for k in keys(problem.priors) if !(k in substitution))
+    steps = (steps..., UpdateParameters(; block=substitution))
+    if !isempty(risk)
+      steps = (steps..., UpdateParameters(risk_update; block=risk))
+    elseif risk_update !== nothing
+      throw(ArgumentError("No remaining parameters for risk_update"))
+    end
+  elseif !isempty(problem.priors)
+    steps = (steps..., UpdateParameters(risk_update))
+  elseif risk_update !== nothing
+    throw(ArgumentError("A parameter transition needs at least one prior"))
+  end
+  return problem.model isa EpidemicModel{PhyloILM} ? (steps..., ResampleSources()) : steps
+end
+
+function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false,
+                           save_every::Integer=1, adapt_cov::Int=100, adapt_until::Int=0,
+                           regularization::Real=1e-6, split_parameters::Bool=false)
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
   n >= 0 || throw(ArgumentError("Negative number of sweeps"))
-  moves !== nothing && risk_update !== nothing &&
-    throw(ArgumentError("Specify UpdateParameters within moves or use risk_update"))
-  if moves === nothing
-    steps = (ResamplePath(), UpdateParameters(risk_update))
-    if fit.problem.model isa EpidemicModel{PhyloILM}
-      steps = (steps..., ResampleSources())
-    end
-  else
-    steps = moves
-  end
+  adapt_cov >= 0 && adapt_until >= 0 || throw(ArgumentError("Invalid adaptation interval or cutoff"))
+  isfinite(regularization) && regularization >= 0 || throw(ArgumentError("Invalid regularization"))
+  moves !== nothing && (risk_update !== nothing || split_parameters) &&
+    throw(ArgumentError("Use explicit UpdateParameters moves or the default schedule options"))
+  problem = _model_only(fit)
+  steps = moves === nothing ? _default_moves(problem, risk_update, split_parameters) : moves
   chains = fit.markov_chains
   isempty(chains) && throw(ArgumentError("Call start! before iterate!"))
   n == 0 && return fit
-  problem = _model_only(fit)
+  advance(stream, mc) = _history_sweeps!(stream, mc, problem, n, steps, save_every, adapt_cov,
+                                         adapt_until, Float64(regularization))
   if length(chains) == 1 && !distributed && rng !== nothing
-    _history_sweeps!(rng, first(chains), problem, n, steps, save_every)
+    advance(rng, first(chains))
   else
-    advance_one(mc) = _history_sweeps!(mc.chain_rng, mc, problem, n, steps, save_every)
+    advance_one(mc) = advance(mc.chain_rng, mc)
     if distributed
       chunks = pmap(advance_one, _checkpoint.(chains))
       foreach(_append_chunk!, chains, chunks)
@@ -294,15 +405,22 @@ end
 
 """
     iterate!([rng,] fit::MCMC{DiseaseGraph}, n; moves=(ResamplePath(), UpdateParameters()),
-             risk_update=nothing, distributed=false, save_every=1)
+             risk_update=nothing, distributed=false, save_every=1,
+             split_parameters=false, adapt_cov=100, adapt_until=0, regularization=1e-6)
 
 Run `n` complete sweeps of each chain. Retain initialization and every
 `save_every`th completed sweep. Zero saves no additional draws. The
 current state always advances, including on a distributed worker. Each move returns a
 complete state. The default parameter proposal draws from the priors.
 A supplied `risk_update(rng, logdensity, current)` replaces that transition.
-Its vector is ordered by the keys in `priors` and its target integrates
-out the sources. Use either `moves` or `risk_update`.
+Its vector follows prior order and integrates out sources when possible.
+With genetic evidence it holds the links fixed. With `split_parameters=true`
+update the declared substitution parameters first and pass the remaining
+parameters to the risk update. Alternatively supply `moves` with explicit
+parameter blocks. Gaussian blocks learn a separate covariance in each
+chain when `adapt_until` is positive. Adapt at multiples of `adapt_cov`
+and the cutoff, counted in completed sweeps. Set `adapt_cov=0` for the
+initial covariance throughout. See [`move_diagnostics`](@ref).
 
 For one serial chain an explicit RNG drives the sweeps. Otherwise each
 chain continues its own stream from initialization, independent of worker

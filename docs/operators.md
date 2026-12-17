@@ -35,6 +35,22 @@ iterate!(rng, fit, 40; moves=(ResamplePath(), EventTimeGibbs(), LinkedShift(0.25
 
 To fit the same visits with sources marginalized, construct the model with `ILM` as its first argument and run the time update alongside `ResamplePath()` and `WithSources(LinkedShift(0.25))`. Temporary augmentation can change the marginalized history through a date edit. Reattaching a subtree at unchanged dates while using temporary links leaves the marginalized history unchanged.
 
+## Update parameters and retain selected draws
+
+`UpdateParameters()` proposes from the priors. A Gaussian random walk can work better when observations constrain a parameter to a small part of its prior range. Pass a block of parameter names and a covariance matrix in those units or use `covariance=:prior` to set the initial diagonal from prior variances. For example, when the model has priors named `spark` and `recovery`, run
+
+```julia
+moves = (ConditionalPath(), UpdateParameters(block=(:spark, :recovery), covariance=:prior))
+iterate!(fit, 1_000; moves=moves, adapt_cov=50, adapt_until=500, save_every=5)
+move_diagnostics(fit)
+```
+
+Each chain tracks a separate empirical covariance per block. Keep the schedule and adaptation settings the same when continuing a run. With these settings the covariance freezes after sweep 500 and `burnin=101` discards the initialization row and the 100 retained warmup rows. The Gaussian proposal is symmetric and the prior remains in the acceptance ratio. A custom callback receives a fresh conditional log density and the current vector in block order. It owns the entire transition. The returned point is scored independently of the last evaluation.
+
+For a graph PhyloILM, name the parameters that drive the substitution model with `MCMC(...; substitution_parameters=(:clock,))`. A default sweep with `split_parameters=true` updates that block and then the remaining uncertain parameters. The joint default updates all uncertain parameters at once. A parameter move in a genetic fit holds the parents fixed and includes their changed probabilities. A non-genetic TNILM restores the conditional parents after the collapsed update.
+
+`move_diagnostics` reports attempts, actual changes, infeasibility, time and Metropolis acceptances. A conditional draw can give the same value. A rejected collapsed move can still produce different sources. With `save_every=0` the chain advances without storing additional rows. Its `current` state contains the latest history and parameters. Retain paired histories and parameters for retrospective attribution. A summary of marginal dates cannot recover whole transmission networks.
+
 ## Proposals and corrections
 
 `EventTimeGibbs()` uses fixed follow-up. It keeps the chosen jump between the preceding and following jumps of the same person and respects its `EventWindow` constraints. Within this range, fixed jumps, rate changes, and visits divide time into intervals. On each interval the log epidemic density plus retained source and visit scores takes the form `a + b*t`. The slope is the total rate after the moving jump minus the total rate before it. The intercept accounts for fixed-event hazards, source assignments, and visits on either side. An interval can have zero mass, for example when a fixed child would acquire from a parent that is still latent. The move draws an interval by its integrated mass, then draws a truncated exponential time within it. The interval endpoints have zero probability. At an exact visit date, replay uses the state after the jump. At an exact transmission date, it uses the source state before acquisition. A declared rate change takes effect at its date.

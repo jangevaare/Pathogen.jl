@@ -1,3 +1,16 @@
+# A valid decision can leave all parameters, dates or parents unchanged.
+# Keep infeasible attempts distinct from ordinary Metropolis rejection.
+function _tally!(chain, label, kind, accepted, changed, started; feasible=true)
+  counters = get!(() -> _MoveStats(kind), chain.stats, label)
+  outcome = !feasible ? :infeasible : accepted ? :accepted : :rejected
+  _count_move!(counters, outcome, changed, started)
+end
+
+_changed_risks(a, b) = a !== b && !isequal(_risk_groups(a), _risk_groups(b))
+_changed_dates(a, b) = a !== b && (!isequal(a.infection, b.infection) ||
+  !isequal(a.exposure, b.exposure) || !isequal(a.removal, b.removal))
+_changed_links(a, b) = a !== b && (a.external != b.external || a.internal != b.internal)
+
 # Partition without dropping the remainder when the event count is not divisible.
 _event_batch(n::Integer, batches::Integer, batch::Integer) =
   (fld(n * (batch-1), batches)+1):fld(n * batch, batches)
@@ -62,13 +75,17 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
     event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
   end
   if risk_update !== nothing
+    started = time_ns()
+    before = new_rp
     network = condition_on_network ? new_network : nothing
     new_rp, new_base, new_terms, new_tr_cache =
       _update_risk(rng, risk_update, mcmc, new_rp, new_events, network, work)
+    _tally!(mc, "risk_update", :callback, true, _changed_risks(new_rp, before), started)
   end
   rates_match = risk_update !== nothing
   first_step = risk_update === nothing ? 1 : 2
   for i = first_step:(1 + event_batches)
+    started = time_ns()
     rates_match = false
     log_proposal_ratio = 0.0
     if i == 1
@@ -104,7 +121,11 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
         end
       end
     end
-    if isfinite(proposed_base) && isfinite(log_acceptance) && log_uniform <= log_acceptance
+    feasible = isfinite(proposed_base) && isfinite(log_acceptance)
+    accepted = feasible && log_uniform <= log_acceptance
+    changed = accepted && (_changed_risks(new_rp, proposed_rp) || _changed_dates(new_events, proposed_events))
+    _tally!(mc, i == 1 ? "Risk" : "Dates", :mh, accepted, changed, started; feasible=feasible)
+    if accepted
       @debug "MCMC proposal accepted" log_acceptance
       rates_match = true
       new_rp, new_events, new_tr_cache = proposed_rp, proposed_events, proposed_tr_cache
@@ -119,7 +140,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
                             new_base, nothing, 0.0, save_every)
   end
   if σ isa SIRTimeGibbs
-    new_events = _sir_times(rng, σ, mcmc, new_rp, new_events, new_network, new_tr_cache, plan)
+    new_events = _sir_times(rng, σ, mcmc, new_rp, new_events, new_network, new_tr_cache, plan, mc)
     # Both the marginal score and the eligible parents depend on the new dates.
     ll, rates, transmissions = loglikelihood(new_rp, mcmc.risk_functions, new_events,
       mcmc.population, mcmc.starting_states; transmission_rate_cache=new_tr_cache, workspace=work)
@@ -133,7 +154,10 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
       transmission_rate_cache=new_tr_cache, workspace=work)
   end
   # A full conditional network draw is a Gibbs step in either TNILM mode.
+  started = time_ns()
+  previous = new_network
   new_network = generate(rng, TransmissionNetwork, rates, mcmc, transmissions)
+  _tally!(mc, "Sources", :gibbs, true, _changed_links(previous, new_network), started)
   new_terms = _network_logprobabilities(new_network, rates, mcmc.transmission_network_prior,
                                         transmissions, mcmc.starting_states)
   isfinite(sum(new_terms)) || error("Sampled network has zero conditional probability")
@@ -156,10 +180,10 @@ function _update_substitution(rng, m, events, network, sm, Σsm, base)
     proposed = _sequence_loglikelihood(tree, candidate, data)
     change = prior_ratio + (proposed - sequence)
     if isfinite(base + change) && log_uniform <= change
-      return candidate, base + change, proposed
+      return candidate, base + change, proposed, true, true
     end
   end
-  return sm, base, sequence
+  return sm, base, sequence, false, isfinite(prior_ratio)
 end
 
 function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
@@ -185,17 +209,25 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
   event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
   event_batches = min(event_batches, length(aug_order))
   if split_parameters
-    new_sm, new_base, sequence =
+    started = time_ns()
+    before_sm = new_sm
+    new_sm, new_base, sequence, accepted, feasible =
       _update_substitution(rng, mcmc, new_events, new_network, new_sm, Σsm, new_base)
+    _tally!(mc, "Substitution", :mh, accepted, !isequal(before_sm, new_sm), started; feasible=feasible)
     if risk_update !== nothing
+      started = time_ns()
+      before_rp = new_rp
       new_rp, risk_base, new_terms, new_tr_cache =
         _update_risk(rng, risk_update, mcmc, new_rp, new_events, new_network, work)
+      _tally!(mc, "risk_update", :callback, true, _changed_risks(before_rp, new_rp), started)
       new_base = risk_base + logprior(new_sm, mcmc.substitution_model_prior) + sequence
     end
   end
   steps = DA_couple ? 1 + event_batches : 2 + event_batches
   first_step = risk_update === nothing ? 1 : 2
   for i = first_step:steps
+    started = time_ns()
+    feasible = false
     log_proposal_ratio = 0.0
     redrawn = Int[]
     time_batch = 1 < i < event_batches + 2
@@ -246,6 +278,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
           # includes the reverse network proposal under the old event history.
           correction = _retained_network_logratio(proposed_terms, new_terms, redrawn) + log_proposal_ratio
           log_acceptance = proposed_base - new_base + correction
+          feasible = isfinite(log_acceptance)
           # Sequence log probabilities are nonpositive, so this is an upper bound.
           if isfinite(log_acceptance) && log_uniform <= log_acceptance
             if split_parameters && i == 1
@@ -254,6 +287,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
               tree, data = _sequence_data(proposed_events, mcmc.event_observations, proposed_network)
               proposed_sequence = _sequence_loglikelihood(tree, proposed_sm, data)
             end
+            feasible = isfinite(proposed_sequence)
             proposed_base += proposed_sequence
             log_acceptance = proposed_base - new_base + correction
           else
@@ -262,7 +296,18 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
         end
       end
     end
-    if isfinite(proposed_base) && isfinite(log_acceptance) && log_uniform <= log_acceptance
+    accepted = isfinite(proposed_base) && isfinite(log_acceptance) && log_uniform <= log_acceptance
+    label = if i == 1
+      split_parameters ? "Risk" : "Risk and substitution"
+    elseif time_batch
+      DA_couple ? "Dates and sources" : "Dates"
+    else
+      "Sources"
+    end
+    changed = accepted && (_changed_risks(new_rp, proposed_rp) || _changed_dates(new_events, proposed_events) ||
+                           _changed_links(new_network, proposed_network) || !isequal(new_sm, proposed_sm))
+    _tally!(mc, label, :mh, accepted, changed, started; feasible=feasible)
+    if accepted
       @debug "MCMC proposal accepted" log_acceptance
       new_rp, new_sm, new_events = proposed_rp, proposed_sm, proposed_events
       new_network, new_terms = proposed_network, proposed_terms

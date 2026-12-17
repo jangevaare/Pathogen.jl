@@ -9,16 +9,58 @@ change the number of events, including to or from zero.
 struct ResamplePath end
 
 """
-    UpdateParameters([update])
+    UpdateParameters([update]; block=nothing, covariance=nothing)
 
-A complete transition on the scalar parameters that have priors. By
-default propose independently from all their priors. A callback accepts
-`(rng, logdensity, current)` and must leave that conditional invariant.
+Update the uncertain parameters in `block`, a tuple of prior names.
+The default block includes every parameter with a prior. Propose from
+the independent priors, or supply a positive definite covariance matrix
+for a Gaussian random walk. `covariance=:prior` uses prior variances
+to choose a starting covariance. Configure warmup with `adapt_until`
+and `adapt_cov` in [`iterate!`](@ref).
+
+Alternatively, supply a callback `update(rng, logdensity, current)` that
+leaves the block conditional invariant. The vector follows block order.
 """
-struct UpdateParameters{F}
+struct UpdateParameters{F,B,C}
   update::F
+  block::B
+  covariance::C
 end
-UpdateParameters() = UpdateParameters(nothing)
+
+function UpdateParameters(update=nothing; block=nothing, covariance=nothing)
+  names = block isa Symbol ? (block,) : block === nothing ? nothing : Tuple(block)
+  names === nothing || (!isempty(names) && all(k -> k isa Symbol, names) && allunique(names)) ||
+    throw(ArgumentError("Supply distinct parameter names in a nonempty block"))
+  if covariance !== nothing
+    update === nothing || throw(ArgumentError("Choose a callback or a Gaussian proposal"))
+    if covariance !== :prior
+      covariance isa AbstractMatrix || throw(ArgumentError("Use a covariance matrix or :prior"))
+      covariance = Matrix{Float64}(covariance)
+      all(isfinite, covariance) && isposdef(covariance) ||
+        throw(ArgumentError("Proposal covariance must be finite and positive definite"))
+    end
+  end
+  return UpdateParameters(update, names, covariance)
+end
+
+function _block_priors(move, priors)
+  names = move.block
+  names === nothing && return priors
+  all(k -> haskey(priors, k), names) || throw(ArgumentError("Each updated parameter needs a prior"))
+  return NamedTuple{names}(map(k -> getproperty(priors, k), names))
+end
+
+function _block_covariance(move, priors)
+  n = length(priors)
+  if move.covariance === :prior
+    variances = [var(d) / (10 * n) for d in values(priors)]
+    all(x -> isfinite(x) && x > 0, variances) ||
+      throw(ArgumentError("Supply a covariance matrix for priors without finite positive variance"))
+    return Matrix(Diagonal(variances))
+  end
+  size(move.covariance) == (n, n) || throw(DimensionMismatch("Check the block covariance dimensions"))
+  return move.covariance
+end
 
 """
     ShiftEventTime(width)
@@ -152,7 +194,7 @@ function _parameter_state(rng, problem, draw, q, score)
 end
 
 function apply_move(rng, move::UpdateParameters, problem, draw, work)
-  priors = problem.priors
+  priors = _block_priors(move, problem.priors)
   isempty(priors) && return _infeasible(work, draw)
   m, p = problem.model, draw.parameters
   function evaluate(x)
@@ -160,13 +202,22 @@ function apply_move(rng, move::UpdateParameters, problem, draw, work)
     q = _parameters_from_vector(p, priors, x)
     return q, _parameter_score(work, problem, draw, q)
   end
+
   if move.update === nothing
-    q, score = evaluate([rand(rng, prior) for prior in values(priors)])
+    if move.covariance === nothing
+      x = [rand(rng, prior) for prior in values(priors)]
+    else
+      Σ = _block_covariance(move, priors)
+      x = _parameter_vector(p, priors) + cholesky(Σ).L * randn(rng, length(priors))
+    end
+    q, score = evaluate(x)
     score === nothing && return _infeasible(work, _restore(rng, m, draw))
-    # Independent prior draws cancel the prior terms. With sequences
-    # parents are fixed and their probabilities generally change with q.
+    # Independent prior draws cancel the changed prior terms. A symmetric
+    # random walk leaves them in the target. With sequence evidence the
+    # parents stay fixed and their probabilities can change with q.
     old = draw.score
     ratio = (score.epidemic - old.epidemic) + (score.observation - old.observation)
+    move.covariance === nothing || (ratio += score.prior - old.prior)
     if m isa EpidemicModel{PhyloILM}
       ratio += (score.source - old.source) + (score.genetic - old.genetic)
     end
@@ -221,7 +272,7 @@ function apply_move(rng, step::WithSources, problem, draw, work)
   joint = EpidemicModel(TNILM, m.graph, m.population, m.initial, m.window, m.rates; changes=m.changes,
                         conditioning=m.conditioning)
   spec = InferenceProblem(joint, problem.law, problem.data, problem.parameters, problem.priors,
-                        problem.hidden, problem.nmax, problem.constraints)
+                        problem.hidden, problem.nmax, problem.constraints, ())
   state = _complete(rng, joint, draw.history, draw.parameters, draw.score)
   result = apply_move(rng, step.move, spec, state, work)
   return _complete(rng, m, result.history, result.parameters, result.score)
