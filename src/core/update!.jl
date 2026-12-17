@@ -24,6 +24,8 @@ function update!(tr::Union{Nothing,TransmissionRates}, rates::EventRates{T},
                  event::Event, states::DiseaseStates, pop::Population,
                  rf::RiskFunctions{T}, rp::RiskParameters{T};
                  transmission_rate_cache=nothing, rate_total=nothing) where T<:DiseaseStateSequence
+  length(states) == individuals(rates) == individuals(pop) ||
+    throw(DimensionMismatch("States, rates and population must have equal lengths"))
   m = _course_process(rates, rf, pop, states, tr, transmission_rate_cache)
   edge = transition(m.graph, event.transition)
   _table_jump!(rates.table, m, (risk=rp,), states, 1, event.individual, edge)

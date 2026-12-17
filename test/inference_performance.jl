@@ -20,6 +20,7 @@ perf_covariate_rate(p, pop, i) = pop.risks[i, :rate]
   Pathogen.update!(states, event, SIR)
   Pathogen.update!(tr, rates, event, states, pop, rf, rp; rate_total=total)
   @test rates.infection[3] == 1.0
+  @test_throws DimensionMismatch Pathogen.update!(tr, rates, event, states[1:2], pop, rf, rp)
   @test total[] == sum(rates) == 2.0
   events = Events{SIR}([-Inf, -Inf, 0.01], [0.0, NaN, NaN])
   ll = Pathogen.loglikelihood(rp, rf, events, pop, [State_I, State_I, State_S])[1]

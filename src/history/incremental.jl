@@ -99,6 +99,17 @@ function _fill_table!(table, m, p, work, period)
   map(rates, ntuple(identity, Val(length(rates)))) do r, k
     _fill_edge!(table, m, p, states, period, k, r, indices)
   end
+  return _reset_drift!(table)
+end
+
+function _reset_drift!(table)
+  if !isfinite(_value(table.total))
+    # The rounded leading sum can overflow before its compensation
+    # has been added. On this rare path, check the exact binary sum.
+    exact = sum(_ExactRate, table.slots)
+    main = _checked_rate(exact)
+    table.total = _RateSum(main, Float64(exact - _ExactRate(main)))
+  end
   table.jumps = 0
   table.total_peak = _value(table.total)
   return table
@@ -183,6 +194,10 @@ function _departing_rate(pair::LocalRate{<:_CoursePair}, p, pop, i, j, states, p
   return old
 end
 
+function _departing_rate(pair::AbstractMatrix, p, pop, i, j, states, period, was, now)
+  return _pair_rate(pair, p, pop, i, j, states, period)
+end
+
 function _departing_rate(pair, p, pop, i, j, states, period, was, now)
   states[j] = was
   try
@@ -213,22 +228,41 @@ function _update_edge!(table, m, p, states, period, k, r, j, was, now)
                              from, before, after, recipients)
 end
 
-# Specialize the loop on a dense range or a sparse candidate list.
+# Specialize on the recipient collection before choosing the update.
 function _update_recipients!(table, m, p, states, period, k, r, j, was, now,
                              from, before, after, recipients)
-  total = table.total
+  update(mode) = _change_exposure!(table, m, p, states, period, k, r, j, was, now,
+                                   from, mode, recipients)
+  before || return update(Val(:arrive))
+  after || return update(Val(:depart))
+  return update(Val(:change))
+end
+
+# A state change may alter the pair rate even when both stages are
+# infectious. Select which contributions to evaluate outside the loop.
+function _change_exposure!(table, m, p, states, period, k, r, j, was, now,
+                           from, ::Val{mode}, recipients) where mode
+  before = mode !== :arrive
+  after = mode !== :depart
+  removed, added = _RateSum(), _RateSum()
   active = table.active
   slots, peaks = table.slots, table.slot_peak
+  # Check the column once. The states lookup below checks each
+  # recipient, including indices from sparse candidate lists.
+  offset = (k - 1) * length(states)
+  column = (offset + 1):(offset + length(states))
+  checkbounds(slots, column)
+  checkbounds(peaks, column)
   for i in recipients
     i != j && states[i] === from || continue
     # A local callback can distinguish two infectious stages.
     old = before ? _departing_rate(r.pair, p, m.population, i, j, states, period, was, now) : 0.0
     new = after ? _pair_rate(r.pair, p, m.population, i, j, states, period) : 0.0
     old == new && continue
-    slot = _slot(states, i, k)
-    previous = slots[slot]
+    slot = offset + i
+    previous = @inbounds slots[slot]
     remaining = previous - old
-    peak = peaks[slot]
+    peak = @inbounds peaks[slot]
     rebuild = before && (_cancellation(peak, remaining) || remaining < 0)
     value = if active == 0
       # After the last departure no roundoff can support another infection.
@@ -238,11 +272,15 @@ function _update_recipients!(table, m, p, states, period, k, r, j, was, now,
     else
       _checked_rate(remaining + new)
     end
-    slots[slot] = value
-    peaks[slot] = active == 0 || rebuild ? value : max(peak, value)
-    total = _add_rate(_add_rate(total, -previous), value)
+    @inbounds slots[slot] = value
+    @inbounds peaks[slot] = active == 0 || rebuild ? value : max(peak, value)
+    removed = _add_rate(removed, previous)
+    added = _add_rate(added, value)
   end
-  table.total = total
+  # Keep both sums compensated. A rounded rate difference can erase
+  # the remaining pressure after a dominant source leaves.
+  total = _add_rate(_add_rate(table.total, -removed.main), added.main)
+  table.total = _add_rate(_add_rate(total, -removed.residual), added.residual)
   return nothing
 end
 
@@ -256,12 +294,12 @@ function _table_jump!(table, m, p, states, period, i, edge)
   table.jumps += 1
   # Bound accumulated roundoff on long recurring paths. Summing slots
   # does not revisit any pair hazards.
-  if table.jumps >= max(32, length(states)) || _cancellation(table.total_peak, _value(table.total))
+  total = _value(table.total)
+  if !isfinite(total) || table.jumps >= max(32, length(states)) || _cancellation(table.total_peak, total)
     table.total = foldl(_add_rate, table.slots; init=_RateSum())
-    table.jumps = 0
-    table.total_peak = _value(table.total)
+    _reset_drift!(table)
   else
-    table.total_peak = max(table.total_peak, _value(table.total))
+    table.total_peak = max(table.total_peak, total)
   end
   return nothing
 end

@@ -129,6 +129,23 @@ end
   end
 end
 
+@testset "Exposure updates near the largest finite total" begin
+  # The total just after progression is exactly floatmax. Rounding the
+  # two changing recipients together can overflow a running sum first.
+  u = 2.0^970
+  outside = [floatmax(Float64) - 8u, u, 2u, 0.0]
+  weights = zeros(4,4)
+  weights[4,2], weights[4,3] = u, 4u
+  rates = (exposure=SourceRates(outside, weights), infection=1.0, removal=0.0)
+  pop = Population(DataFrame(id=1:4))
+  model = EpidemicModel(ILM, SEIR, pop, [:S,:S,:S,:E], (-1,1), rates; conditioning=:legacy)
+  h = History(model.graph, model.initial, model.window, [Event(1,4,:infection,0.0)])
+  work = LikelihoodWorkspace(model)
+  score = replay(model, h; workspace=work, incremental=true)
+  @test isfinite(score.epidemic) && score ≈ replay(model, h)
+  @test Pathogen._table_total(work.updates) == floatmax(Float64)
+end
+
 @testset "An isolated jump updates its affected neighbours only" begin
   n = 50
   pop = Population(DataFrame(id=1:n))
