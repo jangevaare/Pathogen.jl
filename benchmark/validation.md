@@ -1,8 +1,11 @@
 # Four-chain validation
 
 These experiments check inference on known targets and on a simulated SIR
-outbreak with uncertain source order. Run the scripts from the repository
-root. They write diagnostic CSVs and PNGs to the requested directories.
+outbreak with uncertain source order. A [separate three-person check](compact_sources.md)
+compares conventional and TN fits, then adds sequence evidence to test
+the joint, split and slice-based PhyloILM updates.
+
+Run the scripts from the repository root. They write diagnostic CSVs and PNGs to the requested directories.
 They do not save chains. Use `PATHOGEN_PILOT=true` for shorter runs to
 check compilation, timing and memory.
 
