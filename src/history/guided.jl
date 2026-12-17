@@ -60,7 +60,9 @@ function _guided_reports(problem, i, requirements)
     local_law = DelayedReports(law.transitions, Dict(i => coverage); delay=law.delay,
                                detection=law.detection, suppress_on=law.suppress_on,
                                force=law.force, recurrent=law.recurrent)
-    push!(reports, (local_law, personal))
+    if !isempty(personal) || (law.detection isa Real && law.delay isa UnivariateDistribution)
+      push!(reports, (local_law, personal))
+    end
     isempty(personal) && continue
 
     # With anonymous recurrent reports, the kth report requires at least k
@@ -111,7 +113,7 @@ function _reachable_states(g, initial)
   return reached
 end
 
-function _guided_conflicts(problem, i, evidence, reachable, indices)
+function _guided_conflicts(problem, i, evidence, visits, reachable, indices)
   m = problem.model
   g = m.graph
   pins = Dict{Float64,Transition}()
@@ -132,7 +134,7 @@ function _guided_conflicts(problem, i, evidence, reachable, indices)
 
   start = m.window[1]
   possible = Set([m.initial[i]])
-  for time in sort!(union(collect(keys(evidence.visits)), collect(keys(pins))))
+  for time in sort!(union(collect(keys(visits)), collect(keys(pins))))
     if time > start
       possible = union((reachable[s] for s in possible)...)
     end
@@ -142,14 +144,34 @@ function _guided_conflicts(problem, i, evidence, reachable, indices)
         throw(ArgumentError("Pinned transition $(pin.name) at $time is unreachable for individual $i"))
       possible = Set([pin.to])
     end
-    if haskey(evidence.visits, time)
-      emission = evidence.visits[time]
+    if haskey(visits, time)
+      emission = visits[time]
       filter!(s -> isfinite(emission[indices[s]]), possible)
       isempty(possible) &&
         throw(ArgumentError("Observation at $time is unreachable for individual $i"))
     end
   end
   return nothing
+end
+
+# A reporting callback can depend on someone whose path has yet to be
+# drawn. Use only necessary timing and suppression constraints in that
+# case. Score the callback on the complete roster before accepting a start.
+function _guide_report_score(path, law, data, p, i)
+  if law.detection isa Real && law.delay isa UnivariateDistribution
+    return observation_loglikelihood(path, law, data, p)
+  end
+  isempty(data) && return 0.0
+  onsets = _report_onsets(path, law, i)
+  for r in data
+    matched = any(onsets) do row
+      onset, stop, k = row
+      (r.occurrence == 0 || k == r.occurrence) &&
+        _report_time_supported(r.time, onset.time, stop, law.coverage[i])
+    end
+    matched || return -Inf
+  end
+  return 0.0
 end
 
 function _guide_local(rng, work, problem, h, p, i, evidence, indices, initializer, exposure;
@@ -177,7 +199,7 @@ function _guide_local(rng, work, problem, h, p, i, evidence, indices, initialize
     isempty(evidence.reports) && return path
     score = 0.0
     for (law, data) in evidence.reports
-      score += observation_loglikelihood(path, law, data, p)
+      score += _guide_report_score(path, law, data, p, i)
     end
     isfinite(score) && push!(candidates, path => score)
   end
@@ -278,47 +300,43 @@ function _repair_guide_jump(rng, work, problem, h, p, event, evidence, indices, 
   return nothing
 end
 
-function _guided_start(rng, problem, p, fixed, initializer::GuidedStart, attempts)
+function _guided_start(rng, problem, p, fixed, initializer::GuidedStart, disperse::Bool)
   m = problem.model
   work = LikelihoodWorkspace(m)
   indices = Dict(s => j for (j, s) in enumerate(m.graph.states))
   evidence = Dict(i => _guided_evidence(problem, p, i) for i in problem.hidden)
   reachable = Dict(s => _reachable_states(m.graph, s) for s in m.graph.states)
   for i in problem.hidden
-    _guided_conflicts(problem, i, evidence[i], reachable, indices)
+    # A visit impossible at one prior draw can be possible at another.
+    # Use the actual emissions for sampling and only parameter-independent
+    # ones to conclude that a start is structurally impossible.
+    visits = disperse ? _sample_emissions(problem, i, _path_visits(problem, p, i; fixed_only=true)) :
+                        evidence[i].visits
+    _guided_conflicts(problem, i, evidence[i], visits, reachable, indices)
   end
   hidden = Set(problem.hidden)
   held = fixed === nothing ? Event[] : [e for e in fixed if !(e.individual in hidden)]
-  base = History(m.graph, m.initial, m.window, held)
-  conflict = "the combined observations and source constraints"
-  for _ in 1:attempts
-    path = base
-    budget = Ref(initializer.backtracks)
-    people = shuffle(rng, problem.hidden)
-    sort!(people; by=i -> evidence[i].deadline, alg=MergeSort)
-    for i in people
-      # An earlier support repair can already have constructed this path
-      # under the same local evidence. Preserve its incoming exposures.
-      isempty(events_for(path, i)) || continue
-      path = _guide_subject(rng, work, problem, path, p, i, evidence, indices, initializer, budget)
-      if path === nothing
-        deadline = evidence[i].deadline
-        conflict = isfinite(deadline) ? "individual $i with evidence at or before $deadline" :
-                   "individual $i over follow-up"
-        break
-      end
+  path = History(m.graph, m.initial, m.window, held)
+  budget = Ref(initializer.backtracks)
+  people = shuffle(rng, problem.hidden)
+  sort!(people; by=i -> evidence[i].deadline, alg=MergeSort)
+  for i in people
+    # An earlier support repair can already have constructed this path
+    # under the same local evidence. Preserve its incoming exposures.
+    isempty(events_for(path, i)) || continue
+    path = _guide_subject(rng, work, problem, path, p, i, evidence, indices, initializer, budget)
+    if path === nothing
+      deadline = evidence[i].deadline
+      detail = isfinite(deadline) ? "with evidence at or before $deadline" : "over follow-up"
+      throw(StartExhausted("No supported path for individual $i $detail"))
     end
-    path === nothing && continue
-    unsupported = _unsupported_guide_jump(work, m, path, p)
-    while unsupported !== nothing
-      e = unsupported
-      conflict = "individual $(e.individual)'s $(e.transition) at $(e.time) has no supported hazard or source"
-      path = _repair_guide_jump(rng, work, problem, path, p, e, evidence, indices, initializer, budget)
-      path === nothing && break
-      unsupported = _unsupported_guide_jump(work, m, path, p)
-    end
-    path === nothing && continue
-    _candidate(work, problem, path, p) === nothing || return path
   end
-  throw(StartExhausted("Guided initialization exhausted $attempts attempts; last conflict involved $conflict"))
+  e = _unsupported_guide_jump(work, m, path, p)
+  while e !== nothing
+    path = _repair_guide_jump(rng, work, problem, path, p, e, evidence, indices, initializer, budget)
+    path === nothing && throw(StartExhausted(
+      "No supported hazard or source for individual $(e.individual)'s $(e.transition) at $(e.time)"))
+    e = _unsupported_guide_jump(work, m, path, p)
+  end
+  return path
 end

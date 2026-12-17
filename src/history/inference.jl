@@ -191,7 +191,7 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
     p = _start_parameters(rng, problem, parameters, disperse)
     if guided
       try
-        h = _guided_start(rng, problem, p, history, initializer, 1)
+        h = _guided_start(rng, problem, p, history, initializer, disperse)
       catch err
         err isa StartExhausted || rethrow()
         conflict = err.reason
@@ -204,6 +204,7 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
     end
     score = _candidate(work, problem, h, p)
     if score === nothing
+      guided && (conflict = "The assembled paths conflict with the observations or source constraints")
       history !== nothing && !guided && break
       continue
     end

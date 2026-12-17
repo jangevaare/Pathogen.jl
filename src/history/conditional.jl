@@ -42,11 +42,15 @@ function _path_requirements(problem, i)
           for k in sort!(collect(keys(windows)))]
 end
 
-function _path_visits(problem, p, i)
+function _path_visits(problem, p, i; fixed_only=false)
   states = problem.model.graph.states
   visits = Dict{Float64,Vector{Float64}}()
   for (law, data) in _observations(problem.law, problem.data)
     law isa VisitSchedule || continue
+    if fixed_only && !(law.sensitivity isa Real && law.specificity isa Real &&
+                       law.missed isa Union{Real,AbstractVector{Bool}})
+      continue
+    end
     for (k, (person, time)) in enumerate(law.visits)
       person == i || continue
       emission = get!(() -> zeros(length(states)), visits, _time_key(time))

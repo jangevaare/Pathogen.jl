@@ -99,3 +99,38 @@ end
   @test occursin("individual 1", sprint(showerror, failure))
   @test isempty(unsupported.markov_chains)
 end
+
+@testset "A dispersed start can retry after a parameter-dependent conflict" begin
+  pop = Population(DataFrame(id=[1]))
+  model = EpidemicModel(ILM, DiseaseGraph(:SIS), pop, [:I], (0,1), (acquire=0.0, recover=0.5))
+  visits = VisitSchedule([(1, 0.0)]; sensitivity=(i,t,p) -> p.s < 0.5 ? 0.0 : 1.0)
+  prior = Uniform(0,1)
+  fit = MCMC(model, visits, [true]; parameters=(s=0.75,), priors=(s=prior,))
+  # Select an unsupported first draw on the current Julia runtime.
+  seed = findfirst(1:128) do k
+    stream = MersenneTwister(first(rand(StableRNG(k), UInt64, 1)))
+    rand(stream, prior) < 0.5
+  end
+  init = GuidedStart(refinement=0)
+  @test_throws Pathogen.StartExhausted start!(StableRNG(seed), fit; initializer=init, attempts=1)
+  start!(StableRNG(seed), fit; initializer=init, attempts=48)
+  @test first(fit.markov_chains).current.parameters.s >= 0.5
+  start!(StableRNG(seed), fit; initializer=GuidedStart(disperse=false), attempts=1)
+  @test last(fit.markov_chains).current.parameters.s == 0.75
+end
+
+@testset "Score reporting callbacks on the complete roster" begin
+  model = EpidemicModel(ILM, SI, Population(DataFrame(id=1:2)), [:S,:S], (0,1),
+                        (infection=SourceRates(1.0, zeros(2,2)),))
+  # The first person's report is possible only after constructing a
+  # later acquisition in the other person's path.
+  observed(h, e, p) = any(other -> other.time > 0.7, events_for(h, 2)) ? 1.0 : 0.0
+  reports = DelayedReports([:infection], Dict(1 => [(0.0,1.0)]);
+                           delay=Uniform(0.1,0.2), detection=observed)
+  fit = MCMC(model, reports, [Report(1,0.5)]; constraints=[EventWindow(2,:infection,0.7,1.0)])
+  start!(StableRNG(23), fit; initializer=GuidedStart(refinement=0), attempts=16)
+  draw = first(fit.markov_chains).current
+  @test 0.3 <= first(draw.history).time <= 0.4
+  @test first(events_for(draw.history, 2)).time > 0.7
+  @test isfinite(sum(replay(fit, draw)))
+end
