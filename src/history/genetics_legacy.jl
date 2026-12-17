@@ -13,14 +13,17 @@ end
 
 _tree_start_time(events::Events, dates) = _tree_start_time(History(events), dates)
 
-function _legacy_genealogy(events, observations, network)
+function _legacy_genealogy(events, observations, network; strict=true)
   dates = observations isa EventObservations ? observations.infection : observations
   length(dates) == individuals(events) ||
     throw(DimensionMismatch("Observation dates must match the roster"))
   h = History(events)
   samples = _legacy_samples(observations)
   links = _episode_links(h, network)
-  part = first(_checked_genealogy(h, links, samples, :legacy))
+  build = strict ? _checked_genealogy : _genealogy
+  parts = build(h, links, samples, :legacy)
+  parts === nothing && return nothing, samples
+  part = first(parts)
   introductions = length(part.tree.nodes[1].out)
   if introductions > 1
     @warn "Current support is intended for a single initial event with no external exposures" ExternalExposures=introductions
@@ -45,7 +48,10 @@ function generate(::Type{Tree}, events::Events{S},
 end
 
 function _sequence_data(events, observations, network)
-  part, samples = _legacy_genealogy(events, observations, network)
+  # A legal date proposal under the hard bounds can still precede
+  # its ancestor or put an acquisition after sample collection.
+  part, samples = _legacy_genealogy(events, observations, network; strict=false)
+  part === nothing && return nothing, nothing
   isempty(samples) && throw(ArgumentError("PhyloILM requires at least one sequence"))
   sequences = _alignment(samples, typeof(first(samples).sequence))
   return part.tree, _leaf_sequences(part, sequences)

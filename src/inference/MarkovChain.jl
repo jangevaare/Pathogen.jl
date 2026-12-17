@@ -49,6 +49,7 @@ mutable struct _CourseTuning
   Σsm::Union{Nothing,OnlineStats.CovMatrix}
   adapted_Σrp::Union{Nothing,Matrix{Float64}}
   adapted_Σsm::Union{Nothing,Matrix{Float64}}
+  needs_replay::Bool
 end
 
 mutable struct _MoveStats
@@ -193,25 +194,28 @@ function Base.propertynames(mc::MarkovChain{S}, private::Bool=false) where S
 end
 
 function _course_chain(::Type{M}, e::Events{S}, net, rp, sm, base, terms, prior, genetic) where {S,M}
+  needs_replay = prior === nothing || genetic === nothing || (M !== ILM && isempty(terms))
+  prior = something(prior, 0.0)
+  genetic = something(genetic, 0.0)
   score = HistoryScore(base - prior - genetic, terms === nothing ? 0.0 : sum(terms),
                        0.0, prior, genetic)
   draw = HistoryDraw(e, (risk=rp, substitution=sm), net, score)
   tuning = _CourseTuning(terms, OnlineStats.CovMatrix(),
-                         sm === nothing ? nothing : OnlineStats.CovMatrix(), nothing, nothing)
+                         sm === nothing ? nothing : OnlineStats.CovMatrix(), nothing, nothing, needs_replay)
   return _chain(S, M, draw, nothing, tuning)
 end
 
-MarkovChain{S,ILM}(e::Events{S}, rp::RiskParameters{S}, base::Float64; prior=0.0) where S =
+MarkovChain{S,ILM}(e::Events{S}, rp::RiskParameters{S}, base::Float64; prior=nothing) where S =
   _course_chain(ILM, e, nothing, rp, nothing, base, nothing, prior, 0.0)
 
 function MarkovChain{S,TNILM}(e::Events{S}, n::TransmissionNetwork, rp::RiskParameters{S},
-                              base::Float64; network_logprobabilities=Float64[], prior=0.0) where S
+                              base::Float64; network_logprobabilities=Float64[], prior=nothing) where S
   return _course_chain(TNILM, e, n, rp, nothing, base, network_logprobabilities, prior, 0.0)
 end
 
 function MarkovChain{S,PhyloILM}(e::Events{S}, n::TransmissionNetwork, rp::RiskParameters{S},
                                  sm::NASM, base::Float64; network_logprobabilities=Float64[],
-                                 prior=0.0, genetic=0.0) where S
+                                 prior=nothing, genetic=nothing) where S
   return _course_chain(PhyloILM, e, n, rp, sm, base, network_logprobabilities, prior, genetic)
 end
 
@@ -221,23 +225,24 @@ function TransmissionNetworkDistribution(x::MarkovChain{S}; burnin::Int64=0, thi
   return TNDistribution(x.transmission_network[1+burnin:thin:end])
 end
 
-# Direct constructors can omit the assignment terms. Populate them before
-# the first network-conditioned transition.
-function _ensure_network_probabilities!(mc::MarkovChain, mcmc, work, cache)
-  if isempty(mc.network_logprobabilities)
-    d = mc.current
-    events, net = getfield(d, :history), getfield(d, :sources)
-    _, rates, transmissions = loglikelihood(d.parameters.risk, mcmc.risk_functions,
-      events, mcmc.population, mcmc.starting_states;
-      loglikelihood_output=false, transmission_rate_cache=cache, workspace=work)
-    terms = _network_logprobabilities(net, rates, mcmc.transmission_network_prior,
-                                      transmissions, mcmc.starting_states)
-    isfinite(sum(terms)) || throw(ArgumentError("The starting network has zero conditional probability"))
-    mc.tuning.network_logprobabilities = terms
-    mc.current = HistoryDraw(events, d.parameters, net, _with_source(d.score, sum(terms)))
-    if !isempty(mc.saved_sweeps) && last(mc.saved_sweeps) == mc.iterations
-      mc.draws[end] = _snapshot(mc.current)
-    end
+# A manually constructed chain can supply only the combined density. Recover
+# its components before any transition uses the prior, sequence or source terms.
+function _ensure_course_score!(mc::MarkovChain{S,M}, fit) where {S,M}
+  mc.tuning.needs_replay || return mc.network_logprobabilities
+  d = mc.current
+  score = replay(fit, d)
+  isfinite(sum(score)) || throw(ArgumentError("The starting state has zero posterior support"))
+  terms = nothing
+  if M !== ILM
+    h, p = d.history, d.parameters
+    terms = zeros(length(h.initial))
+    _source_score(_course_model(fit, h, p), h, p, d.sources, terms)
   end
-  return mc.network_logprobabilities
+  mc.current = HistoryDraw(getfield(d, :history), d.parameters, getfield(d, :sources), score)
+  mc.tuning.network_logprobabilities = terms
+  if !isempty(mc.saved_sweeps) && last(mc.saved_sweeps) == mc.iterations
+    mc.draws[end] = _snapshot(mc.current)
+  end
+  mc.tuning.needs_replay = false
+  return terms
 end

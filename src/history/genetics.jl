@@ -296,6 +296,43 @@ function _leaf_sequences(part, sequences::Dict{Int,T}) where T
   return Dict{Int64,T}(node => sequences[id] for (id, node) in part.leaves)
 end
 
+# Closed forms for P(t) can lose all significant digits in a difference
+# of exponentials. At t = 0, even roundoff of order eps() can give
+# contradictory samples positive support or a negative probability.
+struct _BranchModel{M<:NASM} <: NASM
+  model::M
+end
+PhyloModels._π(b::_BranchModel) = PhyloModels._π(b.model)
+
+function PhyloModels.P(b::_BranchModel, t::Float64)
+  p = P(b.model, t)
+  iszero(t) && return one(p)
+  if b.model isa Union{JC69, K80, F81, F84, HKY85, TN93, GTR}
+    if all(i -> p[i,i] > 1 - sqrt(eps(Float64)), 1:4) || minimum(p) < 0.0
+      q = Q(b.model)
+      scale = -minimum(q)
+      iszero(scale) && return one(p)
+      mean = scale * t
+      if mean <= 1e-4
+        # Uniformization gives a sum of nonnegative terms. Even a
+        # symmetric matrix exponential can lose tiny off-diagonals
+        # when it reconstructs nearly equal eigenvalues.
+        step = one(q) + q ./ scale
+        term = total = one(q)
+        for k in 1:32
+          term = (mean / k) * (term * step)
+          next = total + term
+          next == total && return exp(-mean) * total
+          total = next
+        end
+        error("Invalid substitution generator for a short branch")
+      end
+      return typeof(p)(exp(Matrix(q) * t))
+    end
+  end
+  return p
+end
+
 function _logdot4(weights, values, j)
   peak = -Inf
   for i in 1:4
@@ -336,7 +373,10 @@ function _logspace_pruning!(work, model, frequencies)
   return sum(work.multiplicities[j] * _logdot4(prior, root, j) for j in axes(root, 2))
 end
 
-function _sequence_loglikelihood(tree, model, data)
+_sequence_loglikelihood(::Nothing, model, ::Nothing) = -Inf
+
+function _sequence_loglikelihood(tree, substitution, data)
+  model = _BranchModel(substitution)
   work = PhyloModels.LikelihoodWorkspace(tree, data)
   score = PhyloModels.loglikelihood!(work, model, data)
   # A long alignment can have a very negative total even when every
@@ -370,15 +410,16 @@ end
 # rows, P[parent, child]. These agree for symmetric models. For unequal
 # stationary frequencies, use the rows to keep simulation and scoring aligned.
 function _simulate_sequences(rng, ::Type{T}, tree, model, n) where T
+  branches = _BranchModel(model)
   if model isa Union{JC69,K80}
-    return PhyloModels.simulate(rng, T, tree, model, n)
+    return PhyloModels.simulate(rng, T, tree, branches, n)
   end
   order = postorder(tree)
   data = Dict{Int64,T}(last(order) => rand(rng, T, model, n))
   for node in Iterators.drop(Iterators.reverse(order), 1)
     edge = tree.branches[first(tree.nodes[node].in)]
     parent = data[edge.source].data
-    p = P(model, edge.length)
+    p = P(branches, edge.length)
     rows = [Weights(collect(p[i, :])) for i in 1:4]
     child = falses(4, n)
     for j in 1:n

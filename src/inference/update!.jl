@@ -85,7 +85,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
     throw(ArgumentError("Network-conditioned moves require a TNILM"))
   work = likelihood_workspace === nothing ? LikelihoodWorkspace(T, individuals(mcmc.population), M) : likelihood_workspace
   conventional == (work.course.transmission_rates === nothing) || throw(ArgumentError("Wrong workspace for $M"))
-  new_terms = conventional ? nothing : _ensure_network_probabilities!(mc, mcmc, work, transmission_rate_cache)
+  new_terms = _ensure_course_score!(mc, mcmc)
   new_tr_cache = transmission_rate_cache
   new_events = getfield(mc.current, :history)
   new_rp = mc.current.parameters.risk
@@ -224,7 +224,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
   risk_update === nothing || split_parameters ||
     throw(ArgumentError("A PhyloILM risk_update requires split_parameters=true"))
   work = likelihood_workspace === nothing ? LikelihoodWorkspace(T, individuals(mcmc.population)) : likelihood_workspace
-  new_terms = _ensure_network_probabilities!(mc, mcmc, work, transmission_rate_cache)
+  new_terms = _ensure_course_score!(mc, mcmc)
   new_tr_cache = transmission_rate_cache
   new_events, new_rp = getfield(mc.current, :history), mc.current.parameters.risk
   new_sm, new_network = mc.current.parameters.substitution, getfield(mc.current, :sources)
