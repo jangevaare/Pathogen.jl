@@ -5,9 +5,10 @@ outbreak with uncertain source order. A [separate three-person check](compact_so
 compares conventional and TN fits, then adds sequence evidence to test
 the joint, split and slice-based PhyloILM updates.
 
-Run the scripts from the repository root. They write diagnostic CSVs and PNGs to the requested directories.
-They do not save chains. Use `PATHOGEN_PILOT=true` for shorter runs to
-check compilation, timing and memory.
+Run the scripts from the repository root. They write diagnostic CSVs
+and PNGs to the requested directories. They do not save chains.
+Use `PATHOGEN_PILOT=true` for shorter runs to check compilation,
+timing and memory.
 
 ```sh
 julia --project=examples -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
@@ -24,6 +25,15 @@ Pathogen 0.6.0 and MCMCDiagnosticTools 0.3.20. Each Julia process was
 pinned to one logical CPU on an Intel Xeon Gold 5118. Timings describe
 this shared Linux machine. Use the exact targets and uncertainty estimates
 for a numerical comparison on another machine.
+
+I repeated all three experiments at
+`d11bcd897bb5902b0bce3a38b02bb3320697337c` in the same Julia environment.
+All full-length estimates and diagnostics agreed to within relative
+tolerance 10⁻¹⁰ or absolute tolerance 10⁻¹². This comparison excludes
+timings, throughput and prefixes selected by elapsed time. The 12
+[original likelihood](likelihood.jl) scores matched the merged base at
+printed precision. The [history benchmark](history.md) reproduced the
+scores and retained storage figures for all 60 configurations.
 
 The [diagnostic code](diagnostics.jl) uses every production draw for
 rank-normalized split R̂, bulk and tail effective sample sizes (ESS) and
@@ -92,12 +102,14 @@ by a likelihood correction.
 ### Interaction, dates and conditional attribution
 
 The [SIS visit example](../examples/sis_visits.jl) generates the interacting
-data with seed 618. The validation fixes the realized values so changing
-a simulator's random stream cannot change the target. Both people start
-susceptible. Each faces external pressure 0.5 plus 1 when the other is
-infectious, with recovery rate 0.5. Person 2 acquired infection at
-0.6762752085397787 and did not recover during follow-up. Person 1 tests
-negative at *T*/3, misses the visit at 2*T*/3 and tests negative at *T*.
+data with `MersenneTwister(618)` on Julia 1.13.5. Random streams can
+change across Julia versions. The validation fixes the observed values
+and the known path, so a change of stream cannot change the target.
+Both people start susceptible. Each faces external pressure 0.5 plus
+1 when the other is infectious, with recovery rate 0.5. Person 2 acquired
+infection at 0.6762752085397787 and did not recover during follow-up.
+Person 1 tests negative at *T*/3, misses the visit at 2*T*/3 and tests
+negative at *T*.
 Person 2 tests negative at *T*/3 and positive at *T*.
 
 An [independent matrix calculation](../test/interaction_oracle.jl)
