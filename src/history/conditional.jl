@@ -94,15 +94,27 @@ end
 # For a state-local model, only new exposure from the focal person
 # changes the waiting law for the rest of the roster. Accumulate this
 # directly. Subtracting two population totals could erase it completely.
-function _outgoing(row, m, p, states, period, i, k, r)
-  r isa SourceRates || return 0.0
+function _outgoing(total, row, m, p, states, period, i, k, r)
+  r isa SourceRates || return total
   from = m.graph.transitions[k].from
-  total = _RateSum()
   for j in _recipients(row, states, i)
     j != i && states[j] === from || continue
     total = _add_rate(total, _pair_rate(r.pair, p, m.population, j, i, states, period))
   end
-  return _checked_rate(_value(total))
+  return total
+end
+
+# Remove common survival costs before rounding to a single Float64.
+# Different infectious stages may share some very large pair rates.
+function _relative_exits!(other_exit, totals)
+  smallest = first(totals)
+  for total in totals
+    _log_difference(total, smallest) < 0 && (smallest = total)
+  end
+  for s in eachindex(totals)
+    other_exit[s] = _checked_rate(_log_difference(totals[s], smallest))
+  end
+  return other_exit
 end
 
 function _focal_rates!(states, m, p, i, period, reverse)
@@ -110,6 +122,7 @@ function _focal_rates!(states, m, p, i, period, reverse)
   rates = zeros(length(graph.transitions))
   other_exit = zeros(length(graph.states))
   exit = similar(other_exit)
+  totals = reverse === nothing ? nothing : fill(_RateSum(), length(other_exit))
   for (s, state) in enumerate(graph.states)
     states[i] = state
     focal = 0.0
@@ -121,11 +134,11 @@ function _focal_rates!(states, m, p, i, period, reverse)
     exit[s] = _checked_rate(focal)
     if reverse !== nothing && state in graph.infectious
       for (k, r) in enumerate(values(m.rates))
-        other_exit[s] += _outgoing(reverse[k], m, p, states, period, i, k, r)
+        totals[s] = _outgoing(totals[s], reverse[k], m, p, states, period, i, k, r)
       end
     end
   end
-  other_exit .-= minimum(other_exit)
+  totals === nothing || _relative_exits!(other_exit, totals)
   return rates, exit, other_exit
 end
 
@@ -157,13 +170,7 @@ function _trajectory_rates!(work, m, p, i, period, include_others)
       end
     end
   end
-  smallest = first(totals)
-  for total in totals
-    _log_difference(total, smallest) < 0 && (smallest = total)
-  end
-  for s in eachindex(totals)
-    other_exit[s] = _checked_rate(_log_difference(totals[s], smallest))
-  end
+  _relative_exits!(other_exit, totals)
   return rates, exit, other_exit
 end
 

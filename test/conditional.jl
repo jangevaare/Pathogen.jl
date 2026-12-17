@@ -140,7 +140,7 @@ using SparseArrays
   candidates = [[4], [1,3], Int[], Int[], [1]]
   lazy = LocalRate((p,pop,i,j,states,period) -> graph_rates[j,i])
   h = History(g, fill(:S,5), (0,3), [Event(1,3,:acquire,0.4), Event(2,4,:acquire,0.8),
-      Event(3,2,:acquire,1.2), Event(4,3,:recover,1.8), Event(5,2,:recover,2.1),
+      Event(7,1,:acquire,0.9), Event(3,2,:acquire,1.2), Event(4,3,:recover,1.8), Event(5,2,:recover,2.1),
       Event(6,2,:acquire,2.5)])
   indices = Dict(:S => 1, :I => 2)
   for rate in (SourceRates(0.5,graph_rates), SourceRates(0.5,lazy; candidates=candidates),
@@ -151,9 +151,29 @@ using SparseArrays
     sparse_support = rate.pair === graph_rates || rate.pair === lazy
     @test all(t -> any(x -> x.time == t, steps) == !sparse_support, (0.4, 1.8))
     @test any(x -> x.time == 0.8, steps)
+    # The incoming pressure after person 4 acquires is 1.5. The
+    # opportunity at 0.9 uses Ω = 1.5 × 1.5 for both possible states.
+    kernel = first(x.kernel for x in steps if x.time == 0.9)
+    @test exp(last(first(kernel.edges[2]))) ≈ 0.5 / 2.25
     @test exp.(first(x.emission for x in steps if x.time == 1.2)) ≈ [4.5,6.5]
     @test exp.(first(x.emission for x in steps if x.time == 2.5)) ≈ [0.5,2.5]
     @test sum(x.gap * x.other_exit[2] for x in steps) ≈ 3 * 3.0 + 2 * (1.2 + 0.4)
+  end
+end
+
+@testset "Infectious stages with shared exposure" begin
+  # A carrier can acquire another strain. Both stages expose person
+  # 2 equally, but only the second exposes person 3.
+  pop = Population(DataFrame(id=1:3))
+  g = DiseaseGraph([:carrier, :active], [Transition(:acquire, :carrier, :active; acquisition=true)];
+                   infectious=[:carrier, :active])
+  pair(p,pop,i,j,states,period) = i == 2 ? 1e20 : states[j] == :active ? 2.0 : 0.0
+  for risk in (pair, LocalRate(pair))
+    rate = SourceRates(0.5, risk; candidates=[Int[], [1], [1]])
+    m = EpidemicModel(ILM, g, pop, fill(:carrier, 3), (0,1), (acquire=rate,))
+    work = LikelihoodWorkspace(m)
+    Pathogen._reset!(work,m)
+    @test last(Pathogen._trajectory_rates!(work, m, NamedTuple(), 1, 1, true)) == [0,2]
   end
 end
 
