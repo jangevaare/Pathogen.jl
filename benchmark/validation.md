@@ -286,6 +286,42 @@ The risk parameters show much smaller changes in effective sample rate.
 This comparison concerns a particular data set and bounded SIR target.
 It gives no ranking for other data, recurrent graphs or genetic likelihoods.
 
+## Comparing Julia versions
+
+For a portable input check, run [the SIS input script](portable_inputs.jl)
+once in each Julia environment. Give the second run the first directory
+as a reference. From the repository root with the examples environment
+instantiated, run the following to check both modes locally.
+
+```sh
+inputs=$(mktemp -d)
+julia --project=examples benchmark/portable_inputs.jl "$inputs/first"
+julia --project=examples benchmark/portable_inputs.jl "$inputs/next" "$inputs/first"
+```
+
+For Julia before 1.13, use an environment with this checkout and
+StableRNGs.jl available on the load path. The recorded comparison
+used StableRNGs 1.1.0. It simulates two people with the SIS
+rates and visit schedule above, with seeds 618 through 681. A separate
+stream with seed increased by 10,000 draws the episode links. Simulation
+and observation share the data stream. A change to a sampling algorithm
+can still change the generated observations.
+
+The `inputs.tsv` file records the visits (`+`, `-` and `.` for positive,
+negative and missed), number of jumps and log scores. In `jumps.tsv`,
+`parent` and `parent_id` identify the source person and episode. Both are
+zero for external pressure and −1 for a recovery. The script compares
+discrete fields exactly and uses absolute and relative tolerances of
+10⁻¹² for times and scores. Its 100-sweep example checks the interface.
+It makes no comparison of sampled parameter values or fitted paths.
+
+Julia 1.1.1, 1.10.14, 1.13.5 and 1.15.0-DEV.1293 gave identical results
+for all 64 simulations, including 15 empty paths, 117 jumps, 24 internal
+links, 86 positive tests, 170 negative tests and 64 missed visits. The
+posterior tables above use a separate set of fixed observations. Switching from `MersenneTwister(618)` to `StableRNG(618)`
+changes the final result for person 1 from negative to positive on Julia
+1.13.5. Keep those data fixed when comparing fitted estimates.
+
 ## Matching benchmark revisions
 
 The recorded runs preceded upstream PR #61, which added a compatibility
