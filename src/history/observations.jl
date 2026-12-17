@@ -201,7 +201,7 @@ function DelayedReports(transitions, coverage; delay, detection=1.0,
                         Set{Symbol}(suppress_on), force, recurrent)
 end
 
-function _report_onsets(h::History, law::DelayedReports)
+function _check_reporting(h::History, law::DelayedReports)
   all(name -> haskey(h.graph.index, name), law.transitions) &&
     all(name -> haskey(h.graph.index, name), law.suppress_on) ||
     throw(ArgumentError("a reporting transition is missing from the disease graph"))
@@ -212,10 +212,17 @@ function _report_onsets(h::History, law::DelayedReports)
         throw(ArgumentError("coverage lies outside process follow-up"))
     end
   end
+  return nothing
+end
+
+function _report_onsets(h::History, law::DelayedReports, person=0)
+  # A single-person score is evaluated only after validating the full law.
+  person == 0 && _check_reporting(h, law)
+  events = person == 0 ? h : events_for(h, person)
   onsets = Tuple{Event,Float64,Int}[]
   pending = Dict{Int,Vector{Int}}()
-  counts = zeros(Int, individuals(h))
-  for event in h
+  counts = Dict{Int,Int}()
+  for event in events
     i = event.individual
     haskey(law.coverage, i) && !isempty(law.coverage[i]) || continue
     if event.transition in law.suppress_on && haskey(pending, i)
@@ -225,8 +232,8 @@ function _report_onsets(h::History, law::DelayedReports)
       end
       empty!(pending[i])
     end
-    if event.transition in law.transitions && (law.recurrent || counts[i] == 0)
-      counts[i] += 1
+    if event.transition in law.transitions && (law.recurrent || !haskey(counts, i))
+      counts[i] = get(counts, i, 0) + 1
       push!(onsets, (event, Inf, counts[i]))
       isempty(law.suppress_on) || push!(get!(Vector{Int}, pending, i), length(onsets))
     end

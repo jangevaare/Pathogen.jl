@@ -1,5 +1,5 @@
 # The problem travels to a worker without the other chains' saved histories.
-struct InferenceProblem{M,L,D,P,R,B}
+struct InferenceProblem{M,L,D,P,R,B,I}
   model::M
   law::L
   data::D
@@ -9,6 +9,7 @@ struct InferenceProblem{M,L,D,P,R,B}
   nmax::Int
   constraints::Vector{EventWindow}
   substitution_parameters::B
+  observation_index::I
 end
 
 # Each adaptive block has private moments and an absolute sweep counter.
@@ -80,7 +81,8 @@ function MCMC(m::EpidemicModel{M}, law=nothing, data=nothing;
     allunique(block) && all(k -> k isa Symbol && haskey(priors, k), block) ||
       throw(ArgumentError("Specify distinct substitution parameters with priors"))
   end
-  problem = InferenceProblem(m, law, data, p, priors, people, Int(nmax), _constraints(m, constraints), block)
+  problem = InferenceProblem(m, law, data, p, priors, people, Int(nmax), _constraints(m, constraints),
+                             block, _observation_index(law, data))
   links = M === ILM ? Nothing : Vector{Transmission}
   chain = MarkovChain{DiseaseGraph,M,HistoryDraw{typeof(p),links,History},_ParameterBlocks}
   return _fit(DiseaseGraph, M, problem, chain)
@@ -89,11 +91,7 @@ MCMC(obs::HistoryObservations; kwargs...) = MCMC(obs.model, obs.law, obs.data; k
 
 function _within_limit(problem, h)
   length(h) <= problem.nmax && return true
-  counts = zeros(Int, individuals(h))
-  for e in h
-    counts[e.individual] += 1
-  end
-  return all(i -> counts[i] <= problem.nmax, problem.hidden)
+  return all(i -> h.offsets[i+1] - h.offsets[i] <= problem.nmax, problem.hidden)
 end
 
 # The first supported start defines the data for people with known paths.
@@ -108,10 +106,14 @@ function _same_fixed_paths(fit, h)
   return fixed(reference) == fixed(h)
 end
 
-function _candidate(work, problem, h, p)
+function _candidate(work, problem, h, p, previous=nothing)
   h === nothing && return nothing
   _within_limit(problem, h) && _satisfies(h, problem.constraints) || return nothing
-  score = _score!(work, problem.model, h, p, problem.law, problem.data, problem.priors; incremental=true)
+  score = if previous === nothing
+    _score!(work, problem.model, h, p, problem.law, problem.data, problem.priors; incremental=true)
+  else
+    _edit_score!(work, problem, previous, h)
+  end
   isfinite(_marginal(score)) && _has_support(problem.model, h, p) || return nothing
   return score
 end
@@ -341,6 +343,14 @@ function _history_sweeps!(rng, mc, problem, n, moves, save_every, interval, unti
     state = mc.current
     for step in steps
       state = _apply_step(rng, step, problem, state, work, interval)
+    end
+    # Limit rounding drift from local differences. Use the absolute sweep
+    # so splitting a run never changes its numerical path.
+    if (mc.iterations + 1) % 256 == 0 && _has_local_rates(problem.model)
+      score = replay(problem.model, state.history, state.parameters; sources=state.sources,
+                     law=problem.law, data=problem.data, priors=problem.priors)
+      isfinite(sum(score)) || error("The current history has no support under full replay")
+      state = HistoryDraw(state.history, state.parameters, state.sources, score)
     end
     _advance!(mc, state, save_every)
     for step in steps

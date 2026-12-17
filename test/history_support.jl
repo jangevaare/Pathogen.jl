@@ -18,7 +18,10 @@ using Test, Pathogen, Random, StableRNGs
   iterate!(rng, fit, 40)
   draws = first(fit.markov_chains).draws
   @test length(unique([first(d.history).time for d in draws])) > 2
-  @test all(d -> d.score == replay(fit, d), draws)
+  # Accumulating differences of successive waiting times rounds in a
+  # different order from computing each waiting time afresh.
+  @test all(d -> isapprox(d.score, replay(fit, d); rtol=0, atol=32eps()), draws)
+  @test all(d -> d.score.observation == 0, draws)
   @test first(first(draws).history).id == 90
 
   pair = History(g, [:S, :S], (0, 1), [Event(84, 2, :infection, 0.25),
@@ -93,7 +96,7 @@ end
   @test_throws ArgumentError start!(rng, fit; history=blank)
   @test_throws ArgumentError start!(rng, fit, 2; history=retime(known, 91, 0.3), distributed=true)
   @test length(fit.markov_chains) == 2
-  @test all(c -> c.current.score == replay(fit, c.current), fit.markov_chains)
+  @test all(c -> isapprox(c.current.score, replay(fit, c.current); rtol=0, atol=32eps()), fit.markov_chains)
   fixed = MCMC(m; hidden=Int[])
   start!(rng, fixed; history=blank)
   @test_throws ArgumentError start!(rng, fixed; history=known)

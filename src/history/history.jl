@@ -28,6 +28,8 @@ struct History
   window::Tuple{Float64,Float64}
   events::Vector{Event}
   ties::Symbol
+  offsets::Vector{Int}
+  order::Vector{Int}
 
   function History(graph::DiseaseGraph, initial, window, events=Event[]; ties::Symbol=:reject)
     start, stop = _window(window)
@@ -40,6 +42,9 @@ struct History
       sort!(ordered, by=e -> e.time)
     end
     current = copy(states)
+    # Index each person's chronological events without storing a second
+    # set of dates, or allocating an array for every person.
+    offsets = zeros(Int, length(states)+1)
     ids = Set{Int}()
     last = start
     for e in ordered
@@ -52,10 +57,24 @@ struct History
       haskey(graph.index, e.transition) || throw(ArgumentError("Unknown transition $(e.transition)"))
       edge = transition(graph, e.transition)
       current[i] === edge.from || throw(ArgumentError("Illegal transition $(edge.name) for person $i"))
+      offsets[i+1] += 1
       current[i] = edge.to
       last = e.time
     end
-    return new(graph, states, (start, stop), ordered, ties)
+    cumsum!(offsets, offsets)
+    order = Vector{Int}(undef, length(ordered))
+    next = copy(offsets)
+    for (k, e) in enumerate(ordered)
+      i = e.individual
+      next[i] += 1
+      order[next[i]] = k
+    end
+    return new(graph, states, (start, stop), ordered, ties, offsets, order)
+  end
+
+  function History(h::History)
+    return new(h.graph, copy(h.initial), h.window, copy(h.events), h.ties,
+               copy(h.offsets), copy(h.order))
   end
 end
 
@@ -63,12 +82,12 @@ individuals(h::History) = length(h.initial)
 Base.length(h::History) = length(h.events)
 Base.iterate(h::History, args...) = iterate(h.events, args...)
 Base.eltype(::Type{History}) = Event
-Base.copy(h::History) = History(h.graph, h.initial, h.window, h.events; ties=h.ties)
+Base.copy(h::History) = History(h)
 
 """Iterate over a person's jumps in time order."""
 function events_for(h::History, i::Integer)
   checkbounds(h.initial, i)
-  return (e for e in h if e.individual == i)
+  return (h.events[h.order[k]] for k in (h.offsets[i]+1):h.offsets[i+1])
 end
 
 """Iterate over acquisitions during follow-up, optionally for just person `i`."""

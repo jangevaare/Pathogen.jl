@@ -115,7 +115,7 @@ _move_kind(move::UpdateParameters, problem) = move.update === nothing ? :mh : :c
 # never mutates the current state or installs its scratch data on rejection.
 function _rescore(work, problem, draw, h, links=draw.sources)
   p = draw.parameters
-  score = _candidate(work, problem, h, p)
+  score = _candidate(work, problem, h, p, draw)
   score === nothing && return nothing
   joint = _joint_score(problem.model, h, p, links, score)
   return isfinite(sum(joint)) ? HistoryDraw(h, p, links, joint) : nothing
@@ -133,7 +133,7 @@ end
 # Exactly those joint source terms cancel. The genetic likelihood remains.
 function _path_accept(rng, work, problem, draw, proposed, logcorrection)
   m, p, old = problem.model, draw.parameters, draw.score
-  score = _candidate(work, problem, proposed, p)
+  score = _candidate(work, problem, proposed, p, draw)
   score === nothing && return _infeasible(work, _restore(rng, m, draw))
   correction = logcorrection isa Real ? logcorrection : logcorrection(score)
   isfinite(correction) || return _infeasible(work, _restore(rng, m, draw))
@@ -272,7 +272,7 @@ function apply_move(rng, step::WithSources, problem, draw, work)
   joint = EpidemicModel(TNILM, m.graph, m.population, m.initial, m.window, m.rates; changes=m.changes,
                         conditioning=m.conditioning)
   spec = InferenceProblem(joint, problem.law, problem.data, problem.parameters, problem.priors,
-                        problem.hidden, problem.nmax, problem.constraints, ())
+                        problem.hidden, problem.nmax, problem.constraints, (), problem.observation_index)
   state = _complete(rng, joint, draw.history, draw.parameters, draw.score)
   result = apply_move(rng, step.move, spec, state, work)
   return _complete(rng, m, result.history, result.parameters, result.score)

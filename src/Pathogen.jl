@@ -90,6 +90,7 @@ module Pathogen
   include("history/constraints.jl")
   include("history/sources.jl")
   include("history/replay.jl")
+  include("history/edits.jl")
   include("history/simulation.jl")
   include("history/moves.jl")
   include("history/inference.jl")

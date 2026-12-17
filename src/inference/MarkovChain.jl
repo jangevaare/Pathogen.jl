@@ -15,6 +15,9 @@ end
 
 _marginal(s::HistoryScore) = s.epidemic + s.observation + s.prior + s.genetic
 Base.sum(s::HistoryScore) = _marginal(s) + s.source
+function Base.isapprox(a::HistoryScore, b::HistoryScore; kwargs...)
+  return all(k -> isapprox(getfield(a, k), getfield(b, k); kwargs...), fieldnames(HistoryScore))
+end
 _with_source(s::HistoryScore, v) = HistoryScore(s.epidemic, v, s.observation, s.prior, s.genetic)
 
 """
