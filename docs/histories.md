@@ -418,3 +418,19 @@ including an exact one-person SIS calculation and a sensitivity check
 in the interacting population, see the [visit script](../examples/sis_visits.jl).
 The [notebook guide](../examples/README.md#compare-fits) covers diagnostics
 and the difference between a posterior interval and Monte Carlo error.
+
+### Repeating an analysis
+
+Record Julia and package versions along with seeds. A seed alone does not
+fix the random stream across Julia versions. Retain the visit schedule,
+results, known paths and initial states to compare inference on the same
+data. The [validation script](../benchmark/validation.jl) fixes these
+inputs. In the [SIS example](../examples/README.md) you can also pass
+`data_rng=StableRNG(618)` to generate the data with StableRNGs.jl.
+
+For one serial chain, pass the same RNG object to each call to
+`iterate!(rng, fit, n)` to keep control of that stream. For multiple
+chains, `start!` seeds a separate `MersenneTwister` for each chain.
+Moving a chain to a worker keeps its stream. Compare estimates across
+Julia versions using exact results and Monte Carlo errors, since even
+a stable RNG cannot fix changes in the sampling algorithm.

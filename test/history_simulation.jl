@@ -1,3 +1,5 @@
+using StableRNGs
+
 @testset "Competing exits, parallel causes and absorbing states" begin
   states = [:susceptible, :latent, :mild, :severe, :isolated, :recovered,
             :protected, :ward, :released]
@@ -24,7 +26,8 @@
   @test_throws ArgumentError EpidemicModel(PhyloILM, g, population, m.initial, m.window, rates)
   @test_throws ArgumentError EpidemicModel(ContinuousTimeILM, g, population, m.initial, m.window,
                                            (first=0.5,))
-  sim = simulate!(MersenneTwister(41), Simulation(m))
+  # This fixture needs a nonempty path for the nmax check below.
+  sim = simulate!(StableRNG(41), Simulation(m))
   @test sim.sources === nothing
   @test isfinite(sum(replay(m, sim.history)))
   @test sum(replay(m, sim.history)) ≈ sum(replay(reordered, sim.history))
@@ -32,7 +35,7 @@
   @test length(summary(sim.history).state) == 9
   @test length(Pathogen.RecipesBase.apply_recipe(Dict{Symbol,Any}(), sim.history)) == 9
   original = sim.history
-  @test_throws ArgumentError simulate!(MersenneTwister(41), sim; nmax=0)
+  @test_throws ArgumentError simulate!(StableRNG(41), sim; nmax=0)
   @test sim.history === original
   @test_throws ArgumentError observe(MersenneTwister(1), Simulation(m), VisitSchedule([(1, 1)]))
   visits = VisitSchedule([(1, 1), (1, 3)]; positive_states=[:mild, :severe], sensitivity=0.9)
@@ -50,7 +53,7 @@ end
   @test sum(replay(m, h)) == log(8.0)
   @test sum(replay(m, retime(h, 1, 1.9))) == -Inf
   @test sum(replay(m, History(g, [:S], m.window))) == -64.0
-  sim = simulate!(MersenneTwister(32), Simulation(m))
+  sim = simulate!(StableRNG(32), Simulation(m))
   @test length(sim.history) == 1
   @test first(sim.history).time > 2.0
   @test sum(replay(m, sim.history)) ≈ log(8.0) - 8 * (first(sim.history).time - 2)

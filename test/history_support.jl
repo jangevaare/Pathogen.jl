@@ -1,4 +1,4 @@
-using Test, Pathogen, Random
+using Test, Pathogen, Random, StableRNGs
 
 @testset "Occurrence labels are editing handles, not evidence" begin
   rng = MersenneTwister(114)
@@ -139,7 +139,7 @@ end
   g = DiseaseGraph(:SIRS)
   m = EpidemicModel(ContinuousTimeILM, g, Population(DataFrame(id=[1])), [:S], (0, 5),
                     (acquire=5.0, recover=5.0, wane=5.0))
-  h = simulate!(MersenneTwister(104), Simulation(m)).history
+  h = simulate!(StableRNG(104), Simulation(m)).history
   @test length(collect(acquisitions(h))) > 1
   @test [e.transition for e in h.events[1:4]] == [:acquire, :recover, :wane, :acquire]
   @test state_at(h, 1, h.events[3].time) == :S

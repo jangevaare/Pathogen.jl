@@ -34,6 +34,21 @@ julia --project=examples examples/hagelloch_ilm.jl
 julia --project=examples -e 'include("examples/slice_risk.jl"); display(summary(slice_example(); burnin=101))'
 ```
 
+When comparing Julia versions, keep the input data fixed. To generate
+the SIS visits with a separate stable stream, run this command after
+instantiating the examples environment.
+
+```sh
+julia --project=examples -e 'using StableRNGs; include("examples/sis_visits.jl"); sis_visits(; data_rng=StableRNG(618))'
+```
+
+The `data_rng` argument controls simulation and observation. The fit uses
+its own streams. Even with a stable generator, a change to a sampling
+algorithm can change the data. Save the realized visits, known paths and
+initial states for an exact comparison. The [validation script](../benchmark/validation.jl)
+fixes them explicitly and checks posterior estimates against analytic
+targets with Monte Carlo error.
+
 The [nine-state example](custom_course.jl) plots a simulated trajectory.
 To save it from a headless session use
 `GKSwstype=100 julia --project=examples -e 'include("examples/custom_course.jl"); savefig(custom_course(), "course.png")'`.

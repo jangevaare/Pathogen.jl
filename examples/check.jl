@@ -1,6 +1,6 @@
 # A short executable check of the examples, including the Plots recipes.
 # Run with GKSwstype=100 julia --project=examples examples/check.jl
-using Pathogen, Random, Plots
+using Pathogen, Random, Plots, StableRNGs
 
 include("sis_visits.jl")
 include("severity_reports.jl")
@@ -10,7 +10,7 @@ include("hagelloch_ilm.jl")
 include("slice_risk.jl")
 
 function check_examples()
-    sis = sis_visits(; sweeps=100, warmup=25)
+    sis = sis_visits(; data_rng=StableRNG(618), sweeps=100, warmup=25)
     @assert length(sis.interaction.markov_chains) == 4
     @assert any(ismissing, sis.observations.data)
     @assert all(c -> c.current.sources === nothing, sis.interaction.markov_chains)

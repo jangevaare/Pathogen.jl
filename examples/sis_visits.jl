@@ -1,7 +1,8 @@
 # julia --project=. examples/sis_visits.jl
 using Pathogen, Random, Statistics
 
-function sis_visits(rng=MersenneTwister(601); sweeps=20_000, warmup=500)
+function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
+                    sweeps=20_000, warmup=500)
     T = log(4.0)
     graph = DiseaseGraph([:S, :I], [
         Transition(:acquire, :S, :I; acquisition=true),
@@ -45,8 +46,8 @@ function sis_visits(rng=MersenneTwister(601); sweeps=20_000, warmup=500)
     display(summary(fit; burnin=warmup+1))
 
     # At this point either person can affect the other's risk. Simulate a
-    # separate population, using an independent seed for the synthetic data.
-    data_rng = MersenneTwister(618)
+    # separate population. The data stream is independent of the fit, so
+    # changing warmup or rerunning inference need not change the observations.
     pair = [0.0 1.0; 1.0 0.0]
     two = EpidemicModel(ContinuousTimeILM, graph, Population(DataFrame(id=[1, 2])),
                          [:S, :S], (0, T), (acquire=SourceRates(0.5, pair), recover=0.5))
