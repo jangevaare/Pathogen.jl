@@ -134,3 +134,29 @@ end
   @test first(events_for(draw.history, 2)).time > 0.7
   @test isfinite(sum(replay(fit, draw)))
 end
+
+@testset "A negative baseline visit does not prevent a later exposure" begin
+  pop = Population(DataFrame(id=1:2))
+  model = EpidemicModel(TNILM, SI, pop, [:S, :S], (0, 2),
+    (infection=SourceRates([0.0, 1.0], [0.0 0.0; 1.0 0.0]),))
+  # Individual 2 must acquire after their own negative and before the pin.
+  visits = VisitSchedule([(1, 0.0), (1, 0.1), (2, 0.3)])
+  fit = MCMC(model, visits, [false, false, false]; constraints=[EventWindow(1, :infection, 1.0)])
+  start!(StableRNG(35), fit; initializer=GuidedStart(), attempts=6)
+  d = first(fit.markov_chains).current
+  @test 0.3 < first(acquisitions(d.history, 2)).time < 1.0
+  @test first(acquisitions(d.history, 1)).time == 1.0
+  @test d.score ≈ replay(fit, d)
+end
+
+@testset "A rate can depend on an unobserved noninfectious state" begin
+  graph = DiseaseGraph([:early, :late], [Transition(:advance, :early, :late)])
+  rate(p, pop, i, states, period) = i == 2 || states[2] === :late ? 2.0 : 0.0
+  model = EpidemicModel(ILM, graph, Population(DataFrame(id=1:2)), [:early, :early], (0, 2),
+                        (advance=rate,))
+  fit = MCMC(model; constraints=[EventWindow(1, :advance, 1.0)])
+  start!(StableRNG(128), fit; initializer=GuidedStart(), attempts=32)
+  d = first(fit.markov_chains).current
+  @test state_at(d.history, 2, 1.0) == :late
+  @test d.score ≈ replay(fit, d)
+end

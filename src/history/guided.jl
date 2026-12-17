@@ -92,8 +92,12 @@ function _guided_evidence(problem, p, i)
   for requirement in requirements, (_, hi) in values(requirement.windows)
     deadline = min(deadline, hi)
   end
+  # Only a visit that rules out staying in the initial state can
+  # require an upstream exposure. Keep all visits as path constraints.
+  m = problem.model
+  initial = findfirst(==(m.initial[i]), m.graph.states)
   for (time, emission) in visits
-    any(==(-Inf), emission) && (deadline = min(deadline, time))
+    emission[initial] == -Inf && (deadline = min(deadline, time))
   end
   return _GuidedEvidence(requirements, visits, reports, deadline)
 end
@@ -319,7 +323,11 @@ function _guided_start(rng, problem, p, fixed, initializer::GuidedStart, dispers
   path = History(m.graph, m.initial, m.window, held)
   budget = Ref(initializer.backtracks)
   people = shuffle(rng, problem.hidden)
-  sort!(people; by=i -> evidence[i].deadline, alg=MergeSort)
+  # For arbitrary callbacks even a noninfectious state can be a
+  # prerequisite. Try different construction orders across attempts.
+  if _has_local_rates(m)
+    sort!(people; by=i -> evidence[i].deadline, alg=MergeSort)
+  end
   for i in people
     # An earlier support repair can already have constructed this path
     # under the same local evidence. Preserve its incoming exposures.
