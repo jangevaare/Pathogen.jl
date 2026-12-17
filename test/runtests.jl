@@ -4,7 +4,9 @@ import PhyloTrees._treeplot
 include("display.jl")
 include("array_interfaces.jl")
 
-addprocs(3)
+# Multiple chains can share a worker. Use one extra process by default to
+# keep the combined Julia heaps small in constrained test environments.
+addprocs(parse(Int, get(ENV, "PATHOGEN_TEST_WORKERS", "1")))
 
 @everywhere using Pathogen
 @everywhere include(joinpath(@__DIR__, "risk_functions.jl"))
@@ -808,6 +810,8 @@ include("history_equivalence.jl")
 include("history_simulation.jl")
 include("history_inference.jl")
 include("history_moves.jl")
+include("conditional.jl")
+include("guided.jl")
 include("history_support.jl")
 include("conventional.jl")
 include("one_pass_support.jl")

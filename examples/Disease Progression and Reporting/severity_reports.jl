@@ -34,11 +34,12 @@ function severity_reports(rng=MersenneTwister(204);
     uncertain = MCMC(model, law, reports;
         parameters=merge(ascertainment, (severe=0.9,)), priors=(severe=Beta(90, 10),))
     for fit in (fixed, uncertain)
-        start!(rng, fit; history=simulation.history)
-        iterate!(rng, fit, sweeps)
+        # Reconstruct paths from the observed reports and surveillance windows.
+        start!(rng, fit; initializer=GuidedStart())
+        iterate!(rng, fit, sweeps; moves=(ConditionalPath(), UpdateParameters()))
     end
-    # A short illustration of the two fit specifications. This run starts at
-    # the simulated history and is too short for a convergence assessment.
+    # This short run illustrates the fit specifications. Use longer chains
+    # and check diagnostics before drawing conclusions about ascertainment.
     estimates = history_draws(uncertain, 1; burnin=1 + sweeps ÷ 2)
     println("Fixed severe ascertainment = ", ascertainment.severe)
     println("Short-run mean under the Beta(90, 10) prior = ", mean(estimates.severe))

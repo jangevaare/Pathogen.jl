@@ -133,47 +133,99 @@ end
 _snapshot(draw) = HistoryDraw(copy(draw.history), deepcopy(draw.parameters),
   draw.sources === nothing ? nothing : copy(draw.sources), draw.score)
 
-function _start_history(rng, problem, history, parameters, attempts)
+function _start_parameters(rng, problem, overrides, disperse)
+  p, priors = problem.parameters, problem.priors
+  if overrides !== nothing
+    all(k -> haskey(priors, k), keys(overrides)) ||
+      throw(ArgumentError("Only parameters with priors can vary between starts"))
+    p = _parameters_from_vector(p, priors, _parameter_vector(merge(p, overrides), priors))
+  elseif disperse && !isempty(priors)
+    p = _parameters_from_vector(p, priors, [rand(rng, prior) for prior in values(priors)])
+  end
+  isfinite(_parameter_prior(p, priors)) || throw(ArgumentError("Invalid initial parameters"))
+  return p
+end
+
+function _start_history(rng, problem, history, parameters, attempts, initializer, sources)
   m = problem.model
   work = LikelihoodWorkspace(m)
-  p = problem.parameters
-  if parameters !== nothing
-    all(k -> haskey(problem.priors, k), keys(parameters)) ||
-      throw(ArgumentError("Only parameters with priors can vary between starts"))
-    p = _parameters_from_vector(p, problem.priors, _parameter_vector(merge(p, parameters), problem.priors))
-  end
-  isfinite(_parameter_prior(p, problem.priors)) || throw(ArgumentError("Invalid initial parameters"))
+  guided = initializer isa GuidedStart
+  guided || initializer === :simulation ||
+    throw(ArgumentError("Choose GuidedStart() or :simulation as the initializer"))
   if history === nothing
     length(problem.hidden) == length(m.initial) ||
-      throw(ArgumentError("Supply the fixed paths in a starting history"))
+      throw(ArgumentError("Specify the fixed paths in a starting history"))
   else
     _check_history(m, history)
   end
-  for attempt in 1:attempts
-    h = history === nothing ? _propagate(rng, work, m, p, problem.nmax; fitting=true) : copy(history)
-    score = _candidate(work, problem, h, p)
-    if score !== nothing
-      draw = _complete(rng, m, h, p, score)
-      isfinite(sum(draw.score)) && return HistoryChain(draw, [_snapshot(draw)], rng)
-    end
-    history === nothing || (m isa EpidemicModel{PhyloILM} && score !== nothing) || break
+  if sources !== nothing
+    !(m isa EpidemicModel{ILM}) && sources isa AbstractVector{Transmission} ||
+      throw(ArgumentError("Starting links require TNILM or PhyloILM and a vector of transmissions"))
+    history !== nothing && !guided ||
+      throw(ArgumentError("Supply a complete history alongside starting links"))
   end
-  throw(ArgumentError("No supported starting history found. Supply a feasible history to start!"))
+  disperse = guided && initializer.disperse && parameters === nothing && !isempty(problem.priors)
+  conflict = "No supported starting history found"
+  for attempt in 1:attempts
+    p = _start_parameters(rng, problem, parameters, disperse)
+    if guided
+      try
+        h = _guided_start(rng, problem, p, history, initializer, 1)
+      catch err
+        err isa StartExhausted || rethrow()
+        conflict = err.reason
+        continue
+      end
+    elseif history === nothing
+      h = _propagate(rng, work, m, p, problem.nmax; fitting=true)
+    else
+      h = copy(history)
+    end
+    score = _candidate(work, problem, h, p)
+    if score === nothing
+      history !== nothing && !guided && break
+      continue
+    end
+    if sources === nothing
+      draw = _complete(rng, m, h, p, score)
+    else
+      z = collect(Transmission, sources)
+      draw = HistoryDraw(h, p, z, _joint_score(m, h, p, z, score))
+    end
+    if !isfinite(sum(draw.score))
+      sources === nothing || throw(ArgumentError("Initial links or dated samples are incompatible"))
+      conflict = "Dates, samples or parents have zero joint support"
+      continue
+    end
+    if guided
+      for pass in 1:initializer.refinement, i in shuffle(rng, problem.hidden)
+        draw = apply_move(rng, ConditionalPath(i), problem, draw, work)
+      end
+    end
+    # Always validate the start independently of any proposal scratch.
+    check = replay(m, draw.history, p; sources=draw.sources, law=problem.law,
+                   data=problem.data, priors=problem.priors)
+    isfinite(sum(check)) || error("Initialization returned an unsupported state")
+    state = HistoryDraw(draw.history, p, draw.sources, check)
+    return HistoryChain(state, [_snapshot(state)], rng)
+  end
+  guided && throw(StartExhausted("Search stopped after $attempts attempts. $conflict"))
+  throw(ArgumentError("$conflict. Supply a feasible history or choose GuidedStart()"))
 end
 
 """
     start!([rng,] fit, chains=1; history=nothing, parameters=nothing,
-           attempts=1000, distributed=false)
+           attempts=1000, distributed=false, initializer=:simulation, sources=nothing)
 
-Start independent chains. A supplied history must be supported. Otherwise
-simulate paths until a supported one is found. For dispersed starts, call
-repeatedly with different hidden histories or parameter overrides. Fixed
-trajectories must agree across starts. The initial state is saved as row
-one, before any sweeps.
+Start independent chains. Supply a supported history and optionally
+its transmission links, or use forward simulation. For strong evidence,
+`initializer=GuidedStart()` constructs hidden paths from observations.
+With guided starts a supplied history specifies only the non-hidden paths.
+Fixed paths must agree across starts. The first row is initialization.
 """
 function start!(rng::AbstractRNG, fit::HistoryMCMC, chains::Integer=1;
                 history=nothing, parameters=nothing, attempts::Integer=1000,
-                distributed::Bool=false)
+                distributed::Bool=false, initializer=:simulation, sources=nothing)
   chains > 0 && attempts > 0 || throw(ArgumentError("chains and attempts must be positive"))
   problem = _model_only(fit)
   if history !== nothing
@@ -181,7 +233,8 @@ function start!(rng::AbstractRNG, fit::HistoryMCMC, chains::Integer=1;
       throw(ArgumentError("Fixed paths differ from the first start. Use a separate fit for different data"))
   end
   seeds = rand(rng, UInt64, chains)
-  initialize_one(seed) = _start_history(MersenneTwister(seed), problem, history, parameters, attempts)
+  initialize_one(seed) = _start_history(MersenneTwister(seed), problem, history, parameters,
+                                         attempts, initializer, sources)
   results = distributed ? pmap(initialize_one, seeds) : map(initialize_one, seeds)
   append!(fit.markov_chains, results)
   return fit

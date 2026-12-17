@@ -93,6 +93,8 @@ module Pathogen
   include("history/genetics.jl")
   include("history/genetics_legacy.jl")
   include("history/moves.jl")
+  include("history/conditional.jl")
+  include("history/guided.jl")
   include("history/summary.jl")
   include("inference/replay.jl")
 
@@ -129,6 +131,7 @@ module Pathogen
     EpisodeID, Transmission, source_probabilities, sample_sources,
     HistoryDraw, history_draws, apply_move, ResamplePath, UpdateParameters,
     ShiftEventTime, SwapPaths, ResampleSources, WithSources,
+    GuidedStart, ConditionalPath,
     RiskFunctions, RiskParameters, RiskPriors,
     Population,
     AbstractTransmissionNetwork,
