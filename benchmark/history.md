@@ -1,6 +1,6 @@
 # Piecewise-constant history replay
 
-Run from the package root with the package environment instantiated. [Benchmark script](history.jl)
+Run the [benchmark script](history.jl) from the package root with the package environment instantiated. See the [revision table](validation.md#matching-benchmark-revisions) for the corresponding commits on this branch.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 JULIA_NUM_THREADS=1 julia --project=. benchmark/history.jl 100 200 400

@@ -2,9 +2,10 @@
 
 The four worked notebooks are the starting point for existing TN-ILM and
 PhyloILM users. Their calls and saved outputs are unchanged from
-`b61b50b`. If you want to keep the same likelihood, retain the course,
-observations, bounds, initial states and model choice. The new fixed-window
-interface changes how follow-up is scored.
+the handoff at `b61b50b` and the updated base at `f795a89`. To keep
+the same likelihood, retain the course, observations, bounds, initial
+states and model choice. The new fixed-window interface changes how
+follow-up is scored.
 
 ## Choose the analysis
 

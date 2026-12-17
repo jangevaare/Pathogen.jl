@@ -79,7 +79,8 @@ workflows only within the same observation model.
 
 The run used revision `d11bcd897bb5902b0bce3a38b02bb3320697337c`,
 Julia 1.13.5 and MCMCDiagnosticTools 0.3.20 on one logical CPU of the
-same [benchmark machine](validation.md). The dry run includes compilation
+same [benchmark machine](validation.md). See the [revision table](validation.md#matching-benchmark-revisions)
+for the corresponding commit on this branch. The dry run includes compilation
 and 20 sweeps per chain. It also exercises extraction before timing.
 All workflows use one process. Later dry runs reuse compiled methods.
 The production time covers all four chains. Extraction includes the

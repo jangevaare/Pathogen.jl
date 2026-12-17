@@ -26,7 +26,7 @@ pinned to one logical CPU on an Intel Xeon Gold 5118. Timings describe
 this shared Linux machine. Use the exact targets and uncertainty estimates
 for a numerical comparison on another machine.
 
-I repeated all three experiments at
+The repeat runs used
 `d11bcd897bb5902b0bce3a38b02bb3320697337c` in the same Julia environment.
 All full-length estimates and diagnostics agreed to within relative
 tolerance 10⁻¹⁰ or absolute tolerance 10⁻¹². This comparison excludes
@@ -285,3 +285,34 @@ with reversals, with maximum 1.0029.
 The risk parameters show much smaller changes in effective sample rate.
 This comparison concerns a particular data set and bounded SIR target.
 It gives no ranking for other data, recurrent graphs or genetic likelihoods.
+
+## Matching benchmark revisions
+
+The recorded runs preceded upstream PR #61, which added a compatibility
+entry for Statistics and sorted the root project file. The review branch
+starts at the new upstream tip. The table gives the corresponding commit
+on that branch for each measurement. In every pair, the only file that
+differs is `Project.toml`. The recorded revision identifies what ran.
+
+| Measurement | Recorded revision | Revision on the review branch |
+| --- | --- | --- |
+| Original likelihood baseline | `b61b50b` | `f795a89` |
+| Reference before rate specialization | `05e3778` | `a839af5` |
+| History replay and storage | `857062d` | `3be85a9` |
+| SIR dates, order and sources | `c7e0a64` | `8cf8aa3` |
+| SIS, recurrent links and two dates | `41ef7dc` | `0e7a9c4` |
+| One-pass integrals and repeat runs | `d11bcd8` | `3b6d63a` |
+
+The full suites and benchmarks were checked again after the metadata
+change. On Julia 1.13.5, all 12 `benchmark/likelihood.jl` scores at
+200, 400 and 800 people matched the updated base `f795a89` at printed
+precision. At 800 people, warmed workspace replay without caching took
+4.768 ms on the base and 4.859 ms at `908616a`. With caching, times were
+5.434 and 5.799 ms, respectively. These are the minimum of five repeats.
+They do not establish a general speedup or slowdown.
+
+The history measurements at `908616a` reproduced all 60 scores and
+storage figures. With 400 people, 400 jumps and eight potential sources,
+the full, sparse, factorized and total-only replays took 51.672, 14.902,
+4.220 and 3.013 ms, respectively. Direct totals used 16,208 bytes of
+workspace. A distance matrix retained 1,280,048 bytes.
