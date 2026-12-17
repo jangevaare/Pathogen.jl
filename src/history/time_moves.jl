@@ -30,9 +30,6 @@ function _conditional_time_bounds(problem, h, e)
   return lower, upper
 end
 
-# Equal signed zeros denote the same time in a history.
-_time_key(t) = iszero(t) ? 0.0 : t
-
 function _time_visits(problem, e, edge, p, lower, upper)
   visits = Dict{Float64,Tuple{Float64,Float64}}()
   for (law, data) in _observations(problem.law, problem.data)
@@ -125,10 +122,10 @@ function _time_pieces(problem, draw, work, e, lower, upper)
   sort!(unique!(knots))
 
   pieces = _TimePiece[]
-  period = 1 + searchsortedlast(m.changes, lower)
+  period = _period(m, lower)
   for k in 1:length(knots)-1
     left, right = knots[k], knots[k+1]
-    next_period = 1 + searchsortedlast(m.changes, right)
+    next_period = _period(m, right)
     fixed_event = get(fixed, right, nothing)
     visit_before, visit_after = get(visits, right, (0.0, 0.0))
     # Accumulate negative and positive rates separately. Subtracting two

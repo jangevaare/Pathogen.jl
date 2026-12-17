@@ -43,7 +43,7 @@ function _constraints(model, constraints)
     end
     earliest = max(earliest, w.lower)
     if w.lower == w.upper
-      t = iszero(w.lower) ? 0.0 : w.lower
+      t = _time_key(w.lower)
       t in pinned && throw(ArgumentError("Tied exact events at $t including individual $i"))
       push!(pinned, t)
     end

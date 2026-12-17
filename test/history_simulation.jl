@@ -111,3 +111,21 @@ end
   seir = History(DiseaseGraph(SEIR), [:E, :R, :I, :S], (0, 1))
   @test TransmissionNetwork(seir, Transmission[]).external == [true, true, true, false]
 end
+
+@testset "Source eligibility at a zero-time pressure change" begin
+  g = DiseaseGraph(SI)
+  pop = Population(DataFrame(id=1:2))
+  r = SourceRates(LocalRate((p, pop, i, states, k) -> k == 1 ? 1.0 : 0.0),
+                  LocalRate((p, pop, i, j, states, k) -> k == 1 ? 0.0 : 1.0))
+  model(t) = EpidemicModel(TNILM, g, pop, [:I,:S], (-1,1), (infection=r,); changes=t)
+  @test_throws ArgumentError model([-0.0, 0.0])
+  link = Transmission(EpisodeID(2,1), EpisodeID(1,0))
+  for t in (-0.0,0.0), u in (-0.0,0.0)
+    m = model([u])
+    h = History(g, m.initial, m.window, [Event(1,2,:infection,t)])
+    @test sample_sources(StableRNG(92),m,h) == [link]
+    @test sum(replay(m,h; sources=[link])) == -1
+    @test replay(m,h; sources=[link], incremental=true) == replay(m,h; sources=[link])
+    @test replay(m,h; sources=[Transmission(link.child,nothing)]).source == -Inf
+  end
+end

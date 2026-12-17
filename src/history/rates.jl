@@ -97,7 +97,7 @@ function EpidemicModel(::Type{M}, graph::DiseaseGraph, pop::Population, initial,
     genetics === nothing && throw(ArgumentError("PhyloILM requires GeneticData"))
     _validate_genetics(genetics, graph, states, span)
   end
-  breaks = collect(Float64, changes)
+  breaks = Float64[_time_key(Float64(t)) for t in changes]
   issorted(breaks) && allunique(breaks) && all(t -> span[1] < t < span[2], breaks) ||
     throw(ArgumentError("Changes must be strictly increasing within the window"))
   names = Tuple(t.name for t in graph.transitions)
@@ -115,10 +115,7 @@ function EpidemicModel(::Type{M}, graph::DiseaseGraph, pop::Population, initial,
   if tnprior !== nothing
     M !== ILM && tnprior isa TNPrior ||
       throw(ArgumentError("A transmission network prior requires TNILM or PhyloILM"))
-    individuals(tnprior) == n || throw(DimensionMismatch("Network prior size differs from roster"))
-    for a in (tnprior.external, tnprior.internal)
-      all(x -> isfinite(x) && x >= 0, a) || throw(ArgumentError("Invalid source weights"))
-    end
+    _check_network_prior(tnprior, n)
   end
   return EpidemicModel{M,typeof(pop),typeof(ordered),typeof(tnprior),typeof(genetics)}(
     graph, pop, states, span, ordered, breaks, tnprior, conditioning, genetics)
@@ -140,6 +137,8 @@ function _reset!(work::LikelihoodWorkspace, m)
   copyto!(work.states, m.initial)
   return work
 end
+
+_period(m, t) = 1 + searchsortedlast(m.changes, _time_key(t))
 
 function _checked_rate(x::Real)
   r = Float64(x)

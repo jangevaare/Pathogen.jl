@@ -1,3 +1,7 @@
+# Centered dates can include both spellings of zero. They denote the
+# same instant for ordering, period changes and observation lookups.
+_time_key(t) = iszero(t) ? 0.0 : t
+
 """
     Event(id, individual, transition, time)
 
@@ -13,7 +17,7 @@ struct Event
   function Event(id::Integer, individual::Integer, transition::Symbol, time::Real)
     id > 0 && individual > 0 || throw(ArgumentError("IDs must be positive"))
     isfinite(Float64(time)) || throw(ArgumentError("Event times must be finite"))
-    return new(id, individual, transition, time)
+    return new(id, individual, transition, _time_key(Float64(time)))
   end
 end
 

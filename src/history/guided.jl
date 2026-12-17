@@ -123,7 +123,7 @@ function _guided_conflicts(problem, i, evidence, reachable, indices)
         throw(ArgumentError("Occurrence windows conflict for individual $i at time $hi"))
       earliest = max(earliest, lo)
       if lo == hi
-        pins[_path_date(lo)] = g.transitions[first(requirement.marks)]
+        pins[_time_key(lo)] = g.transitions[first(requirement.marks)]
       end
     end
     any(g.transitions[k].from in reachable[m.initial[i]] for k in requirement.marks) ||
@@ -250,7 +250,7 @@ function _unsupported_guide_jump(work, m, h, p)
     i = e.individual
     k = m.graph.index[e.transition]
     edge = m.graph.transitions[k]
-    period = 1 + searchsortedlast(m.changes, e.time)
+    period = _period(m, e.time)
     _rates!(work, m, p, period, i)
     _jump_rate(work, i, k) > 0 || return e
     if edge.acquisition && m.tnprior !== nothing

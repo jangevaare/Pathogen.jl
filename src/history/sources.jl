@@ -30,25 +30,14 @@ function _source_logs(m, r::SourceRates, p, states, active, i, period)
   prior = m.tnprior
   spark = _individual_rate(r.external, p, m.population, i, states, period)
   weight = prior === nothing ? 1.0 : prior.external[i]
-  if spark > 0 && weight > 0
-    push!(weights, _SourceLog(nothing, log(spark) + log(weight)))
-  end
+  _origin_log!(weights, nothing, spark, weight)
   for j in _candidates(r, i, states)
     _eligible(m, states, i, j) || continue
     value = _pair_rate(r.pair, p, m.population, i, j, states, period)
     weight = prior === nothing ? 1.0 : prior.internal[j, i]
-    if value > 0 && weight > 0
-      push!(weights, _SourceLog(EpisodeID(j, active[j]), log(value) + log(weight)))
-    end
+    _origin_log!(weights, EpisodeID(j, active[j]), value, weight)
   end
-  isempty(weights) && return weights
-  peak = maximum(last, weights)
-  normalizer = log(sum(exp(x - peak) for (_, x) in weights))
-  for k in eachindex(weights)
-    source, value = weights[k]
-    weights[k] = _SourceLog(source, (value - peak) - normalizer)
-  end
-  return weights
+  return _normalize_origins!(weights)
 end
 
 # Follow the path once, always using the episode and eligibility on the left
@@ -67,7 +56,7 @@ function _each_source(f, m, h, p, request=nothing)
       request === nothing || (request.ordinals[i] += 1)
       if request === nothing || (i == request.person && request.ordinals[i] == request.episode)
         r = getproperty(m.rates, e.transition)
-        period = 1 + searchsortedlast(m.changes, e.time)
+        period = _period(m, e.time)
         logs = _source_logs(m, r, p, states, active, i, period)
         isempty(logs) && return false
         f(EpisodeID(i, e.id), logs) || return false
@@ -102,15 +91,7 @@ function _draw_sources(rng, m, h, p)
   links = Transmission[]
   term = 0.0
   supported = _each_source(m, h, p) do child, logs
-    u = rand(rng)
-    selected = last(logs)
-    for option in logs
-      u -= exp(last(option))
-      if u < 0
-        selected = option
-        break
-      end
-    end
+    selected = _draw_origin(rng, logs)
     push!(links, Transmission(child, first(selected)))
     term += last(selected)
     return true

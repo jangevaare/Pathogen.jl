@@ -48,7 +48,7 @@ function _event_order!(workspace::LikelihoodWorkspace{T}, events::Events{T}) whe
   resize!(workspace.course.event_times, count)
   for (j, state) in enumerate(states), i in 1:n
     k = i + (j-1)*n
-    time = events[state][i]
+    time = _time_key(events[state][i])
     # Check values as well as identity: callers may edit an Events vector in place.
     if changed || !isequal(workspace.course.event_times[k], time)
       workspace.course.event_times[k] = time

@@ -1,16 +1,17 @@
 function generate(rng::AbstractRNG, ::Type{Transmission}, tr::TransmissionRates,
                   prior::Union{Nothing, TNDistribution}, id::Int64)
-  internal = [_transmission_weight(tr, prior, source, id) for source in 1:individuals(tr)]
-  external_or_internal = Weights([_transmission_weight(tr, prior, 0, id), sum(internal)])
-  if sum(external_or_internal) == 0.0
-    @error "All transmission rates = 0.0, No transmission generated" external_or_internal
-    return nothing
-  elseif sample(rng, [true; false], external_or_internal)
-    return ExogenousTransmission(id)
-  else
-    source = sample(rng, 1:individuals(tr), Weights(internal))
-    return EndogenousTransmission(id, source)
+  if prior !== nothing
+    logs = _course_origins(tr, prior, id)
+    isempty(logs) && return nothing
+    j = first(_draw_origin(rng, logs))
+    return j == 0 ? ExogenousTransmission(id) : EndogenousTransmission(id, j)
   end
+  # Preserve the two-stage draw used by the notebook simulations.
+  internal = view(tr.internal, :, id)
+  totals = Weights([tr.external[id], sum(internal)])
+  iszero(sum(totals)) && return nothing
+  sample(rng, [true, false], totals) && return ExogenousTransmission(id)
+  return EndogenousTransmission(id, sample(rng, 1:individuals(tr), Weights(internal)))
 end
 
 function generate(

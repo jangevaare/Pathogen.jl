@@ -42,9 +42,6 @@ function _path_requirements(problem, i)
           for k in sort!(collect(keys(windows)))]
 end
 
-# Equal signed zeros refer to the same event or visit time.
-_path_date(time) = iszero(time) ? 0.0 : time
-
 function _path_visits(problem, p, i)
   states = problem.model.graph.states
   visits = Dict{Float64,Vector{Float64}}()
@@ -52,7 +49,7 @@ function _path_visits(problem, p, i)
     law isa VisitSchedule || continue
     for (k, (person, time)) in enumerate(law.visits)
       person == i || continue
-      emission = get!(() -> zeros(length(states)), visits, _path_date(time))
+      emission = get!(() -> zeros(length(states)), visits, _time_key(time))
       for (s, state) in enumerate(states)
         emission[s] += _visit_logprob(law, data, k, state, p)
       end
@@ -68,7 +65,7 @@ function _sample_emissions(problem, i, visits)
     mask = [s in m.graph.episode_states ? 0.0 : -Inf for s in m.graph.states]
     for sample in genetics.samples
       sample.individual == i || continue
-      time = _path_date(sample.time)
+      time = _time_key(sample.time)
       visits[time] = haskey(visits, time) ? visits[time] .+ mask : copy(mask)
     end
   end
@@ -251,17 +248,17 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
   zeroes = zeros(ns)
   identity = _PathKernel([Tuple{Int,Float64}[] for _ in 1:ns], zeroes)
   include_others = guided == 0
-  others = Dict(_path_date(e.time) => e for e in h if e.individual != i)
+  others = Dict(_time_key(e.time) => e for e in h if e.individual != i)
   known = include_others ? collect(events_for(h, i)) : Event[]
   pins = Dict{Float64,Int}()
   bounds = Float64[b; m.changes; collect(keys(others)); collect(keys(visits))]
   for requirement in requirements, (lo, hi) in values(requirement.windows)
     a < lo <= b && push!(bounds, lo)
     a < hi <= b && push!(bounds, hi)
-    lo == hi && (pins[_path_date(lo)] = first(requirement.marks))
+    lo == hi && (pins[_time_key(lo)] = first(requirement.marks))
   end
   deleteat!(bounds, findall(==(a), bounds))
-  sort!(unique!(map!(_path_date, bounds, bounds)))
+  sort!(unique!(map!(_time_key, bounds, bounds)))
   _check_grid(length(bounds), max_grid)
   _reset!(work, m)
   s, j, period, lo = initial, 1, 1, a
@@ -409,12 +406,12 @@ end
 
 function _path_history(h, g, i, events)
   kept = [e for e in h if e.individual != i]
-  old = Dict((_path_date(e.time), e.transition) => e.id for e in events_for(h, i))
+  old = Dict((_time_key(e.time), e.transition) => e.id for e in events_for(h, i))
   used = Set(e.id for e in h)
   nextid = 1
   for (time, mark) in events
     name = g.transitions[mark].name
-    id = get(old, (_path_date(time), name), 0)
+    id = get(old, (_time_key(time), name), 0)
     if id == 0
       while nextid in used
         nextid += 1
@@ -430,7 +427,7 @@ end
 function _conditional_history(rng, work, problem, h, p, i, indices, requirements, visits;
                               guided=0, affected=nothing, max_grid=100000)
   initial = indices[h.initial[i]]
-  at_start = get(visits, _path_date(h.window[1]), nothing)
+  at_start = get(visits, _time_key(h.window[1]), nothing)
   at_start !== nothing && !isfinite(at_start[initial]) && return nothing
   steps = _path_steps(rng, work, problem.model, h, p, i, indices, requirements, visits;
                       guided=guided, affected=affected, max_grid=max_grid)
@@ -443,7 +440,7 @@ end
 function apply_move(rng, move::ConditionalPath, problem, draw, work)
   isempty(problem.hidden) && return _path_accept(rng, work, problem, draw, nothing, 0.0)
   h, p, m = draw.history, draw.parameters, problem.model
-  allunique(_path_date(e.time) for e in h) ||
+  allunique(_time_key(e.time) for e in h) ||
     throw(ArgumentError("ConditionalPath requires distinct event times"))
   i = move.individual == 0 ? rand(rng, problem.hidden) : move.individual
   i in problem.hidden || throw(ArgumentError("ConditionalPath must select a hidden individual"))

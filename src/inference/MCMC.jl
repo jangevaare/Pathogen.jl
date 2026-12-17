@@ -44,6 +44,7 @@ function MCMC(obs::EventObservations{S,M}, ee::EventExtents{S}, pop::Population,
               states::DiseaseStates, rf::RiskFunctions{S}, rp::RiskPriors{S};
               tnprior::Union{Nothing,TNPrior}=nothing) where {S<:DiseaseStateSequence,M<:_NonSequenceILM}
   M === ILM && tnprior !== nothing && throw(ArgumentError("A network prior requires a source-aware model"))
+  _check_network_prior(tnprior, individuals(pop))
   problem = _CourseProblem{S,M}(obs, ee, pop, states, rf, rp, nothing, nothing, tnprior)
   return _fit(S, M, problem, MarkovChain{S,M})
 end
@@ -52,6 +53,7 @@ function MCMC(obs::EventObservations{S,PhyloILM}, ee::EventExtents{S}, pop::Popu
               states::DiseaseStates, rf::RiskFunctions{S}, rp::RiskPriors{S},
               sm::Type{<:NASM}, smp::Vector{UnivariateDistribution};
               tnprior::Union{Nothing,TNPrior}=nothing) where S<:DiseaseStateSequence
+  _check_network_prior(tnprior, individuals(pop))
   problem = _CourseProblem{S,PhyloILM}(obs, ee, pop, states, rf, rp, sm, smp, tnprior)
   return _fit(S, PhyloILM, problem, MarkovChain{S,PhyloILM})
 end

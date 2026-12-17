@@ -252,7 +252,7 @@ function _subtree_parents(m, h, p, root, subtree, current)
   parents = Union{Nothing,EpisodeID}[]
   for e in h
     if e.id == root.id
-      period = 1 + searchsortedlast(m.changes, e.time)
+      period = _period(m, e.time)
       rates = getproperty(m.rates, e.transition)
       logs = _source_logs(m, rates, p, states, active, e.individual, period)
       for (candidate, _) in logs

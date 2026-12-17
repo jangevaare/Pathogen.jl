@@ -76,7 +76,7 @@ function _edit_delta(m, p, current, proposed, table, edited)
   right = copy(left)
   different = BitSet()
   time = a > 1 ? old[a-1].time : m.window[1]
-  period = 1 + searchsortedlast(m.changes, time)
+  period = _period(m, time)
   delta = _RateSum()
   while time < m.window[2]
     t_old = a > length(old) ? Inf : old[a].time
