@@ -110,17 +110,6 @@ function Base.summary(fit::HistoryMCMC; time=fit.problem.model.window[2],
                    mean_episodes=episodes ./ draws, mean_first_time=conditional)
 end
 
-function _episode_key(h, source::Episode)
-  source.id == 0 && return (source.individual, 0)
-  ordinal = 0
-  for e in acquisitions(h, source.individual)
-    ordinal += 1
-    e.id == source.id && return (source.individual, ordinal)
-  end
-  throw(ArgumentError("Unknown source episode"))
-end
-_episode_key(h, ::Nothing) = nothing
-
 """
     source_probabilities(fit, person; episode=1, burnin=1, thin=1)
 
@@ -134,24 +123,23 @@ function source_probabilities(fit::HistoryMCMC, i::Integer;
                               episode::Integer=1, burnin::Integer=1, thin::Integer=1)
   m = fit.problem.model
   _require_sources(m)
+  checkbounds(m.initial, i)
   episode > 0 || throw(ArgumentError("Use a positive episode number"))
   totals = Dict{Union{Nothing,Tuple{Int,Int}},Float64}()
+  ordinals = zeros(Int, length(m.initial))
+  request = (person=i, episode=episode, ordinals=ordinals)
   draws, count = 0, 0
   for (_, _, d) in _retained(fit, burnin, thin)
     draws += 1
-    h = d.history
-    ordinal = 0
-    for e in acquisitions(h, i)
-      ordinal += 1
-      ordinal == episode || continue
-      count += 1
-      weights = source_probabilities(m, h, d.parameters)[Episode(i, e.id)]
-      for (source, probability) in weights
-        key = _episode_key(h, source)
-        totals[key] = get(totals, key, 0.0) + probability
+    supported = _each_source(m, d.history, d.parameters, request) do child, logs
+      for (source, logweight) in logs
+        key = source === nothing ? nothing : (source.individual, ordinals[source.individual])
+        totals[key] = get(totals, key, 0.0) + exp(logweight)
       end
-      break
+      return true
     end
+    supported || throw(ArgumentError("No supported source for the requested acquisition"))
+    count += ordinals[i] == episode
   end
   for k in keys(totals)
     totals[k] /= count

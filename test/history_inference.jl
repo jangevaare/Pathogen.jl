@@ -143,6 +143,49 @@ end
   @test all(!x for x in summary(fixed).hidden)
 end
 
+@testset "Attribution asks only about the requested episode" begin
+  graph = DiseaseGraph(:SIS)
+  start = [:S, :S, :I]
+  pop = Population(DataFrame(id=1:3))
+  calls = Int[]
+  function external(p, pop, i, states, period)
+    push!(calls, i) # Record which recipients were queried.
+    return 0.5
+  end
+  pair(p, pop, i, j, states, period) = j * period / 4
+  rates = (acquire=SourceRates(external, pair), recover=1.0)
+  jumps = [Occurrence(50, 1, :acquire, 0.1), Occurrence(9, 2, :acquire, 0.2),
+           Occurrence(27, 1, :recover, 0.3), Occurrence(40, 2, :recover, 0.4),
+           Occurrence(8, 2, :acquire, 0.5), Occurrence(3, 1, :acquire, 0.6),
+           Occurrence(17, 3, :recover, 0.7)]
+  paths = [History(graph, start, (0, 1), jumps[ids])
+           for ids in (1:7, [1, 2, 3, 6, 7], 1:3)]
+  for family in (TNILM, ContinuousTimeILM)
+    prior = family == TNILM ? TNPrior(ones(3), fill(0.5, 3, 3)) : nothing
+    model = EpidemicModel(family, graph, pop, start, (0, 1), rates;
+                          changes=[0.55], tnprior=prior)
+    fit = MCMC(model)
+    rng = MersenneTwister(188)
+    for h in paths
+      start!(rng, fit; history=h)
+    end
+    full = [source_probabilities(model, h)[Episode(1, 3)] for h in paths[1:2]]
+    empty!(calls)
+    result = source_probabilities(fit, 1; episode=2, burnin=0)
+    @test calls == [1, 1]
+    @test result.occurrence == 2/3
+    @test result.probabilities[(2, 2)] ≈ full[1][Episode(2, 8)] / 2
+    @test result.probabilities[(2, 1)] ≈ full[2][Episode(2, 9)] / 2
+    @test result.probabilities[(3, 0)] ≈ mean(w[Episode(3, 0)] for w in full)
+    @test result.probabilities[nothing] ≈ mean(w[nothing] for w in full)
+    @test sum(values(result.probabilities)) ≈ 1.0
+    empty!(calls)
+    @test source_probabilities(fit, 1; episode=3, burnin=0).probabilities === missing
+    @test isempty(calls)
+    @test_throws BoundsError source_probabilities(fit, 4; burnin=0)
+  end
+end
+
 @testset "Summaries and posterior counts agree with individual draws" begin
   fit, known = history_fixture()
   start!(MersenneTwister(268), fit, 2; history=known)

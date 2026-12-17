@@ -64,20 +64,27 @@ function _source_logs(m, r::SourceRates, p, states, active, i, period)
 end
 
 # Follow the path once, always using the episode and eligibility on the left
-# of the acquisition. No person-level matrix needs to be materialized.
-function _each_source(f, m, h, p)
+# of the acquisition. For a single posterior query, count earlier episodes
+# but only evaluate weights for the requested child. Saved paths already
+# have source support. Joint scoring still checks every acquisition.
+function _each_source(f, m, h, p, request=nothing)
   _require_sources(m)
   states = copy(h.initial)
   active = zeros(Int, length(states))
+  request === nothing || fill!(request.ordinals, 0)
   for e in h
     edge = transition(m.graph, e.transition)
     i = e.individual
     if edge.acquisition
-      r = getproperty(m.rates, e.transition)
-      period = 1 + searchsortedlast(m.changes, e.time)
-      logs = _source_logs(m, r, p, states, active, i, period)
-      isempty(logs) && return false
-      f(Episode(i, e.id), logs) || return false
+      request === nothing || (request.ordinals[i] += 1)
+      if request === nothing || (i == request.person && request.ordinals[i] == request.episode)
+        r = getproperty(m.rates, e.transition)
+        period = 1 + searchsortedlast(m.changes, e.time)
+        logs = _source_logs(m, r, p, states, active, i, period)
+        isempty(logs) && return false
+        f(Episode(i, e.id), logs) || return false
+        request === nothing || return true
+      end
       active[i] = e.id
     end
     states[i] = edge.to
