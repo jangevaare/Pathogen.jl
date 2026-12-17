@@ -39,8 +39,8 @@ function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
     law = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
     fit = MCMC(one, law, [false])
     start_paths!(fit, one)
-    iterate!(fit, warmup)
-    iterate!(fit, sweeps)
+    iterate!(fit, warmup; moves=(ResamplePath(),))
+    iterate!(fit, sweeps; moves=(ResamplePath(),))
     println("One negative test. Exact probabilities for ever and currently infected are ",
             5/17, " and ", 2/17)
     display(summary(fit; burnin=warmup+1))
@@ -65,8 +65,10 @@ function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
     function infer(observations)
         chain = MCMC(observations; hidden=[1])
         start_paths!(chain, two, known)
-        iterate!(chain, warmup)
-        iterate!(chain, sweeps)
+        # Person 2's known jumps and time at risk inform person 1's path.
+        moves = (ConditionalPath(1),)
+        iterate!(chain, warmup; moves=moves)
+        iterate!(chain, sweeps; moves=moves)
         return chain
     end
     interaction = infer(obs)
