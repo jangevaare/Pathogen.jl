@@ -1,13 +1,13 @@
 # A short executable check of the examples, including the Plots recipes.
-# Run with GKSwstype=100 julia --project=examples examples/check.jl
+# Run with GKSwstype=100 julia --project=docs test/examples.jl
 using Pathogen, Random, Plots, StableRNGs
 
-include("sis_visits.jl")
-include("severity_reports.jl")
-include("attribution.jl")
-include("custom_course.jl")
-include("hagelloch_ilm.jl")
-include("slice_risk.jl")
+include("../examples/SIS Simulation and Inference/sis_visits.jl")
+include("../examples/Disease Progression and Reporting/severity_reports.jl")
+include("../examples/Source Attribution/attribution.jl")
+include("../examples/Disease Progression and Reporting/custom_course.jl")
+include("../examples/1861 Hagelloch Measles/hagelloch_ilm.jl")
+include("../examples/PhyloILM SIR Simulation/slice_risk.jl")
 
 function check_examples()
     sis = sis_visits(; data_rng=StableRNG(618), sweeps=100, warmup=25)

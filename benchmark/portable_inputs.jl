@@ -1,10 +1,10 @@
-# julia --project=examples benchmark/portable_inputs.jl OUTPUT [REFERENCE]
+# julia --project=docs benchmark/portable_inputs.jl OUTPUT [REFERENCE]
 # Run from the package root. For Julia before 1.13, use an environment
 # containing this checkout and StableRNGs instead of the examples project.
 module PortableInputs
 
 using Pathogen, StableRNGs
-include("../examples/sis_visits.jl")
+include("../examples/SIS Simulation and Inference/sis_visits.jl")
 
 const files = ("inputs.tsv", "jumps.tsv")
 

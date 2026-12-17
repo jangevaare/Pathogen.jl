@@ -1,10 +1,10 @@
-# julia --project=examples examples/hagelloch_ilm.jl
+# julia --project=docs "examples/1861 Hagelloch Measles/hagelloch_ilm.jl"
 # A short API and likelihood check. See the Hagelloch notebook for full runs.
 using CSV, DataFrames, Distances, Pathogen, Random
 using LinearAlgebra: Diagonal
 
 function hagelloch_ilm(rng=MersenneTwister(4321); attempts=500, sweeps=100)
-    data = joinpath(@__DIR__, "1861 Hagelloch Measles", "data")
+    data = joinpath(@__DIR__, "data")
     risks = CSV.read(joinpath(data, "measles_hagelloch_1861_risk_factors.csv"), DataFrame)
     records = CSV.read(joinpath(data, "measles_hagelloch_1861_observations.csv"), DataFrame)
     removed = [isnan(d) ? r + 4 : min(r + 4, d) for (r, d) in zip(records.rash, records.death)]

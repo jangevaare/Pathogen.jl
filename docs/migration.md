@@ -38,7 +38,7 @@ choice. The following alternatives use the same Hagelloch records.
 | Average sources | `TransmissionNetworkPosterior(fit; burnin=b+1)` | `source_probabilities(fit; burnin=b+1)` |
 | Obtain one network | `chain.transmission_network[k]` | `sample_sources(rng, fit, chain, k)` |
 
-These are opt-in changes. [Hagelloch with marginal inference](../examples/hagelloch_ilm.jl)
+These are opt-in changes. [Hagelloch with marginal inference](../examples/1861%20Hagelloch%20Measles/hagelloch_ilm.jl)
 keeps the original distance, classroom and household covariates, delay
 bounds and risk priors. The notebook's `EventExtents{SEIR}((5.0, 14.0), 3.0, 2.0)`
 bounds the latent period and the two reporting delays. Its roster consists
@@ -56,7 +56,7 @@ For a fixed-window model that provides only a total hazard, the source
 fractions cannot be identified. Use `SourceRates` when they matter. If
 there is no other source evidence, the conditional mass of a parent is
 its contribution divided by the sum of all eligible contributions including
-external pressure. The [enumeration example](../examples/attribution.jl)
+external pressure. The [enumeration example](../examples/Source%20Attribution/attribution.jl)
 checks both orders and the sum over assignments. Average probabilities
 conditional on the target episode existing. Report the occurrence
 probability as well. Sample all the links for one retained draw to answer

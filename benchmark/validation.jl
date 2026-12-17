@@ -1,5 +1,5 @@
 # GKSwstype=100 OPENBLAS_NUM_THREADS=1 JULIA_NUM_THREADS=1 \
-# julia --project=examples benchmark/validation.jl /tmp/pathogen-validation
+# julia --project=docs benchmark/validation.jl /tmp/pathogen-validation
 module HistoryValidation
 
 using Pathogen, LinearAlgebra, Random
@@ -7,7 +7,7 @@ include("diagnostics.jl")
 include("../test/interaction_oracle.jl")
 
 const T = log(4.0)
-const u = 0.6762752085397787 # Person 2's single known event in examples/sis_visits.jl
+const u = 0.6762752085397787 # Person 2's single known event in "examples/SIS Simulation and Inference/sis_visits.jl"
 const seed = 81926
 const starts = ((), (0.7T,), (0.1T, 0.4T), (0.2T, 0.3T, 0.8T))
 

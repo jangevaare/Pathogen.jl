@@ -1,4 +1,4 @@
-# julia --project=. examples/attribution.jl
+# julia --project=. "examples/Source Attribution/attribution.jl"
 using Pathogen, Random
 
 function attribution(rng=MersenneTwister(671); sweeps=5000)

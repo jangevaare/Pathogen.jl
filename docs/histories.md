@@ -45,7 +45,7 @@ for other presets. To build a custom course, give the graph local symbol
 names and uniquely named `Transition`s. Use separate names even when
 two transitions have the same endpoints. Competing exits, absorbing
 states and returns to earlier states work with the same history API.
-The [nine-state example](../examples/custom_course.jl) defines two
+The [nine-state example](../examples/Disease%20Progression%20and%20Reporting/custom_course.jl) defines two
 acquisition causes with the same endpoints, competing severity branches,
 waning protection and a discharge state with no outgoing transitions.
 
@@ -91,7 +91,7 @@ that would actually have been recorded. The built-in law considers the
 first selected onset per person and permits at most one report.
 `force=true` conditions the delay on occurring before any applicable
 suppression transition. Detection and coverage still determine whether
-a report is seen. The [severity example](../examples/severity_reports.jl)
+a report is seen. The [severity example](../examples/Disease%20Progression%20and%20Reporting/severity_reports.jl)
 shows how to simulate reports and estimate an ascertainment parameter.
 
 For suppression at time *v*, the attempted report has density
@@ -193,7 +193,7 @@ assignments conditional on the resulting path and parameter values.
 `ExchangePaths()` chooses two hidden people independently and uniformly.
 For matching initial states it can exchange entire trajectories. It is
 useful when the dates are known but their order by person is uncertain.
-The [source and order example](../examples/attribution.jl) enumerates the
+The [source and order example](../examples/Source%20Attribution/attribution.jl) enumerates the
 target and compares both fits on this restricted space.
 `RefreshSources()` redraws a joint chain's links. In a decomposable
 conventional fit, `WithSources(ShiftTime(width))` temporarily samples links,
@@ -415,8 +415,8 @@ acquired = hcat([Float64.(chain.acquired) for chain in groupby(rows, :chain)]...
 
 The short run above checks the workflow. For a full recurrent example,
 including an exact one-person SIS calculation and a sensitivity check
-in the interacting population, see the [visit script](../examples/sis_visits.jl).
-The [notebook guide](../examples/README.md#compare-fits) covers diagnostics
+in the interacting population, see the [visit script](../examples/SIS%20Simulation%20and%20Inference/sis_visits.jl).
+The [notebook guide](examples.md#compare-fits) covers diagnostics
 and the difference between a posterior interval and Monte Carlo error.
 
 ### Repeating an analysis
@@ -425,7 +425,7 @@ Record Julia and package versions along with seeds. A seed alone does not
 fix the random stream across Julia versions. Retain the visit schedule,
 results, known paths and initial states to compare inference on the same
 data. The [validation script](../benchmark/validation.jl) fixes these
-inputs. In the [SIS example](../examples/README.md) you can also pass
+inputs. In the [SIS example](examples.md) you can also pass
 `data_rng=StableRNG(618)` to generate the data with StableRNGs.jl.
 
 For one serial chain, pass the same RNG object to each call to

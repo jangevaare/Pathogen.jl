@@ -5,9 +5,9 @@ the examples environment. It writes CSVs and trace plots to the specified
 directory. For a short execution check set `PATHOGEN_PILOT=true`.
 
 ```sh
-julia --project=examples -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
+julia --project=docs -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
 JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 GKSwstype=100 \
-  julia --project=examples benchmark/compact_sources.jl /tmp/pathogen-compact
+  julia --project=docs benchmark/compact_sources.jl /tmp/pathogen-compact
 ```
 
 ## The same two reported cases

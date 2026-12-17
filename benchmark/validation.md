@@ -11,11 +11,11 @@ Use `PATHOGEN_PILOT=true` for shorter runs to check compilation,
 timing and memory.
 
 ```sh
-julia --project=examples -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
+julia --project=docs -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
 export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 GKSwstype=100
-julia --project=examples benchmark/validation.jl /tmp/pathogen-history
-julia --project=examples benchmark/recurrent_sources.jl /tmp/pathogen-episodes
-julia --project=examples benchmark/sir_validation.jl /tmp/pathogen-sir
+julia --project=docs benchmark/validation.jl /tmp/pathogen-history
+julia --project=docs benchmark/recurrent_sources.jl /tmp/pathogen-episodes
+julia --project=docs benchmark/sir_validation.jl /tmp/pathogen-sir
 ```
 
 The SIS and two-date experiments used revision
@@ -101,7 +101,7 @@ by a likelihood correction.
 
 ### Interaction, dates and conditional attribution
 
-The [SIS visit example](../examples/sis_visits.jl) generates the interacting
+The [SIS visit example](../examples/SIS%20Simulation%20and%20Inference/sis_visits.jl) generates the interacting
 data with `MersenneTwister(618)` on Julia 1.13.5. Random streams can
 change across Julia versions. The validation fixes the observed values
 and the known path, so a change of stream cannot change the target.
@@ -139,7 +139,7 @@ a separate, always-defined diagnostic.
 
 With C contributing rate 1 to each of A and B, the first of A and B
 contributes 99 to the other. Each ordering has probability 1/2. The
-[enumeration](../examples/attribution.jl) gives mass 0.495 for each
+[enumeration](../examples/Source%20Attribution/attribution.jl) gives mass 0.495 for each
 direct edge and 0.005 for each ordering with C as both parents.
 `ExchangePaths()` starts two chains in each order and preserves the two
 given dates. The conventional estimate averages conditional probabilities,
@@ -295,8 +295,8 @@ instantiated, run the following to check both modes locally.
 
 ```sh
 inputs=$(mktemp -d)
-julia --project=examples benchmark/portable_inputs.jl "$inputs/first"
-julia --project=examples benchmark/portable_inputs.jl "$inputs/next" "$inputs/first"
+julia --project=docs benchmark/portable_inputs.jl "$inputs/first"
+julia --project=docs benchmark/portable_inputs.jl "$inputs/next" "$inputs/first"
 ```
 
 For Julia before 1.13, use an environment with this checkout and

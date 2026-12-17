@@ -68,17 +68,17 @@ display(summary(fit; burnin=501))
 
 The exact probability of any acquisition is 5/17. The probability of
 being infectious at the visit is 2/17. Run
-`julia --project=. examples/sis_visits.jl` for the derivation, a simulated
+`julia --project=. "examples/SIS Simulation and Inference/sis_visits.jl"` for the derivation, a simulated
 interacting population, intermittent visits and an ascertainment check.
 The [history guide](docs/histories.md) shows how to define hazards,
 generate and score observations, fix known paths and reconstruct parents.
-The [examples guide](examples/README.md) also covers severity-dependent
+The [examples guide](docs/examples.md) also covers severity-dependent
 reporting, a nine-state model and the conventional Hagelloch fit.
 
 ## Example notebooks
 
 Each notebook shows a full four-chain fit and checks how well the chains
-agree on infection histories. The [setup guide](examples/README.md) explains
+agree on infection histories. The [setup guide](docs/examples.md) explains
 how to choose sampler settings and compare fits. Rerunning uses this checkout
 and defaults to a short check of 100 sweeps per chain.
 

@@ -3,7 +3,7 @@
 module CompactValidation
 
 using Pathogen, Random
-include("../examples/slice_risk.jl")
+include("../examples/PhyloILM SIR Simulation/slice_risk.jl")
 include("diagnostics.jl")
 
 const lower, upper = 0.05, 0.95

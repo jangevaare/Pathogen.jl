@@ -8,19 +8,19 @@ scripts use the package environment. They need neither Jupyter nor saved
 chains.
 
 ```sh
-julia --project=. examples/sis_visits.jl
-julia --project=. examples/attribution.jl
-julia --project=. examples/severity_reports.jl
+julia --project=. "examples/SIS Simulation and Inference/sis_visits.jl"
+julia --project=. "examples/Source Attribution/attribution.jl"
+julia --project=. "examples/Disease Progression and Reporting/severity_reports.jl"
 ```
 
-- [SIS visits](sis_visits.jl) starts with an exact negative-test calculation.
+- [SIS visits](../examples/SIS%20Simulation%20and%20Inference/sis_visits.jl) starts with an exact negative-test calculation.
   It then simulates two interacting people, schedules tests and withholds
   one person's whole history. Compare `p_acquired` with `p_infectious`,
   inspect conditional dates and sources and change the assumed sensitivity.
-- [Attribution](attribution.jl) sums joint probabilities over the possible
+- [Attribution](../examples/Source%20Attribution/attribution.jl) sums joint probabilities over the possible
   sources for two unordered infection dates. A conventional fit reconstructs
   sources after sampling. A TN fit retains them.
-- [Severity reports](severity_reports.jl) models detection, a reporting
+- [Severity reports](../examples/Disease%20Progression%20and%20Reporting/severity_reports.jl) models detection, a reporting
   delay, late entry, gaps and suppression at recovery. Two short fits show
   how to fix ascertainment or give it an informative prior.
 
@@ -28,10 +28,10 @@ The remaining scripts use Julia 1.13 or later with plotting, data and
 sampler dependencies in the examples environment.
 
 ```sh
-julia --project=examples -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
-julia --project=examples examples/custom_course.jl
-julia --project=examples examples/hagelloch_ilm.jl
-julia --project=examples -e 'include("examples/slice_risk.jl"); display(summary(slice_example(); burnin=101))'
+julia --project=docs -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
+julia --project=docs "examples/Disease Progression and Reporting/custom_course.jl"
+julia --project=docs "examples/1861 Hagelloch Measles/hagelloch_ilm.jl"
+julia --project=docs -e 'include("examples/PhyloILM SIR Simulation/slice_risk.jl"); display(summary(slice_example(); burnin=101))'
 ```
 
 When comparing Julia versions, keep the input data fixed. To generate
@@ -39,7 +39,7 @@ the SIS visits with a separate stable stream, run this command after
 instantiating the examples environment.
 
 ```sh
-julia --project=examples -e 'using StableRNGs; include("examples/sis_visits.jl"); sis_visits(; data_rng=StableRNG(618))'
+julia --project=docs -e 'using StableRNGs; include("examples/SIS Simulation and Inference/sis_visits.jl"); sis_visits(; data_rng=StableRNG(618))'
 ```
 
 The `data_rng` argument controls simulation and observation. The fit uses
@@ -49,15 +49,15 @@ initial states for an exact comparison. The [validation script](../benchmark/val
 fixes them explicitly and checks posterior estimates against analytic
 targets with Monte Carlo error.
 
-The [nine-state example](custom_course.jl) plots a simulated trajectory.
+The [nine-state example](../examples/Disease%20Progression%20and%20Reporting/custom_course.jl) plots a simulated trajectory.
 To save it from a headless session use
-`GKSwstype=100 julia --project=examples -e 'include("examples/custom_course.jl"); savefig(custom_course(), "course.png")'`.
-The [Hagelloch example](hagelloch_ilm.jl) keeps the notebook's individual
+`GKSwstype=100 julia --project=docs -e 'include("examples/Disease Progression and Reporting/custom_course.jl"); savefig(custom_course(), "course.png")'`.
+The [Hagelloch example](../examples/1861%20Hagelloch%20Measles/hagelloch_ilm.jl) keeps the notebook's individual
 data, risks, observations and delay bounds and fits a conventional ILM.
-The [slice example](slice_risk.jl) runs a one-pass source-aware SIR fit.
-The [migration guide](../docs/migration.md) shows the corresponding calls
+The [slice example](../examples/PhyloILM%20SIR%20Simulation/slice_risk.jl) runs a one-pass source-aware SIR fit.
+The [migration guide](migration.md) shows the corresponding calls
 side by side. For a short automated check of all six scripts run
-`GKSwstype=100 julia --project=examples examples/check.jl`.
+`GKSwstype=100 julia --project=docs test/examples.jl`.
 
 Use the [longer comparisons](../benchmark/validation.md) for Monte Carlo
 uncertainty, timing and checks of case order. The short automated check
@@ -82,15 +82,16 @@ Use Julia 1.13 or later and Jupyter with a Julia kernel. From the repository
 root, run both commands.
 
 ```sh
-julia --project=examples -e 'using Pkg; Pkg.instantiate()'
+julia --project=docs -e 'using Pkg; Pkg.instantiate()'
 jupyter lab examples
 ```
 
-The examples have their own environment. Its `[sources]` entry loads
-Pathogen from the parent directory. If you already have an older local
-examples manifest, run `Pkg.resolve()` before `Pkg.instantiate()`. Keep
-the notebook folders next to [figures.jl](figures.jl) and
-[slice_risk.jl](slice_risk.jl). The latter uses LogDensityProblems.jl to
+The notebooks activate [the shared Julia environment](Project.toml) under
+`docs/`. Its `[sources]` entry loads the checkout one level above. To refresh
+an older manifest, run `Pkg.resolve()` before `Pkg.instantiate()`. Each
+example has its own folder with the data and scripts it uses. They share
+[plotting functions](figures.jl). The phylogeny example also includes
+[slice_risk.jl](../examples/PhyloILM%20SIR%20Simulation/slice_risk.jl). The latter uses LogDensityProblems.jl to
 describe the current risk conditional and AbstractMCMC.jl to step a
 SliceSampling.jl sampler. The example environment keeps these dependencies
 out of the core package.
@@ -143,7 +144,7 @@ For a smaller example in the same environment, run the following from
 the repository root.
 
 ```sh
-julia --project=examples -e 'include("examples/slice_risk.jl"); display(summary(slice_example(); burnin=101))'
+julia --project=docs -e 'include("examples/PhyloILM SIR Simulation/slice_risk.jl"); display(summary(slice_example(); burnin=101))'
 ```
 
 In your own fit, include `slice_risk.jl` and pass
