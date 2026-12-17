@@ -158,6 +158,22 @@ end
   end
 end
 
+@testset "Extending follow-up cannot replace an unsupported parent" begin
+  rng = StableRNG(319)
+  pop = Population(DataFrame(id=1:2))
+  pair = [0.0 1.0; 0.0 0.0]
+  model(b, prior) = EpidemicModel(TNILM, SI, pop, [:I, :S], (0, b),
+    (infection=SourceRates(50.0, pair),); tnprior=prior)
+  early = simulate!(rng, Simulation(model(1, TNPrior(zeros(2), pair))))
+  @test first(early.sources).source == EpisodeID(1, 0)
+  extended = Simulation(model(2, TNPrior(ones(2), zeros(2, 2))))
+  @test_throws ArgumentError simulate!(rng, extended; from=early)
+  @test extended.history === nothing
+  impossible = Simulation(model(2, TNPrior(zeros(2), zeros(2, 2))))
+  @test_throws ArgumentError simulate!(rng, impossible; attempts=1)
+  @test impossible.history === nothing
+end
+
 @testset "Finite follow-up with very small pressure" begin
   pop = Population(DataFrame(id=[1]))
   rf = RiskFunctions{SI}((p, pop, i) -> 1e-310, (p, pop, i) -> 1.0,

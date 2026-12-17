@@ -23,6 +23,18 @@
   @test at_jump.other_exit ≈ [0.0, 3.0]
   @test exp.(at_jump.emission) ≈ [0.4 * 0.9, 1.4 * 0.2]
   @test last(steps).other_exit ≈ [0.0, 2.0]
+
+  # A free starting date at a change point uses the new rate. The
+  # observation sees the post-jump state, even when the old rate is zero.
+  focal = History(graph, model.initial, model.window, [Event(20, 1, :acquire, date)])
+  switch(p, pop, i, states, period) = period == 1 ? 0.0 : 0.4
+  changed = EpidemicModel(ILM, graph, population, model.initial, model.window,
+                          (acquire=switch, recover=0.5); changes=[date])
+  steps = Pathogen._path_steps(StableRNG(311), LikelihoodWorkspace(changed),
+    changed, focal, p, 1, indices, Pathogen._path_requirements(fit.problem, 1), visits)
+  boundary = first(step for step in steps if step.time == date)
+  @test first.(boundary.kernel.edges[indices[:S]]) == [graph.index[:acquire]]
+  @test exp(boundary.emission[indices[:I]]) ≈ 0.2
 end
 
 @testset "Conditional paths retain parallel marks and respect event windows" begin
@@ -100,6 +112,25 @@ end
   @test length(Set(d.score.genetic for d in draws)) > 1
   @test all(d -> collect(events_for(d.history, 3)) == [downstream], draws)
   @test all(d -> isfinite(d.score.genetic) && sum(d.score) ≈ sum(replay(fit, d)), draws)
+end
+
+@testset "Dated samples constrain a hidden host on both sides of recovery" begin
+  rng = StableRNG(245)
+  samples = [SequenceSample(70, 1, 0.0, RNASeq("A")), SequenceSample(85, 1, 3.0, RNASeq("C"))]
+  model = EpidemicModel(PhyloILM, DiseaseGraph(:SIS), Population(DataFrame(id=[1])), [:I],
+                        (0, 4), (acquire=SourceRates(0.8, zeros(1, 1)), recover=0.9);
+                        genetics=GeneticData(JC69(0.25), samples))
+  fit = MCMC(model, VisitSchedule([(1, 1.5)]), [false])
+  start!(rng, fit; initializer=GuidedStart(), attempts=1)
+  iterate!(rng, fit, 8; moves=(ConditionalPath(),))
+  for d in first(fit.markov_chains).draws
+    @test state_at(d.history, 1, 1.5) === :S
+    @test state_at(d.history, 1, 3.0) === :I
+    # With no other hosts the two sequences have independent ancestors.
+    @test length(genealogy(model, d.history, d.sources)) == 2
+    @test d.score.genetic ≈ 2 * log(0.25)
+    @test d.score ≈ replay(fit, d)
+  end
 end
 
 @testset "Pinned acquisitions leave subsequent recovery uncertain" begin

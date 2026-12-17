@@ -50,6 +50,29 @@ end
   @test sum(d.score) ≈ sum(replay(fit, d))
 end
 
+@testset "A fixed infection needs a hidden intermediary under the network prior" begin
+  # Person 1 can reach 3 directly, but this parent is ruled out.
+  # The rare 1 → 2 jump must happen before the fixed infection of 3.
+  pair = [0.0 1e-60 1.0; 0.0 0.0 2.0; 0.0 0.0 0.0]
+  prior = TNPrior(zeros(3), [0.0 1.0 0.0; 0.0 0.0 1.0; 0.0 0.0 0.0])
+  model = EpidemicModel(TNILM, SI, Population(DataFrame(id=1:3)), [:I, :S, :S], (0, 2),
+                        (infection=SourceRates(0.0, pair),); tnprior=prior)
+  child = Event(31, 3, :infection, 1.0)
+  fixed = History(model.graph, model.initial, model.window, [child])
+  fit = MCMC(model; hidden=[2])
+  init(n) = GuidedStart(backtracks=n, refinement=0)
+  @test_throws Pathogen.StartExhausted start!(StableRNG(931), fit; history=fixed,
+                                               initializer=init(0), attempts=1)
+  start!(StableRNG(931), fit; history=fixed, initializer=init(1), attempts=1)
+  d = first(fit.markov_chains).current
+  middle = first(acquisitions(d.history, 2))
+  @test 0.0 < middle.time < child.time
+  @test collect(events_for(d.history, 3)) == [child]
+  b = EpisodeID(2, middle.id)
+  @test d.sources == [Transmission(b, EpisodeID(1, 0)), Transmission(EpisodeID(3, 31), b)]
+  @test isfinite(sum(d.score)) && d.score ≈ replay(fit, d)
+end
+
 @testset "Guided starts use recurrent report windows and retain fitted parameters" begin
   rng = StableRNG(940)
   graph = DiseaseGraph(:SIS)
