@@ -15,7 +15,8 @@ julia --project=. "examples/Disease Progression and Reporting/severity_reports.j
 
 - [SIS visits](../examples/SIS%20Simulation%20and%20Inference/sis_visits.jl) starts with an exact negative-test calculation.
   It then simulates two interacting people, schedules tests and withholds
-  one person's whole history. Compare `p_acquired` with `p_infectious`,
+  one person's whole history. The first example uses forward path replacement
+  and the interacting fit uses `ConditionalPath()`. Compare `p_acquired` with `p_infectious`,
   inspect conditional dates and sources and change the assumed sensitivity.
 - [Attribution](../examples/Source%20Attribution/attribution.jl) sums joint probabilities over the possible
   sources for two unordered infection dates. A conventional fit reconstructs
@@ -63,16 +64,19 @@ uncertainty, timing and agreement on case order.
 
 ## Read the notebooks
 
-Each [notebook](../README.md#example-notebooks) contains a full fit with
-four independently initialized chains. Start with a question about the
-epidemic and see which sampler choices affect the answer.
+Start with SIS for a small population with an unknown infection history. The four original case studies
+retain their full fits and add examples of working with the histories. Each
+of the seven notebooks focuses on a different question.
 
-| Example | Question | Sampler choice |
+| Example | Question | Approach |
 | --- | --- | --- |
-| SIR transmission network | Which of two people was infected first? | Draw individual dates, shift linked infections and try reversing a transmission. |
-| SIR phylogeny | Do the chains agree on both dates and sequence evolution? | Split the risk and substitution steps, try slice sampling and use smaller batches of dates. |
-| Hagelloch measles | Did infection come from inside or outside the study? | Use different fixed proposal widths for seven risks and interpret the rate at observed distances. |
-| Tomato spotted wilt virus | What happened between inspections? | Tune the risk and date steps separately and sum over possible sources. |
+| [SIS simulation and inference](../examples/SIS%20Simulation%20and%20Inference/SIS%20Simulation%20and%20Inference.ipynb) | Did someone recover between negative tests? | Check two path samplers against exact probabilities and reconstruct possible sources. |
+| [Source attribution](../examples/Source%20Attribution/Source%20Attribution.ipynb) | Which route is most likely given two unordered dates? | Enumerate the alternatives and compare a marginal fit with one that retains links. |
+| [Disease progression and reporting](../examples/Disease%20Progression%20and%20Reporting/Disease%20Progression%20and%20Reporting.ipynb) | How often will severe cases be reported? | Follow two severity branches and inspect how coverage and delays change ascertainment. |
+| [SIR transmission network](../examples/SIR%20Simulation/SIR%20TN-ILM%20Simulation%20and%20Inference.ipynb) | Which of two people was infected first? | Draw individual dates, shift linked infections and try reversing a transmission. |
+| [SIR phylogeny](../examples/PhyloILM%20SIR%20Simulation/SIR%20Phylo-ILM%20Simulation%20and%20Inference.ipynb) | Do the chains agree on both dates and sequence evolution? | Split the risk and substitution steps, try slice sampling and use smaller batches of dates. |
+| [Hagelloch measles](../examples/1861%20Hagelloch%20Measles/1861%20Hagelloch.ipynb) | Did infection come from inside or outside the study? | Use different fixed proposal widths for seven risks and interpret the rate at observed distances. |
+| [Tomato spotted wilt virus](../examples/Tomato%20Spotted%20Wilt%20Virus/TSWV.ipynb) | What happened between inspections? | Tune the risk and date steps separately and sum over possible sources. |
 
 ## Run a notebook
 
@@ -95,21 +99,38 @@ SliceSampling.jl sampler. The example environment keeps these dependencies
 out of the core package.
 
 Open a notebook in its own directory, select the Julia kernel and run all
-cells in order. By default each chain uses 500 initialization attempts
-and 100 sweeps, enough to check the code and plots. Rerunning replaces
-the displayed results in your session and writes figures to `output/`.
-Save a copy if you want to keep both versions. Use the embedded plots to
-read the saved fits. Some standalone illustrations show earlier runs.
+cells in order. The four original analyses default to 500 initialization
+attempts and 100 sweeps per chain. SIS and attribution use dispersed
+starting paths. The reporting notebook evaluates a grid of detection
+probabilities with known paths. Its companion script fits hidden paths.
+Rerunning replaces the displayed results in your session and writes
+figures to `output/`. Save a copy to keep both versions.
 
-For a full run, set `full_run = true` in the first code cell or start
-Jupyter with `PATHOGEN_FULL_RUN=true`. Run one notebook at a time.
-The saved fits used Julia 1.13.5. Random streams and timings can vary
-with package versions and hardware. All counts below are **per chain**.
+For the same check as CI, follow the [kernel setup](../.github/workflows/examples.yml)
+and run the following from the repository root. Each notebook gets a fresh
+kernel. The command leaves the saved outputs intact.
+
+```sh
+PATHOGEN_FULL_RUN=false GKSwstype=100 OPENBLAS_NUM_THREADS=1 \
+  jupyter execute --kernel_name=pathogen --timeout=1800 examples/*/*.ipynb
+```
+
+For a full fit, start Jupyter with `PATHOGEN_FULL_RUN=true`. Run one
+notebook at a time. The saved results use Julia 1.13.5. The four original analyses
+preserve the full fits from Pathogen 0.5. The new sections use Pathogen 0.6
+with the same inputs and seeds. A rerun executes the whole notebook on
+the checkout. Random streams and timings can vary with Julia and package
+versions and hardware. Compare scores on fixed histories when checking
+different versions. All counts below are **per chain**. The short reruns
+only check that the code executes.
 
 | Example | Initialization attempts | Sweeps | Warmup | Retained draws |
 | --- | ---: | ---: | ---: | ---: |
+| SIS simulation and inference | Supplied paths | 21,000 | 1,000 | 20,000 |
+| Source attribution | Supplied paths | 12,500 | 2,500 | 10,000 |
 | SIR transmission network | 5,000 | 10,000 | 2,000 | 8,000 |
 | SIR phylogeny | 5,000 | 5,000 | 1,000 | 4,000 |
+| Recurrent samples in the phylogeny notebook | Guided | 3,000 | 500 | 2,500 |
 | Hagelloch measles | 25,000 | 50,000 | 25,000 | 25,000 |
 | Tomato spotted wilt virus | 12,500 | 12,500 | 2,500 | 10,000 |
 

@@ -12,14 +12,22 @@ retain the observations, bounds, initial states and process conditioning.
 | SI, SIR, SEI or SEIR with `EventObservations` | One-pass TN-ILM by default. Replay conditions on the first finite event. | Fixed cases, uncertain dates and risks, retained networks. SIR can use Gibbs dates, linked shifts and reversals. | Existing counts, intervals, traces, population and network plots. |
 | Same four courses with `ILM` | The same one-pass convention with source rates summed on demand. | Fixed cases, uncertain dates and risks, marginal draws. | Same date and risk summaries. Reconstruct parents from the fit on request. |
 | Same four courses with sequence observations | PhyloILM, including trees and sequence simulation. | Fixed cases, dates, parents, risks and substitution parameters. Joint or split parameter steps. | Existing plots, networks and trees. |
-| A `DiseaseGraph` with total rates | `ILM` over a fixed process window, including its endpoints. | Unknown paths on a known roster, or fixed paths. Continuous scalar parameters with independent priors. | History curves, posterior count bands and named numeric draws. Attribution requires a decomposition. |
-| A `DiseaseGraph` with `SourceRates` for all acquisitions | Same fixed window. Choose conventional or TN-ILM explicitly. | Marginal or joint steps, including whole-person path replacement. | The same history plots plus source probabilities and episode edge lists. Person networks only where lossless. |
+| Any graph with total acquisition hazards | `ILM` on a finite window. No pair buffer or network. | Fixed or hidden paths, exact dates and intervals, scalar parameter blocks. | State counts, posterior bands and numeric draws. Source probabilities need a decomposition. |
+| Any graph with `SourceRates` for each acquisition | `ILM` or `TNILM`. Decompose risks at each acquisition. | Marginal or joint moves, including path replacement and temporary source draws. | Also episode links and source probabilities. A person network is available where lossless. |
+| Same graph with `GeneticData` | `PhyloILM` uses a dated sample table, including repeat samples and unsampled ancestors. | Inference on paths, links, risks and the substitution model. Rebuild the genealogy after edits. | History summaries and a tree for each sampled introduction, or a shared tree given an explicit origin. |
 
-Use `replay(fit, chain, row)` for the compact courses and
-`replay(fit, draw)` for fixed-window histories. Both expose epidemic,
+Use `replay(fit, chain, row)` or `replay(fit, draw)` to inspect epidemic,
 source, observation, prior and genetic terms. Sum them with `sum`.
-Row one is the starting point. After `b` warmup sweeps, use
-`burnin=b+1` to start summaries at row `b+2`.
+Each chain stores `HistoryDraw` values. For one-pass courses the date
+columns and sparse network provide the storage. The same `draw.history`,
+`draw.sources` and `draw.score` accessors work in either case.
+
+Row one is initialization. With every sweep retained, `burnin=b+1`
+discards the first row and `b` warmup sweeps. With `save_every=k` and
+`k > 0`, discard `1 + fld(b,k)` rows if the interval stays constant.
+For changing intervals check `chain.saved_sweeps`. `save_every=0` retains
+the restart state in `chain.current` without adding rows. Keep draws for
+retrospective attribution.
 
 ## Keep a transmission network, or integrate it out
 
@@ -31,8 +39,10 @@ spellings `TransmissionNetworkILM` and `PhylodynamicILM` remain aliases.
 
 | Earlier call | Version 0.6 | Reason |
 | --- | --- | --- |
-| `M <: ILM` | `M <: AbstractILM` | Dispatch on the common family. |
+| `M <: ILM` or `M <: Pathogen.IndividualLevelModel` | `M <: AbstractILM` | Dispatch on the common family. |
 | `EpidemicModel(ContinuousTimeILM, …)` in the development version | `EpidemicModel(ILM, …)` | All three models use continuous time. |
+| `HistoryWorkspace(model)` | `LikelihoodWorkspace(model)` | The same workspace supports full and incremental replay. Allocate one per chain. |
+| `NoTransmission()` | `nothing` | A progression jump has no transmission. An external acquisition has a `Transmission` with source `nothing`. |
 | `Occurrence(id, i, name, t)` | `Event(id, i, name, t)` | One jump representation covers presets and custom graphs. |
 | `Episode(i, id)`, `EpisodeLink(child, parent)` | `EpisodeID(i, id)`, `Transmission(child, parent)` | Links identify episodes in a single draw. Use `nothing` for an external source. |
 | `WholePath()`, `ShiftTime(σ)`, `ExchangePaths()` | `ResamplePath()`, `ShiftEventTime(σ)`, `SwapPaths()` | Distinguish the operations on a trajectory. |
@@ -60,8 +70,8 @@ A TN fit with `condition_on_network=false` still initializes, refreshes,
 scores and saves a network. A conventional fit has no network, no source
 terms and no pair-rate cache. Its stored posterior integrates over parents.
 Pair covariates supplied in `Population` retain their original memory cost.
-Reconstruction for the compact courses allocates dense pairwise scratch
-when requested. A TN prior requires a TN or phylogenetic fit.
+The mean person-level network is dense. An individual source draw can
+use the decomposed hazards directly. A TN prior requires a TN or phylogenetic fit.
 
 For a fixed-window model that provides only a total hazard, the source
 fractions cannot be identified. Use `SourceRates` when they matter. If
@@ -73,14 +83,19 @@ conditional on the target episode existing. Report the occurrence
 probability as well. Sample all the links for one retained draw to answer
 a question about a cluster. A mean adjacency matrix loses their dependence.
 
-## Distinguish the two observation conventions
+## Choose follow-up separately from surveillance
 
 The one-pass replay conditions on a first jump and scores its identity
 with `log(rate / total)`, omitting the wait to that jump. Each later
 event contributes its log rate less the integrated hazard since the
 preceding event. Replay ends at the last event and a history with no
 finite jumps scores zero. A finite `tmax` in a simulation does not
-select a new likelihood for these fits.
+select a new likelihood for these fits. To fit this same convention on
+a graph use `conditioning=:legacy` and supply the initial history. The
+set of transitions for each person stays fixed. When a person's case
+status or number of episodes can change, specify full process follow-up.
+Omitting the first waiting time would make the relative probability of
+empty paths depend on the time unit.
 
 For the same time-homogeneous hazards, let `H0` be the total hazard
 at entry, `H1` the total just after the last jump and `[a, b]` the
@@ -146,6 +161,10 @@ retain their original exposure and a later onset is not given a new
 exposure date. An already infectious person's subsequent removal is
 preserved. Initial removed flags now apply to the correct person.
 
+An exact zero latency in `EventExtents{SEI}` or `EventExtents{SEIR}`
+makes exposure and onset a single date. The batch proposal shifts them
+together, unless onset is pinned or exposure happened before entry.
+
 For a one-pass simulation, `simulate!(sim; tmax=10.0, nmax=50)` stops at
 time 10 or at 50 cumulative jumps. Use a larger limit to continue.
 A reached limit leaves the state and RNG unchanged. A time before the
@@ -165,8 +184,22 @@ two likelihood conventions equivalent.
 
 ## Notebook API review
 
-The notebooks and both helpers were checked against the merged base before
-changing the public API. No cell or shared helper required a call change.
+The existing model calls below remain valid. The examples now share
+`docs/Project.toml` and `docs/figures.jl`. Run `julia --project=docs test/examples.jl`
+in place of `julia --project=examples examples/check.jl`. Each folder
+under `examples` contains one analysis and its data or helpers. See
+[example setup](examples.md) for the kernel and short reruns.
+
+In a notebook, set `docs_dir = joinpath(@__DIR__, "..", "..", "docs")`.
+The setup cells changed in all four notebooks. Only the phylogeny
+notebook changed an existing analysis call.
+
+| Earlier call | Version 0.6 | Reason |
+| --- | --- | --- |
+| `Pkg.activate(joinpath(@__DIR__, ".."))` | `Pkg.activate(docs_dir)` | The shared environment moved out of the example folders. |
+| `include(joinpath(@__DIR__, "..", "figures.jl"))` | `include(joinpath(docs_dir, "figures.jl"))` | All seven notebooks share plotting defaults. |
+| `include(joinpath(@__DIR__, "..", "slice_risk.jl"))` | `include(joinpath(@__DIR__, "slice_risk.jl"))` | The sampler example now lives next to its notebook. |
+| `generate(Tree, events, obs.infection, net)` | `generate(Tree, events, obs, net)` | A report can lack a sequence. Passing the observations plots only the sampled leaves used in the genetic likelihood. The date-vector method still treats every dated person as sampled. |
 
 | Notebook | Calls and behavior retained |
 | --- | --- |
@@ -180,12 +213,34 @@ All four continue to use `start!` with a supplied RNG, the single-chain
 `TransmissionNetworkPosterior`. The short reruns use 100 sweeps per chain
 to check execution. The embedded results are the original full fits.
 
-`SIRTimeGibbs` and reversals require one-pass SIR TN-ILM, finite
-nonnegative delay bounds, time-independent finite nonnegative pair rates
-and no network prior. In SEIR a proposed parent can still be latent at
-a child's exposure. The SIR shortcut is unavailable there. Sequence
-inference requires the compact four courses, an explicit source network
-and a sequence likelihood on the derived tree. The tree now omits an
+The optimized one-pass `SIRTimeGibbs` schedule requires SIR TNILM,
+finite nonnegative delay bounds, constant pair contributions and no
+network prior. The same calculation applies on a custom graph with
+one acquisition followed by removal, a single infectious state, local
+time-independent rates, distinct dates and only hard event windows.
+The [move guide](operators.md) explains how to use it with temporary
+links and when to use the general moves instead.
+
+With distinct dates and finite report bounds, a one-pass fit can also run
+`iterate!(rng, fit, 10, 0.5; extra_moves=(LinkedShift(0.2), ReverseTransmission()))`
+after initialization. These moves follow the regular sweep. Set
+`event_batches=0` to omit the regular date proposals. An SEIR parent
+can still be latent at a child's exposure, so reversals check all incident
+links. For tied dates, including zero latency, keep the batch proposals.
+
+In a one-pass PhyloILM, `DA_couple=true` proposes parents together with
+acquisition dates. A batch can change one person's parent while leaving
+other parents fixed. The acceptance ratio includes the change in support
+for the reverse dates, the probabilities of parents left in place and the
+sequence likelihood. With `event_batches=0`, this setting keeps dates and
+links fixed in the standard sweep. To update sources with fixed dates,
+use `DA_couple=false` for a separate source proposal or include a source
+move in `extra_moves`.
+
+Use `history_draws(fit, i)` on either kind of fit to inspect a person's
+draws. Retain histories and parameters for subsequent attribution.
+
+For the original sequence workflow the tree now omits an
 unsampled initial lineage with no sampled descendants. Initial samples and
 unsampled ancestors of sampled descendants are retained. Pass `nothing`
 in the sequence vector for an observed case without a sequence. The
@@ -194,9 +249,16 @@ Each sequence needs a sampling date or an initial sample marker. A
 PhyloILM fit needs at least one sequence. Use TN-ILM for reports alone.
 An epidemic-only source redraw would generally change the genetic target.
 
-The new sampler assumes a fixed roster, fixed initial states and
-piecewise-constant intensities. Progression and surveillance may depend on
-the epidemic path but cannot depend on the selected transmission link.
-There is no sequence model for arbitrary recurrent graphs, unknown roster
-size, autonomous external epidemic or general conditional trajectory
-sampler in this version.
+For recurrent infections use [dated samples](genetics.md), with a
+stable sample ID and collection date independent of the report date.
+The compatible episode is found again after each path edit. Each
+host can occupy at most one infection episode at a time. By default,
+independent introductions have independent roots. The original
+one-pass tree retains the shared origin at the first finite event.
+
+All analyses assume a known roster and fixed initial states. Rates can
+depend on the current states and on declared periods. They must be
+constant between jumps or declared changes. Progression and observation
+cannot depend on the chosen parent. See [conditional trajectories](trajectories.md)
+for guided starts, hidden status and sampling restrictions. External
+pressure can change by period. It has no autonomous epidemic dynamics.

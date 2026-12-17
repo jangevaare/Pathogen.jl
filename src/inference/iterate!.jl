@@ -192,7 +192,11 @@ ties, including zero latency, use the original batch proposals.
 For PhyloILMs, `split_parameters=true` updates the substitution parameters
 and then the risk parameters in separate Metropolis steps. Rejection of
 one block leaves the other free to move. The default is a joint proposal.
-Both options support `DA_couple=true` and `DA_couple=false`.
+With `DA_couple=false`, a separate step proposes a new source for one
+random acquisition. With `DA_couple=true`, a batch proposes sources for
+the acquisitions whose dates it updates. Setting `event_batches=0` in
+this mode keeps both dates and links fixed during the standard sweep.
+In either mode, `extra_moves` can update dates and links afterwards.
 
 To replace the risk proposal, pass `risk_update=f`. Once per sweep,
 `f(rng, logdensity, current)` receives a fresh conditional log density and

@@ -14,17 +14,17 @@ Authors: Justin Angevaare, Zeny Feng, Rob Deardon
 
 Pathogen.jl is a Julia package for stochastic simulation and Bayesian
 inference with individual-level models of infectious diseases. Use SI,
-SIR, SEI, SEIR, SIS or SIRS, or define a finite disease graph with your
+SIR, SEI, SEIR, SIS, SIRS or SEIRS, or define a finite disease graph with your
 own state names, competing transitions and recurrent episodes.
 
 ![Simulated SIR counts and the middle 95% of sampled counts across four chains](examples/SIR%20Simulation/posterior.png)
 
 Choose `ILM` for histories and risks with sources integrated
-out. A TN-ILM also retains who infected whom. For a decomposable conventional
-fit, you can recover source probabilities afterwards. A PhyloILM checks
-proposed links against sequence data on the derived tree. It supports the
-four one-pass courses. See the [algorithm overview](https://arxiv.org/abs/2002.05850)
-and the [0.6 migration guide](docs/migration.md).
+out. If the hazard separates by source, recover source probabilities
+after fitting. Choose `TNILM` to retain who infected whom in each draw.
+Choose `PhyloILM` to use [dated genetic samples](docs/genetics.md),
+including samples from recurrent infections. The [migration guide](docs/migration.md)
+explains how to retain the statistical assumptions of an existing analysis.
 
 ## Installation
 
@@ -62,7 +62,7 @@ model = EpidemicModel(ILM, DiseaseGraph(:SIS), pop, [:S],
 tests = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
 fit = MCMC(model, tests, [false])
 start!(MersenneTwister(601), fit, 4)
-iterate!(fit, 5000)
+iterate!(fit, 5000; moves=(ConditionalPath(),))
 display(summary(fit; burnin=501))
 ```
 
@@ -72,20 +72,27 @@ being infectious at the visit is 2/17. Run
 interacting population, intermittent visits and an ascertainment check.
 The [history guide](docs/histories.md) shows how to define hazards,
 generate and score observations, fix known paths and reconstruct parents.
+For strong constraints, [start from observations](docs/trajectories.md).
+[Choosing moves](docs/operators.md) covers uncertain dates, unknown
+cases, transmission links and parameter updates.
 The [examples guide](docs/examples.md) also covers severity-dependent
 reporting, a nine-state model and the conventional Hagelloch fit.
 
 ## Example notebooks
 
-Each notebook shows a full four-chain fit and checks how well the chains
-agree on infection histories. The [setup guide](docs/examples.md) explains
-how to choose sampler settings and compare fits. Rerunning uses this checkout
-and defaults to a short check of 100 sweeps per chain.
+Start with [SIS simulation and inference](examples/SIS%20Simulation%20and%20Inference/SIS%20Simulation%20and%20Inference.ipynb).
+Compare the chance of a past episode with the chance of being infectious
+today. See the [setup guide](docs/examples.md) for the shared environment
+and how to run a short check in a fresh kernel.
 
-1. [SIR simulation with a transmission network](examples/SIR%20Simulation/SIR%20TN-ILM%20Simulation%20and%20Inference.ipynb)
-2. [SIR simulation with a phylogenetic model](examples/PhyloILM%20SIR%20Simulation/SIR%20Phylo-ILM%20Simulation%20and%20Inference.ipynb)
-3. [The 1861 Hagelloch measles outbreak](examples/1861%20Hagelloch%20Measles/1861%20Hagelloch.ipynb)
-4. [Tomato spotted wilt virus](examples/Tomato%20Spotted%20Wilt%20Virus/TSWV.ipynb)
+| Example | What to look for |
+| --- | --- |
+| [Source attribution](examples/Source%20Attribution/Source%20Attribution.ipynb) | Recover a transmission route after fitting without networks. |
+| [Disease progression and reporting](examples/Disease%20Progression%20and%20Reporting/Disease%20Progression%20and%20Reporting.ipynb) | Follow a branching disease course and see how coverage affects detection. |
+| [SIR transmission network](examples/SIR%20Simulation/SIR%20TN-ILM%20Simulation%20and%20Inference.ipynb) | Compare chains on dates, order and infection sources. |
+| [SIR phylogeny](examples/PhyloILM%20SIR%20Simulation/SIR%20Phylo-ILM%20Simulation%20and%20Inference.ipynb) | Fit a sequence model and trace dated samples across episodes. |
+| [1861 Hagelloch measles](examples/1861%20Hagelloch%20Measles/1861%20Hagelloch.ipynb) | Use precomputed covariates in a conventional ILM and a TNILM. |
+| [Tomato spotted wilt virus](examples/Tomato%20Spotted%20Wilt%20Virus/TSWV.ipynb) | Relate bounded dates to evidence from scheduled inspections. |
 
 ![Simulated SIR network with a moving time marker on the corresponding curves](examples/SIR%20Simulation/epianimation.gif)
 
@@ -123,7 +130,7 @@ iterate!(rng, mcmc, 100, 1.0)
 The supplied RNG controls event simulation, observation delays, pathogen
 sequences, chain initialization, proposals, and acceptance decisions. The same
 RNG-first convention applies to stochastic `generate` methods and the internal
-`initialize`, `update!`, and `_accept` methods.
+`initialize` and `update!` methods.
 
 For one-pass fits with multiple chains, `start!` seeds independent initialization streams.
 The first call to `iterate!` draws one `UInt64` per chain in chain order.
@@ -131,65 +138,41 @@ Each chain keeps its own `MersenneTwister` for later calls, independent of
 worker scheduling. A single chain uses the supplied RNG directly. Keep and
 reuse that RNG when continuing the chain. Exact streams may differ across
 Julia and dependency versions and between single-chain and multi-chain runs.
+For cross-version checks, compare fixed inputs and reference probabilities.
+Use StableRNGs for repeatable test streams and allow for differences in the
+sampling algorithms used by dependencies.
 
 For a fixed-window history fit, `start!(rng, fit, 4)` seeds four independent
 streams. `iterate!(fit, n)` continues each chain's stream. Use
 `distributed=true` with workers that have loaded Pathogen and the model
 callbacks. A single serial history chain can also take an explicit RNG.
 
-## Inference performance
+## Scoring and storage
 
-The one-pass TN and phylogenetic samplers reuse a likelihood workspace and two transmission-rate cache buffers
-within each chain. Removal events subtract the departing infector's contribution
-from susceptible hazards, and parameter proposals reuse event ordering when the
-event times are unchanged. Dense pairwise risk functions still require quadratic
-work and rate storage. Conventional fits evaluate pair contributions on
-demand. Fixed-window fits can avoid pair evaluation altogether with total
-rates, or use sparse candidates and factorized rates for exact structural
-models. The [history guide](docs/histories.md#choose-how-to-calculate-risks)
-explains the assumptions behind each representation.
+Use `replay(fit, draw)` to recompute the log density from scratch. It
+contains epidemic, conditional source, observation, prior and genetic
+terms. Proposal corrections affect acceptance only. A retained network
+contributes the conditional probabilities of its links, normalized over
+eligible sources including outside pressure. If supplied, `TNPrior` weights
+enter that normalization. Initial states are conditioned upon.
 
-Sampled `TransmissionNetwork.internal` matrices now use Julia's sparse Boolean
-matrix storage. Matrix indexing and construction from dense Boolean matrices
-remain supported. Posterior network distributions remain dense because different
-samples can assign many possible parents to each individual.
+A move that redraws parents can cancel the corresponding assignment
+probabilities in its acceptance ratio. It still needs to score any
+fixed links whose probabilities have changed. A coupled genetic move
+also checks reverse date bounds under the proposed parents and scores
+the resulting genealogy. See the [move guide](docs/operators.md).
 
-The internal `loglikelihood` function accepts a `workspace` keyword. Outputs that
-use its rate and transmission buffers are borrowed until the next evaluation
-with that workspace; calls without a workspace return independent buffers.
-Use a separate workspace for each concurrent evaluation. The legacy
-`early_decision_value` keyword is accepted but does not prune partial likelihoods:
-continuous-time log-density contributions can be positive.
+Use `replay(fit, draw; incremental=true)` to compare against updates
+of the [affected hazards](docs/histories.md#choose-how-to-compute-rates).
+The one-pass TN and genetic fits reuse event order and pairwise buffers.
+Their rate storage is quadratic in population size. Conventional fits
+can evaluate pairs on demand. Recorded one-pass networks use sparse
+Boolean matrices. Posterior means can be dense.
 
-Run `benchmark/likelihood.jl` in an environment containing this checkout to measure
-warmed likelihood time and allocations at increasing population sizes. These
-measurements exclude compilation and fixture construction.
+Use a separate `LikelihoodWorkspace` per concurrent evaluation. Rates and
+transmissions returned by the internal `loglikelihood` with a workspace
+are borrowed until its next use. A partial log density need not bound
+the answer, so the old `early_decision_value` argument has no effect.
 
-`RiskFunctions`, `RiskParameters`, and `Population` retain the concrete types of
-supplied functions, parameter vectors, and storage so Julia can specialize risk
-calculations. Custom risk functions can still introduce type uncertainty. For
-covariate calculations, capture a typed column once rather than indexing the
-heterogeneous DataFrame inside every pairwise call:
-
-```julia
-susceptibility = let values = pop.risks[!, :riskfactor1]
-    (params, pop, i) -> params[1] * values[i]
-end
-```
-
-Event-time acceptance includes the reverse-to-forward proposal density ratio.
-Each batch evaluates both densities in the same event order, recomputing bounds
-as times change. A batch with no reverse support is rejected. For coupled
-phylogenetic updates, the reverse bounds use the proposed transmission network.
-Stored `log_posterior` values include the epidemic likelihood, parameter priors,
-sequence likelihood when present, and the conditional probabilities of recorded
-transmission sources. Source probabilities use the available transmission rates,
-multiplied by `TNDistribution` weights when supplied, and normalized for each
-recipient. Initial disease states are conditioned upon and add no source factor.
-
-Fixed-network proposals include changes in these source probabilities. When a
-proposal redraws parents, the source factors cancel against the proposal density
-only for the recipients redrawn. Default TNILM updates still integrate out the
-network during parameter and event moves, then sample the full network from its
-conditional distribution. Proposal corrections affect acceptance decisions and
-are not included in stored posterior values.
+Run `julia --project=. benchmark/likelihood.jl 200 400 800` to measure
+warmed likelihood time and allocations, excluding compilation and setup.
