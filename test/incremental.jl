@@ -102,6 +102,33 @@ end
   end
 end
 
+@testset "Several departures cannot create a source" begin
+  # Each successive source has about one ten-millionth the previous
+  # weight. The fourth person stays infectious but cannot infect anyone.
+  graph = DiseaseGraph(SIR)
+  pop = Population(DataFrame(id=1:5))
+  initial = [:I,:I,:I,:I,:S]
+  path = [Event(i, i, :removal, t) for (i,t) in enumerate((1e-22,1e-15,1e-8))]
+  source = 2.0^60 .* [1.0,1e-7,1e-14,0.0,0.0]
+  recipient = [0.0,0.0,0.0,0.0,1.0]
+  matrix = source * transpose(recipient)
+  h = History(graph, initial, (0,1), path)
+  extra = History(graph, initial, h.window, [path; Event(4,5,:infection,0.1)])
+  for pair in (matrix, sparse(matrix), FactorizedRates(recipient,source)), spark in (0.0,1e-18)
+    model = EpidemicModel(ILM, graph, pop, initial, h.window,
+      (infection=SourceRates(spark, pair), removal=[1e22,1e15,1e8,0.0,0.0]))
+    work = LikelihoodWorkspace(model)
+    @test replay(model,h; incremental=true, workspace=work) ≈ replay(model,h)
+    @test Pathogen._table_total(work.updates) == spark
+    fast = replay(model,extra; incremental=true).epidemic
+    if iszero(spark)
+      @test fast == replay(model,extra).epidemic == -Inf
+    else
+      @test isfinite(fast) && fast ≈ replay(model,extra).epidemic
+    end
+  end
+end
+
 @testset "An isolated jump updates its affected neighbours only" begin
   n = 50
   pop = Population(DataFrame(id=1:n))

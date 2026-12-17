@@ -10,13 +10,28 @@ mutable struct _RateTable
   recipient::Vector{_RateSum}
   slots::Vector{Float64}
   total::_RateSum
+  slot_peak::Vector{Float64}
+  pool_peak::Vector{Tuple{Float64,Float64}}
+  total_peak::Float64
   active::Int
   jumps::Int
   edits::Int
 end
 
 _RateTable() = _RateTable(nothing, _Recipients[], falses(0), _RateSum[], _RateSum[],
-                           Float64[], _RateSum(), 0, 0, 0)
+                           Float64[], _RateSum(), Float64[], Tuple{Float64,Float64}[],
+                           0.0, 0, 0, 0)
+
+function _resize_table!(table, n, edges)
+  resize!(table.reverse, edges)
+  resize!(table.pooled, edges)
+  resize!(table.source, edges)
+  resize!(table.recipient, edges)
+  resize!(table.slots, n * edges)
+  resize!(table.slot_peak, n * edges)
+  resize!(table.pool_peak, edges)
+  return table
+end
 
 # For the one-pass courses each edge has a different destination.
 # The familiar exposure, infection and removal columns are views of
@@ -29,12 +44,11 @@ struct EventRates{T<:DiseaseStateSequence}
     graph = DiseaseGraph(T)
     table = _RateTable()
     count = length(graph.transitions)
-    resize!(table.slots, count * n)
+    _resize_table!(table, n, count)
     fill!(table.slots, 0.0)
-    fill!(resize!(table.reverse, count), nothing)
-    fill!(resize!(table.pooled, count), false)
-    resize!(table.source, count)
-    resize!(table.recipient, count)
+    fill!(table.slot_peak, 0.0)
+    fill!(table.reverse, nothing)
+    fill!(table.pooled, false)
     return new{T}(graph, table, n)
   end
 end

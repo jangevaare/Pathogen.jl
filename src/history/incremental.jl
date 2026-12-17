@@ -48,15 +48,11 @@ function _configure!(table, m; refresh=false)
   if refresh || table.model !== m
     _has_local_rates(m) || return nothing
     n, ne = length(m.initial), length(m.graph.transitions)
-    resize!(table.reverse, ne)
-    resize!(table.pooled, ne)
+    _resize_table!(table, n, ne)
     for (k, r) in enumerate(values(m.rates))
       table.reverse[k] = _reverse_support(r, n)
       table.pooled[k] = _poolable(r, m.graph.transitions[k], m.graph, n)
     end
-    resize!(table.source, ne)
-    resize!(table.recipient, ne)
-    resize!(table.slots, n * ne)
     table.model = m
     table.edits = 0
   end
@@ -85,10 +81,11 @@ function _fill_edge!(table, m, p, states, period, k, r, indices)
     elseif states[i] === from
       value = _hazard(r, m, p, i, states, period, nothing, indices)
     end
-    table.slots[slot] = value
+    table.slots[slot] = table.slot_peak[slot] = value
     base = _add_rate(base, value)
   end
   table.source[k], table.recipient[k] = sources, recipients
+  table.pool_peak[k] = (_value(sources), _value(recipients))
   table.total = base
 end
 
@@ -103,6 +100,7 @@ function _fill_table!(table, m, p, work, period)
     _fill_edge!(table, m, p, states, period, k, r, indices)
   end
   table.jumps = 0
+  table.total_peak = _value(table.total)
   return table
 end
 
@@ -128,14 +126,15 @@ end
 
 @inline function _set_slot!(table, slot, rate)
   previous = table.slots[slot]
+  table.slot_peak[slot] = rate
   rate == previous && return
   table.slots[slot] = rate
   table.total = _add_rate(_add_rate(table.total, -previous), rate)
 end
 
-# If subtraction loses most of a large value, even compensated updates
-# can lose small surviving contributions. Rebuild that column or pool.
-_cancellation(old, new) = old > 0 && new <= sqrt(eps(Float64)) * old
+# Several moderate decreases can hide the same cancellation as a single
+# large one. Compare with the largest value since the last fresh sum.
+_cancellation(peak, new) = peak > 0 && new <= sqrt(eps(Float64)) * peak
 
 function _update_factor(weights, pool, m, p, states, period, j, was, now)
   was == now && return pool
@@ -150,7 +149,8 @@ function _pooled_jump!(table, m, p, states, period, k, r, j, was, now)
                            was in m.graph.infectious, now in m.graph.infectious)
   recipients = _update_factor(r.pair.recipient, target, m, p, states, period, j,
                               was === from, now === from)
-  if _cancellation(_value(previous), _value(sources)) || _cancellation(_value(target), _value(recipients))
+  source_peak, recipient_peak = table.pool_peak[k]
+  if _cancellation(source_peak, _value(sources)) || _cancellation(recipient_peak, _value(recipients))
     # Recompute only the endangered sums, leaving the other edges alone.
     sources, recipients = _RateSum(), _RateSum()
     for i in eachindex(states)
@@ -160,7 +160,9 @@ function _pooled_jump!(table, m, p, states, period, k, r, j, was, now)
         recipients = _add_rate(recipients, _individual_rate(r.pair.recipient, p, m.population, i, states, period))
       end
     end
+    source_peak = recipient_peak = 0.0
   end
+  table.pool_peak[k] = (max(source_peak, _value(sources)), max(recipient_peak, _value(recipients)))
   table.source[k], table.recipient[k] = sources, recipients
   rate = now === from ? _individual_rate(r.external, p, m.population, j, states, period) : 0.0
   _set_slot!(table, _slot(states, j, k), rate)
@@ -211,7 +213,7 @@ function _update_recipients!(table, m, p, states, period, k, r, j, was, now,
                              from, before, after, recipients)
   total = table.total
   active = table.active
-  slots = table.slots
+  slots, peaks = table.slots, table.slot_peak
   for i in recipients
     i != j && states[i] === from || continue
     # A local callback can distinguish two infectious stages.
@@ -221,23 +223,25 @@ function _update_recipients!(table, m, p, states, period, k, r, j, was, now,
     slot = _slot(states, i, k)
     previous = slots[slot]
     remaining = previous - old
+    peak = peaks[slot]
+    rebuild = before && (_cancellation(peak, remaining) || remaining < 0)
     value = if active == 0
       # After the last departure no roundoff can support another infection.
       _individual_rate(r.external, p, m.population, i, states, period)
-    elseif before && (_cancellation(previous, remaining) || remaining < 0)
+    elseif rebuild
       _hazard(r, m, p, i, states, period, nothing, nothing)
     else
       _checked_rate(remaining + new)
     end
     slots[slot] = value
-    total = _add_rate(total, value - previous)
+    peaks[slot] = active == 0 || rebuild ? value : max(peak, value)
+    total = _add_rate(_add_rate(total, -previous), value)
   end
   table.total = total
   return nothing
 end
 
 function _table_jump!(table, m, p, states, period, i, edge)
-  previous = _value(table.total)
   table.active += (edge.to in m.graph.infectious) - (edge.from in m.graph.infectious)
   states[i] = edge.to
   rates = values(m.rates)
@@ -247,9 +251,12 @@ function _table_jump!(table, m, p, states, period, i, edge)
   table.jumps += 1
   # Bound accumulated roundoff on long recurring paths. Summing slots
   # does not revisit any pair hazards.
-  if table.jumps >= max(32, length(states)) || _cancellation(previous, _value(table.total))
+  if table.jumps >= max(32, length(states)) || _cancellation(table.total_peak, _value(table.total))
     table.total = foldl(_add_rate, table.slots; init=_RateSum())
     table.jumps = 0
+    table.total_peak = _value(table.total)
+  else
+    table.total_peak = max(table.total_peak, _value(table.total))
   end
   return nothing
 end

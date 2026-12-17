@@ -138,3 +138,20 @@ end
   iterate!(StableRNG(10), graph_fit, 1; risk_update=probe)
   @test last(first(graph_fit.markov_chains).draws).score.epidemic == -1e20
 end
+
+@testset "Parameter changes within a large acquisition hazard" begin
+  pop = Population(DataFrame(id=1:2))
+  pair = LocalRate((p, pop, i, j, states, period) -> p.weight)
+  function compare(rng, target, x)
+    @test target([2.0]) - target([1.0]) ≈ -1.0
+    return x
+  end
+  for family in (ILM,TNILM), spark in (1e20,1e100)
+    m = EpidemicModel(family, SI, pop, [:I,:S], (0,1),
+                      (infection=SourceRates(spark, pair),); changes=[0.125, 0.75])
+    fit = MCMC(m; parameters=(weight=1.0,), priors=(weight=Uniform(0.5,2.5),), hidden=Int[])
+    start!(StableRNG(10), fit; history=History(m.graph, m.initial, m.window))
+    iterate!(StableRNG(11), fit, 1; risk_update=compare)
+    @test first(fit.markov_chains).current.score.epidemic == -spark
+  end
+end

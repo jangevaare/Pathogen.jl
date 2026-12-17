@@ -10,20 +10,28 @@ end
 _next_change(m, period) = period <= length(m.changes) ? m.changes[period] : Inf
 
 # Log densities can agree in Float64 while their difference is of
-# order one. For such extreme scales, sum the individual hazards and
-# integrate in higher precision before subtracting two paths. The
-# supplied hazard callbacks still return machine-precision rates.
+# order one. On this rare path, integrate the supplied floating-point
+# rates and dates as exact binary fractions. Widening after adding
+# a small pair rate to a large external rate would already be too late.
 _wide_replay(x) = abs(x) >= 2.0^40 && isfinite(x)
+const _ExactRate = Rational{BigInt}
+_add_rate(total::_ExactRate, value) = total + _ExactRate(value)
+
 function _reference_rates!(work, m, p, period, person, ::Type{F}) where F
   total = _rates!(work, m, p, period, person)
   F === Float64 && return total
-  return foldl(+, work.rates; init=zero(F))
+  exact = zero(F)
+  for k in eachindex(work.rates)
+    r = values(m.rates)[work.edge[k]]
+    exact = _add_exit(exact, m, p, work.states, period, r, work.person[k], 1.0)
+  end
+  return exact
 end
 
 function _epidemic_difference(work, m, current, p, old, proposed, q, new)
   _wide_replay(old) || return new - old
-  a = _path_logdensity!(work, m, current, p; accumulator=BigFloat)
-  b = _path_logdensity!(work, m, proposed, q; accumulator=BigFloat)
+  a = _path_logdensity!(work, m, current, p; accumulator=_ExactRate)
+  b = _path_logdensity!(work, m, proposed, q; accumulator=_ExactRate)
   return Float64(b - a)
 end
 
@@ -56,7 +64,7 @@ function _path_logdensity!(work, m, h, p, person=0;
     if person == 0 || person == i
       rate = F(_jump_rate(work, i, k))
       rate > 0 || return -Inf
-      ll += first_jump ? _first_jump(rate, total) : log(rate)
+      ll += F(first_jump ? _first_jump(rate, total) : log(rate))
       first_jump = false
     end
     work.states[i] = edge.to
@@ -65,7 +73,8 @@ function _path_logdensity!(work, m, h, p, person=0;
   conditioning === :legacy && return ll
   # Account for all survivors, including a history with no events.
   while time < stop
-    boundary = min(stop, _next_change(m, period))
+    # Promote the date only after comparing it with the Inf sentinel.
+    boundary = F(min(window[2], _next_change(m, period)))
     ll -= _reference_rates!(work, m, p, period, person, F) * (boundary - time)
     time = boundary
     period += 1

@@ -22,8 +22,8 @@ function _course_reference(work, m, rp, events)
                             m.starting_states, nothing)
   path = _ordered_events(work, events)
   ll = _path_logdensity!(work, process, path, (risk=rp,);
-                         window=process.window, accumulator=BigFloat)
-  return ll + logprior(rp, m.risk_priors)
+                         window=process.window, accumulator=_ExactRate)
+  return ll + _ExactRate(logprior(rp, m.risk_priors))
 end
 
 function _course_difference(work, m, old, rp, events, proposed, q, h,
