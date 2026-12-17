@@ -37,7 +37,7 @@ function LikelihoodWorkspace(::Type{T}, n::Integer, ::Type{M}=TNILM) where {T <:
   pairs = M == ILM ? nothing : TransmissionRates(n)
   buffers = _CourseBuffers{T,typeof(pairs)}(pairs, EventRates{T}(Int64(n)), Float64[],
                                            Int[], Int64[], Ref(0.0), nothing)
-  return _workspace(T, fill(State_S, n), buffers, nothing)
+  return _workspace(T, fill(State_S, n), buffers, Int[], buffers.event_rates.table)
 end
 
 function _event_order!(workspace::LikelihoodWorkspace{T}, events::Events{T}) where T

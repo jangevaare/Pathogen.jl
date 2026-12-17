@@ -84,6 +84,24 @@ end
   @test replay(m, h; incremental=true).epidemic == -1.5
 end
 
+@testset "No residual transmission when the last source leaves" begin
+  graph = DiseaseGraph(:SIS)
+  pop = Population(DataFrame(id=1:3))
+  initial = [:I, :I, :S]
+  path = [Event(1, 1, :recover, 0.1), Event(2, 2, :recover, 0.2)]
+  weights = [0.0 0.0 0.1; 0.0 0.0 0.2; 0.0 0.0 0.0]
+  for pair in (weights, sparse(weights), FactorizedRates([0, 0, 1], [0.1, 0.2, 0.0]))
+    m = EpidemicModel(ILM, graph, pop, initial, (0, 1),
+                      (acquire=SourceRates(0.0, pair), recover=0.5))
+    work = LikelihoodWorkspace(m)
+    h = History(graph, initial, m.window, path)
+    @test replay(m, h; incremental=true, workspace=work).epidemic ≈ replay(m, h).epidemic
+    @test Pathogen._table_total(work.updates) == 0.0
+    extra = History(graph, initial, m.window, [path; Event(3, 3, :acquire, 0.5)])
+    @test replay(m, extra; incremental=true).epidemic == -Inf
+  end
+end
+
 @testset "An isolated jump updates its affected neighbours only" begin
   n = 50
   pop = Population(DataFrame(id=1:n))

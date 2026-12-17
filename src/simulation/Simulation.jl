@@ -31,7 +31,7 @@ function _course_simulation(::Type{M}, pop, states, rf::RiskFunctions{S}, rp, sm
   length(states) == individuals(pop) ||
     throw(DimensionMismatch("Expected one initial state per individual"))
   all(s -> s in S, states) || throw(ArgumentError("Initial state outside the disease course"))
-  tr = M === ILM ? nothing : initialize(TransmissionRates, states, pop, rf, rp)
+  tr = M === ILM ? nothing : TransmissionRates(length(states))
   rates = initialize(EventRates, tr, states, pop, rf, rp)
   net = M === ILM ? nothing : TransmissionNetwork(states)
   clock = _CourseClock(time, 0, copy(states), tr, rates)

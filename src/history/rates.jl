@@ -269,9 +269,18 @@ end
 # The RiskFunctions constructors and user-written graph hazards use the
 # same edge names, eligibility and source conditioning in the reference
 # likelihood. Compact one-pass rate tables specialize this calculation.
-function _course_rates(rf::RiskFunctions{S}) where S
-  spark = LocalRate((p, pop, i, states, period) -> rf.sparks(p.risk.sparks, pop, i))
-  weight = LocalRate((p, pop, i, j, states, period) -> _course_pair(rf, p.risk, pop, i, j))
+function _course_rates(rf::RiskFunctions{S}, tr=nothing, cache=nothing) where S
+  function external(p, pop, i, states, period)
+    value = rf.sparks(p.risk.sparks, pop, i)
+    tr === nothing || (tr.external[i] = value)
+    return value
+  end
+  spark = LocalRate(external)
+  weight = if tr === nothing
+    LocalRate((p, pop, i, j, states, period) -> _course_pair(rf, p.risk, pop, i, j))
+  else
+    LocalRate(_RecordedPair(rf, tr, cache))
+  end
   pressure = SourceRates(spark, weight)
   function rate(edge)
     edge.acquisition && return pressure

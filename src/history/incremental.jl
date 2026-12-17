@@ -8,7 +8,6 @@ _has_local_rates(m) = all(_local_rate, values(m.rates))
 
 # Recover people whose acquisition hazards can change when j enters or
 # leaves an infectious state. A missing list means all recipients.
-const _Recipients = Union{Nothing,Vector{Vector{Int}}}
 function _reverse_support(r, n)
   if !(r isa SourceRates) || (r.candidates === nothing && !(r.pair isa SparseMatrixCSC))
     return nothing
@@ -43,23 +42,6 @@ function _poolable(r, edge, graph, n)
   end
   return true
 end
-
-# This table contains one slot per potential individual exit, never one
-# per pair. Only explicit sparse support requires a reverse index.
-mutable struct _RateTable
-  model::Any
-  reverse::Vector{_Recipients}
-  pooled::BitVector
-  source::Vector{_RateSum}
-  recipient::Vector{_RateSum}
-  slots::Vector{Float64}
-  total::_RateSum
-  jumps::Int
-  edits::Int
-end
-
-_RateTable() = _RateTable(nothing, _Recipients[], falses(0), _RateSum[], _RateSum[],
-                           Float64[], _RateSum(), 0, 0)
 
 function _configure!(table, m; refresh=false)
   table === nothing && return nothing
@@ -113,8 +95,11 @@ end
 function _fill_table!(table, m, p, work, period)
   states, indices = work.states, work.infectious
   indices === nothing || _infectious_indices!(indices, states, m.graph.infectious)
+  table.active = indices === nothing ? count(s -> s in m.graph.infectious, states) : length(indices)
   table.total = _RateSum()
-  for (k, r) in enumerate(values(m.rates))
+  # Tuple dispatch keeps each transition's callback concrete.
+  rates = values(m.rates)
+  map(rates, ntuple(identity, Val(length(rates)))) do r, k
     _fill_edge!(table, m, p, states, period, k, r, indices)
   end
   table.jumps = 0
@@ -141,7 +126,7 @@ function _table_rate(table, m, p, states, period, i, k)
   return _checked_rate(value)
 end
 
-function _set_slot!(table, slot, rate)
+@inline function _set_slot!(table, slot, rate)
   previous = table.slots[slot]
   rate == previous && return
   table.slots[slot] = rate
@@ -181,6 +166,25 @@ function _pooled_jump!(table, m, p, states, period, k, r, j, was, now)
   _set_slot!(table, _slot(states, j, k), rate)
 end
 
+# When a source departs, keep columns for people who already acquired.
+# Their rates are conditional on the state just before acquisition. The
+# remaining recipients only need the contributions still active now.
+function _departing_rate(pair::LocalRate{<:_RecordedPair}, p, pop, i, j, states, period, was, now)
+  values = pair.f.columns.internal
+  old = values[j,i]
+  values[j,i] = 0.0
+  return old
+end
+
+function _departing_rate(pair, p, pop, i, j, states, period, was, now)
+  states[j] = was
+  try
+    return _pair_rate(pair, p, pop, i, j, states, period)
+  finally
+    states[j] = now
+  end
+end
+
 function _update_edge!(table, m, p, states, period, k, r, j, was, now)
   from = m.graph.transitions[k].from
   if r isa SourceRates && table.pooled[k]
@@ -197,37 +201,47 @@ function _update_edge!(table, m, p, states, period, k, r, j, was, now)
   before, after = was in m.graph.infectious, now in m.graph.infectious
   before || after || return nothing
   before && after && r.pair isa AbstractMatrix && return nothing
-  for i in _recipients(table.reverse[k], states, j)
+  recipients = _recipients(table.reverse[k], states, j)
+  return _update_recipients!(table, m, p, states, period, k, r, j, was, now,
+                             from, before, after, recipients)
+end
+
+# Specialize the loop on a dense range or a sparse candidate list.
+function _update_recipients!(table, m, p, states, period, k, r, j, was, now,
+                             from, before, after, recipients)
+  total = table.total
+  active = table.active
+  slots = table.slots
+  for i in recipients
     i != j && states[i] === from || continue
     # A local callback can distinguish two infectious stages.
-    old = 0.0
-    if before
-      states[j] = was
-      try
-        old = _pair_rate(r.pair, p, m.population, i, j, states, period)
-      finally
-        states[j] = now
-      end
-    end
+    old = before ? _departing_rate(r.pair, p, m.population, i, j, states, period, was, now) : 0.0
     new = after ? _pair_rate(r.pair, p, m.population, i, j, states, period) : 0.0
     old == new && continue
     slot = _slot(states, i, k)
-    previous = table.slots[slot]
+    previous = slots[slot]
     remaining = previous - old
-    value = if _cancellation(previous, remaining) || remaining < 0
+    value = if active == 0
+      # After the last departure no roundoff can support another infection.
+      _individual_rate(r.external, p, m.population, i, states, period)
+    elseif before && (_cancellation(previous, remaining) || remaining < 0)
       _hazard(r, m, p, i, states, period, nothing, nothing)
     else
-      remaining + new
+      _checked_rate(remaining + new)
     end
-    _set_slot!(table, slot, _checked_rate(value))
+    slots[slot] = value
+    total = _add_rate(total, value - previous)
   end
+  table.total = total
   return nothing
 end
 
 function _table_jump!(table, m, p, states, period, i, edge)
   previous = _value(table.total)
+  table.active += (edge.to in m.graph.infectious) - (edge.from in m.graph.infectious)
   states[i] = edge.to
-  for (k, r) in enumerate(values(m.rates))
+  rates = values(m.rates)
+  map(rates, ntuple(identity, Val(length(rates)))) do r, k
     _update_edge!(table, m, p, states, period, k, r, i, edge.from, edge.to)
   end
   table.jumps += 1
@@ -242,7 +256,7 @@ end
 
 # Incremental replay has no dependency on previously accepted path scores.
 # Build anew at each period boundary and whenever parameters change.
-function _sweep_logdensity!(work, m, h, p, table)
+function _sweep_logdensity!(work, m, h, p, table; record=nothing, score=true)
   _reset!(work, m)
   states = work.states
   time, stop = m.window
@@ -263,10 +277,16 @@ function _sweep_logdensity!(work, m, h, p, table)
       _fill_table!(table, m, p, work, period)
     end
     i, k = e.individual, m.graph.index[e.transition]
-    rate = _table_rate(table, m, p, states, period, i, k)
-    rate > 0 || return -Inf
-    total = _table_total(table)
-    ll += first_jump ? _first_jump(rate, total) : log(rate) - total * (e.time - time)
+    if record !== nothing && m.graph.transitions[k].acquisition
+      push!(record, i)
+    end
+    if score
+      rate = _table_rate(table, m, p, states, period, i, k)
+      rate > 0 || return -Inf
+      total = _table_total(table)
+      ll += first_jump ? _first_jump(rate, total) : log(rate) - total * (e.time - time)
+      isfinite(ll) || return -Inf
+    end
     first_jump = false
     time = e.time
     _table_jump!(table, m, p, states, period, i, m.graph.transitions[k])
