@@ -157,3 +157,22 @@ end
     @test sim.history === saved
   end
 end
+
+@testset "Finite follow-up with very small pressure" begin
+  pop = Population(DataFrame(id=[1]))
+  rf = RiskFunctions{SI}((p, pop, i) -> 1e-310, (p, pop, i) -> 1.0,
+                         (p, pop, i, j) -> 0.0, (p, pop, i) -> 1.0)
+  rp = RiskParameters{SI}(fill(Float64[], 4)...)
+  for family in (ILM, TNILM)
+    sim = Simulation(family, pop, [:S], rf, rp)
+    simulate!(StableRNG(8), sim; tmax=1.0)
+    @test sim.time == 1.0 && isnan(sim.events.infection[1])
+  end
+  # Use a draw from the same stream to place the first jump exactly
+  # on the right endpoint, which belongs to the follow-up interval.
+  t = randexp(StableRNG(62))
+  m = EpidemicModel(ILM, SI, pop, [:S], (0, t), (infection=1.0,))
+  h = simulate!(StableRNG(62), Simulation(m)).history
+  @test length(h) == 1 && first(h).time == t
+  @test replay(m, h).epidemic == -t
+end

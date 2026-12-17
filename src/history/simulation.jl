@@ -29,7 +29,9 @@ function _arrival(rng, events::Vector{Event}, work, table, m, p, time, boundary,
   total = table === nothing ? _rates!(work, m, p, period, person) : _table_total(table)
   total > 0 || return nothing
   jump = time + randexp(rng) / total
-  jump < boundary || return nothing
+  # Scheduled hazards change before a coincident jump. Fixed jumps of
+  # another person also take precedence over a proposed event here.
+  jump < boundary || (jump == boundary == m.window[2] && person == 0) || return nothing
   if table === nothing
     slot = _next_exit(rng, work, total)
     i, k = work.person[slot], work.edge[slot]

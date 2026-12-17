@@ -15,6 +15,11 @@ function generate(rng::AbstractRNG,
     new_state = sample(rng, destinations, totals)
     # Generate event individual
     id = sample(rng, 1:individuals(rates), Weights(rates[new_state]))
-    return _course_event(T, time + rand(rng, Exponential(1.0 / sum(totals))), id, new_state, individuals(rates))
+    scale = 1.0 / sum(totals)
+    # A subnormal hazard can have an unrepresentable mean waiting time.
+    wait = isfinite(scale) ? rand(rng, Exponential(scale)) : randexp(rng) / sum(totals)
+    date = time + wait
+    isfinite(date) || return nothing
+    return _course_event(T, date, id, new_state, individuals(rates))
   end
 end
