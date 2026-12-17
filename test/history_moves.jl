@@ -97,6 +97,36 @@ end
   end
 end
 
+@testset "Source draws ignore occurrence labels" begin
+  pop = Population(DataFrame(id=1:3))
+  graph = DiseaseGraph(SI)
+  initial = [:S, :S, :I]
+  for candidates in (nothing, [[3, 2], [3, 1], [1, 2]])
+    rates = (infection=SourceRates(1.0, ones(3, 3); candidates=candidates),)
+    m = EpidemicModel(TNILM, graph, pop, initial, (0, 3), rates)
+    # External pressure comes first. Internal sources follow the supplied
+    # order. Relabel the same events without changing the physical draws.
+    order = candidates === nothing ? [1, 3] : [3, 1]
+    reference = MersenneTwister(647)
+    expected = Tuple{Int,Int}[]
+    for k in 1:64
+      a = rand(reference) < 0.5 ? 0 : 3
+      u = rand(reference)
+      b = u < 1/3 ? 0 : u < 2/3 ? order[1] : order[2]
+      push!(expected, (a, b))
+    end
+    for (x, y) in ((1, 2), (42, 7), (991, 833))
+      h = History(graph, initial, (0, 3), [Occurrence(x, 1, :infection, 1),
+                                         Occurrence(y, 2, :infection, 2)])
+      rng = MersenneTwister(647)
+      parent(link) = link.source === nothing ? 0 : link.source.individual
+      draws = [Tuple(parent.(sample_sources(rng, m, h))) for k in 1:64]
+      @test draws == expected
+      @test rand(copy(reference)) == rand(rng)
+    end
+  end
+end
+
 @testset "Order and sources when dates are unordered" begin
   graph = DiseaseGraph(SI)
   pop = Population(DataFrame(id=1:3))

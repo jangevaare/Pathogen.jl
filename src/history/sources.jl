@@ -17,6 +17,7 @@ end
 
 const _Source = Union{Nothing,Episode}
 const _SourceWeights = Dict{_Source,Float64}
+const _SourceLog = Pair{_Source,Float64}
 
 function _require_sources(m)
   for (edge, rate) in zip(m.graph.transitions, values(m.rates))
@@ -39,26 +40,29 @@ function _check_history(m, h)
 end
 
 function _source_logs(m, r::SourceRates, p, states, active, i, period)
-  weights = _SourceWeights()
+  # Keep external pressure first, then use the supplied candidate order.
+  # Hash table order depends on occurrence IDs and can change after recompilation.
+  weights = _SourceLog[]
   prior = m.tnprior
   spark = _individual_rate(r.external, p, m.population, i, states, period)
   weight = prior === nothing ? 1.0 : prior.external[i]
   if spark > 0 && weight > 0
-    weights[nothing] = log(spark) + log(weight)
+    push!(weights, _SourceLog(nothing, log(spark) + log(weight)))
   end
   for j in _candidates(r, i, states)
     _eligible(m, states, i, j) || continue
     value = _pair_rate(r.pair, p, m.population, i, j, states, period)
     weight = prior === nothing ? 1.0 : prior.internal[j, i]
     if value > 0 && weight > 0
-      weights[Episode(j, active[j])] = log(value) + log(weight)
+      push!(weights, _SourceLog(Episode(j, active[j]), log(value) + log(weight)))
     end
   end
   isempty(weights) && return weights
-  peak = maximum(values(weights))
-  normalizer = log(sum(exp(x - peak) for x in values(weights)))
-  for key in keys(weights)
-    weights[key] = (weights[key] - peak) - normalizer
+  peak = maximum(last, weights)
+  normalizer = log(sum(exp(x - peak) for (_, x) in weights))
+  for k in eachindex(weights)
+    source, value = weights[k]
+    weights[k] = _SourceLog(source, (value - peak) - normalizer)
   end
   return weights
 end
@@ -103,10 +107,7 @@ function source_probabilities(m::EpidemicModel, h::History, p=NamedTuple())
   _check_history(m, h)
   probabilities = Dict{Episode,_SourceWeights}()
   supported = _each_source(m, h, p) do child, logs
-    for source in keys(logs)
-      logs[source] = exp(logs[source])
-    end
-    probabilities[child] = logs
+    probabilities[child] = _SourceWeights(source => exp(value) for (source, value) in logs)
     return true
   end
   supported || throw(ArgumentError("No supported source for an acquisition"))
@@ -118,14 +119,16 @@ function _draw_sources(rng, m, h, p)
   term = 0.0
   supported = _each_source(m, h, p) do child, logs
     u = rand(rng)
-    selected = nothing
-    for (source, value) in logs
-      selected = source
-      u -= exp(value)
-      u < 0 && break
+    selected = last(logs)
+    for option in logs
+      u -= exp(last(option))
+      if u < 0
+        selected = option
+        break
+      end
     end
-    push!(links, EpisodeLink(child, selected))
-    term += logs[selected]
+    push!(links, EpisodeLink(child, first(selected)))
+    term += last(selected)
     return true
   end
   supported || throw(ArgumentError("No supported source for an acquisition"))
@@ -137,7 +140,9 @@ end
 
 Draw a coherent vector of [`EpisodeLink`](@ref)s for one supported
 history. Use a single retained history and its matching parameters for
-each network, including for questions about entire clusters.
+each network, including for questions about entire clusters. Draws use
+external pressure first, then the candidate list (roster order by default).
+Editing occurrence IDs does not change this order.
 """
 function sample_sources(rng::AbstractRNG, m::EpidemicModel, h::History, p=NamedTuple())
   _check_history(m, h)
@@ -155,9 +160,13 @@ function _source_score(m, h, p, links)
   supported = _each_source(m, h, p) do child, logs
     haskey(assignments, child) || return false
     source = pop!(assignments, child)
-    haskey(logs, source) || return false
-    total += logs[source]
-    return true
+    for (candidate, value) in logs
+      if candidate === source
+        total += value
+        return true
+      end
+    end
+    return false
   end
   return supported && isempty(assignments) ? total : -Inf
 end
