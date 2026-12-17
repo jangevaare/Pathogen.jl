@@ -2,6 +2,7 @@
 # probability would be lost by a probability-scale sampler.
 function _course_report_time(rng, delay, onset, stop)
   limit = stop - onset
+  lower = 0.0
   if minimum(delay) >= 0
     # A discrete CDF includes a report exactly at removal. Conditioning
     # on zero mass can otherwise return a quantile with zero probability.
@@ -9,9 +10,13 @@ function _course_report_time(rng, delay, onset, stop)
     isfinite(mass) || throw(ArgumentError("forced report has no delay mass by removal"))
     if delay isa ContinuousUnivariateDistribution && mass < log(floatmin(Float64))
       return _forced_report_time(rng, delay, onset, stop, mass)
+    elseif delay isa DiscreteUnivariateDistribution && applicable(truncated, delay, nothing, limit)
+      # Avoid subtracting two log zeros in older Distributions versions.
+      # A nonnegative delay needs no further lower bound.
+      lower = nothing
     end
   end
-  wait = rand(rng, truncated(delay, 0.0, limit))
+  wait = rand(rng, truncated(delay, lower, limit))
   if delay isa DiscreteUnivariateDistribution
     0 <= wait <= limit && isfinite(logpdf(delay, wait)) ||
       throw(ArgumentError("forced report has no supported discrete delay by removal"))

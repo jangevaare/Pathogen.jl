@@ -200,6 +200,13 @@ end
     @test_throws ArgumentError observe(rng, sim, delay, immediate; force=true)
     @test isnan(observe(rng, sim, delay, immediate).infection[1])
   end
+  # The first two atoms lie at the onset and one day after it. Both
+  # remain possible and the third atom falls after removal.
+  sim.events.removal[1] = 2.5
+  sample = [observe(rng, sim, Binomial(2, 0.25), immediate; force=true).infection[1]
+            for k in 1:128]
+  @test Set(sample) == Set([1.0, 2.0])
+  sim.events.removal[1] = 3.0
   endpoint = Binomial(2, 1.0)
   @test observe(rng, sim, endpoint, immediate; force=true).infection == [3.0]
   @test isnan(observe(rng, sim, endpoint, immediate).infection[1])
