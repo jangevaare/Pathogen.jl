@@ -15,9 +15,9 @@ function update!(sim::Simulation{T, M},
             sim.risk_functions,
             sim.risk_parameters)
     # Count the iteration as having occurred
-    sim.iterations += 1
+    sim.course.iterations += 1
   end
   # Update simulation time
-  sim.time = event.time
+  sim.course.time = event.time
   return sim
 end

@@ -805,6 +805,7 @@ include("genetics.jl")
 
 include("history.jl")
 include("legacy_courses.jl")
+include("shared_chains.jl")
 include("history_observations.jl")
 include("history_equivalence.jl")
 include("history_simulation.jl")

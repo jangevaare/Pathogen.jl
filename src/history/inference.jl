@@ -1,5 +1,5 @@
 # The problem travels to a worker without the other chains' saved histories.
-struct HistoryProblem{M,L,D,P,R}
+struct InferenceProblem{M,L,D,P,R}
   model::M
   law::L
   data::D
@@ -10,28 +10,9 @@ struct HistoryProblem{M,L,D,P,R}
   constraints::Vector{EventWindow}
 end
 
-"""A supported history, its parameters, any retained links, and the target score."""
-struct HistoryDraw{P,L}
-  history::History
-  parameters::P
-  sources::L
-  score::HistoryScore
-end
+_model_only(fit::MCMC{DiseaseGraph}) = fit.problem
 
-mutable struct HistoryChain{D}
-  current::D
-  draws::Vector{D}
-  chain_rng::MersenneTwister
-end
-Base.length(mc::HistoryChain) = length(mc.draws) - 1
-
-struct HistoryMCMC{P,C}
-  problem::P
-  markov_chains::Vector{C}
-end
-_model_only(fit::HistoryMCMC) = fit.problem
-
-function Base.show(io::IO, fit::HistoryMCMC)
+function Base.show(io::IO, fit::MCMC{DiseaseGraph})
   print(io, fit.problem.model, ", ", length(fit.markov_chains), " history chains")
 end
 
@@ -78,10 +59,10 @@ function MCMC(m::EpidemicModel{M}, law=nothing, data=nothing;
   if M === PhyloILM
     isempty(m.genetics.samples) && throw(ArgumentError("A genetic fit needs at least one sequence"))
   end
-  problem = HistoryProblem(m, law, data, p, priors, people, Int(nmax), _constraints(m, constraints))
+  problem = InferenceProblem(m, law, data, p, priors, people, Int(nmax), _constraints(m, constraints))
   links = M === ILM ? Nothing : Vector{Transmission}
-  chain = HistoryChain{HistoryDraw{typeof(p),links}}
-  return HistoryMCMC(problem, chain[])
+  chain = MarkovChain{DiseaseGraph,M,HistoryDraw{typeof(p),links,History},Nothing}
+  return _fit(DiseaseGraph, M, problem, chain)
 end
 MCMC(obs::HistoryObservations; kwargs...) = MCMC(obs.model, obs.law, obs.data; kwargs...)
 
@@ -146,7 +127,7 @@ function _start_parameters(rng, problem, overrides, disperse)
   return p
 end
 
-function _start_history(rng, problem, history, parameters, attempts, initializer, sources)
+function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, history, parameters, attempts, initializer, sources) where M
   m = problem.model
   work = LikelihoodWorkspace(m)
   guided = initializer isa GuidedStart
@@ -207,7 +188,7 @@ function _start_history(rng, problem, history, parameters, attempts, initializer
                    data=problem.data, priors=problem.priors)
     isfinite(sum(check)) || error("Initialization returned an unsupported state")
     state = HistoryDraw(draw.history, p, draw.sources, check)
-    return HistoryChain(state, [_snapshot(state)], rng)
+    return _chain(DiseaseGraph, M, state, rng, nothing)
   end
   guided && throw(StartExhausted("Search stopped after $attempts attempts. $conflict"))
   throw(ArgumentError("$conflict. Supply a feasible history or choose GuidedStart()"))
@@ -223,7 +204,7 @@ its transmission links, or use forward simulation. For strong evidence,
 With guided starts a supplied history specifies only the non-hidden paths.
 Fixed paths must agree across starts. The first row is initialization.
 """
-function start!(rng::AbstractRNG, fit::HistoryMCMC, chains::Integer=1;
+function start!(rng::AbstractRNG, fit::MCMC{DiseaseGraph}, chains::Integer=1;
                 history=nothing, parameters=nothing, attempts::Integer=1000,
                 distributed::Bool=false, initializer=:simulation, sources=nothing)
   chains > 0 && attempts > 0 || throw(ArgumentError("chains and attempts must be positive"))
@@ -239,11 +220,11 @@ function start!(rng::AbstractRNG, fit::HistoryMCMC, chains::Integer=1;
   append!(fit.markov_chains, results)
   return fit
 end
-start!(fit::HistoryMCMC, args...; kwargs...) = start!(_default_rng(), fit, args...; kwargs...)
+start!(fit::MCMC{DiseaseGraph}, args...; kwargs...) = start!(_default_rng(), fit, args...; kwargs...)
 
 # Fixed inputs belong to the receiving fit, even when a draw originated
 # elsewhere. Read only the estimated parameters in the fit's prior order.
-function _fit_parameters(prob::HistoryProblem, d::HistoryDraw)
+function _fit_parameters(prob::InferenceProblem, d::HistoryDraw)
   isempty(prob.priors) && return prob.parameters
   for key in keys(prob.priors)
     haskey(d.parameters, key) || throw(ArgumentError("Draw is missing estimated parameter $key"))
@@ -253,13 +234,13 @@ function _fit_parameters(prob::HistoryProblem, d::HistoryDraw)
 end
 
 """
-    replay(fit::HistoryMCMC, draw::HistoryDraw; workspace=nothing)
+    replay(fit::MCMC{DiseaseGraph}, draw::HistoryDraw; workspace=nothing)
 
 Independently replay a saved history with the fit's model, data, priors
 and fixed parameters. Only parameters with priors come from the draw.
 Use model-level replay to specify other fixed inputs.
 """
-function replay(fit::HistoryMCMC, d::HistoryDraw; workspace=nothing)
+function replay(fit::MCMC{DiseaseGraph}, d::HistoryDraw; workspace=nothing)
   prob = fit.problem
   _within_limit(prob, d.history) && _satisfies(d.history, prob.constraints) &&
     _same_fixed_paths(fit, d.history) ||
@@ -268,20 +249,20 @@ function replay(fit::HistoryMCMC, d::HistoryDraw; workspace=nothing)
                 priors=prob.priors, sources=d.sources, workspace=workspace)
 end
 
-function _history_sweeps!(rng, mc, problem, n, moves)
+function _history_sweeps!(rng, mc, problem, n, moves, save_every)
   work = LikelihoodWorkspace(problem.model)
   for sweep in 1:n
     state = mc.current
     for move in moves
       state = apply_move(rng, move, problem, state, work)
     end
-    mc.current = state
-    push!(mc.draws, _snapshot(state))
+    _advance!(mc, state, save_every)
   end
   return mc
 end
 
-function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false)
+function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false, save_every::Integer=1)
+  save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
   n >= 0 || throw(ArgumentError("Negative number of sweeps"))
   moves !== nothing && risk_update !== nothing &&
     throw(ArgumentError("Specify UpdateParameters within moves or use risk_update"))
@@ -298,11 +279,12 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, dist
   n == 0 && return fit
   problem = _model_only(fit)
   if length(chains) == 1 && !distributed && rng !== nothing
-    _history_sweeps!(rng, first(chains), problem, n, steps)
+    _history_sweeps!(rng, first(chains), problem, n, steps, save_every)
   else
-    advance_one(mc) = _history_sweeps!(mc.chain_rng, mc, problem, n, steps)
+    advance_one(mc) = _history_sweeps!(mc.chain_rng, mc, problem, n, steps, save_every)
     if distributed
-      chains[:] = pmap(advance_one, chains)
+      chunks = pmap(advance_one, _checkpoint.(chains))
+      foreach(_append_chunk!, chains, chunks)
     else
       foreach(advance_one, chains)
     end
@@ -311,10 +293,12 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, dist
 end
 
 """
-    iterate!([rng,] fit::HistoryMCMC, n; moves=(ResamplePath(), UpdateParameters()),
-             risk_update=nothing, distributed=false)
+    iterate!([rng,] fit::MCMC{DiseaseGraph}, n; moves=(ResamplePath(), UpdateParameters()),
+             risk_update=nothing, distributed=false, save_every=1)
 
-Append `n` complete sweeps to each history chain. Each move returns a
+Run `n` complete sweeps of each chain. Retain initialization and every
+`save_every`th completed sweep. Zero saves no additional draws. The
+current state always advances, including on a distributed worker. Each move returns a
 complete state. The default parameter proposal draws from the priors.
 A supplied `risk_update(rng, logdensity, current)` replaces that transition.
 Its vector is ordered by the keys in `priors` and its target integrates
@@ -324,6 +308,6 @@ For one serial chain an explicit RNG drives the sweeps. Otherwise each
 chain continues its own stream from initialization, independent of worker
 placement. Load Pathogen and any named callbacks on all workers.
 """
-iterate!(rng::AbstractRNG, fit::HistoryMCMC, n::Integer; kwargs...) =
+iterate!(rng::AbstractRNG, fit::MCMC{DiseaseGraph}, n::Integer; kwargs...) =
   _iterate_history!(rng, fit, n; kwargs...)
-iterate!(fit::HistoryMCMC, n::Integer; kwargs...) = _iterate_history!(nothing, fit, n; kwargs...)
+iterate!(fit::MCMC{DiseaseGraph}, n::Integer; kwargs...) = _iterate_history!(nothing, fit, n; kwargs...)

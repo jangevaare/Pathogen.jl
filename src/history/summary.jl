@@ -3,7 +3,7 @@ function _retained(fit, burnin, thin)
   burnin >= 0 && thin > 0 || throw(ArgumentError("Invalid burnin or thin"))
   all(mc -> burnin < length(mc.draws), fit.markov_chains) ||
     throw(ArgumentError("Keep at least one draw per chain"))
-  return ((c, j-1, mc.draws[j]) for (c, mc) in enumerate(fit.markov_chains)
+  return ((c, mc.saved_sweeps[j], mc.draws[j]) for (c, mc) in enumerate(fit.markov_chains)
           for j in (1+burnin):thin:length(mc.draws))
 end
 
@@ -35,7 +35,7 @@ time (missing if absent). `acquired` counts only episodes that began during
 follow-up. Estimated parameters use their prior names. The default drops
 the initialization row. To discard `k` warmup sweeps use `burnin=k+1`.
 """
-function history_draws(fit::HistoryMCMC, person::Integer;
+function history_draws(fit::MCMC{DiseaseGraph}, person::Integer;
                        time=fit.problem.model.window[2], burnin::Integer=1, thin::Integer=1)
   result = DataFrame(chain=Int[], sweep=Int[], state=Symbol[], infectious=Bool[], acquired=Bool[],
                      events=Int[], episodes=Int[], first_time=Union{Missing,Float64}[],
@@ -68,7 +68,7 @@ least once during follow-up, infectiousness at the specified time, mean
 event and episode counts, and the mean first acquisition time conditional
 on occurrence. `hidden` identifies the roster selected for path updates.
 """
-function Base.summary(fit::HistoryMCMC; time=fit.problem.model.window[2],
+function Base.summary(fit::MCMC{DiseaseGraph}; time=fit.problem.model.window[2],
                       burnin::Integer=1, thin::Integer=1)
   m = fit.problem.model
   _check_time(m, time, :right)
@@ -119,7 +119,7 @@ the source keys are `(individual, episode_number)` with zero for an initial
 episode and `nothing` for an external source. If no retained history has
 the requested acquisition, the conditional probabilities are missing.
 """
-function source_probabilities(fit::HistoryMCMC, i::Integer;
+function source_probabilities(fit::MCMC{DiseaseGraph}, i::Integer;
                               episode::Integer=1, burnin::Integer=1, thin::Integer=1)
   m = fit.problem.model
   _require_sources(m)
@@ -151,11 +151,11 @@ function source_probabilities(fit::HistoryMCMC, i::Integer;
 end
 
 """Draw sources using the fit's fixed inputs and the draw's estimated parameters."""
-function sample_sources(rng::AbstractRNG, fit::HistoryMCMC, draw::HistoryDraw)
+function sample_sources(rng::AbstractRNG, fit::MCMC{DiseaseGraph}, draw::HistoryDraw)
   if fit.problem.model isa EpidemicModel{PhyloILM}
     isfinite(sum(replay(fit, draw))) || throw(ArgumentError("Expected a supported phylogenetic draw"))
     return copy(draw.sources)
   end
   return sample_sources(rng, fit.problem.model, draw.history, _fit_parameters(fit.problem, draw))
 end
-sample_sources(fit::HistoryMCMC, draw::HistoryDraw) = sample_sources(_default_rng(), fit, draw)
+sample_sources(fit::MCMC{DiseaseGraph}, draw::HistoryDraw) = sample_sources(_default_rng(), fit, draw)

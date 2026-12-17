@@ -116,7 +116,7 @@ function Base.convert(::Type{Vector{Float64}}, x::Events{T}) where T <: DiseaseS
   return vec(convert(Matrix{Float64}, x))
 end
 
-function Base.convert(::Type{Array{Float64, 2}}, x::Array{Events{T}, 1}) where T <: DiseaseStateSequence
+function Base.convert(::Type{Array{Float64, 2}}, x::AbstractVector{Events{T}}) where T <: DiseaseStateSequence
   isempty(x) && return Matrix{Float64}(undef, 0, 0)
   firstrow = convert(Vector{Float64}, first(x))
   y = Matrix{Float64}(undef, length(x), length(firstrow))
@@ -137,7 +137,7 @@ function Base.maximum(x::Events{T}) where T <: DiseaseStateSequence
   return maximum(y[(y .!== NaN) .& (y .> -Inf)])
 end
 
-function mean(x::Vector{Events{T}}) where T <: DiseaseStateSequence
+function mean(x::AbstractVector{Events{T}}) where T <: DiseaseStateSequence
   return Events{T}(mean([convert(Array{Float64, 2}, i) for i in x]))
 end
 

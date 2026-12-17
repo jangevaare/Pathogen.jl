@@ -16,7 +16,7 @@ function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
   # Network and sequence log probabilities cannot increase this upper bound.
   base_posterior > max_lposterior || return nothing
   if M == ILM
-    return MarkovChain{S, M}(events, rparams, base_posterior)
+    return MarkovChain{S, M}(events, rparams, base_posterior; prior=lprior)
   end
   _has_network_support(tr, mcmc.transmission_network_prior, tx) || return nothing
   network = generate(rng, TransmissionNetwork, tr, mcmc, tx)
@@ -25,14 +25,15 @@ function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
   base_posterior + sum(terms) > max_lposterior || return nothing
   if M <: PhyloILM
     tree, leaf_data = _sequence_data(events, mcmc.event_observations, network)
-    base_posterior += _sequence_loglikelihood(tree, sm, leaf_data)
+    sequence = _sequence_loglikelihood(tree, sm, leaf_data)
+    base_posterior += sequence
   end
   base_posterior + sum(terms) > max_lposterior || return nothing
   if M <: PhyloILM
-    return MarkovChain{S, M}(events, network, rparams, sm, base_posterior;
+    return MarkovChain{S, M}(events, network, rparams, sm, base_posterior; prior=lprior, genetic=sequence,
                              network_logprobabilities=terms)
   else
-    return MarkovChain{S, M}(events, network, rparams, base_posterior;
+    return MarkovChain{S, M}(events, network, rparams, base_posterior; prior=lprior,
                              network_logprobabilities=terms)
   end
 end

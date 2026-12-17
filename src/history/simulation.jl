@@ -1,11 +1,3 @@
-"""A fixed-window simulation. Call `simulate!` to generate its complete history."""
-mutable struct HistorySimulation{M,P,L}
-  model::M
-  parameters::P
-  history::Union{Nothing,History}
-  sources::L
-end
-
 """
     Simulation(model::EpidemicModel, parameters=NamedTuple())
 
@@ -15,7 +7,8 @@ for generating observations.
 """
 function Simulation(m::EpidemicModel{M}, p=NamedTuple()) where M
   links = M === ILM ? nothing : Transmission[]
-  return HistorySimulation{typeof(m),typeof(p),typeof(links)}(m, p, nothing, links)
+  return Simulation{DiseaseGraph,M,typeof(m),typeof(p),Union{Nothing,History},typeof(links),Nothing}(
+    m, p, nothing, links, nothing)
 end
 
 # Exponential competition, restarting only at an actual change of hazard.
@@ -88,7 +81,7 @@ function _propagate(rng, work, m, p, nmax, person=0, fixed=nothing; fitting=fals
 end
 
 """
-    simulate!([rng,] simulation::HistorySimulation; nmax=100000, attempts=1000)
+    simulate!([rng,] simulation::Simulation{DiseaseGraph}; nmax=100000, attempts=1000)
 
 Generate a new path for the whole window. Exceeding the jump limit raises
 an error and leaves the previous result intact. A stopped simulation with
@@ -96,7 +89,7 @@ incomplete follow-up would have a different likelihood. When a TN prior
 rules out every source at a jump, retry the whole path up to `attempts`
 times. At fixed parameters this conditions on source support.
 """
-function simulate!(rng::AbstractRNG, sim::HistorySimulation; nmax::Integer=100000,
+function simulate!(rng::AbstractRNG, sim::Simulation{DiseaseGraph}; nmax::Integer=100000,
                    attempts::Integer=1000)
   nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
   attempts > 0 || throw(ArgumentError("attempts must be positive"))
@@ -112,7 +105,6 @@ function simulate!(rng::AbstractRNG, sim::HistorySimulation; nmax::Integer=10000
   end
   throw(ArgumentError("No history supported by the network prior after $attempts attempts"))
 end
-simulate!(sim::HistorySimulation; kwargs...) = simulate!(_default_rng(), sim; kwargs...)
 
 """Model, observation law and data, without simulated histories or parameters."""
 struct HistoryObservations{M,L,D}
@@ -121,10 +113,10 @@ struct HistoryObservations{M,L,D}
   data::D
 end
 
-function observe(rng::AbstractRNG, sim::HistorySimulation, law)
+function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph}, law)
   sim.history === nothing && throw(ArgumentError("Call simulate! before observe"))
   return HistoryObservations(sim.model, law, observe(rng, sim.history, law, sim.parameters))
 end
 
-observe(sim::HistorySimulation, law) = observe(_default_rng(), sim, law)
+observe(sim::Simulation{DiseaseGraph}, law) = observe(_default_rng(), sim, law)
 observe(h::History, law, p=NamedTuple()) = observe(_default_rng(), h, law, p)

@@ -10,7 +10,7 @@ struct TransmissionNetworkDistribution <: AbstractTN
     return new(e, i)
   end
 end
-function TransmissionNetworkDistribution(x::Vector{TransmissionNetwork})
+function TransmissionNetworkDistribution(x::AbstractVector{TransmissionNetwork})
   # Accumulate only recorded edges; the posterior distribution itself may be dense.
   n = individuals(x[1])
   external, internal = zeros(n), zeros(n, n)

@@ -47,7 +47,7 @@ function _count_by_state(h::History, state::Symbol, time)
 end
 
 # Use the same pointwise credible bands as for the compact one-pass fits.
-@recipe function f(fit::HistoryMCMC, state::Symbol, times;
+@recipe function f(fit::MCMC{DiseaseGraph}, state::Symbol, times;
                    burnin=1, thin=1, credibleinterval=0.95)
   g = fit.problem.model.graph
   histories = History[d.history for (_, _, d) in _retained(fit, burnin, thin)]
@@ -62,7 +62,7 @@ end
   _epidemic_curve_distribution(histories, state, times; credibleinterval=credibleinterval)
 end
 
-@recipe function f(fit::HistoryMCMC, times)
+@recipe function f(fit::MCMC{DiseaseGraph}, times)
   for state in fit.problem.model.graph.states
     @series begin
       fit, state, times

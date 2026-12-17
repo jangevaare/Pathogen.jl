@@ -38,6 +38,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
                  condition_on_network::Bool=σ isa SIRTimeGibbs, risk_update=nothing,
                  event_batches::Union{Nothing,Int64}=nothing,
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
+                 save_every::Integer=1,
                  likelihood_workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where {
                  T <: DiseaseStateSequence, M <: _NonSequenceILM}
   conventional = M == ILM
@@ -47,9 +48,9 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
   conventional == (work.course.transmission_rates === nothing) || throw(ArgumentError("Wrong workspace for $M"))
   new_terms = conventional ? nothing : _ensure_network_probabilities!(mc, mcmc, work, transmission_rate_cache)
   new_tr_cache = transmission_rate_cache
-  new_events = mc.events[end]
-  new_rp = mc.risk_parameters[end]
-  new_network = conventional ? nothing : mc.transmission_network[end]
+  new_events = getfield(mc.current, :history)
+  new_rp = mc.current.parameters.risk
+  new_network = conventional ? nothing : getfield(mc.current, :sources)
   new_base = mc.log_base_posterior
   if σ isa SIRTimeGibbs
     plan = _sir_plan(rng, mcmc, new_events, condition_on_network, event_batches)
@@ -114,12 +115,8 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
   end
   if conventional
     # No latent parents, pair cache, or conditional source term in this chain.
-    mc.log_base_posterior = new_base
-    push!(mc.events, new_events)
-    push!(mc.risk_parameters, new_rp)
-    push!(mc.log_posterior, new_base)
-    mc.iterations += 1
-    return mc
+    return _advance_course!(mc, mcmc, new_events, new_rp, nothing, nothing,
+                            new_base, nothing, 0.0, save_every)
   end
   if σ isa SIRTimeGibbs
     new_events = _sir_times(rng, σ, mcmc, new_rp, new_events, new_network, new_tr_cache, plan)
@@ -141,14 +138,8 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
                                         transmissions, mcmc.starting_states)
   isfinite(sum(new_terms)) || error("Sampled network has zero conditional probability")
   _retain_cache!(transmission_rate_cache, new_tr_cache)
-  mc.log_base_posterior = new_base
-  mc.network_logprobabilities = new_terms
-  push!(mc.events, new_events)
-  push!(mc.transmission_network, new_network)
-  push!(mc.risk_parameters, new_rp)
-  push!(mc.log_posterior, new_base + sum(new_terms))
-  mc.iterations += 1
-  return mc
+  return _advance_course!(mc, mcmc, new_events, new_rp, nothing, new_network,
+                          new_base, new_terms, 0.0, save_every)
 end
 
 # Given the dates and parents, changing the substitution parameters only
@@ -177,6 +168,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
                  DA_couple::Bool=false,
                  split_parameters::Bool=false, risk_update=nothing,
+                 save_every::Integer=1,
                  likelihood_workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where {
                  T <: DiseaseStateSequence, M <: PhyloILM}
   risk_update === nothing || split_parameters ||
@@ -184,9 +176,10 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
   work = likelihood_workspace === nothing ? LikelihoodWorkspace(T, individuals(mcmc.population)) : likelihood_workspace
   new_terms = _ensure_network_probabilities!(mc, mcmc, work, transmission_rate_cache)
   new_tr_cache = transmission_rate_cache
-  new_events, new_rp = mc.events[end], mc.risk_parameters[end]
-  new_sm, new_network = mc.substitution_model[end], mc.transmission_network[end]
+  new_events, new_rp = getfield(mc.current, :history), mc.current.parameters.risk
+  new_sm, new_network = mc.current.parameters.substitution, getfield(mc.current, :sources)
   new_base = mc.log_base_posterior
+  sequence = mc.current.score.genetic
   event_indices = findall(convert(Vector{Float64}, new_events) .> -Inf)
   aug_order = sample(rng, event_indices, length(event_indices), replace=false)
   event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
@@ -256,11 +249,12 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
           # Sequence log probabilities are nonpositive, so this is an upper bound.
           if isfinite(log_acceptance) && log_uniform <= log_acceptance
             if split_parameters && i == 1
-              proposed_base += sequence
+              proposed_sequence = sequence
             else
               tree, data = _sequence_data(proposed_events, mcmc.event_observations, proposed_network)
-              proposed_base += _sequence_loglikelihood(tree, proposed_sm, data)
+              proposed_sequence = _sequence_loglikelihood(tree, proposed_sm, data)
             end
+            proposed_base += proposed_sequence
             log_acceptance = proposed_base - new_base + correction
           else
             proposed_base = -Inf
@@ -272,21 +266,26 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
       @debug "MCMC proposal accepted" log_acceptance
       new_rp, new_sm, new_events = proposed_rp, proposed_sm, proposed_events
       new_network, new_terms = proposed_network, proposed_terms
+      sequence = proposed_sequence
       new_base, new_tr_cache = proposed_base, proposed_tr_cache
     else
       @debug "MCMC proposal rejected" log_acceptance
     end
   end
   _retain_cache!(transmission_rate_cache, new_tr_cache)
-  mc.log_base_posterior = new_base
-  mc.network_logprobabilities = new_terms
-  push!(mc.events, new_events)
-  push!(mc.transmission_network, new_network)
-  push!(mc.risk_parameters, new_rp)
-  push!(mc.substitution_model, new_sm)
-  push!(mc.log_posterior, new_base + sum(new_terms))
-  mc.iterations += 1
-  return mc
+  return _advance_course!(mc, mcmc, new_events, new_rp, new_sm, new_network,
+                          new_base, new_terms, sequence, save_every)
+end
+
+function _advance_course!(mc, fit, events, risk, substitution, network,
+                          base, terms, genetic, save_every)
+  prior = logprior(risk, fit.risk_priors)
+  substitution === nothing || (prior += logprior(substitution, fit.substitution_model_prior))
+  source = terms === nothing ? 0.0 : sum(terms)
+  score = HistoryScore(base - prior - genetic, source, 0.0, prior, genetic)
+  state = HistoryDraw(events, (risk=risk, substitution=substitution), network, score)
+  mc.tuning.network_logprobabilities = terms
+  return _advance!(mc, state, save_every)
 end
 
 update!(mc::MarkovChain, args...; kwargs...) = update!(_default_rng(), mc, args...; kwargs...)

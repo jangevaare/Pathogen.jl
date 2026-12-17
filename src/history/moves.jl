@@ -220,7 +220,7 @@ function apply_move(rng, step::WithSources, problem, draw, work)
   m = problem.model
   joint = EpidemicModel(TNILM, m.graph, m.population, m.initial, m.window, m.rates; changes=m.changes,
                         conditioning=m.conditioning)
-  spec = HistoryProblem(joint, problem.law, problem.data, problem.parameters, problem.priors,
+  spec = InferenceProblem(joint, problem.law, problem.data, problem.parameters, problem.priors,
                         problem.hidden, problem.nmax, problem.constraints)
   state = _complete(rng, joint, draw.history, draw.parameters, draw.score)
   result = apply_move(rng, step.move, spec, state, work)

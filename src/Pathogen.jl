@@ -125,7 +125,7 @@ module Pathogen
     DiseaseGraph, Transition, Event, History, transition,
     acquisitions, events_for, state_at, state_counts, retime,
     State_S, State_E, State_I, State_R,
-    EpidemicModel, SourceRates, FactorizedRates,
+    EpidemicModel, LocalRate, SourceRates, FactorizedRates,
     LikelihoodWorkspace, HistoryScore, HistoryObservations, replay,
     VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,
     observation_loglikelihood, EventWindow,
@@ -146,6 +146,6 @@ module Pathogen
     next!, simulate!, generate,
     Events, EventObservations, EventExtents,
     observe,
-    MCMC, start!, iterate!, SIRTimeGibbs,
+    MCMC, MarkovChain, start!, iterate!, SIRTimeGibbs,
     summary, mean, mode, innerjoin, leftantijoin
 end

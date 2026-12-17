@@ -22,13 +22,13 @@ function simulate!(rng::AbstractRNG,
     event = generate(rng, Event, sim.event_rates, sim.time)
     if event === nothing
       # There is no later change in the time-homogeneous one-pass model.
-      isfinite(tmax) && (sim.time = tmax)
+      isfinite(tmax) && (sim.course.time = tmax)
       break
     end
     transmission = sim.transmission_rates === nothing ? nothing :
       generate(rng, Transmission, sim.transmission_rates, event, T)
     if event.time > tmax
-      sim.time = tmax
+      sim.course.time = tmax
       @debug "Simulation stopped: simulation time maximum reached"
       break
     else

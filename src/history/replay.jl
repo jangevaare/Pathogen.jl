@@ -1,22 +1,3 @@
-"""
-    HistoryScore
-
-Separate log contributions to a saved draw. `sum(score)` gives the target
-log density. Proposal corrections are never stored. A marginalized source
-or absent genetic term contributes zero.
-"""
-struct HistoryScore
-  epidemic::Float64
-  source::Float64
-  observation::Float64
-  prior::Float64
-  genetic::Float64
-end
-
-_marginal(s::HistoryScore) = s.epidemic + s.observation + s.prior + s.genetic
-Base.sum(s::HistoryScore) = _marginal(s) + s.source
-_with_source(s::HistoryScore, v) = HistoryScore(s.epidemic, v, s.observation, s.prior, s.genetic)
-
 function _jump_rate(work, i, k)
   for a in eachindex(work.person)
     if work.person[a] == i && work.edge[a] == k

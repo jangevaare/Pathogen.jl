@@ -9,67 +9,82 @@ rates on demand and leaves both the network and pair-rate storage empty.
 Use `Simulation(model::EpidemicModel, parameters)` for a finite graph
 with explicit process follow-up. Call [`simulate!`](@ref) to run.
 """
-mutable struct Simulation{S <: DiseaseStateSequence, M <: AbstractILM}
-  time::Float64
-  iterations::Int64
-  population::Population
-  risk_functions::RiskFunctions{S}
-  risk_parameters::RiskParameters{S}
-  substitution_model::Union{Nothing, NucleicAcidSubstitutionModel}
-  disease_states::DiseaseStates
-  transmission_rates::Union{Nothing,TransmissionRates}
-  event_rates::EventRates{S}
-  events::Events{S}
-  transmission_network::Union{Nothing,TransmissionNetwork}
-
-  function Simulation(
-    ::Type{M},
-    pop::Population,
-    states::DiseaseStates,
-    rf::RiskFunctions{S},
-    rp::RiskParameters{S};
-    time::Float64 = 0.0,
-    skip_checks::Bool=false) where {
-      S <: DiseaseStateSequence, M <: _NonSequenceILM}
-    @debug "Initializing $S $M Simulation with the following starting states:" states = convert(DiseaseStates, S) counts = [sum(states .== Ref(s)) for s in convert(DiseaseStates, S)]
-    if !skip_checks
-      if length(states) != individuals(pop)
-        error("Length of initial disease state vector must match number of individuals")
-      elseif !all(in.(states, Ref(convert(DiseaseStates, S))))
-        error("All states in initial disease state vector must be valid within specified epidemic model")
-      end
-    end
-    tr = M == ILM ? nothing : initialize(TransmissionRates, states, pop, rf, rp)
-    rates = initialize(EventRates, tr, states, pop, rf, rp)
-    events = Events{S}(states)
-    net = M == ILM ? nothing : TransmissionNetwork(states)
-    return new{S, M}(time, 0, pop, rf, rp, nothing, copy(states), tr, rates, events, net)
-  end
-
-  function Simulation(
-    pop::Population,
-    states::DiseaseStates,
-    rf::RiskFunctions{S},
-    rp::RiskParameters{S},
-    sm::NASM;
-    time::Float64 = 0.0,
-    skip_checks::Bool=false) where {
-      S <: DiseaseStateSequence}
-    @debug "Initializing $S PhyloILM Simulation with the following starting states:" states
-    if !skip_checks
-      if length(states) != individuals(pop)
-        error("Length of initial disease state vector must match number of individuals")
-      elseif !all(in.(states, Ref(convert(DiseaseStates, S))))
-        error("All states in initial disease state vector must be valid within specified epidemic model")
-      end
-    end
-    tr = initialize(TransmissionRates, states, pop, rf, rp)
-    rates = initialize(EventRates, tr, states, pop, rf, rp)
-    events = Events{S}(states)
-    net = TransmissionNetwork(states)
-    return new{S, PhyloILM}(time, 0, pop, rf, rp, sm, copy(states), tr, rates, events, net)
-  end
+mutable struct Simulation{S,M<:AbstractILM,E,P,H,Z,C}
+  model::E
+  parameters::P
+  history::H
+  sources::Z
+  course::C
 end
+
+# A continuing one-pass simulation uses fixed date columns and optional
+# pair tables. The clock can stop at a jump count rather than a fixed date.
+mutable struct _CourseClock{S,R}
+  time::Float64
+  iterations::Int
+  disease_states::DiseaseStates
+  transmission_rates::R
+  event_rates::EventRates{S}
+end
+
+function _course_simulation(::Type{M}, pop, states, rf::RiskFunctions{S}, rp, sm, time) where {S,M}
+  length(states) == individuals(pop) ||
+    throw(DimensionMismatch("Expected one initial state per individual"))
+  all(s -> s in S, states) || throw(ArgumentError("Initial state outside the disease course"))
+  tr = M === ILM ? nothing : initialize(TransmissionRates, states, pop, rf, rp)
+  rates = initialize(EventRates, tr, states, pop, rf, rp)
+  net = M === ILM ? nothing : TransmissionNetwork(states)
+  clock = _CourseClock(time, 0, copy(states), tr, rates)
+  model = (population=pop, risk_functions=rf)
+  parameters = (risk=rp, substitution=sm)
+  return Simulation{S,M,typeof(model),typeof(parameters),Events{S},typeof(net),typeof(clock)}(
+    model, parameters, Events{S}(states), net, clock)
+end
+
+function Base.getproperty(sim::Simulation{S,M}, name::Symbol) where {S<:DiseaseStateSequence,M}
+  name === :events && return getfield(sim, :history)
+  name === :history && return History(sim.events)
+  name === :transmission_network && return getfield(sim, :sources)
+  if name === :sources
+    return M === ILM ? nothing : _episode_links(sim.history, sim.transmission_network)
+  end
+  if name === :model
+    h = sim.history
+    genetics = M === PhyloILM ? GeneticData(sim.substitution_model; root=:legacy) : nothing
+    return EpidemicModel(M, S, sim.population, h.initial, h.window, sim.risk_functions;
+                         conditioning=:legacy, genetics=genetics)
+  end
+  if name === :population || name === :risk_functions
+    return getfield(getfield(sim, :model), name)
+  end
+  name === :risk_parameters && return sim.parameters.risk
+  name === :substitution_model && return sim.parameters.substitution
+  if name === :time || name === :iterations || name === :disease_states ||
+     name === :event_rates || name === :transmission_rates
+    return getfield(getfield(sim, :course), name)
+  end
+  return getfield(sim, name)
+end
+
+function Base.propertynames(sim::Simulation{S}, private::Bool=false) where S<:DiseaseStateSequence
+  return (fieldnames(typeof(sim))..., :population, :risk_functions, :risk_parameters,
+          :substitution_model, :events, :transmission_network, fieldnames(typeof(sim.course))...)
+end
+
+function Simulation(::Type{M}, pop::Population, states::DiseaseStates, rf::RiskFunctions{S},
+                    rp::RiskParameters{S}; time::Float64=0.0) where {S,M<:_NonSequenceILM}
+  return _course_simulation(M, pop, states, rf, rp, nothing, time)
+end
+
+function Simulation(::Type{PhyloILM}, pop::Population, states::DiseaseStates, rf::RiskFunctions{S},
+                    rp::RiskParameters{S}, sm::NASM; time::Float64=0.0) where S
+  return _course_simulation(PhyloILM, pop, states, rf, rp, sm, time)
+end
+
+Simulation(pop::Population, states::DiseaseStates, rf::RiskFunctions, rp::RiskParameters,
+           sm::NASM; kwargs...) = Simulation(PhyloILM, pop, states, rf, rp, sm; kwargs...)
+Simulation(::Type{PhyloILM}, pop::Population, rf::RiskFunctions, rp::RiskParameters,
+           sm::NASM; kwargs...) = Simulation(PhyloILM, pop, fill(State_S, individuals(pop)), rf, rp, sm; kwargs...)
 
 Simulation(pop::Population, states::DiseaseStates, rf::RiskFunctions{S},
            rp::RiskParameters{S}; kwargs...) where S =
@@ -77,7 +92,7 @@ Simulation(pop::Population, states::DiseaseStates, rf::RiskFunctions{S},
 
 function Simulation(model::Type{<:_NonSequenceILM}, pop::Population,
                     rf::RiskFunctions{S}, rp::RiskParameters{S}; time::Float64=0.0) where S
-  return Simulation(model, pop, fill(State_S, individuals(pop)), rf, rp; time=time, skip_checks=true)
+  return Simulation(model, pop, fill(State_S, individuals(pop)), rf, rp; time=time)
 end
 
 function Simulation(
@@ -87,7 +102,7 @@ function Simulation(
   sm::NASM;
   time::Float64 = 0.0) where {
     S <: DiseaseStateSequence}
-  return Simulation(pop, fill(State_S, individuals(pop)), rf, rp, sm, time=time, skip_checks=true)
+  return Simulation(pop, fill(State_S, individuals(pop)), rf, rp, sm, time=time)
 end
 
 function Simulation(
@@ -96,7 +111,7 @@ function Simulation(
   rp::RiskParameters{S};
   time::Float64 = 0.0) where {
     S <: DiseaseStateSequence}
-  return Simulation(pop, fill(State_S, individuals(pop)), rf, rp, time=time, skip_checks=true)
+  return Simulation(pop, fill(State_S, individuals(pop)), rf, rp, time=time)
 end
 
 function Base.show(

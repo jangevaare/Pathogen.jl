@@ -1,0 +1,74 @@
+@testset "One-pass and user-defined courses share the saved state" begin
+  for family in (ILM, TNILM, PhyloILM)
+    original, priors, bounds, states = rng_fixture(SIR, family === PhyloILM)
+    args = (original.population, states, original.risk_functions, original.risk_parameters)
+    sim = family === PhyloILM ? Simulation(family, args..., JC69(0.05)) : Simulation(family, args...)
+    simulate!(StableRNG(665), sim; tmax=12.0)
+    @test sim isa Simulation{SIR,family}
+    h = sim.history
+    @test h isa History && length(h) == sim.iterations
+    @test sim.model isa EpidemicModel{family}
+    if family === PhyloILM
+      # The simulation has a clock, but sequence data arrive in observe.
+      @test_throws ArgumentError replay(sim.model, h, sim.parameters; sources=sim.sources)
+    else
+      @test isfinite(replay(sim.model, h, sim.parameters; sources=sim.sources).epidemic)
+    end
+    obs = rng_observe(StableRNG(123), sim)
+    fit = rng_mcmc(obs, sim, priors, bounds, states)
+    start!(StableRNG(215), fit; attempts=25)
+    @test fit isa MCMC{SIR,family}
+    other = deepcopy(fit)
+    rng = StableRNG(66)
+    iterate!(rng, fit, 3, 0.08; save_every=2, adapt_cov=2, adapt_until=5, progress=false)
+    iterate!(rng, fit, 4, 0.08; save_every=2, adapt_cov=2, adapt_until=5, progress=false)
+    iterate!(StableRNG(66), other, 7, 0.08; adapt_cov=2, adapt_until=5, progress=false)
+    chain = first(fit.markov_chains)
+    @test chain isa MarkovChain{SIR,family}
+    @test length(chain) == 7
+    @test chain.saved_sweeps == [0, 2, 4, 6]
+    @test chain.log_posterior == first(other.markov_chains).log_posterior[1:2:7]
+    @test sum(chain.current.score) ≈ sum(replay(fit, chain.current))
+    @test sum(chain.current.score) ≈ sum(first(other.markov_chains).current.score)
+    @test isempty(Pathogen._checkpoint(chain).draws)
+    @test all(chain.draws) do draw
+      ref = replay(fit, draw)
+      draw.history isa History && (draw.sources === nothing) == (family === ILM) &&
+      all(k -> isapprox(getproperty(draw.score, k), getproperty(ref, k); atol=1e-9), fieldnames(HistoryScore))
+    end
+    @test first(chain.draws).history.events == History(first(chain.events)).events
+    @test chain.events[end].infection !== getfield(chain.current, :history).infection
+    @test convert(Matrix{Float64}, chain.risk_parameters) isa Matrix
+    @test convert(Matrix{Float64}, chain.events) isa Matrix
+    @test summary(fit; burnin=1) isa DataFrame
+  end
+end
+
+@testset "Restart between the retained draws on a graph" begin
+  population = Population(DataFrame(id=1:2))
+  for family in (ILM, TNILM)
+    model = EpidemicModel(family, SIR, population, [:I, :S], (0, 4),
+                           (infection=SourceRates(0.2, ones(2, 2)), removal=0.25))
+    sim = simulate!(StableRNG(313), Simulation(model))
+    @test sim isa Simulation{DiseaseGraph,family}
+    fit = MCMC(model)
+    @test fit isa MCMC{DiseaseGraph,family}
+    start!(StableRNG(345), fit, 2)
+    whole = deepcopy(fit)
+    iterate!(fit, 4; save_every=0)
+    iterate!(fit, 6; save_every=3, distributed=true)
+    iterate!(whole, 10)
+    for (mc, other) in zip(fit.markov_chains, whole.markov_chains)
+      @test mc isa MarkovChain{DiseaseGraph,family}
+      @test mc.saved_sweeps == [0, 6, 9]
+      @test mc.log_posterior == other.log_posterior[[1, 7, 10]]
+      @test mc.current.history.events == other.current.history.events
+      @test mc.current.sources == other.current.sources
+      @test mc.current.score == other.current.score
+      @test sum(replay(fit, mc)) ≈ last(mc.log_posterior)
+      @test isempty(Pathogen._checkpoint(mc).draws)
+    end
+    @test history_draws(fit, 1; burnin=1).sweep == [6, 9, 6, 9]
+    @test_throws ArgumentError iterate!(fit, 1; save_every=-1)
+  end
+end

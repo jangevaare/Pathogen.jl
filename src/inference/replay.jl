@@ -26,89 +26,84 @@ function _course_observation_score(m::MCMC{S}, events) where S
   return 0.0
 end
 
-"""
-    replay(fit::MCMC, chain, row=length(chain)+1)
-
-Recompute the components of a saved SI, SIR, SEI or SEIR draw. This
-uses the one-pass convention, including the first-event conditioning,
-hard observation bounds and any source or genetic terms. Row one is the
-initial state. Conventional fits need no pairwise storage.
-"""
-function replay(m::MCMC{S,M}, mc::MarkovChain{S,M}, row::Integer=length(mc)+1) where {S,M}
-  rp, events = mc.risk_parameters[row], mc.events[row]
-  work = LikelihoodWorkspace(S, individuals(m.population), M)
-  epidemic, tr, tx = loglikelihood(rp, m.risk_functions, events, m.population,
-                                    m.starting_states; workspace=work)
-  prior = logprior(rp, m.risk_priors)
-  observation = _course_observation_score(m, events)
-  source, genetic = 0.0, 0.0
-  if M != ILM
-    net = mc.transmission_network[row]
-    source = sum(_network_logprobabilities(net, tr, m.transmission_network_prior, tx,
-                                           m.starting_states))
-    if M <: PhyloILM
-      sm = mc.substitution_model[row]
-      prior += logprior(sm, m.substitution_model_prior)
-      if isfinite(source) && isfinite(epidemic) && isfinite(observation)
-        tree, data = _sequence_data(events, m.event_observations, net)
-        genetic = _sequence_loglikelihood(tree, sm, data)
-      end
-    end
-  end
-  return HistoryScore(epidemic, source, observation, prior, genetic)
+# Replay always traverses the graph independently of the optimized sampler.
+# In particular, a cached risk or a stale ancestor cannot verify itself.
+function _course_model(fit::MCMC{S,M}, h, parameters) where {S<:DiseaseStateSequence,M}
+  genetics = M === PhyloILM ? GeneticData(parameters.substitution,
+      _legacy_samples(fit.event_observations); root=:legacy) : nothing
+  return EpidemicModel(M, S, fit.population, fit.starting_states, h.window,
+                       fit.risk_functions; conditioning=:legacy, genetics=genetics,
+                       tnprior=fit.transmission_network_prior)
 end
 
-function _retrospective_rates(m, mc, k, work)
-  _, rates, ids = loglikelihood(mc.risk_parameters[k], m.risk_functions, mc.events[k],
-    m.population, m.starting_states; loglikelihood_output=false, workspace=work)
-  return rates, ids
+function replay(fit::MCMC{S,M}, draw::HistoryDraw; workspace=nothing) where {S<:DiseaseStateSequence,M}
+  h, p = draw.history, draw.parameters
+  events = getfield(draw, :history) isa Events ? getfield(draw, :history) : Events{S}(h)
+  observation = _course_observation_score(fit, events)
+  prior = logprior(p.risk, fit.risk_priors)
+  M === PhyloILM && (prior += logprior(p.substitution, fit.substitution_model_prior))
+  h.initial == fit.starting_states || return HistoryScore(-Inf, 0, observation, prior, 0)
+  model = _course_model(fit, h, p)
+  score = replay(model, h, p; sources=draw.sources, workspace=workspace)
+  return HistoryScore(score.epidemic, score.source, observation, prior, score.genetic)
 end
 
 """
-    sample_sources([rng,] fit::MCMC, chain, row=length(chain)+1)
+    replay(fit, chain, row=length(chain.draws))
 
-Generate one transmission network conditional on a saved conventional
-one-pass history and its parameters. Dense pairwise scratch is allocated
-only when reconstruction is requested.
+Independently recompute the five contributions to a saved draw. The
+default row is the last saved row, which may precede `chain.current`
+when thinning. For the current state use `replay(fit, chain.current)`.
+One-pass fits retain first-jump conditioning and hard date bounds.
+"""
+function replay(fit::MCMC{S,M}, chain::MarkovChain{S,M},
+                row::Integer=length(chain.draws); kwargs...) where {S,M}
+  return replay(fit, chain.draws[row]; kwargs...)
+end
+
+"""
+    sample_sources([rng,] fit, chain, row=length(chain.draws))
+
+Generate a coherent transmission network conditional on a saved
+conventional one-pass history and the matching risk parameters.
 """
 function sample_sources(rng::AbstractRNG, m::MCMC{S,ILM},
-                        mc::MarkovChain{S,ILM}, row::Integer=length(mc)+1) where S
-  work = LikelihoodWorkspace(S, individuals(m.population))
-  rates, ids = _retrospective_rates(m, mc, row, work)
-  return generate(rng, TransmissionNetwork, m.starting_states, rates, nothing, ids)
+                        mc::MarkovChain{S,ILM}, row::Integer=length(mc.draws)) where S<:DiseaseStateSequence
+  d = mc.draws[row]
+  h, p = d.history, d.parameters
+  links = sample_sources(rng, _course_model(m, h, p), h, p)
+  return TransmissionNetwork(h, links)
 end
 
 sample_sources(m::MCMC{S,ILM}, mc::MarkovChain{S,ILM},
-               row::Integer=length(mc)+1) where S = sample_sources(_default_rng(), m, mc, row)
+               row::Integer=length(mc.draws)) where S<:DiseaseStateSequence =
+  sample_sources(_default_rng(), m, mc, row)
 
 """
     source_probabilities(fit::MCMC; burnin=0, thin=1)
 
 Return a `TNDistribution` of mean conditional source probabilities for
-a conventional one-pass fit. All draws have the same case set. The
-result and reconstruction workspace use dense pairwise storage.
+a conventional one-pass fit. All draws have the same case set. Only the
+requested person-level probability matrix needs quadratic storage.
 """
-function source_probabilities(m::MCMC{S,ILM}; burnin::Integer=0, thin::Integer=1) where S
+function source_probabilities(m::MCMC{S,ILM}; burnin::Integer=0, thin::Integer=1) where S<:DiseaseStateSequence
   n = individuals(m.population)
-  work = LikelihoodWorkspace(S, n)
   external, internal = zeros(n), zeros(n, n)
   count = 0
-  isempty(m.markov_chains) && throw(ArgumentError("Start a chain first"))
-  burnin >= 0 && thin > 0 || throw(ArgumentError("Invalid burnin or thin"))
-  for mc in m.markov_chains
-    burnin < length(mc.events) || throw(ArgumentError("Keep at least one draw per chain"))
-    for k in (1+burnin):thin:length(mc.events)
-      rates, ids = _retrospective_rates(m, mc, k, work)
-      count += 1
-      for i in ids
-        total = sum(rates, i)
-        total > 0 && isfinite(total) || throw(ArgumentError("No source support for person $i"))
-        external[i] += rates.external[i] / total
-        for j in 1:n
-          internal[j, i] += rates.internal[j, i] / total
+  for (_, _, d) in _retained(m, burnin, thin)
+    count += 1
+    h, p = d.history, d.parameters
+    supported = _each_source(_course_model(m, h, p), h, p) do child, options
+      for (source, logprob) in options
+        if source === nothing
+          external[child.individual] += exp(logprob)
+        else
+          internal[source.individual, child.individual] += exp(logprob)
         end
       end
+      return true
     end
+    supported || throw(ArgumentError("A saved acquisition has no supported source"))
   end
   external ./= count
   internal ./= count

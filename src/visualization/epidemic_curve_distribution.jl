@@ -21,7 +21,7 @@ function _epidemic_curve_distribution(
 end
 
 @recipe function f(
-  x::Vector{Events{S}},
+  x::AbstractVector{Events{S}},
   state::DiseaseState,
   times;
   credibleinterval=0.95,
@@ -41,7 +41,7 @@ end
 end
 
 @recipe function f(
-  x::Vector{Events{S}},
+  x::AbstractVector{Events{S}},
   times;
   credibleinterval=0.95,
   thin=1,

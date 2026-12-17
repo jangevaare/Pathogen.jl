@@ -246,3 +246,48 @@ function _rates!(work, m, p, period, person=0)
   end
   return _checked_rate(total)
 end
+
+"""
+    LocalRate(f)
+
+Declare the state dependencies of a rate callback to enable incremental
+updates. An individual rate may read `states[i]`. A pair rate may also
+read `states[j]`. Parameters, population data and the declared period
+may be used freely. Use a bare function if other people's states matter.
+"""
+struct LocalRate{F}
+  f::F
+end
+(r::LocalRate)(args...) = r.f(args...)
+
+# The RiskFunctions constructors and user-written graph hazards use the
+# same edge names, eligibility and source conditioning in the reference
+# likelihood. Compact one-pass rate tables specialize this calculation.
+function _course_rates(rf::RiskFunctions{S}) where S
+  spark = LocalRate((p, pop, i, states, period) -> rf.sparks(p.risk.sparks, pop, i))
+  weight = LocalRate((p, pop, i, j, states, period) -> _course_pair(rf, p.risk, pop, i, j))
+  pressure = SourceRates(spark, weight)
+  function rate(edge)
+    edge.acquisition && return pressure
+    if edge.to === State_I
+      return LocalRate((p, pop, i, states, period) -> rf.latency(p.risk.latency, pop, i))
+    end
+    return LocalRate((p, pop, i, states, period) -> rf.removal(p.risk.removal, pop, i))
+  end
+  names = map(edge -> edge.name, _course(S))
+  return NamedTuple{names}(map(rate, _course(S)))
+end
+
+"""
+    EpidemicModel(family, course, pop, initial, window, rates; kwargs...)
+
+Use a predefined course such as `SIR` in place of `DiseaseGraph(SIR)`.
+A `RiskFunctions{SIR}` value can supply the rates. In that case pass
+`(risk=rp,)` as parameters, where `rp` is a `RiskParameters{SIR}`.
+"""
+function EpidemicModel(family::Type{<:AbstractILM}, ::Type{S}, pop::Population,
+                       initial, window, rates::Union{NamedTuple,RiskFunctions{S}};
+                       kwargs...) where S<:DiseaseStateSequence
+  hazards = rates isa NamedTuple ? rates : _course_rates(rates)
+  return EpidemicModel(family, DiseaseGraph(S), pop, initial, window, hazards; kwargs...)
+end

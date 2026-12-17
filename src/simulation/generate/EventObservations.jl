@@ -162,9 +162,9 @@ The resulting one-pass fit uses hard bounds.
 For normalized reporting probabilities and surveillance windows, use
 [`DelayedReports`](@ref) on a fixed-window simulation.
 """
-observe(rng::AbstractRNG, x::Simulation, y::UnivariateDistribution, z::UnivariateDistribution; kwargs...) = generate(rng, EventObservations, x, y, z; kwargs...)
-observe(rng::AbstractRNG, x::Simulation, y::UnivariateDistribution; kwargs...) = generate(rng, EventObservations, x, y; kwargs...)
+observe(rng::AbstractRNG, x::Simulation{<:DiseaseStateSequence}, y::UnivariateDistribution, z::UnivariateDistribution; kwargs...) = generate(rng, EventObservations, x, y, z; kwargs...)
+observe(rng::AbstractRNG, x::Simulation{<:DiseaseStateSequence}, y::UnivariateDistribution; kwargs...) = generate(rng, EventObservations, x, y; kwargs...)
 
-observe(x::Simulation, y::UnivariateDistribution, z::UnivariateDistribution; kwargs...) = observe(_default_rng(), x,y,z; kwargs...)
-observe(x::Simulation, y::UnivariateDistribution; kwargs...) = observe(_default_rng(), x, y; kwargs...)
+observe(x::Simulation{<:DiseaseStateSequence}, y::UnivariateDistribution, z::UnivariateDistribution; kwargs...) = observe(_default_rng(), x,y,z; kwargs...)
+observe(x::Simulation{<:DiseaseStateSequence}, y::UnivariateDistribution; kwargs...) = observe(_default_rng(), x, y; kwargs...)
 generate(::Type{EventObservations}, args...; kwargs...) = generate(_default_rng(), EventObservations, args...; kwargs...)

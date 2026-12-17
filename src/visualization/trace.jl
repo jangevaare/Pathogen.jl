@@ -18,7 +18,7 @@ function _trace_indices(mask::AbstractVector{Bool}, values)
 end
 
 @recipe function f(iter::_TraceIndices,
-                   x::Vector{<:RiskParameters{T}}) where {T <: DiseaseStateSequence}
+                   x::AbstractVector{<:RiskParameters{T}}) where {T <: DiseaseStateSequence}
   xguide --> "Iteration"
   yguide --> "Value"
   legend --> :none
@@ -28,7 +28,7 @@ end
   indices, convert(Array{Float64, 2}, x[indices])
 end
 
-@recipe function f(iter::_TraceIndices, x::Vector{T}) where {T <: NASM}
+@recipe function f(iter::_TraceIndices, x::AbstractVector{T}) where {T <: NASM}
   xguide --> "Iteration"
   yguide --> "Value"
   legend --> :none

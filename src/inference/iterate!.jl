@@ -12,7 +12,7 @@ function _initial_Σsm(mcmc::MCMC{S, M}) where {
   return Float64[i == j ? var(smp[i]) : 0.0 for i in 1:length(smp), j in 1:length(smp)]/(10 * length(smp))
 end
 
-function Base.convert(::Type{Matrix{Float64}}, sm::Vector{<:NucleicAcidSubstitutionModel})
+function Base.convert(::Type{Matrix{Float64}}, sm::AbstractVector{<:NucleicAcidSubstitutionModel})
   isempty(sm) && return Matrix{Float64}(undef, 0, 0)
   prop_names = propertynames(first(sm))
   return Float64[getproperty(item, θ) for item in sm, θ in prop_names]
@@ -37,19 +37,19 @@ function _adapt!(mc, initial, interval, until, regularization, adapt_risk)
   # The initial row is not a sweep. Fitting one row at a time preserves even
   # an incomplete window on return to the caller, without double counting.
   if adapt_risk
-    rp = convert(Vector{Float64}, mc.risk_parameters[end])
+    rp = convert(Vector{Float64}, mc.current.parameters.risk)
     isempty(rp) || OnlineStats.fit!(mc.Σrp, rp)
   end
   if mc.Σsm !== nothing && !isempty(initial[2])
-    sm = mc.substitution_model[end]
+    sm = mc.current.parameters.substitution
     OnlineStats.fit!(mc.Σsm, Float64[getproperty(sm, θ) for θ in propertynames(sm)])
   end
   if i % interval == 0 || i == until
     if adapt_risk
-      mc.adapted_Σrp = _adapted_covariance(mc.Σrp, initial[1], mc.adapted_Σrp, regularization)
+      mc.tuning.adapted_Σrp = _adapted_covariance(mc.Σrp, initial[1], mc.adapted_Σrp, regularization)
     end
     if mc.Σsm !== nothing
-      mc.adapted_Σsm = _adapted_covariance(mc.Σsm, initial[2], mc.adapted_Σsm, regularization)
+      mc.tuning.adapted_Σsm = _adapted_covariance(mc.Σsm, initial[2], mc.adapted_Σsm, regularization)
     end
   end
 end
@@ -64,7 +64,8 @@ end
 function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
                      adapt_cov::Int=100, adapt_until::Int=typemax(Int),
                      regularization::Real=1e-6, progress::Bool=true,
-                     progress_channel=nothing, risk_update=nothing, kwargs...) where {S,M}
+                     progress_channel=nothing, risk_update=nothing, save_every::Integer=1, kwargs...) where {S,M}
+  save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
   if σ isa SIRTimeGibbs && !(mcmc isa MCMC{SIR,<:TNILM})
     throw(ArgumentError("SIRTimeGibbs requires an SIR TN-ILM"))
   end
@@ -83,7 +84,7 @@ function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
   for i in 1:n
     proposal = _proposal_covariances(mc, initial, adapt_cov)
     update!(rng, mc, mcmc, proposal..., σ; transmission_rate_cache=cache,
-            likelihood_workspace=work, risk_update=risk_update, kwargs...)
+            likelihood_workspace=work, risk_update=risk_update, save_every=save_every, kwargs...)
     _adapt!(mc, initial, adapt_cov, adapt_until, Float64(regularization), risk_update === nothing)
     meter === nothing || next!(meter)
     progress_channel === nothing || put!(progress_channel, true)
@@ -94,15 +95,7 @@ end
 
 # Workers need the model inputs and their own chain. Sending the other chains'
 # complete histories on every resume makes a long run needlessly expensive.
-function _model_only(m::MCMC)
-  args = (m.event_observations, m.event_extents, m.population, m.starting_states,
-          m.risk_functions, m.risk_priors)
-  if m.substitution_model === nothing
-    return MCMC(args...; tnprior=m.transmission_network_prior)
-  end
-  return MCMC(args..., m.substitution_model, m.substitution_model_prior;
-              tnprior=m.transmission_network_prior)
-end
+_model_only(m::MCMC{<:DiseaseStateSequence}) = typeof(m)(m.problem, similar(m.markov_chains, 0))
 
 function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true, kwargs...)
   chains = mcmc.markov_chains
@@ -122,8 +115,9 @@ function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true, kwargs...)
     if mc.chain_rng === nothing
       mc.chain_rng = MersenneTwister(rand(rng, UInt64))
     end
+    chunk = _checkpoint(mc)
     push!(jobs, @spawn try
-      _run_chain!(mc.chain_rng, mc, model, n, initial, σ;
+      _run_chain!(chunk.chain_rng, chunk, model, n, initial, σ;
                   progress=false, progress_channel=channel, options...)
     finally
       channel === nothing || put!(channel, false)
@@ -142,7 +136,7 @@ function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true, kwargs...)
     close(channel)
     finish!(meter)
   end
-  mcmc.markov_chains = [fetch(job) for job in jobs]
+  foreach(_append_chunk!, chains, fetch.(jobs))
   return mcmc
 end
 
@@ -154,9 +148,12 @@ end
 
 """
     iterate!([rng,] mcmc, n, σ; event_batches=1, risk_update=nothing, adapt_cov=100,
-             adapt_until=typemax(Int), regularization=1e-6, progress=true, ...)
+             adapt_until=typemax(Int), regularization=1e-6, progress=true, save_every=1, ...)
 
-Append `n` completed sweeps. The standard deviation `σ` applies to event
+Run `n` additional sweeps. With `save_every=k` retain initialization and
+multiples of `k` completed sweeps. With `save_every=0` only advance the
+restart state. Adaptation always counts completed sweeps.
+The standard deviation `σ` applies to event
 times. Pass a risk covariance (and a substitution covariance for PhyloILM)
 before `σ` to choose the initial parameter proposals. For SIR TN-ILMs,
 pass [`SIRTimeGibbs`](@ref) in place of `σ` to update dates conditionally.

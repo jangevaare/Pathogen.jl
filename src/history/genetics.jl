@@ -398,7 +398,7 @@ Simulate the sampled sequences on a completed PhyloILM history. Returns
 `GeneticData` for use in a new model, without the history or sources.
 Collection dates are supplied by the caller and conditioned upon.
 """
-function observe(rng::AbstractRNG, sim::HistorySimulation, samples::AbstractVector{SequenceSample};
+function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph}, samples::AbstractVector{SequenceSample};
                  seq_len::Integer, sequence_type::Type=RNASeq)
   sim.model isa EpidemicModel{PhyloILM} || throw(ArgumentError("Use a PhyloILM for sequences"))
   sim.history === nothing && throw(ArgumentError("Call simulate! before observe"))
@@ -422,7 +422,7 @@ function observe(rng::AbstractRNG, sim::HistorySimulation, samples::AbstractVect
   return GeneticData(g.substitution, data; root=g.root)
 end
 
-observe(sim::HistorySimulation, samples::AbstractVector{SequenceSample}; kwargs...) =
+observe(sim::Simulation{DiseaseGraph}, samples::AbstractVector{SequenceSample}; kwargs...) =
   observe(_default_rng(), sim, samples; kwargs...)
 
 # At fixed dates and parameters, all other source probabilities cancel
