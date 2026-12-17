@@ -210,6 +210,7 @@ function _edit_score!(work, problem, draw, h)
     end
   end
   score = _score!(work, m, h, p, problem.law, problem.data, problem.priors; incremental=true)
-  return (score=score, epidemic=score.epidemic - draw.score.epidemic,
+  delta = _epidemic_difference(work, m, draw.history, p, draw.score.epidemic, h, p, score.epidemic)
+  return (score=score, epidemic=delta,
           observation=score.observation - draw.score.observation)
 end

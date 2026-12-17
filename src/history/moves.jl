@@ -250,7 +250,9 @@ function apply_move(rng, move::UpdateParameters, problem, draw, work)
     # random walk leaves them in the target. With sequence evidence the
     # parents stay fixed and their probabilities can change with q.
     old = draw.score
-    ratio = (score.epidemic - old.epidemic) + (score.observation - old.observation)
+    ratio = _epidemic_difference(work, m, draw.history, p, old.epidemic,
+                                 draw.history, q, score.epidemic)
+    ratio += score.observation - old.observation
     move.covariance === nothing || (ratio += score.prior - old.prior)
     if m isa EpidemicModel{PhyloILM}
       ratio += (score.source - old.source) + (score.genetic - old.genetic)
@@ -258,8 +260,14 @@ function apply_move(rng, move::UpdateParameters, problem, draw, work)
     log(rand(rng)) < ratio || return _rejected(work, _restore(rng, m, draw))
   else
     function target(x)
-      _, score = evaluate(x)
-      return score === nothing ? -Inf : sum(score)
+      q, score = evaluate(x)
+      score === nothing && return -Inf
+      _wide_replay(draw.score.epidemic) || return sum(score)
+      # Subtract a fixed reference throughout the callback, including
+      # its evaluation of the current parameter vector.
+      change = _epidemic_difference(work, m, draw.history, p, draw.score.epidemic,
+                                    draw.history, q, score.epidemic)
+      return change + score.observation + score.prior + score.source + score.genetic
     end
     x = move.update(rng, target, _parameter_vector(p, priors))
     # The returned point can differ from the callback's last probe.

@@ -9,44 +9,64 @@ end
 
 _next_change(m, period) = period <= length(m.changes) ? m.changes[period] : Inf
 
+# Log densities can agree in Float64 while their difference is of
+# order one. For such extreme scales, sum the individual hazards and
+# integrate in higher precision before subtracting two paths. The
+# supplied hazard callbacks still return machine-precision rates.
+_wide_replay(x) = abs(x) >= 2.0^40 && isfinite(x)
+function _reference_rates!(work, m, p, period, person, ::Type{F}) where F
+  total = _rates!(work, m, p, period, person)
+  F === Float64 && return total
+  return foldl(+, work.rates; init=zero(F))
+end
+
+function _epidemic_difference(work, m, current, p, old, proposed, q, new)
+  _wide_replay(old) || return new - old
+  a = _path_logdensity!(work, m, current, p; accumulator=BigFloat)
+  b = _path_logdensity!(work, m, proposed, q; accumulator=BigFloat)
+  return Float64(b - a)
+end
+
 # Setting person > 0 scores just that subject's proposal law. Others'
 # jumps then act as deterministic changes to the proposal's environment.
 function _path_logdensity!(work, m, h, p, person=0;
-                           conditioning=person == 0 ? m.conditioning : :fixed)
+                           conditioning=person == 0 ? m.conditioning : :fixed,
+                           window=h.window, accumulator::Type{F}=Float64) where F
   _reset!(work, m)
-  time, stop = h.window
+  time, stop = F.(window)
   period = 1
-  ll = 0.0
+  ll = zero(F)
   first_jump = conditioning === :legacy
   for e in h
-    time < e.time <= stop || (conditioning === :legacy && h.ties === :course &&
+    date = F(e.time)
+    time < date <= stop || (conditioning === :legacy && h.ties === :course &&
       time == e.time && time > m.window[1]) || return -Inf
     while _next_change(m, period) <= e.time
-      boundary = m.changes[period]
-      first_jump || (ll -= _rates!(work, m, p, period, person) * (boundary - time))
+      boundary = F(m.changes[period])
+      first_jump || (ll -= _reference_rates!(work, m, p, period, person, F) * (boundary - time))
       time = boundary
       period += 1
     end
-    total = _rates!(work, m, p, period, person)
-    first_jump || (ll -= total * (e.time - time))
+    total = _reference_rates!(work, m, p, period, person, F)
+    first_jump || (ll -= total * (date - time))
     k = m.graph.index[e.transition]
     edge = m.graph.transitions[k]
     i = e.individual
     work.states[i] == edge.from || return -Inf
     if person == 0 || person == i
-      rate = _jump_rate(work, i, k)
+      rate = F(_jump_rate(work, i, k))
       rate > 0 || return -Inf
       ll += first_jump ? _first_jump(rate, total) : log(rate)
       first_jump = false
     end
     work.states[i] = edge.to
-    time = e.time
+    time = date
   end
   conditioning === :legacy && return ll
   # Account for all survivors, including a history with no events.
   while time < stop
     boundary = min(stop, _next_change(m, period))
-    ll -= _rates!(work, m, p, period, person) * (boundary - time)
+    ll -= _reference_rates!(work, m, p, period, person, F) * (boundary - time)
     time = boundary
     period += 1
   end

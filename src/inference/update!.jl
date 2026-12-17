@@ -15,10 +15,34 @@ _changed_links(a, b) = a !== b && (a.external != b.external || a.internal != b.i
 _event_batch(n::Integer, batches::Integer, batch::Integer) =
   (fld(n * (batch-1), batches)+1):fld(n * batch, batches)
 
+# Reuse the reference replay, without overwriting proposed source weights
+# or the pair cache. Both calls use the same legacy endpoints and order.
+function _course_reference(work, m, rp, events)
+  process = _course_process(work.course.event_rates, m.risk_functions, m.population,
+                            m.starting_states, nothing)
+  path = _ordered_events(work, events)
+  ll = _path_logdensity!(work, process, path, (risk=rp,);
+                         window=process.window, accumulator=BigFloat)
+  return ll + logprior(rp, m.risk_priors)
+end
+
+function _course_difference(work, m, old, rp, events, proposed, q, h,
+                            sm=nothing, next_sm=nothing, sequence=0.0)
+  _wide_replay(old) || return proposed - old
+  difference = _course_reference(work, m, q, h) - _course_reference(work, m, rp, events)
+  if sm !== nothing
+    # The candidate sequence likelihood enters only after screening.
+    difference += logprior(next_sm, m.substitution_model_prior) -
+                  logprior(sm, m.substitution_model_prior) - sequence
+  end
+  return Float64(difference)
+end
+
 # A callback owns one transition targeting the risk conditional. Its
 # probes can visit many parameter vectors, so none may use the retained
 # rate cache. Score the returned vector afresh, even if it was probed.
-function _update_risk(rng, update, m, rp, events, network, work)
+function _update_risk(rng, update, m, rp, events, network, work, initial_base)
+  offset = _wide_replay(initial_base) ? _course_reference(work, m, rp, events) : nothing
   function evaluate(x, cache)
     x isa AbstractVector{<:Real} || throw(ArgumentError("Expected a risk parameter vector"))
     candidate = _like(rp, Vector{Float64}(x))
@@ -36,7 +60,10 @@ function _update_risk(rng, update, m, rp, events, network, work)
   end
   function logdensity(x)
     probe = evaluate(x, nothing)
-    return probe === nothing ? -Inf : probe.score
+    probe === nothing && return -Inf
+    offset === nothing && return probe.score
+    relative = _course_reference(work, m, probe.risk, events) - offset
+    return Float64(relative) + (probe.terms === nothing ? 0.0 : sum(probe.terms))
   end
   x = update(rng, logdensity, convert(Vector{Float64}, rp))
   cache = _proposal_cache!(work, individuals(events))
@@ -79,7 +106,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
     before = new_rp
     network = condition_on_network ? new_network : nothing
     new_rp, new_base, new_terms, new_tr_cache =
-      _update_risk(rng, risk_update, mcmc, new_rp, new_events, network, work)
+      _update_risk(rng, risk_update, mcmc, new_rp, new_events, network, work, new_base)
     _tally!(mc, "risk_update", :callback, true, _changed_risks(new_rp, before), started)
   end
   rates_match = risk_update !== nothing
@@ -113,7 +140,8 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
         transmission_rate_cache=proposed_tr_cache, workspace=work)
       if isfinite(likelihood) && _has_network_support(proposed_tr, mcmc.transmission_network_prior, proposed_tx)
         proposed_base = proposed_prior + likelihood
-        log_acceptance = proposed_base - new_base + log_proposal_ratio
+        log_acceptance = _course_difference(work, mcmc, new_base, new_rp, new_events,
+                                            proposed_base, proposed_rp, proposed_events) + log_proposal_ratio
         if condition_on_network
           proposed_terms = _network_logprobabilities(new_network, proposed_tr,
             mcmc.transmission_network_prior, proposed_tx, mcmc.starting_states)
@@ -218,7 +246,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
       started = time_ns()
       before_rp = new_rp
       new_rp, risk_base, new_terms, new_tr_cache =
-        _update_risk(rng, risk_update, mcmc, new_rp, new_events, new_network, work)
+        _update_risk(rng, risk_update, mcmc, new_rp, new_events, new_network, work, new_base)
       _tally!(mc, "risk_update", :callback, true, _changed_risks(before_rp, new_rp), started)
       new_base = risk_base + logprior(new_sm, mcmc.substitution_model_prior) + sequence
     end
@@ -277,7 +305,9 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
           # Source probabilities cancel only for parents actually redrawn. This
           # includes the reverse network proposal under the old event history.
           correction = _retained_network_logratio(proposed_terms, new_terms, redrawn) + log_proposal_ratio
-          log_acceptance = proposed_base - new_base + correction
+          log_acceptance = _course_difference(work, mcmc, new_base, new_rp, new_events,
+                                              proposed_base, proposed_rp, proposed_events,
+                                              new_sm, proposed_sm, sequence) + correction
           feasible = isfinite(log_acceptance)
           # Sequence log probabilities are nonpositive, so this is an upper bound.
           if isfinite(log_acceptance) && log_uniform <= log_acceptance
@@ -289,7 +319,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
             end
             feasible = isfinite(proposed_sequence)
             proposed_base += proposed_sequence
-            log_acceptance = proposed_base - new_base + correction
+            log_acceptance += proposed_sequence
           else
             proposed_base = -Inf
           end
