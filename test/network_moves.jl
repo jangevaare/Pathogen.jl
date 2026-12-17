@@ -179,3 +179,18 @@ end
   @test all(next -> next.sources === nothing && next.score.source == 0 &&
                    operator_scores_match(next.score, replay(fit, next)), updated)
 end
+
+@testset "Timed edits cannot split a tie that the reverse move would reject" begin
+  g = DiseaseGraph(SIR)
+  h = History(g, [:S,:S,:I], (0,4), [Event(1,1,:infection,1.0),
+              Event(2,2,:infection,2.0), Event(3,3,:removal,2.0)]; ties=:course)
+  a, b = EpisodeID(1,1), EpisodeID(2,2)
+  links = [Transmission(a, nothing), Transmission(b, a)]
+  pair = Pathogen._episode_events(h, (a,b))
+  @test Pathogen._translated_history(h, pair, -0.25) === nothing
+  @test Pathogen._translated_history(h, Pathogen._episode_events(h, (b,)), -0.25) === nothing
+  @test first(Pathogen._reverse_episodes(h, links, last(links), pair)) === nothing
+  @test Pathogen._time_edit(h, h.events[2], 1.5) === nothing
+  @test Pathogen._time_edit(h, first(h), 1.5) !== nothing
+  @test Pathogen._translated_history(h, Pathogen._episode_events(h, (a,)), 0.125) !== nothing
+end

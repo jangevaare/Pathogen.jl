@@ -83,6 +83,16 @@ function _editable_episodes(problem, episodes)
 end
 
 function _time_rewrite(h, dates)
+  # The reverse move must be able to restore the original times.
+  # A tie outside the translated group can be left undisturbed.
+  if h.ties === :course
+    for k in 2:length(h)
+      a, b = h.events[k-1], h.events[k]
+      if a.time == b.time && (haskey(dates, a.id) || haskey(dates, b.id))
+        return nothing
+      end
+    end
+  end
   previous = fill(h.window[1], individuals(h))
   previous_changed = falses(individuals(h))
   occupied = Set(_time_key(e.time) for e in h if !haskey(dates, e.id))

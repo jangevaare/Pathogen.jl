@@ -287,7 +287,9 @@ function _time_edit(h, e, time)
   h.window[1] < time <= h.window[2] || return nothing
   for other in h
     other.id == e.id && continue
-    time == other.time && return nothing
+    # Neither direction may create a tie. Splitting an existing tie
+    # would leave the reverse displacement outside proposal support.
+    (time == other.time || e.time == other.time) && return nothing
     if other.individual == e.individual && (other.time < time) != (other.time < e.time)
       return nothing
     end
