@@ -184,6 +184,29 @@ end
   @test observe(rng, sim, regular, Exponential(); force=true).infection[1] == ordinary
 end
 
+@testset "Forced discrete reports include removal and reject zero mass" begin
+  pop = Population(DataFrame(id=[1]))
+  unit(p, pop, i) = 1.0
+  rf = RiskFunctions{SIR}(unit, unit, (p, pop, i, j) -> 1.0, unit, unit)
+  rp = RiskParameters{SIR}(fill(Float64[], 5)...)
+  sim = Simulation(pop, [:S], rf, rp)
+  sim.events.infection[1] = 1.0
+  sim.events.removal[1] = 3.0
+  rng = MersenneTwister(574)
+  immediate = Binomial(1, 0.0)
+  # Neither distribution can report in [1, 3]. A quantile at probability
+  # zero can look like a feasible report even though its mass is zero.
+  for delay in (Binomial(4, 1.0), Categorical([0.0, 0.0, 1.0]))
+    @test_throws ArgumentError observe(rng, sim, delay, immediate; force=true)
+    @test isnan(observe(rng, sim, delay, immediate).infection[1])
+  end
+  endpoint = Binomial(2, 1.0)
+  @test observe(rng, sim, endpoint, immediate; force=true).infection == [3.0]
+  @test isnan(observe(rng, sim, endpoint, immediate).infection[1])
+  sim.events.removal[1] = 1.5
+  @test observe(rng, sim, Binomial(2, 0.25), immediate; force=true).infection == [1.0]
+end
+
 @testset "Custom observation support" begin
   graph = DiseaseGraph([:at_risk, :isolated], [Transition(:isolation, :at_risk, :isolated)])
   h = History(graph, [:at_risk], (0.0, 2.0), [Occurrence(1, 1, :isolation, 1.0)])

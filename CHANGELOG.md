@@ -20,7 +20,8 @@
   separately from state at a visit and from attribution given occurrence.
 - Preserve initial exposures and removals, apply simulation stopping
   limits on continuation and check removal-only reports for compatibility
-  with the initial states. Handle very small forced-delay probabilities.
+  with the initial states. Handle very small forced-delay probabilities
+  and reject forced reports with zero delay mass by removal.
 - Keep reported cases without sequences in PhyloILM fits and omit
   unsampled lineages with no sampled descendants from the sequence tree.
   See the [migration guide](docs/migration.md) for assumptions and

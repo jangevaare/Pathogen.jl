@@ -81,10 +81,11 @@ check both identities on all four presets.
 
 Existing `observe(rng, sim, onset_delay, removal_delay; force=true)`
 truncates onset delays at a known removal. The upper bound is inclusive
-for discrete delays. A continuous nonnegative delay with zero probability
-before removal raises an error. Without forcing, a late onset can
-suppress both records. Recorded delays can run
-past the simulation stop. `EventExtents` restricts feasible dates and does
+for discrete delays. With nonnegative delays, forcing an impossible
+report now raises an error. For example, if the delay is always four
+days, removal after two days leaves no supported report time. Without
+forcing, a late onset can suppress both records. Recorded delays can
+run past the simulation stop. `EventExtents` restricts feasible dates and does
 not include the delay density, its truncation constant or a probability
 of silence. A missing case in this fixed-case workflow cannot become a
 new case during inference.

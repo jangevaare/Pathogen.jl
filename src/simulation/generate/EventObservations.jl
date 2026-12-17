@@ -2,13 +2,21 @@
 # probability would be lost by a probability-scale sampler.
 function _course_report_time(rng, delay, onset, stop)
   limit = stop - onset
-  if delay isa ContinuousUnivariateDistribution && minimum(delay) >= 0
+  if minimum(delay) >= 0
+    # A discrete CDF includes a report exactly at removal. Conditioning
+    # on zero mass can otherwise return a quantile with zero probability.
     mass = logcdf(delay, limit)
-    isfinite(mass) || throw(ArgumentError("forced report has no delay mass before removal"))
-    mass < log(floatmin(Float64)) &&
+    isfinite(mass) || throw(ArgumentError("forced report has no delay mass by removal"))
+    if delay isa ContinuousUnivariateDistribution && mass < log(floatmin(Float64))
       return _forced_report_time(rng, delay, onset, stop, mass)
+    end
   end
-  return onset + rand(rng, truncated(delay, 0.0, limit))
+  wait = rand(rng, truncated(delay, 0.0, limit))
+  if delay isa DiscreteUnivariateDistribution
+    0 <= wait <= limit && isfinite(logpdf(delay, wait)) ||
+      throw(ArgumentError("forced report has no supported discrete delay by removal"))
+  end
+  return onset + wait
 end
 
 function generate(rng::AbstractRNG,
@@ -118,9 +126,11 @@ end
 
 Generate compact [`EventObservations`](@ref) with the simulation's model
 choice. For SIR and SEIR, `force=true` truncates onset delays at removal
-when it occurs. Otherwise a report delayed until removal or later
-suppresses both reports. Delays can extend beyond the simulation stop.
-Use `seq_len` for PhyloILM. The resulting one-pass fit uses hard bounds.
+when it occurs. A discrete delay can land exactly at removal. The
+conditioning interval must have positive delay probability. Without
+forcing, a report delayed until removal or later suppresses both reports.
+Delays can extend beyond the simulation stop. Use `seq_len` for PhyloILM.
+The resulting one-pass fit uses hard bounds.
 For normalized reporting probabilities and surveillance windows, use
 [`DelayedReports`](@ref) on a fixed-window simulation.
 """
