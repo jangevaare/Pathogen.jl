@@ -70,6 +70,26 @@ end
   @test first(operator_try(ReverseTransmission(), fit, draw, seed, 1)) === draw
 end
 
+@testset "Changes count transmission assignments, independent of storage order" begin
+  pop = Population(DataFrame(id=1:2))
+  m = EpidemicModel(TNILM, SI, pop, [:S,:S], (0,3),
+                    (infection=SourceRates(1.0, zeros(2,2)),))
+  h = History(m.graph, m.initial, m.window,
+              [Event(1,1,:infection,1.0), Event(2,2,:infection,2.0)])
+  links = [Transmission(EpisodeID(i,i), nothing) for i in 2:-1:1]
+  fit = MCMC(m)
+  start!(StableRNG(57), fit; history=h, sources=links)
+  iterate!(fit, 1; moves=(ResampleSources(),))
+  @test first(move_diagnostics(fit).changed) == 0
+  draw = first(fit.markov_chains).current
+  relabelled = History(m.graph, m.initial, m.window,
+                       [Event(3,1,:infection,1.0), Event(4,2,:infection,2.0)])
+  nextlinks = [Transmission(EpisodeID(i,i+2), nothing) for i in 1:2]
+  next = HistoryDraw(relabelled, draw.parameters, nextlinks, draw.score)
+  @test !Pathogen._state_changed(draw, next)
+  @test !Pathogen._state_changed(draw, HistoryDraw(h, draw.parameters, links, draw.score))
+end
+
 @testset "Conditional order-and-source stationary distribution" begin
   pop = Population(DataFrame(id=1:3))
   graph = DiseaseGraph(:SIS)
@@ -133,6 +153,12 @@ end
   @test Pathogen._translated_history(moved, selected, -shift).events == h.events
   @test Pathogen._translation_bounds(fit.problem, h, selected, 0.4) == (-0.25, 0.4)
   @test Pathogen._translation_bounds(fit.problem, moved, selected, 0.4) == (-0.03125, 0.4)
+  # At this exact lower bound every nonzero forward shift would
+  # require landing on an excluded endpoint in the reverse move.
+  at_limit = Pathogen._translated_history(h, selected, -0.25)
+  @test first(Pathogen._translation_bounds(fit.problem, at_limit, selected, 0.4)) == 0
+  @test first(Pathogen._draw_translation(StableRNG(58), fit.problem, at_limit,
+                                        selected, 0.4)) === nothing
   parent = EpisodeID(4,0)
   forward = Pathogen._subtree_parents(m, moved, draw.parameters, b, subtree, a)
   reverse = Pathogen._subtree_parents(m, h, draw.parameters, b, subtree, parent)

@@ -153,14 +153,15 @@ end
 # interval. They are applied after sampling, so its full width enters q.
 function _draw_translation(rng, problem, h, selected, width)
   lower, upper = _translation_bounds(problem, h, selected, width)
-  lower < upper || return nothing, 0.0
+  # The inverse translation must land strictly inside its interval.
+  # A supplied date exactly on a bound needs an individual update first.
+  lower < 0.0 < upper || return nothing, 0.0
   shift = lower + rand(rng) * (upper - lower)
   lower < shift < upper || return nothing, 0.0
   proposed = _translated_history(h, selected, shift)
   proposed === nothing && return nothing, 0.0
   reverse_lower, reverse_upper = _translation_bounds(problem, proposed, selected, width)
-  reverse_lower <= -shift <= reverse_upper && reverse_lower < reverse_upper ||
-    return nothing, 0.0
+  reverse_lower < -shift < reverse_upper || return nothing, 0.0
   return proposed, log(upper - lower) - log(reverse_upper - reverse_lower)
 end
 

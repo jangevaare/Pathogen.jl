@@ -337,13 +337,24 @@ end
 function _state_changed(a, b)
   a === b && return false
   isequal(a.parameters, b.parameters) || return true
-  a.sources == b.sources || return true
-  a.history === b.history && return false
-  length(a.history) == length(b.history) || return true
-  for (x, y) in zip(a.history, b.history)
-    (x.transition == y.transition && x.individual == y.individual && x.time == y.time) || return true
+  same_ids = true
+  if a.history !== b.history
+    length(a.history) == length(b.history) || return true
+    for (x, y) in zip(a.history, b.history)
+      x.transition == y.transition && x.individual == y.individual && x.time == y.time || return true
+      same_ids &= x.id == y.id
+    end
   end
-  return false
+  # Storage order and editing IDs do not affect the sampled transmission assignments.
+  left, right = a.sources, b.sources
+  (left === nothing || right === nothing) && return left !== right
+  if same_ids
+    return left != right && !issetequal(left, right)
+  end
+  ids = Dict(x.id => y.id for (x,y) in zip(a.history, b.history))
+  ids[0] = 0
+  rename(e) = e === nothing ? nothing : EpisodeID(e.individual, ids[e.id])
+  return !issetequal((Transmission(rename(t.child), rename(t.source)) for t in left), right)
 end
 
 function _apply_step(rng, step, problem, old, work, interval)
