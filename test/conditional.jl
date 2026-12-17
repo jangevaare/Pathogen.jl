@@ -209,4 +209,8 @@ end
   change = Pathogen._observation_difference(fit.problem, h, p, proposed, p; skip_visits=true)
   @test change ≈ 0.5
   @test change + replay(model,proposed).epidemic ≈ replay(model,h).epidemic
+  start!(StableRNG(66), fit; history=h)
+  draw = first(fit.markov_chains).current
+  edit = Pathogen._edit_score!(LikelihoodWorkspace(model), fit.problem, draw, proposed)
+  @test edit.observation ≈ 0.5
 end

@@ -365,7 +365,7 @@ function _report_term(h, law, onset, stop, time, p)
   return log(detection) + logpdf(delay, time - u) - normalizer
 end
 
-function _report_score(h, law, onsets, reports, p, ::Type{T}=Float64) where T
+function _report_score(h, law, onsets, reports, p, score)
   length(reports) <= length(onsets) || return -Inf
   labelled = Dict{Int,Float64}()
   unknown = Float64[]
@@ -378,18 +378,17 @@ function _report_score(h, law, onsets, reports, p, ::Type{T}=Float64) where T
       labelled[k] = r.time
     end
   end
-  score = zero(T)
   # The keys record which anonymous report dates have already been used.
   # Each path through the recursion is a different matching. Emission times
   # are dated, so there is no extra factorial for observing the sorted list.
-  mass = isempty(unknown) ? nothing : Dict(BitSet() => zero(T))
+  mass = isempty(unknown) ? nothing : Dict(BitSet() => zero(score))
   for (onset, stop, k) in onsets
     term = _report_term(h, law, onset, stop, get(labelled, k, nothing), p)
     if haskey(labelled, k) || mass === nothing
       score += term
     else
       matched = [_report_term(h, law, onset, stop, t, p) for t in unknown]
-      next = Dict{BitSet,T}()
+      next = empty(mass)
       for (used, weight) in mass
         if term > -Inf
           next[used] = _report_logadd(get(next, used, -Inf), weight + term)
@@ -408,10 +407,10 @@ end
 
 function observation_loglikelihood(h::History, law::DelayedReports, data::AbstractVector,
                                    parameters=NamedTuple())
-  return _report_loglikelihood(h, law, data, parameters, Float64)
+  return _report_loglikelihood(h, law, data, parameters, 0.0)
 end
 
-function _report_loglikelihood(h, law, data, parameters, ::Type{T}) where T
+function _report_loglikelihood(h, law, data, parameters, score)
   h = _report_history(h, law)
   group = Dict{Int,Vector{Tuple{Event,Float64,Int}}}()
   for row in _report_onsets(h, law)
@@ -422,9 +421,8 @@ function _report_loglikelihood(h, law, data, parameters, ::Type{T}) where T
     r isa Report && haskey(group, r.individual) || return -Inf
     push!(get!(Vector{Report}, reports, r.individual), r)
   end
-  score = zero(T)
   for (i, onsets) in group
-    score += _report_score(h, law, onsets, get(reports, i, ()), parameters, T)
+    score += _report_score(h, law, onsets, get(reports, i, ()), parameters, zero(score))
   end
   return score
 end

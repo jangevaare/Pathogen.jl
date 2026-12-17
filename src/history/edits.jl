@@ -204,13 +204,13 @@ function _observation_index(law, data)
   end
 end
 
-function _personal_reports(h, component, i, p, T=Float64)
+function _personal_reports(h, component, i, p, initial)
   law = component.law
   haskey(law.coverage, i) || return 0.0
   rows = get(component.rows, i, ())
   reports = (component.data[k] for k in rows)
   onsets = _report_onsets(h, law, i)
-  return _report_score(h, law, onsets, reports, p, T)
+  return _report_score(h, law, onsets, reports, p, initial)
 end
 
 # Subtract each independent observation term before adding differences.
@@ -227,8 +227,8 @@ function _observation_difference(problem, h, p, proposed, q; skip_visits=false)
     # Very long delays for other people can round away the entire
     # contribution of the path being updated within one reporting law.
     if law isa DelayedReports && _wide_replay(previous)
-      previous = _report_loglikelihood(h, law, data, p, BigFloat)
-      next = _report_loglikelihood(proposed, law, data, q, BigFloat)
+      previous = _report_loglikelihood(h, law, data, p, zero(BigFloat))
+      next = _report_loglikelihood(proposed, law, data, q, zero(BigFloat))
     end
     delta = _add_rate(delta, Float64(next - previous))
   end
@@ -263,9 +263,9 @@ function _observation_edit(problem, draw, proposed, edited)
         difference = _add_rate(difference, increase)
       end
     else
-      T = _wide_replay(draw.score.observation) ? BigFloat : Float64
-      increase = Float64(_personal_reports(proposed, component, i, p, T) -
-                         _personal_reports(h, component, i, p, T))
+      initial = _wide_replay(draw.score.observation) ? zero(BigFloat) : 0.0
+      increase = Float64(_personal_reports(proposed, component, i, p, initial) -
+                         _personal_reports(h, component, i, p, initial))
       isfinite(increase) || return -Inf, -Inf
       difference = _add_rate(difference, increase)
     end
