@@ -45,9 +45,8 @@ julia --project=docs -e 'using StableRNGs; include("examples/SIS Simulation and 
 The `data_rng` argument controls simulation and observation. The fit uses
 its own streams. Even with a stable generator, a change to a sampling
 algorithm can change the data. Save the realized visits, known paths and
-initial states for an exact comparison. The [validation script](../benchmark/validation.jl)
-fixes them explicitly and checks posterior estimates against analytic
-targets with Monte Carlo error.
+initial states for an exact comparison. Compare estimates from different
+samplers with the exact answers and their Monte Carlo errors.
 
 The [nine-state example](../examples/Disease%20Progression%20and%20Reporting/custom_course.jl) plots a simulated trajectory.
 To save it from a headless session use
@@ -59,9 +58,8 @@ The [migration guide](migration.md) shows the corresponding calls
 side by side. For a short automated check of all six scripts run
 `GKSwstype=100 julia --project=docs test/examples.jl`.
 
-Use the [longer comparisons](../benchmark/validation.md) for Monte Carlo
-uncertainty, timing and checks of case order. The short automated check
-only verifies that the workflows execute.
+The short check verifies execution. Use full runs to assess Monte Carlo
+uncertainty, timing and agreement on case order.
 
 ## Read the notebooks
 

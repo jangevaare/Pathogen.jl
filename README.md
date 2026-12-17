@@ -146,8 +146,8 @@ event times are unchanged. Dense pairwise risk functions still require quadratic
 work and rate storage. Conventional fits evaluate pair contributions on
 demand. Fixed-window fits can avoid pair evaluation altogether with total
 rates, or use sparse candidates and factorized rates for exact structural
-models. See the [runtime and memory measurements](benchmark/history.md)
-and [four-chain validation](benchmark/validation.md).
+models. The [history guide](docs/histories.md#choose-how-to-calculate-risks)
+explains the assumptions behind each representation.
 
 Sampled `TransmissionNetwork.internal` matrices now use Julia's sparse Boolean
 matrix storage. Matrix indexing and construction from dense Boolean matrices

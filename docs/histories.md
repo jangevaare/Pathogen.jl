@@ -357,7 +357,7 @@ probability, check for both links within each sampled network. With
 conditionally independent assignments, you can also multiply the two
 conditional probabilities within each draw and average those products.
 Draws missing a required episode contribute zero to the probability of
-the whole chain. See the [recurrent source comparison](../benchmark/recurrent_sources.jl).
+the whole chain.
 
 `TransmissionNetwork(history, links)` gives a Boolean person-level view
 only when a person has at most one episode, counting initial episodes.
@@ -383,8 +383,7 @@ one-pass presets.
 - Use `FactorizedRates(recipient, source)` when the pair term is a
   product. The unrestricted factorization can reuse the sum of source
   terms over infectious people. Explicit source attribution still has
-  to consider the individual contributions. See the
-  [replay and storage measurements](../benchmark/history.md).
+  to consider the individual contributions.
 
 ## Check what the chains learned
 
@@ -424,8 +423,7 @@ and the difference between a posterior interval and Monte Carlo error.
 Record Julia and package versions along with seeds. A seed alone does not
 fix the random stream across Julia versions. Retain the visit schedule,
 results, known paths and initial states to compare inference on the same
-data. The [validation script](../benchmark/validation.jl) fixes these
-inputs. In the [SIS example](examples.md) you can also pass
+data. In the [SIS example](examples.md) you can also pass
 `data_rng=StableRNG(618)` to generate the data with StableRNGs.jl.
 
 For one serial chain, pass the same RNG object to each call to

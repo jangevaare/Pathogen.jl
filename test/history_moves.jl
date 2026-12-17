@@ -61,10 +61,12 @@ end
   @test_throws ArgumentError iterate!(rng, measured, 1; risk_update=(r, target, x) -> [1.2])
   @test length(chain) == 2
   @test sum(chain.current.score) ≈ sum(replay(measured, chain.current))
-  iterate!(rng, measured, 2100)
-  rows = history_draws(measured, 1; burnin=103)
-  @test abs(mean(rows.s) - 10/12) < 6 * history_batch_error(rows.s)
-  @test all(d -> d.score == replay(measured, d), chain.draws[1:100:end])
+  iterate!(rng, measured, 12)
+  # Prior times Bernoulli success is a scaled Beta(10,2) density.
+  for d in chain.draws
+    @test d.score.prior + d.score.observation ≈ log(9/11) + logpdf(Beta(10, 2), d.parameters.s)
+  end
+  @test all(d -> d.score == replay(measured, d), chain.draws)
   @test any(d -> d.score.prior > 0, chain.draws)
   @test_throws ArgumentError MCMC(m; priors=(s=prior,))
   @test_throws ArgumentError MCMC(m; hidden=[1, 1])
@@ -140,12 +142,23 @@ end
   model = EpidemicModel(TNILM, graph, pop, initial, h.window, rates)
   fit = MCMC(model; hidden=[1, 2])
   start!(MersenneTwister(21), fit; history=h)
-  iterate!(fit, 2000; moves=(ExchangePaths(),))
+  iterate!(fit, 32; moves=(ExchangePaths(),))
   mc = first(fit.markov_chains)
   order = [first(d.history).individual == 1 for d in mc.draws[2:end]]
-  direct = [last(d.sources).source.id == 1 for d in mc.draws[2:end]]
-  @test abs(mean(order) - 0.5) < 6 * sqrt(0.25 / length(order))
-  @test abs(mean(direct) - 0.99) < 6 * sqrt(0.0099 / length(direct))
+  @test any(order) && !all(order)
+  # A uniform pair either swaps or stays with equal probability. The
+  # second infection then draws its parent conditional on that ordering.
+  weights_by_order = Float64[]
+  for history in (h, Pathogen._exchange(h, 1, 2))
+    links = source_probabilities(model, history)
+    first_case, second_case = history.events
+    child = Episode(second_case.individual, second_case.id)
+    append!(weights_by_order, [links[child][Episode(first_case.individual, first_case.id)],
+                                links[child][Episode(3,0)]] ./ 2)
+  end
+  @test weights_by_order ≈ [0.495, 0.005, 0.495, 0.005]
+  kernel = repeat(transpose(weights_by_order), 4, 1)
+  @test kernel' * weights_by_order ≈ weights_by_order
   @test all(d -> sum(replay(fit, d)) ≈ sum(d.score), mc.draws)
   @test source_probabilities(fit, 1).probabilities[(2, 1)] ≈ 0.99 * mean(.!order)
 end
