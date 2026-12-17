@@ -11,6 +11,15 @@ function run_directory(name)
     return folder
 end
 
+# Tail ESS is the smaller ESS of two quantile indicators, x <= q. With
+# ties at the maximum, the upper indicator can be identically one. The
+# autocorrelation of a constant is undefined. Roundoff when centering a
+# long constant series can otherwise produce a finite, misleading ESS.
+function tail_ess(x, maxlag)
+    quantile(vec(x), 0.95) == maximum(x) && return NaN
+    return Diagnostics.ess(x; kind=:tail, maxlag)
+end
+
 # Every draw, in iteration by chain order, goes into the diagnostics. Only
 # the figure uses block averages so that slow movement stays visible.
 function assess(folder, label, series, seconds; reference=Dict(), pilot=false, extra=Dict())
@@ -23,7 +32,7 @@ function assess(folder, label, series, seconds; reference=Dict(), pilot=false, e
         maxlag = min(n ÷ 2 - 1, 2000)
         r = Diagnostics.rhat(x; kind=:rank)
         bulk = Diagnostics.ess(x; kind=:bulk, maxlag)
-        tail = Diagnostics.ess(x; kind=:tail, maxlag)
+        tail = tail_ess(x, maxlag)
         se = Diagnostics.mcse(x; kind=mean, maxlag)
         exact = get(reference, name, missing)
         flags = String[]
