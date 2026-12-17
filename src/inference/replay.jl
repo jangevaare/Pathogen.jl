@@ -51,7 +51,7 @@ function replay(m::MCMC{S,M}, mc::MarkovChain{S,M}, row::Integer=length(mc)+1) w
       prior += logprior(sm, m.substitution_model_prior)
       if isfinite(source) && isfinite(epidemic) && isfinite(observation)
         tree, data = _sequence_data(events, m.event_observations, net)
-        genetic = PhyloModels.loglikelihood(tree, sm, data)
+        genetic = _sequence_loglikelihood(tree, sm, data)
       end
     end
   end

@@ -1,0 +1,142 @@
+@testset "Recurrent ancestry, sample ownership and conditional parents" begin
+  g = DiseaseGraph([:clear, :latent, :mild, :severe], [
+    Transition(:acquire, :clear, :latent; acquisition=true),
+    Transition(:onset, :latent, :mild), Transition(:progress, :mild, :severe),
+    Transition(:recover, :mild, :clear), Transition(:discharge, :severe, :clear)
+  ]; infectious=[:mild, :severe])
+  pop = Population(DataFrame(id=1:3))
+  initial, window = [:mild, :clear, :clear], (0.0, 7.0)
+  rates = (acquire=SourceRates(0.2, ones(3, 3)), onset=1.0, progress=0.1,
+           recover=0.5, discharge=0.4)
+  # Person 1 infects 2, recovers, then acquires from 2. Person 3
+  # is unsampled with no descendants. Person 2 is an unsampled ancestor.
+  h = History(g, initial, window, [
+    Event(31, 2, :acquire, 1.0), Event(32, 2, :onset, 1.5),
+    Event(16, 1, :recover, 2.0), Event(52, 3, :acquire, 2.5),
+    Event(19, 1, :acquire, 4.0), Event(74, 1, :onset, 5.0),
+    Event(1, 2, :progress, 5.5)])
+  a, b, c, second = EpisodeID(1, 0), EpisodeID(2, 31), EpisodeID(3, 52), EpisodeID(1, 19)
+  links = [Transmission(second, b), Transmission(b, a), Transmission(c, b)]
+  samples = [SequenceSample(81, 1, 6.0, RNASeq("G")), SequenceSample(11, 1, 1.0, RNASeq("A")),
+             SequenceSample(80, 1, 4.5, RNASeq("C"))]
+  clock(p) = JC69(p.λ)
+  function model(root)
+    return EpidemicModel(PhyloILM, g, pop, initial, window, rates;
+                         genetics=GeneticData(clock, samples; root=root))
+  end
+  m, p = model(:independent), (λ=0.3,)
+  part = first(genealogy(m, h, links))
+  tree, leaves = part.tree, part.leaves
+  @test part.episodes == Dict(11 => a, 80 => second, 81 => second)
+  @test length(tree.nodes) == 8
+  @test sort(findleaves(tree)) == sort(collect(values(leaves)))
+  @test [Pathogen.distance(tree, leaves[k]) for k in (11, 80, 81)] == [1.0, 4.5, 6.0]
+  @test Pathogen.distance(tree, parentnode(tree, leaves[11]), leaves[11]) == 0
+  @test Pathogen.distance(tree, parentnode(tree, leaves[80]), leaves[80]) == 0
+  @test length(Pathogen.PhyloModels.PhyloTrees._treeplot(tree)[3]) == 3
+
+  # Serial samples A, C, G lie on a single lineage, with no hidden
+  # ancestral states at the sampled nodes. JC69 off-diagonal probabilities
+  # depend only on the elapsed time between consecutive samples.
+  change(t) = (1 - exp(-p.λ * t)) / 4
+  expected = log(0.25 * change(3.5) * change(1.5))
+  score = replay(m, h, p; sources=links, priors=(λ=Uniform(0.1, 0.5),))
+  @test isfinite(sum(score))
+  @test score.genetic ≈ expected
+  @test score.prior ≈ -log(0.4)
+
+  # Adding a hidden episode before the second sampled one must not
+  # shift either of the later samples to that new episode.
+  extra = [Event(21, 1, :acquire, 2.125), Event(22, 1, :onset, 2.25),
+           Event(23, 1, :recover, 2.75)]
+  longer = History(g, initial, window, [h.events; extra])
+  augmented = [links; Transmission(EpisodeID(1, 21), b)]
+  @test first(genealogy(m, longer, augmented)).episodes == part.episodes
+  @test replay(m, longer, p; sources=augmented).genetic ≈ expected
+  @test replay(m, h, p; sources=links).genetic ≈ expected
+  @test replay(m, retime(h, 19, 4.75), p; sources=links).genetic == -Inf
+  @test_throws ArgumentError genealogy(m, h, [links; first(links)])
+
+  # With two independent introductions the first two observations are
+  # independent stationary draws. An explicit shared root changes that.
+  external = [Transmission(second, nothing); links[2:3]]
+  @test [t.root for t in genealogy(m, h, external)] == [0.0, 4.0]
+  @test replay(m, h, p; sources=external).genetic ≈ log(0.25^2 * change(1.5))
+  shared = model(-1.0)
+  @test first(genealogy(shared, h, external)).root == -1.0
+  @test replay(shared, h, p; sources=external).genetic ≈ log(0.25 * change(7.5) * change(1.5))
+  @test_throws ArgumentError model(0.5)
+
+  # Condition on all other links. The external weight is 0.2 times
+  # the stationary probability of C, the internal weight is P(A → C).
+  terms = source_probabilities(m, h, p; sources=links)[second]
+  @test terms[b] ≈ change(3.5) / (change(3.5) + 0.2 * 0.25)
+  @test terms[b] + terms[nothing] ≈ 1.0
+  @test_throws ArgumentError source_probabilities(m, h, p)
+  @test_throws ArgumentError sample_sources(m, h, p)
+  # A fixed recurrent path still admits moves on the sequence clock
+  # and on the parent of every acquisition, including initial sources.
+  rng = MersenneTwister(361)
+  fit = MCMC(m; hidden=Int[], parameters=p, priors=(λ=Uniform(0.1, 0.5),))
+  start!(rng, fit; history=h)
+  iterate!(rng, fit, 12; moves=(ResampleSources(), UpdateParameters()))
+  draws = first(fit.markov_chains).draws
+  @test all(d -> isfinite(sum(d.score)) && sum(d.score) ≈ sum(replay(fit, d)), draws)
+  @test length(unique(history_draws(fit, 1).λ)) > 1
+  @test first(genealogy(m, last(draws))).episodes[11] == a
+  @test sample_sources(fit, last(draws)) == last(draws).sources
+  # If B acquired externally, the first sample is independent of both
+  # later samples under either possible parent of A's second episode.
+  function conditional(d)
+    Transmission(b, a) in d.sources || return 1 / 1.2
+    w = (1 - exp(-3.5 * d.parameters.λ)) / 4
+    return w / (w + 0.2 * 0.25)
+  end
+  attribution = source_probabilities(fit, 1; episode=1)
+  @test attribution.occurrence == 1.0
+  @test attribution.probabilities[(2, 1)] ≈ mean(conditional(d) for d in draws[2:end])
+end
+
+@testset "Sequence simulation and observation support" begin
+  g, pop = DiseaseGraph(:SIS), Population(DataFrame(id=[1]))
+  spec(data) = EpidemicModel(PhyloILM, g, pop, [:I], (0, 1000),
+    (acquire=SourceRates(0.0, zeros(1, 1)), recover=0.0); genetics=data)
+  # At this length all rows of the transition matrix are the stationary
+  # frequencies. Using columns instead would produce uniform frequencies.
+  model = F81(1.0, 0.625, 0.125, 0.125, 0.125)
+  rng = MersenneTwister(34)
+  sim = simulate!(rng, Simulation(spec(GeneticData(model))))
+  schedule = [SequenceSample(71, 1, 1000), SequenceSample(43, 1, 1000)]
+  data = observe(rng, sim, schedule; seq_len=512, sequence_type=DNASeq)
+  @test first(genealogy(sim.history, sim.sources, data)).episodes[43] == EpisodeID(1, 0)
+  seq = data.sequences[43]
+  @test seq isa DNASeq
+  @test seq == data.sequences[71]
+  n = count(seq.data[1, :])
+  @test n > 256
+  score = replay(spec(data), sim.history; sources=sim.sources)
+  @test score.genetic ≈ n * log(0.625) + (512 - n) * log(0.125)
+
+  s = SequenceSample(3, 1, 1, DNASeq("A"))
+  impossible = GeneticData(JC69(0.1), [s, SequenceSample(4, 1, 1, DNASeq("C"))])
+  @test replay(spec(impossible), sim.history; sources=sim.sources).genetic == -Inf
+  @test_throws ArgumentError GeneticData(model, [s, s])
+  @test_throws ArgumentError GeneticData(model, [s, SequenceSample(5, 1, 2, RNASeq("U"))])
+  @test_throws DimensionMismatch GeneticData(model, [s, SequenceSample(5, 1, 2, DNASeq("AA"))])
+  @test_throws ArgumentError observe(rng, sim, [SequenceSample(5, 1, 1001)]; seq_len=1)
+end
+
+@testset "Small positive site probabilities survive pruning" begin
+  # Each base occurs at 40 leaves. The product is the same for all
+  # root bases but is smaller than the least positive Float64.
+  tree = Tree()
+  addnode!(tree)
+  leaves = NodeRNA()
+  for i in 1:160
+    Pathogen._append_tree_branch!(tree, 1, 0.01)
+    leaves[i+1] = RNASeq(("AA", "CC", "GG", "UU")[mod1(i, 4)])
+  end
+  decay = exp(-0.001)
+  expected = 80 * (log(0.25 + 0.75 * decay) + 3 * log(0.25 - 0.25 * decay))
+  @test Pathogen._sequence_loglikelihood(tree, JC69(0.1), leaves) ≈ expected
+end

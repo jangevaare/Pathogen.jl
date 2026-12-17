@@ -13,13 +13,14 @@ function state_at(events::Events{S}, i::Integer, time::Real; side::Symbol=:right
 end
 
 """
-    History(events::Events, window)
+    History(events::Events[, window])
 
-Convert a one-pass history to explicit occurrences. Simultaneous finite
-jumps and jumps outside the process window cannot be converted. Entries
-at -Inf must form a prefix of each person's course.
+With a supplied window the dates must be distinct and within the window.
+Without a window, preserve the original column and roster order at ties.
+The resulting interval just encloses the dates for legacy replay. It is
+not observed follow-up. Entry markers must form a prefix of the course.
 """
-function History(events::Events{S}, window) where S
+function History(events::Events{S}, window=nothing) where S
   n = individuals(events)
   course = _course(S)
   initial = fill(first(course).from, n)
@@ -33,6 +34,11 @@ function History(events::Events{S}, window) where S
     elseif !isnan(t)
       push!(jumps, Event((k - 1) * n + i, i, edge.name, t))
     end
+  end
+  if window === nothing
+    first_time = isempty(jumps) ? 0.0 : minimum(e -> e.time, jumps)
+    last_time = isempty(jumps) ? 0.0 : maximum(e -> e.time, jumps)
+    return History(DiseaseGraph(S), initial, (prevfloat(first_time), last_time), jumps; ties=:course)
   end
   return History(DiseaseGraph(S), initial, window, jumps)
 end

@@ -60,7 +60,11 @@ function _missed_probability(law::VisitSchedule, k, individual, time, parameters
 end
 
 function _test_accuracy(h::History, law::VisitSchedule, individual, time, parameters)
-  positive_state = state_at(h, individual, time; side=:right) in law.positive_states
+  return _test_accuracy(state_at(h, individual, time), law, individual, time, parameters)
+end
+
+function _test_accuracy(state::Symbol, law::VisitSchedule, individual, time, parameters)
+  positive_state = state in law.positive_states
   accuracy = positive_state ? law.sensitivity : law.specificity
   return positive_state, _observation_probability(_observation_value(accuracy, individual, time, parameters))
 end
@@ -92,40 +96,56 @@ function observation_loglikelihood(h::History, law::VisitSchedule, data::Abstrac
   _check_visits(h, law)
   length(data) == length(law.visits) || return -Inf
   score = 0.0
-  for ((k, (i, t)), result) in zip(enumerate(law.visits), data)
-    missed = _missed_probability(law, k, i, t, parameters)
-    if ismissing(result)
-      missed == 0 && return -Inf
-      score += log(missed)
-    elseif result isa Bool
-      missed == 1 && return -Inf
-      positive_state, accuracy = _test_accuracy(h, law, i, t, parameters)
-      score += log1p(-missed) + (result == positive_state ? log(accuracy) : log1p(-accuracy))
-    else
-      return -Inf
-    end
+  for (k, (i, t)) in enumerate(law.visits)
+    score += _visit_logprob(law, data, k, state_at(h, i, t), parameters)
   end
   return score
 end
 
+# Local contribution at a right-continuous state. The same factor appears
+# in full replay and the forward messages for a conditional path.
+function _visit_logprob(law::VisitSchedule, data, k, state, p)
+  i, t = law.visits[k]
+  result = data[k]
+  missed = _missed_probability(law, k, i, t, p)
+  ismissing(result) && return iszero(missed) ? -Inf : log(missed)
+  result isa Bool && missed < 1 || return -Inf
+  positive, accuracy = _test_accuracy(state, law, i, t, p)
+  return log1p(-missed) + (result == positive ? log(accuracy) : log1p(-accuracy))
+end
+
 """
-    Report(individual, time)
+    Report(individual, time; occurrence=0)
 
 An observed report containing a roster index and a report time. The onset
-transition and its time are latent.
+transition and its time are latent. For recurrent reporting, `occurrence`
+identifies the onset by its ordinal among this person's qualifying onsets.
+Zero means the association is unknown.
 """
 struct Report
   individual::Int
   time::Float64
+  occurrence::Int
+
+  function Report(i::Integer, time::Real, occurrence::Integer)
+    i > 0 && isfinite(Float64(time)) && occurrence >= 0 ||
+      throw(ArgumentError("Invalid report or onset ordinal"))
+    return new(i, time, occurrence)
+  end
 end
+Report(i::Integer, time::Real; occurrence::Integer=0) = Report(i, time, occurrence)
 
 """
     DelayedReports(transitions, coverage; delay, detection=1.0,
-                   suppress_on=Symbol[], force=false)
+                   suppress_on=Symbol[], force=false, recurrent=false)
 
-Surveil the first occurrence of any selected transition per individual.
-Each such onset can yield at most one report, independent across people
-given the history. Later onsets and initial states do not generate reports.
+Each selected onset can yield at most one report, independently given
+the history. The default selects the first matching onset per person.
+With `recurrent=true`, select every such onset and include the onset
+ordinal in simulated reports. Reports without ordinals are scored by
+summing over their possible one-to-one associations. This calculation
+can be exponential in the number of unlabelled reports per person.
+An entry state alone does not generate a report.
 `coverage` maps individual indices to collections of `(start, stop)` intervals
 inside process follow-up. Missing keys or empty collections mean no coverage.
 Overlapping intervals are treated as a union.
@@ -155,10 +175,11 @@ struct DelayedReports{D,P}
   detection::P
   suppress_on::Set{Symbol}
   force::Bool
+  recurrent::Bool
 end
 
 function DelayedReports(transitions, coverage; delay, detection=1.0,
-                        suppress_on=Symbol[], force::Bool=false)
+                        suppress_on=Symbol[], force::Bool=false, recurrent::Bool=false)
   windows = Dict{Int,Vector{Tuple{Float64,Float64}}}()
   for (individual, intervals) in coverage
     individual > 0 || throw(ArgumentError("coverage needs a positive individual index"))
@@ -177,7 +198,7 @@ function DelayedReports(transitions, coverage; delay, detection=1.0,
     windows[individual] = merged
   end
   return DelayedReports(Set{Symbol}(transitions), windows, delay, detection,
-                        Set{Symbol}(suppress_on), force)
+                        Set{Symbol}(suppress_on), force, recurrent)
 end
 
 function _report_onsets(h::History, law::DelayedReports)
@@ -191,19 +212,23 @@ function _report_onsets(h::History, law::DelayedReports)
         throw(ArgumentError("coverage lies outside process follow-up"))
     end
   end
-  onsets = Tuple{Event,Float64}[]
-  positions = Dict{Int,Int}()
-  for event in h.events
+  onsets = Tuple{Event,Float64,Int}[]
+  pending = Dict{Int,Vector{Int}}()
+  counts = zeros(Int, individuals(h))
+  for event in h
     i = event.individual
     haskey(law.coverage, i) && !isempty(law.coverage[i]) || continue
-    position = get(positions, i, 0)
-    if position == 0
-      event.transition in law.transitions || continue
-      push!(onsets, (event, Inf))
-      positions[i] = length(onsets)
-    elseif event.transition in law.suppress_on
-      onset, stop = onsets[position]
-      isinf(stop) && (onsets[position] = (onset, event.time))
+    if event.transition in law.suppress_on && haskey(pending, i)
+      for k in pending[i]
+        onset, _, order = onsets[k]
+        onsets[k] = (onset, event.time, order)
+      end
+      empty!(pending[i])
+    end
+    if event.transition in law.transitions && (law.recurrent || counts[i] == 0)
+      counts[i] += 1
+      push!(onsets, (event, Inf, counts[i]))
+      isempty(law.suppress_on) || push!(get!(Vector{Int}, pending, i), length(onsets))
     end
   end
   return onsets
@@ -294,7 +319,7 @@ end
 function observe(rng::AbstractRNG, h::History, law::DelayedReports, parameters=NamedTuple())
   h = _report_history(h, law)
   reports = Report[]
-  for (onset, stop) in _report_onsets(h, law)
+  for (onset, stop, order) in _report_onsets(h, law)
     detection = _observation_probability(_observation_value(law.detection, h, onset, parameters))
     detection == 0 && continue
     delay = _report_distribution(h, law, onset, parameters)
@@ -305,48 +330,90 @@ function observe(rng::AbstractRNG, h::History, law::DelayedReports, parameters=N
     time = forced ? _forced_report_time(rng, delay, onset.time, stop, logmass) :
                     onset.time + rand(rng, delay)
     if _report_time_supported(time, onset.time, stop, law.coverage[onset.individual])
-      push!(reports, Report(onset.individual, time))
+      push!(reports, Report(onset.individual, time, law.recurrent ? order : 0))
     end
   end
   sort!(reports; by=report -> (report.time, report.individual))
   return reports
 end
 
+# Contribution for one eligible onset. Integrate silence directly so that
+# small unobserved tails survive even when the detection CDF rounds to one.
+function _report_term(h, law, onset, stop, time, p)
+  u = onset.time
+  windows = law.coverage[onset.individual]
+  detection = _observation_probability(_observation_value(law.detection, h, onset, p))
+  iszero(detection) && return time === nothing ? 0.0 : -Inf
+  delay = _report_distribution(h, law, onset, p)
+  domain_end = law.force ? stop - u : Inf
+  normalizer = _report_interval_logmass(delay, 0.0, domain_end)
+  normalizer == -Inf && return -Inf
+  if time === nothing
+    mass = _unobserved_delay_logmass(delay, windows, u, stop, domain_end)
+    return min(0.0, _report_logadd(log1p(-detection), log(detection) + mass - normalizer))
+  end
+  _report_time_supported(time, u, stop, windows) || return -Inf
+  return log(detection) + logpdf(delay, time - u) - normalizer
+end
+
+function _report_score(h, law, onsets, reports, p)
+  length(reports) <= length(onsets) || return -Inf
+  labelled = Dict{Int,Float64}()
+  unknown = Float64[]
+  for r in reports
+    if r.occurrence == 0 && law.recurrent
+      push!(unknown, r.time)
+    else
+      k = max(1, r.occurrence)
+      k <= length(onsets) && !haskey(labelled, k) || return -Inf
+      labelled[k] = r.time
+    end
+  end
+  score = 0.0
+  # The keys record which anonymous report dates have already been used.
+  # Each path through the recursion is a different matching. Emission times
+  # are dated, so there is no extra factorial for observing the sorted list.
+  mass = isempty(unknown) ? nothing : Dict(BitSet() => 0.0)
+  for (onset, stop, k) in onsets
+    term = _report_term(h, law, onset, stop, get(labelled, k, nothing), p)
+    if haskey(labelled, k) || mass === nothing
+      score += term
+    else
+      matched = [_report_term(h, law, onset, stop, t, p) for t in unknown]
+      next = Dict{BitSet,Float64}()
+      for (used, weight) in mass
+        if term > -Inf
+          next[used] = _report_logadd(get(next, used, -Inf), weight + term)
+        end
+        for j in eachindex(matched)
+          (j in used || matched[j] == -Inf) && continue
+          assigned = push!(copy(used), j)
+          next[assigned] = _report_logadd(get(next, assigned, -Inf), weight + matched[j])
+        end
+      end
+      mass = next
+    end
+  end
+  return mass === nothing ? score : score + get(mass, BitSet(eachindex(unknown)), -Inf)
+end
+
 function observation_loglikelihood(h::History, law::DelayedReports, data::AbstractVector,
                                    parameters=NamedTuple())
   h = _report_history(h, law)
-  onsets = _report_onsets(h, law)
-  reports = Dict{Int,Float64}()
-  for report in data
-    report isa Report && !haskey(reports, report.individual) || return -Inf
-    reports[report.individual] = report.time
+  group = Dict{Int,Vector{Tuple{Event,Float64,Int}}}()
+  for row in _report_onsets(h, law)
+    push!(get!(valtype(group), group, first(row).individual), row)
+  end
+  reports = Dict{Int,Vector{Report}}()
+  for r in data
+    r isa Report && haskey(group, r.individual) || return -Inf
+    push!(get!(Vector{Report}, reports, r.individual), r)
   end
   score = 0.0
-  for (onset, stop) in onsets
-    i, u = onset.individual, onset.time
-    windows = law.coverage[i]
-    time = pop!(reports, i, nothing)
-    detection = _observation_probability(_observation_value(law.detection, h, onset, parameters))
-    if detection == 0
-      time === nothing || return -Inf
-      continue
-    end
-    delay = _report_distribution(h, law, onset, parameters)
-    domain_end = law.force ? stop - u : Inf
-    normalizer = _report_interval_logmass(delay, 0.0, domain_end)
-    normalizer == -Inf && return -Inf
-    if time === nothing
-      # Integrate the unobserved part directly so a small tail stays in the likelihood.
-      logmass = _unobserved_delay_logmass(delay, windows, u, stop, domain_end)
-      contribution = min(0.0, _report_logadd(log1p(-detection), log(detection) + logmass - normalizer))
-    else
-      _report_time_supported(time, u, stop, windows) || return -Inf
-      contribution = log(detection) + logpdf(delay, time - u) - normalizer
-    end
-    contribution == -Inf && return -Inf
-    score += contribution
+  for (i, onsets) in group
+    score += _report_score(h, law, onsets, get(reports, i, ()), parameters)
   end
-  return isempty(reports) ? score : -Inf
+  return score
 end
 
 """
@@ -383,4 +450,43 @@ end
 function observation_loglikelihood(h::History, law::CallbackObservation, data, parameters=NamedTuple())
   h = _observation_history(h)
   return _observation_supported(law, h, data, parameters) ? law.score(h, data, parameters) : -Inf
+end
+
+"""
+    IndependentObservations(first, second, ...)
+
+Combine surveillance channels that are conditionally independent given the
+history and parameters. Supply each measurement exactly once in a tuple
+matching this order. For dependent channels use a joint `CallbackObservation`.
+"""
+struct IndependentObservations{T<:Tuple}
+  laws::T
+  function IndependentObservations(first, second, rest...)
+    laws = (first, second, rest...)
+    any(x -> x isa IndependentObservations || x === nothing, laws) &&
+      throw(ArgumentError("Supply individual observation laws"))
+    return new{typeof(laws)}(laws)
+  end
+end
+
+_observations(::Nothing, data) = ()
+_observations(law, data) = ((law, data),)
+function _observations(law::IndependentObservations, data)
+  data isa Tuple && length(law.laws) == length(data) ||
+    throw(DimensionMismatch("Supply one data set per observation law"))
+  return zip(law.laws, data)
+end
+
+function observe(rng::AbstractRNG, h::History, law::IndependentObservations, p=NamedTuple())
+  return map(l -> observe(rng, h, l, p), law.laws)
+end
+
+function observation_loglikelihood(h::History, law::IndependentObservations, data, p=NamedTuple())
+  score = 0.0
+  for (component, recorded) in _observations(law, data)
+    term = observation_loglikelihood(h, component, recorded, p)
+    term == -Inf && return -Inf
+    score += term
+  end
+  return score
 end

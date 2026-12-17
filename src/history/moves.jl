@@ -36,7 +36,13 @@ struct ShiftEventTime
   end
 end
 
-"""Resample every source from its conditional distribution in a TN-ILM."""
+"""
+    ResampleSources()
+
+Draw all parents in a TNILM. With sequence evidence select one child
+uniformly, score all its possible parents and draw from their conditional
+distribution holding the other links fixed.
+"""
 struct ResampleSources end
 
 """
@@ -47,6 +53,60 @@ joint invariant transition and discard the sources before returning.
 """
 struct WithSources{T}
   move::T
+end
+
+# An outcome describes the requested step, separately from a subsequent
+# conditional redraw of links. A Gibbs step can draw the current state.
+function _outcome(work, state, outcome)
+  work.outcome = outcome
+  return state
+end
+_accepted(work, state) = _outcome(work, state, :accepted)
+_rejected(work, state) = _outcome(work, state, :rejected)
+_infeasible(work, state) = _outcome(work, state, :infeasible)
+_move_kind(move, problem) = :mh
+_move_kind(::ResampleSources, problem) = :gibbs
+_move_kind(move::WithSources, problem) = _move_kind(move.move, problem)
+_move_kind(move::UpdateParameters, problem) = move.update === nothing ? :mh : :callback
+
+# Check every component of an edit with specified parents. A proposal
+# never mutates the current state or installs its scratch data on rejection.
+function _rescore(work, problem, draw, h, links=draw.sources)
+  p = draw.parameters
+  score = _candidate(work, problem, h, p)
+  score === nothing && return nothing
+  joint = _joint_score(problem.model, h, p, links, score)
+  return isfinite(sum(joint)) ? HistoryDraw(h, p, links, joint) : nothing
+end
+
+# In a marginal update, the conditional distribution of TN links is
+# restored on *both* branches. Genetic evidence prohibits this redraw.
+function _restore(rng, m, draw)
+  return m isa EpidemicModel{TNILM} ?
+    _complete(rng, m, draw.history, draw.parameters, draw.score) : draw
+end
+
+# The path proposal sees no links. With genetic data it proposes all
+# assignments from the normalized epidemic weights in each direction.
+# Exactly those joint source terms cancel. The genetic likelihood remains.
+function _path_accept(rng, work, problem, draw, proposed, logcorrection)
+  m, p, old = problem.model, draw.parameters, draw.score
+  score = _candidate(work, problem, proposed, p)
+  score === nothing && return _infeasible(work, _restore(rng, m, draw))
+  correction = logcorrection isa Real ? logcorrection : logcorrection(score)
+  isfinite(correction) || return _infeasible(work, _restore(rng, m, draw))
+  if m isa EpidemicModel{PhyloILM}
+    candidate = _complete(rng, m, proposed, p, score)
+    isfinite(sum(candidate.score)) || return _infeasible(work, draw)
+    score = candidate.score
+  end
+  ratio = ((score.epidemic - old.epidemic) + correction) +
+          (score.observation - old.observation) + (score.genetic - old.genetic)
+  if log(rand(rng)) < ratio
+    state = m isa EpidemicModel{PhyloILM} ? candidate : _complete(rng, m, proposed, p, score)
+    return _accepted(work, state)
+  end
+  return _rejected(work, _restore(rng, m, draw))
 end
 
 """
@@ -60,56 +120,68 @@ Preserve fixed paths and any explicit jump bound on hidden paths.
 """
 function apply_move(rng, ::ResamplePath, problem, draw, work)
   m, h, p = problem.model, draw.history, draw.parameters
-  if isempty(problem.hidden)
-    return _complete(rng, m, h, p, draw.score)
-  end
+  isempty(problem.hidden) && return _infeasible(work, _restore(rng, m, draw))
   i = rand(rng, problem.hidden)
   proposed = _propagate(rng, work, m, p, problem.nmax, i, h; fitting=true)
-  score = _candidate(work, problem, proposed, p)
-  if score !== nothing
-    # q is a density on ordered jump times with discrete transition marks.
-    # The fixed 1/length(hidden) selection probability cancels. No change
-    # of coordinates is made. Only this person's jump and survival terms
-    # cancel, leaving the effect on the rest of the roster and the data.
+  # The fixed person-selection probability cancels. Jump times are
+  # already ordered and marks discrete, so no Jacobian is needed.
+  function correction(score)
     forward = _path_logdensity!(work, m, proposed, p, i)
     reverse = _path_logdensity!(work, m, h, p, i)
-    ratio = ((score.epidemic - forward) - (draw.score.epidemic - reverse)) +
-            (score.observation - draw.score.observation)
-    if isfinite(forward) && isfinite(reverse) && log(rand(rng)) < ratio
-      return _complete(rng, m, proposed, p, score)
-    end
+    return reverse - forward
   end
-  return _complete(rng, m, h, p, draw.score)
+  return _path_accept(rng, work, problem, draw, proposed, correction)
+end
+
+function _parameter_score(work, problem, draw, q)
+  h = draw.history
+  score = _candidate(work, problem, h, q)
+  score === nothing && return nothing
+  if problem.model isa EpidemicModel{PhyloILM}
+    score = _joint_score(problem.model, h, q, draw.sources, score)
+    isfinite(sum(score)) || return nothing
+  end
+  return score
+end
+
+function _parameter_state(rng, problem, draw, q, score)
+  if problem.model isa EpidemicModel{PhyloILM}
+    return HistoryDraw(draw.history, q, draw.sources, score)
+  end
+  return _complete(rng, problem.model, draw.history, q, score)
 end
 
 function apply_move(rng, move::UpdateParameters, problem, draw, work)
   priors = problem.priors
-  isempty(priors) && return draw
-  m, h, p = problem.model, draw.history, draw.parameters
+  isempty(priors) && return _infeasible(work, draw)
+  m, p = problem.model, draw.parameters
   function evaluate(x)
     x isa AbstractVector{<:Real} || throw(ArgumentError("Expected a numeric parameter vector"))
     q = _parameters_from_vector(p, priors, x)
-    return q, _candidate(work, problem, h, q)
+    return q, _parameter_score(work, problem, draw, q)
   end
   if move.update === nothing
     q, score = evaluate([rand(rng, prior) for prior in values(priors)])
-    if score !== nothing
-      # The prior is also the independence proposal. Its two log densities
-      # cancel in the acceptance ratio but remain in the stored target.
-      ratio = (score.epidemic - draw.score.epidemic) + (score.observation - draw.score.observation)
-      log(rand(rng)) < ratio && return _complete(rng, m, h, q, score)
+    score === nothing && return _infeasible(work, _restore(rng, m, draw))
+    # Independent prior draws cancel the prior terms. With sequences
+    # parents are fixed and their probabilities generally change with q.
+    old = draw.score
+    ratio = (score.epidemic - old.epidemic) + (score.observation - old.observation)
+    if m isa EpidemicModel{PhyloILM}
+      ratio += (score.source - old.source) + (score.genetic - old.genetic)
     end
-    return _complete(rng, m, h, p, draw.score)
+    log(rand(rng)) < ratio || return _rejected(work, _restore(rng, m, draw))
+  else
+    function target(x)
+      _, score = evaluate(x)
+      return score === nothing ? -Inf : sum(score)
+    end
+    x = move.update(rng, target, _parameter_vector(p, priors))
+    # The returned point can differ from the callback's last probe.
+    q, score = evaluate(x)
+    score === nothing && throw(ArgumentError("risk_update returned unsupported parameters"))
   end
-  function target(x)
-    _, score = evaluate(x)
-    return score === nothing ? -Inf : _marginal(score)
-  end
-  x = move.update(rng, target, _parameter_vector(p, priors))
-  # A callback can probe many states and return a different one.
-  q, score = evaluate(x)
-  score === nothing && throw(ArgumentError("risk_update returned unsupported parameters"))
-  return _complete(rng, m, h, q, score)
+  return _accepted(work, _parameter_state(rng, problem, draw, q, score))
 end
 
 function _time_edit(h, e, time)
@@ -127,29 +199,29 @@ end
 function apply_move(rng, move::ShiftEventTime, problem, draw, work)
   h = draw.history
   options = [e for e in h if e.individual in problem.hidden]
-  isempty(options) && return draw
+  isempty(options) && return _infeasible(work, draw)
   e = rand(rng, options)
-  proposed = _time_edit(h, e, e.time + move.width * randn(rng))
-  proposed === nothing && return draw
-  score = replay(problem.model, proposed, draw.parameters; workspace=work, sources=draw.sources,
-                 law=problem.law, data=problem.data, priors=problem.priors)
-  if isfinite(sum(score)) && log(rand(rng)) < sum(score) - sum(draw.score)
-    return HistoryDraw(proposed, draw.parameters, draw.sources, score)
-  end
-  return draw
+  hnew = _time_edit(h, e, e.time + move.width * randn(rng))
+  proposed = _rescore(work, problem, draw, hnew)
+  proposed === nothing && return _infeasible(work, draw)
+  log(rand(rng)) < sum(proposed.score) - sum(draw.score) || return _rejected(work, draw)
+  return _accepted(work, proposed)
 end
 
 function apply_move(rng, ::ResampleSources, problem, draw, work)
-  draw.sources === nothing && throw(ArgumentError("ResampleSources needs a TNILM"))
-  return _complete(rng, problem.model, draw.history, draw.parameters, draw.score)
+  draw.sources === nothing && throw(ArgumentError("ResampleSources requires TNILM or PhyloILM"))
+  m = problem.model
+  state = m isa EpidemicModel{PhyloILM} ? _resample_parent(rng, m, draw) : _restore(rng, m, draw)
+  return _accepted(work, state)
 end
 
 function apply_move(rng, step::WithSources, problem, draw, work)
   draw.sources === nothing || throw(ArgumentError("WithSources needs a conventional ILM"))
   m = problem.model
-  joint = EpidemicModel(TNILM, m.graph, m.population, m.initial, m.window, m.rates; changes=m.changes)
+  joint = EpidemicModel(TNILM, m.graph, m.population, m.initial, m.window, m.rates; changes=m.changes,
+                        conditioning=m.conditioning)
   spec = HistoryProblem(joint, problem.law, problem.data, problem.parameters, problem.priors,
-                        problem.hidden, problem.nmax)
+                        problem.hidden, problem.nmax, problem.constraints)
   state = _complete(rng, joint, draw.history, draw.parameters, draw.score)
   result = apply_move(rng, step.move, spec, state, work)
   return _complete(rng, m, result.history, result.parameters, result.score)
@@ -176,19 +248,12 @@ function _exchange(h, i, j)
       events[k] = Event(e.id, who == i ? j : i, e.transition, e.time)
     end
   end
-  return History(h.graph, h.initial, h.window, events)
+  return History(h.graph, h.initial, h.window, events; ties=h.ties)
 end
 
 function apply_move(rng, ::SwapPaths, problem, draw, work)
   m, h, p = problem.model, draw.history, draw.parameters
-  isempty(problem.hidden) && return _complete(rng, m, h, p, draw.score)
+  isempty(problem.hidden) && return _infeasible(work, _restore(rng, m, draw))
   i, j = rand(rng, problem.hidden), rand(rng, problem.hidden)
-  proposed = _exchange(h, i, j)
-  if proposed !== nothing
-    score = _candidate(work, problem, proposed, p)
-    if score !== nothing && log(rand(rng)) < _marginal(score) - _marginal(draw.score)
-      return _complete(rng, m, proposed, p, score)
-    end
-  end
-  return _complete(rng, m, h, p, draw.score)
+  return _path_accept(rng, work, problem, draw, _exchange(h, i, j), 0.0)
 end

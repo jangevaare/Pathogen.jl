@@ -30,7 +30,7 @@ perf_covariate_rate(p, pop, i) = pop.risks[i, :rate]
   work = Pathogen.LikelihoodWorkspace(SIR, 3)
   ll = Pathogen.loglikelihood(rp, rf, events, pop, fill(State_I, 3); workspace=work)[1]
   @test ll ≈ -3.0
-  @test work.rate_total[] == sum(work.event_rates) == 2.0
+  @test work.course.rate_total[] == sum(work.course.event_rates) == 2.0
 end
 
 @testset "Child traversal and significant transmission propagation" begin
@@ -63,7 +63,11 @@ end
       # needs a sampled descendant or its own sample, including at -Inf.
       expected = [any(j -> !isnan(times[j, 2]) && times[j, 2] >= times[i, 1],
                       Pathogen._pathway_from(i, network)) for i in 1:n]
-      @test Pathogen._significant_transmissions(times, network, children) == expected
+      path = History(Events{SI}(times[:, 1]))
+      links = Pathogen._episode_links(path, network)
+      marks = Pathogen._lineage_events(path, links, Pathogen._legacy_samples(times[:, 2]), true)
+      ancestors = first(Pathogen._sampled_ancestry(marks))
+      @test sort([a.individual for a in ancestors]) == findall(expected)
       @test expected[1] == any(j -> j in observed, Pathogen._pathway_from(1, network))
       if shape == :forest
         @test expected[7] == (n in observed)
@@ -72,7 +76,7 @@ end
   end
   cyclic = TransmissionNetwork(2)
   cyclic.internal[1, 2] = cyclic.internal[2, 1] = true
-  @test_throws ArgumentError Pathogen._significant_transmissions(zeros(2, 2), cyclic, Pathogen._children(cyclic))
+  @test_throws ArgumentError generate(Tree, Events{SI}([1.0, 2.0]), [2.0, 3.0], cyclic)
 end
 
 @testset "Event proposals own their vectors and cover every event" begin
@@ -183,7 +187,7 @@ end
     expected = perf_reference_ll(sim)
     ll, tr, tx = Pathogen.loglikelihood(args...; workspace=work)
     @test ll ≈ expected
-    @test work.rate_total[] ≈ sum(work.event_rates) atol=1e-10
+    @test work.course.rate_total[] ≈ sum(work.course.event_rates) atol=1e-10
     @test Pathogen.loglikelihood(args...)[1] ≈ expected
     @test Pathogen.loglikelihood(args...; workspace=work)[1] ≈ expected
     # In-place edits of an existing Events object must invalidate cached ordering.
@@ -192,10 +196,10 @@ end
       isfinite(t) && (sim.events[state][i] += 0.1)
     end
     @test Pathogen.loglikelihood(args...; workspace=work)[1] ≈ perf_reference_ll(sim)
-    @test work.event_order == sortperm(convert(Vector{Float64}, sim.events))
+    @test work.course.event_order == sortperm(convert(Vector{Float64}, sim.events))
     @test Pathogen.loglikelihood(args...; workspace=work, loglikelihood_output=false,
                                transmission_rates_output=false, transmissions_output=false) == (nothing, nothing, nothing)
-    @test tr === work.transmission_rates
+    @test tr === work.course.transmission_rates
     @test_throws DimensionMismatch Pathogen.loglikelihood(args...; workspace=Pathogen.LikelihoodWorkspace(S, n+1))
   end
   events = Events{SIR}([0.0, 1.0], [2.0, 3.0])
@@ -203,7 +207,7 @@ end
   before = copy(Pathogen._event_order!(work, events))
   events.removal[1] = 0.5
   @test Pathogen._event_order!(work, events) != before
-  @test work.event_order == sortperm(convert(Vector{Float64}, events))
+  @test work.course.event_order == sortperm(convert(Vector{Float64}, events))
 end
 
 @testset "Empty augmentation and explicit batch validation" begin
@@ -276,7 +280,7 @@ end
           Pathogen.update!(a, cached, mcmc, Σ, 0.02; transmission_rate_cache=cache, likelihood_workspace=work)
           Pathogen.update!(b, fresh, mcmc, Σ, 0.02)
         end
-        @test work.proposal_cache.internal !== cache.internal
+        @test work.course.proposal_cache.internal !== cache.internal
         @test cached.log_posterior[end] ≈ fresh.log_posterior[end]
         @test convert(Vector{Float64}, cached.risk_parameters[end]) == convert(Vector{Float64}, fresh.risk_parameters[end])
         @test isequal(convert(Vector{Float64}, cached.events[end]), convert(Vector{Float64}, fresh.events[end]))

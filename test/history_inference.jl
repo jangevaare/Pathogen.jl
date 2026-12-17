@@ -56,7 +56,7 @@ end
   # would introduce a quadratic term. Check the live fit and warmed scratch.
   function footprint(n)
     model = total_only(n)
-    work = HistoryWorkspace(model)
+    work = LikelihoodWorkspace(model)
     h = History(g, model.initial, model.window)
     @test sum(replay(model, h; workspace=work)) ≈ -0.5 * n * T
     f = MCMC(model; hidden=[1])
@@ -86,7 +86,7 @@ end
   @test_throws ArgumentError start!(rng, fit)
   start!(rng, fit; history=known)
   h = History(known.graph, known.initial, known.window, [Event(2, 1, :acquire, 0.2); known.events])
-  work = HistoryWorkspace(fit.problem.model)
+  work = LikelihoodWorkspace(fit.problem.model)
   function others(path)
     m = fit.problem.model
     return sum(replay(m, path)) - Pathogen._path_logdensity!(work, m, path, NamedTuple(), 1)

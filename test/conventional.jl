@@ -14,9 +14,9 @@
   @test tr === tx === nothing
   @test ll ≈ perf_reference_ll(sim)
   @test ll ≈ Pathogen.loglikelihood(args...)[1]
-  @test isempty(work.transmissions)
+  @test isempty(work.course.transmissions)
   @test Pathogen._proposal_cache!(work, n) === nothing
-  @test work.proposal_cache === work.transmission_rates === nothing
+  @test work.course.proposal_cache === work.course.transmission_rates === nothing
 
   obs = rng_observe(MersenneTwister(28), sim)
   @test obs isa EventObservations{S,ILM}

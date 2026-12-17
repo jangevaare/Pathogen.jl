@@ -85,10 +85,13 @@ module Pathogen
   # Fixed-window histories and observation laws
   include("history/rates.jl")
   include("history/observations.jl")
+  include("history/constraints.jl")
   include("history/sources.jl")
   include("history/replay.jl")
   include("history/simulation.jl")
   include("history/inference.jl")
+  include("history/genetics.jl")
+  include("history/genetics_legacy.jl")
   include("history/moves.jl")
   include("history/summary.jl")
   include("inference/replay.jl")
@@ -119,8 +122,10 @@ module Pathogen
     acquisitions, events_for, state_at, state_counts, retime,
     State_S, State_E, State_I, State_R,
     EpidemicModel, SourceRates, FactorizedRates,
-    HistoryWorkspace, HistoryScore, HistoryObservations, replay,
-    VisitSchedule, DelayedReports, Report, CallbackObservation, observation_loglikelihood,
+    LikelihoodWorkspace, HistoryScore, HistoryObservations, replay,
+    VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,
+    observation_loglikelihood, EventWindow,
+    SequenceSample, GeneticData, genealogy,
     EpisodeID, Transmission, source_probabilities, sample_sources,
     HistoryDraw, history_draws, apply_move, ResamplePath, UpdateParameters,
     ShiftEventTime, SwapPaths, ResampleSources, WithSources,

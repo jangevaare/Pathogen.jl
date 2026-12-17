@@ -1,7 +1,6 @@
 # Scratch state belongs to a single serial likelihood stream. Returned rate and
 # transmission buffers are borrowed until the next evaluation with this workspace.
-mutable struct LikelihoodWorkspace{T <: DiseaseStateSequence,R}
-  disease_states::DiseaseStates
+mutable struct _CourseBuffers{T <: DiseaseStateSequence,R}
   transmission_rates::R
   event_rates::EventRates{T}
   event_times::Vector{Float64}
@@ -11,41 +10,64 @@ mutable struct LikelihoodWorkspace{T <: DiseaseStateSequence,R}
   proposal_cache::Union{Nothing, TransmissionRateCache}
 end
 
+"""
+    LikelihoodWorkspace(model::EpidemicModel)
+
+Reusable scratch storage for one likelihood stream. Each chain needs its
+own workspace. Conventional models never allocate network buffers. The
+independent replay uses the state vector and one slot per positive exit.
+"""
+mutable struct LikelihoodWorkspace{S,B,A}
+  states::Vector{Symbol}
+  person::Vector{Int}
+  edge::Vector{Int}
+  rates::Vector{Float64}
+  infectious::A
+  course::B
+  outcome::Symbol
+end
+
+function _workspace(::Type{S}, states, course, indices) where S
+  return LikelihoodWorkspace{S,typeof(course),typeof(indices)}(
+    states, Int[], Int[], Float64[], indices, course, :pending)
+end
+
 function LikelihoodWorkspace(::Type{T}, n::Integer, ::Type{M}=TNILM) where {T <: DiseaseStateSequence,M <: AbstractILM}
   pairs = M == ILM ? nothing : TransmissionRates(n)
-  return LikelihoodWorkspace{T,typeof(pairs)}(fill(State_S, n), pairs, EventRates{T}(Int64(n)),
-                                              Float64[], Int[], Int64[], Ref(0.0), nothing)
+  buffers = _CourseBuffers{T,typeof(pairs)}(pairs, EventRates{T}(Int64(n)), Float64[],
+                                           Int[], Int64[], Ref(0.0), nothing)
+  return _workspace(T, fill(State_S, n), buffers, nothing)
 end
 
 function _event_order!(workspace::LikelihoodWorkspace{T}, events::Events{T}) where T
   n = individuals(events)
   states = _destinations(T)
   count = n * length(states)
-  changed = length(workspace.event_times) != count
-  resize!(workspace.event_times, count)
+  changed = length(workspace.course.event_times) != count
+  resize!(workspace.course.event_times, count)
   for (j, state) in enumerate(states), i in 1:n
     k = i + (j-1)*n
     time = events[state][i]
     # Check values as well as identity: callers may edit an Events vector in place.
-    if changed || !isequal(workspace.event_times[k], time)
-      workspace.event_times[k] = time
+    if changed || !isequal(workspace.course.event_times[k], time)
+      workspace.course.event_times[k] = time
       changed = true
     end
   end
   if changed
-    resize!(workspace.event_order, count)
-    sortperm!(workspace.event_order, workspace.event_times)
+    resize!(workspace.course.event_order, count)
+    sortperm!(workspace.course.event_order, workspace.course.event_times)
   end
-  return workspace.event_order
+  return workspace.course.event_order
 end
 
 
 function _proposal_cache!(workspace::LikelihoodWorkspace, n::Integer)
-  workspace.transmission_rates === nothing && return nothing
-  cache = workspace.proposal_cache
+  workspace.course.transmission_rates === nothing && return nothing
+  cache = workspace.course.proposal_cache
   if cache === nothing
     cache = TransmissionRateCache(n)
-    workspace.proposal_cache = cache
+    workspace.course.proposal_cache = cache
   else
     fill!(cache.external, nothing)
     fill!(cache.internal, nothing)

@@ -17,7 +17,9 @@ end
 
 A complete path on a fixed roster, conditional on the state at the start.
 Events occur in `(start, stop]`. Construction sorts a copy and rejects ties,
-unknown IDs and illegal transitions. Treat the stored vectors as read-only.
+duplicate IDs and illegal transitions. The one-pass conversion can request
+`ties=:course` to process simultaneous events by transition column and then
+roster order. Treat the stored vectors as read-only.
 Use [`retime`](@ref) to move a jump and check its new position.
 """
 struct History
@@ -25,18 +27,26 @@ struct History
   initial::Vector{Symbol}
   window::Tuple{Float64,Float64}
   events::Vector{Event}
+  ties::Symbol
 
-  function History(graph::DiseaseGraph, initial, window, events=Event[])
+  function History(graph::DiseaseGraph, initial, window, events=Event[]; ties::Symbol=:reject)
     start, stop = _window(window)
     states = _initial(graph, initial)
-    ordered = sort!(collect(Event, events), by=e -> e.time)
+    ties in (:reject, :course) || throw(ArgumentError("Expected :reject or :course for ties"))
+    ordered = collect(Event, events)
+    if ties === :course
+      sort!(ordered, by=e -> (e.time, get(graph.index, e.transition, 0), e.individual))
+    else
+      sort!(ordered, by=e -> e.time)
+    end
     current = copy(states)
     ids = Set{Int}()
     last = start
     for e in ordered
       e.id in ids && throw(ArgumentError("Duplicate occurrence ID $(e.id)"))
       push!(ids, e.id)
-      last < e.time <= stop || throw(ArgumentError("Tied event or time outside (start, stop]"))
+      start < e.time <= stop && (last < e.time || ties === :course) ||
+        throw(ArgumentError("Tied event or time outside (start, stop]"))
       i = e.individual
       i <= length(states) || throw(ArgumentError("Unknown individual $i"))
       haskey(graph.index, e.transition) || throw(ArgumentError("Unknown transition $(e.transition)"))
@@ -45,7 +55,7 @@ struct History
       current[i] = edge.to
       last = e.time
     end
-    return new(graph, states, (start, stop), ordered)
+    return new(graph, states, (start, stop), ordered, ties)
   end
 end
 
@@ -53,7 +63,7 @@ individuals(h::History) = length(h.initial)
 Base.length(h::History) = length(h.events)
 Base.iterate(h::History, args...) = iterate(h.events, args...)
 Base.eltype(::Type{History}) = Event
-Base.copy(h::History) = History(h.graph, h.initial, h.window, h.events)
+Base.copy(h::History) = History(h.graph, h.initial, h.window, h.events; ties=h.ties)
 
 """Iterate over a person's jumps in time order."""
 function events_for(h::History, i::Integer)
@@ -95,7 +105,7 @@ function retime(h::History, id::Integer, time::Real)
   events = copy(h.events)
   e = events[index]
   events[index] = Event(id, e.individual, e.transition, time)
-  return History(h.graph, h.initial, h.window, events)
+  return History(h.graph, h.initial, h.window, events; ties=h.ties)
 end
 
 function Base.show(io::IO, h::History)

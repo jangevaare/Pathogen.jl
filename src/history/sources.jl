@@ -17,6 +17,7 @@ function _check_history(m, h)
   g === other && return
   # State and transition declaration order and plot settings are immaterial.
   (issetequal(g.states, other.states) && g.infectious == other.infectious &&
+    g.episode_states == other.episode_states &&
     length(g.transitions) == length(other.transitions) &&
     all(t -> haskey(other.index, t.name) && transition(other, t.name) == t, g.transitions)) ||
       throw(ArgumentError("History and model use different disease graphs"))
@@ -128,6 +129,8 @@ external pressure first, then the candidate list (roster order by default).
 Editing occurrence IDs does not change this order.
 """
 function sample_sources(rng::AbstractRNG, m::EpidemicModel, h::History, p=NamedTuple())
+  m isa EpidemicModel{PhyloILM} &&
+    throw(ArgumentError("Sequence evidence couples sources. Use a retained PhyloILM draw."))
   _check_history(m, h)
   return first(_draw_sources(rng, m, h, p))
 end
@@ -169,7 +172,7 @@ function _initial_sources(h)
       return h.initial .!= State_S
     end
   end
-  return [s in h.graph.infectious for s in h.initial]
+  return [s in h.graph.episode_states for s in h.initial]
 end
 
 """
@@ -178,7 +181,7 @@ end
 Build a person-level Boolean view of episode links if it is lossless.
 Repeated acquisitions, including reinfection after an initial episode,
 raise an error. For a custom graph, `initial` is an optional Boolean vector
-of episodes already present at entry. It defaults to infectious states.
+of episodes already present at entry. It defaults to active episode states.
 The four one-pass courses retain all initial nonsusceptible cases.
 
 This conversion checks episode identities and infectious states. Use
@@ -221,4 +224,31 @@ function TransmissionNetwork(h::History, links::AbstractVector{Transmission};
   end
   isempty(assignments) || throw(ArgumentError("Links contain an unknown acquisition"))
   return network
+end
+
+# In a one-pass network an entry episode has no observed acquisition and
+# therefore no incoming link to score. Finite dates supply every other ID.
+function _episode_links(h::History, net::TransmissionNetwork)
+  n = individuals(h)
+  n == individuals(net) || throw(DimensionMismatch("Network and history rosters differ"))
+  seen = _initial_sources(h)
+  ids = zeros(Int, n)
+  links = Transmission[]
+  for e in acquisitions(h)
+    i = e.individual
+    seen[i] && throw(ArgumentError("A person network cannot represent repeated episodes"))
+    source = nothing
+    for k in nzrange(net.internal, i)
+      nonzeros(net.internal)[k] || continue
+      j = rowvals(net.internal)[k]
+      seen[j] && source === nothing || throw(ArgumentError("Invalid source for individual $i"))
+      source = EpisodeID(j, ids[j])
+    end
+    net.external[i] == (source === nothing) ||
+      throw(ArgumentError("Expected exactly one source for individual $i"))
+    push!(links, Transmission(EpisodeID(i, e.id), source))
+    ids[i] = e.id
+    seen[i] = true
+  end
+  return links
 end

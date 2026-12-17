@@ -54,6 +54,12 @@ end
 """
     EpidemicModel(ILM, graph, population, initial, window, rates; changes=[])
     EpidemicModel(TNILM, graph, population, initial, window, rates; changes=[], tnprior=nothing)
+    EpidemicModel(PhyloILM, graph, population, initial, window, rates; genetics, kwargs...)
+
+With `conditioning=:fixed` the process runs over the entire window. To
+condition on a first jump and stop scoring at the last, pass
+`conditioning=:legacy`. This concerns the likelihood, independently of
+surveillance. Sequence fits use [`GeneticData`](@ref).
 
 Define a piecewise-constant process on a finite window. Supply a named tuple
 with one rate per transition. A rate is a number, a vector indexed by person,
@@ -66,7 +72,7 @@ starts at the left endpoint. Each change takes effect at that instant.
 Continuous variation within these intervals is unsupported. Source
 assignments cannot affect subsequent hazards or observations.
 """
-struct EpidemicModel{M<:AbstractILM,P,R,N}
+struct EpidemicModel{M<:AbstractILM,P,R,N,G}
   graph::DiseaseGraph
   population::P
   initial::Vector{Symbol}
@@ -74,14 +80,23 @@ struct EpidemicModel{M<:AbstractILM,P,R,N}
   rates::R
   changes::Vector{Float64}
   tnprior::N
+  conditioning::Symbol
+  genetics::G
 end
 
 function EpidemicModel(::Type{M}, graph::DiseaseGraph, pop::Population, initial,
-                       window, rates::NamedTuple; changes=Float64[], tnprior=nothing) where M<:AbstractILM
-  M in (ILM, TNILM) || throw(ArgumentError("Use ILM or TNILM for a disease graph"))
+                       window, rates::NamedTuple; changes=Float64[], tnprior=nothing,
+                       conditioning::Symbol=:fixed, genetics=nothing) where M<:AbstractILM
+  M in (ILM, TNILM, PhyloILM) || throw(ArgumentError("Expected ILM, TNILM or PhyloILM"))
+  conditioning in (:fixed, :legacy) || throw(ArgumentError("Use :fixed or :legacy conditioning"))
+  M === PhyloILM || genetics === nothing || throw(ArgumentError("Genetic data require PhyloILM"))
   n = individuals(pop)
   length(initial) == n || throw(DimensionMismatch("One initial state per person is required"))
   states, span = _initial(graph, initial), _window(window)
+  if M === PhyloILM
+    genetics === nothing && throw(ArgumentError("PhyloILM requires GeneticData"))
+    _validate_genetics(genetics, graph, states, span)
+  end
   breaks = collect(Float64, changes)
   issorted(breaks) && allunique(breaks) && all(t -> span[1] < t < span[2], breaks) ||
     throw(ArgumentError("Changes must be strictly increasing within the window"))
@@ -92,50 +107,34 @@ function EpidemicModel(::Type{M}, graph::DiseaseGraph, pop::Population, initial,
   for (edge, r) in zip(graph.transitions, values(ordered))
     if r isa SourceRates
       edge.acquisition || throw(ArgumentError("Only acquisitions have transmission sources"))
-    elseif edge.acquisition && M == TNILM
-      throw(ArgumentError("TNILM requires a source decomposition for each acquisition"))
+    elseif edge.acquisition && M !== ILM
+      throw(ArgumentError("A source-aware model requires a decomposition for each acquisition"))
     end
     _validate_rate(r, n)
   end
   if tnprior !== nothing
-    M == TNILM && tnprior isa TNPrior ||
-      throw(ArgumentError("A transmission network prior requires a TNILM"))
+    M !== ILM && tnprior isa TNPrior ||
+      throw(ArgumentError("A transmission network prior requires TNILM or PhyloILM"))
     individuals(tnprior) == n || throw(DimensionMismatch("Network prior size differs from roster"))
     for a in (tnprior.external, tnprior.internal)
       all(x -> isfinite(x) && x >= 0, a) || throw(ArgumentError("Invalid source weights"))
     end
   end
-  return EpidemicModel{M,typeof(pop),typeof(ordered),typeof(tnprior)}(
-    graph, pop, states, span, ordered, breaks, tnprior)
+  return EpidemicModel{M,typeof(pop),typeof(ordered),typeof(tnprior),typeof(genetics)}(
+    graph, pop, states, span, ordered, breaks, tnprior, conditioning, genetics)
 end
 
 function Base.show(io::IO, m::EpidemicModel{M}) where M
   print(io, M, " with ", individuals(m.population), " individuals and ", m.graph)
 end
 
-"""
-    HistoryWorkspace(model)
-
-Scratch storage for one replay or simulation at a time. Only outgoing jumps
-with positive hazards need slots. Pair rates are evaluated on demand. No
-transmission matrix, source distribution or history is retained here.
-Unrestricted pair rates can use a roster-sized buffer for infectious indices.
-"""
-struct HistoryWorkspace{A}
-  states::Vector{Symbol}
-  person::Vector{Int}
-  edge::Vector{Int}
-  rates::Vector{Float64}
-  infectious::A
-end
-
-function HistoryWorkspace(m::EpidemicModel)
+function LikelihoodWorkspace(m::EpidemicModel)
   needs_indices(r) = r isa SourceRates && r.candidates === nothing && !(r.pair isa FactorizedRates)
   indices = any(needs_indices, values(m.rates)) ? Int[] : nothing
-  return HistoryWorkspace(copy(m.initial), Int[], Int[], Float64[], indices)
+  return _workspace(DiseaseGraph, copy(m.initial), nothing, indices)
 end
 
-function _reset!(work::HistoryWorkspace, m)
+function _reset!(work::LikelihoodWorkspace, m)
   length(work.states) == length(m.initial) || throw(DimensionMismatch("Workspace size differs from roster"))
   copyto!(work.states, m.initial)
   return work

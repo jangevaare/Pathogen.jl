@@ -44,7 +44,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
   conventional && (condition_on_network || σ isa SIRTimeGibbs) &&
     throw(ArgumentError("Network-conditioned moves require a TNILM"))
   work = likelihood_workspace === nothing ? LikelihoodWorkspace(T, individuals(mcmc.population), M) : likelihood_workspace
-  conventional == (work.transmission_rates === nothing) || throw(ArgumentError("Wrong workspace for $M"))
+  conventional == (work.course.transmission_rates === nothing) || throw(ArgumentError("Wrong workspace for $M"))
   new_terms = conventional ? nothing : _ensure_network_probabilities!(mc, mcmc, work, transmission_rate_cache)
   new_tr_cache = transmission_rate_cache
   new_events = mc.events[end]
@@ -129,7 +129,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
     new_base = logprior(new_rp, mcmc.risk_priors) + ll
     isfinite(new_base) || error("SIR time update left the epidemic support")
   elseif rates_match
-    rates, transmissions = work.transmission_rates, work.transmissions
+    rates, transmissions = work.course.transmission_rates, work.course.transmissions
   else
     _, rates, transmissions = loglikelihood(new_rp, mcmc.risk_functions, new_events,
       mcmc.population, mcmc.starting_states; loglikelihood_output=false,
@@ -151,30 +151,18 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
   return mc
 end
 
-function _sequence_data(events, observations, network)
-  tree, obs_nodes = generate(Tree, events, observations, network)
-  leaf_data = Dict{Int64, RNASeq}()
-  for k in eachindex(obs_nodes)
-    if !isnothing(obs_nodes[k])
-      leaf_data[obs_nodes[k]] = observations.seq[k]
-    end
-  end
-  isempty(leaf_data) && throw(ArgumentError("PhyloILM requires at least one sequence. Use TNILM for reports alone"))
-  return tree, leaf_data
-end
-
 # Given the dates and parents, changing the substitution parameters only
 # affects their prior and the sequence likelihood. The risk step below
 # can reuse the resulting sequence score while those dates and parents hold.
 function _update_substitution(rng, m, events, network, sm, Σsm, base)
   tree, data = _sequence_data(events, m.event_observations, network)
-  sequence = PhyloModels.loglikelihood(tree, sm, data)
+  sequence = _sequence_loglikelihood(tree, sm, data)
   candidate = generate(rng, m.substitution_model, sm, Σsm)
   prior_ratio = logprior(candidate, m.substitution_model_prior) -
                 logprior(sm, m.substitution_model_prior)
   log_uniform = log(rand(rng))
   if isfinite(prior_ratio) && log_uniform <= prior_ratio - sequence
-    proposed = PhyloModels.loglikelihood(tree, candidate, data)
+    proposed = _sequence_loglikelihood(tree, candidate, data)
     change = prior_ratio + (proposed - sequence)
     if isfinite(base + change) && log_uniform <= change
       return candidate, base + change, proposed
@@ -271,7 +259,7 @@ function update!(rng::AbstractRNG, mc::MarkovChain{T, M},
               proposed_base += sequence
             else
               tree, data = _sequence_data(proposed_events, mcmc.event_observations, proposed_network)
-              proposed_base += PhyloModels.loglikelihood(tree, proposed_sm, data)
+              proposed_base += _sequence_loglikelihood(tree, proposed_sm, data)
             end
             log_acceptance = proposed_base - new_base + correction
           else

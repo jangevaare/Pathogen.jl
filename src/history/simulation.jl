@@ -14,7 +14,7 @@ simulation never draws sources. The model and the parameters are retained
 for generating observations.
 """
 function Simulation(m::EpidemicModel{M}, p=NamedTuple()) where M
-  links = M == TNILM ? Transmission[] : nothing
+  links = M === ILM ? nothing : Transmission[]
   return HistorySimulation{typeof(m),typeof(p),typeof(links)}(m, p, nothing, links)
 end
 
@@ -101,11 +101,11 @@ function simulate!(rng::AbstractRNG, sim::HistorySimulation; nmax::Integer=10000
   nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
   attempts > 0 || throw(ArgumentError("attempts must be positive"))
   m, p = sim.model, sim.parameters
-  work = HistoryWorkspace(m)
+  work = LikelihoodWorkspace(m)
   for attempt in 1:attempts
     h = _propagate(rng, work, m, p, nmax)
     _has_support(m, h, p) || continue
-    links = sim.sources === nothing ? nothing : sample_sources(rng, m, h, p)
+    links = sim.sources === nothing ? nothing : first(_draw_sources(rng, m, h, p))
     sim.history = h
     sim.sources = links
     return sim

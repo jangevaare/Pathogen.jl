@@ -110,7 +110,7 @@ function generate(rng::AbstractRNG,
                                 sim.events,
                                 infection,
                                 sim.transmission_network)
-    seq_full = simulate(rng, RNASeq, tree, sim.substitution_model, seq_len)
+    seq_full = _simulate_sequences(rng, RNASeq, tree, sim.substitution_model, seq_len)
     seq_obs = Union{Nothing, RNASeq}[isnothing(event_nodes[i]) ? nothing : seq_full[event_nodes[i]] for i = eachindex(infection)]
     return EventObservations{S}(infection, removal, seq_obs)
   else
@@ -141,7 +141,7 @@ function generate(rng::AbstractRNG,
                                 sim.events,
                                 infection,
                                 sim.transmission_network)
-    seq_full = simulate(rng, RNASeq, tree, sim.substitution_model, seq_len)
+    seq_full = _simulate_sequences(rng, RNASeq, tree, sim.substitution_model, seq_len)
     seq_obs = Union{Nothing, RNASeq}[isnothing(event_nodes[i]) ? nothing : seq_full[event_nodes[i]] for i = eachindex(infection)]
     return EventObservations{S}(infection, seq_obs)
   else

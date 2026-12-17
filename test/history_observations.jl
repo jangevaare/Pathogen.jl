@@ -247,3 +247,34 @@ end
   @test observation_loglikelihood(h, law, observed, p) == 0
   @test observation_loglikelihood(h, law, :at_risk, p) == -Inf
 end
+
+@testset "Reports over recurrent episodes and independent visits" begin
+  h = History(DiseaseGraph(:SIS), [:S], (0, 5), [
+    Event(17, 1, :acquire, 1), Event(28, 1, :recover, 2), Event(42, 1, :acquire, 3)])
+  coverage = Dict(1 => [(0, 5)])
+  law = DelayedReports([:acquire], coverage; recurrent=true, delay=Uniform(0, 4), detection=0.6)
+  # First onset has four days of surveillance and the second has two.
+  silent1, silent2, density = 0.4, 0.7, 0.6 / 4
+  mass(data) = exp(observation_loglikelihood(h, law, data))
+  @test mass(Report[]) ≈ silent1 * silent2
+  @test mass([Report(1, 3.5; occurrence=2)]) ≈ density * silent1
+  @test mass([Report(1, 3.5)]) ≈ density * (silent1 + silent2)
+  @test mass([Report(1, 3.5), Report(1, 4)]) ≈ 2density^2
+  @test mass([Report(1, 4, 1), Report(1, 3.5)]) ≈ density^2
+  @test mass([Report(1, 3.5, 1), Report(1, 4, 1)]) == 0
+  @test mass([Report(1, 2, 2)]) == 0
+  @test mass([Report(1, 2, 3)]) == 0
+  first_only = DelayedReports([:acquire], coverage; delay=Uniform(0, 4), detection=0.6)
+  @test exp(observation_loglikelihood(h, first_only, Report[])) ≈ silent1
+  visits = VisitSchedule([(1, 2), (1, 3)]; sensitivity=0.8, specificity=0.9)
+  joint = IndependentObservations(visits, law)
+  @test exp(observation_loglikelihood(h, joint, ([false,true], Report[]))) ≈
+        silent1 * silent2 * 0.9 * 0.8
+  @test_throws DimensionMismatch observation_loglikelihood(h, joint, ([false,true],))
+  generated = observe(MersenneTwister(11), h, joint)
+  @test all(r -> r.occurrence in (1,2), generated[2])
+  @test isfinite(observation_loglikelihood(h, joint, generated))
+  suppressed = DelayedReports([:acquire], coverage; delay=Uniform(0,4), recurrent=true,
+                               suppress_on=[:recover], force=true)
+  @test exp(observation_loglikelihood(h, suppressed, [Report(1, 1.5, 1)])) ≈ 0.5
+end

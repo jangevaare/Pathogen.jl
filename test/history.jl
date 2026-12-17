@@ -116,3 +116,36 @@ end
     @test simulate!(rng, sim; nmax=2).iterations == 2
   end
 end
+
+@testset "Separation of entry episodes, infectiousness and conditioning" begin
+  g = DiseaseGraph(:SEIRS)
+  @test g.episode_states == Set([:E, :I])
+  @test g.infectious == Set([:I])
+  @test transition(g, :acquire).to == :E
+  @test transition(g, :wane).to == :S
+  @test_throws ArgumentError DiseaseGraph(g.states, g.transitions; infectious=[:I], episode_states=[:I])
+  pop = Population(DataFrame(id=1:3))
+  h = History(g, [:E, :S, :R], (0, 4),
+    [Event(1, 1, :progress, 1), Event(2, 2, :acquire, 2), Event(3, 3, :wane, 3)])
+  rates = (acquire=SourceRates(0.5, ones(3, 3)), progress=0.5, recover=1.0, wane=0.1)
+  model = EpidemicModel(TNILM, g, pop, h.initial, h.window, rates)
+  child = EpisodeID(2, 2)
+  @test source_probabilities(model, h)[child][EpisodeID(1, 0)] ≈ 2/3
+  @test isempty(collect(acquisitions(h, 1)))
+  @test sum(replay(model, retime(h, 1, 2.5);
+                   sources=[Transmission(child, EpisodeID(1, 0))])) == -Inf
+  @test_throws ArgumentError EpidemicModel(ILM, g, pop, h.initial, h.window, rates; conditioning=:other)
+  # The roster order within a tied column determines the second jump rate.
+  dates = Events{SIR}([1.0, 1.0, -Inf], [NaN, NaN, 1.0])
+  tied = History(dates)
+  @test [e.individual for e in tied] == [1, 2, 3]
+  @test state_at(tied, 1, 1; side=:left) === :S
+  @test state_at(tied, 1, 1) === :I
+  @test_throws ArgumentError History(dates, (0.0, 2.0))
+  pressure = SourceRates(0.0, [0.0 2 0; 7 0 0; 1 1 0])
+  x = (infection=pressure, removal=0.5)
+  legacy = EpidemicModel(ILM, tied.graph, pop, tied.initial, tied.window, x; conditioning=:legacy)
+  @test replay(legacy, tied).epidemic ≈ log(1/2.5) + log(3) + log(0.5)
+  fixed = EpidemicModel(ILM, tied.graph, pop, tied.initial, tied.window, x)
+  @test replay(fixed, tied).epidemic == -Inf
+end

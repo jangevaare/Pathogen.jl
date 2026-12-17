@@ -1,0 +1,130 @@
+# Dated sequences and recurrent infections
+
+A `PhyloILM` retains one source per acquisition. A transmission joins two
+infection episodes. A tree traces the ancestry of the **samples** carried
+by those episodes. If A infects B and B later reinfects A, the two
+episodes of A occupy different points in that tree.
+
+## Specify the samples
+
+Give each sample its own positive ID, roster index, collection time and
+aligned `RNASeq` or `DNASeq`. Use a single sequence type and length for the
+whole alignment. Collection and report dates can differ. Omit unsampled
+episodes from the table, even when their onsets were reported.
+
+```julia
+using Pathogen, Random
+
+graph = DiseaseGraph([:clear, :latent, :infectious], [
+    Transition(:acquire, :clear, :latent; acquisition=true),
+    Transition(:onset, :latent, :infectious),
+    Transition(:recover, :infectious, :clear)
+]; infectious=[:infectious])
+pop = Population(DataFrame(name=["A", "B"]))
+initial = [:infectious, :clear]
+window = (0.0, 7.0)
+rates = (acquire=SourceRates(0.2, [0.0 1.0; 1.0 0.0]), onset=1.0, recover=0.5)
+
+samples = [SequenceSample(11, 1, 1.0, RNASeq("AACG")),
+           SequenceSample(80, 1, 4.5, RNASeq("ACCG")),
+           SequenceSample(81, 1, 6.0, RNASeq("ACCU"))]
+clock(p) = JC69(p.λ)
+data = GeneticData(clock, samples)
+model = EpidemicModel(PhyloILM, graph, pop, initial, window, rates; genetics=data)
+```
+
+The model conditions on collection times. At each date the host must
+occupy an episode state, here `:latent` or `:infectious`. A sample at
+acquisition belongs to the new episode. A sample at recovery requires
+the destination state to remain in the episode. Sampling and
+transmission can coincide, with a zero-length branch between them.
+
+The sample ID stays with the observation. Every replay looks up the
+episode active at collection, including after inserting or deleting
+earlier episodes. Across posterior draws this accounts for uncertainty
+in which episode produced the sample. Each history must identify a
+single active episode per host. Overlapping infections and uncertain
+collection dates require a different observation model.
+
+## Inspect one genealogy
+
+```julia
+h = History(graph, initial, window, [
+    Event(31, 2, :acquire, 1.0), Event(32, 2, :onset, 1.5),
+    Event(16, 1, :recover, 2.0), Event(19, 1, :acquire, 4.0),
+    Event(74, 1, :onset, 5.0)])
+links = [Transmission(EpisodeID(2, 31), EpisodeID(1, 0)),
+         Transmission(EpisodeID(1, 19), EpisodeID(2, 31))]
+p = (λ=0.3,)
+score = replay(model, h, p; sources=links)
+part = first(genealogy(model, h, links))
+@assert part.episodes[11] == EpisodeID(1, 0)
+@assert part.episodes[80] == part.episodes[81] == EpisodeID(1, 19)
+@assert isfinite(score.genetic)
+```
+
+B has no sample but connects both episodes of A. The tree keeps this
+ancestry and prunes branches with no sampled descendants. In each
+component `part.leaves` maps sample IDs to nodes. With Plots installed,
+`plot(part.tree)` shows branch lengths on the collection time scale.
+
+By default every entry episode and external introduction starts an
+independent tree with the substitution model's stationary distribution.
+An entry lineage begins at the process start, an external lineage at its
+acquisition. Log likelihoods add over sampled trees. Use
+`GeneticData(clock, samples; root=-1.0)` to specify a shared stationary
+ancestor at an explicit date at or before entry.
+
+The one-pass `generate(Tree, events, observations, network)` adapter
+preserves the legacy shared origin. It uses the first finite event,
+falling back to the earliest finite sample and then zero. An entry
+sample marked `-Inf` is placed at that origin. A report without a sequence
+adds no leaf. This convention permits a dated report after removal for
+the same one-pass episode. A finite sample before the origin is invalid.
+
+## Estimate the clock and sources
+
+```julia
+rng = MersenneTwister(61)
+fit = MCMC(model; parameters=p, priors=(λ=Gamma(2, 0.1),))
+start!(rng, fit; history=h)
+iterate!(rng, fit, 30; moves=(ResamplePath(), ResampleSources(), UpdateParameters()))
+draw = last(first(fit.markov_chains).draws)
+forest = genealogy(model, draw)
+rows = history_draws(fit, 1)
+attribution = source_probabilities(fit, 1; episode=1)
+```
+
+These few iterations illustrate the calls. For a fixed clock, use
+`GeneticData(JC69(0.3), samples)` and omit the clock parameter and prior.
+A substitution callback receives the same named tuple as the hazards
+and can return `nothing` for unsupported parameters.
+
+For a single history, `source_probabilities(model, h, p; sources=links)`
+conditions on all other parents in each row. `ResampleSources()` selects
+one acquisition uniformly and enumerates its eligible parents. Each
+weight combines the conditional source weight with the likelihood of
+the entire induced forest. Use the retained links in a single draw for
+questions about a cluster. The fit summary averages conditional source
+probabilities over draws containing the requested acquisition and
+reports its occurrence probability separately.
+
+## Simulate sequences
+
+```julia
+generator = EpidemicModel(PhyloILM, graph, pop, initial, window, rates;
+                          genetics=GeneticData(clock))
+sim = simulate!(rng, Simulation(generator, p))
+# These collection times illustrate sampling at entry and at each acquisition.
+schedule = [SequenceSample(1, 1, 0.0)]
+for e in acquisitions(sim.history)
+    push!(schedule, SequenceSample(length(schedule) + 1, e.individual, e.time))
+end
+generated = observe(rng, sim, schedule; seq_len=20)
+trees = genealogy(sim.history, sim.sources, generated)
+```
+
+`generated` contains the substitution specification and samples. Pass it
+as `genetics` to another model. When collection itself reveals event
+dates, encode those date constraints separately in a fit. The sequence
+likelihood does not model how sampling times were chosen.

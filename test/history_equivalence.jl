@@ -108,7 +108,7 @@ end
       rates = (acquire=acquire, clear=clear)
       model = EpidemicModel(ILM, graph, population, initial, followup, rates; changes=[change])
       inactive_model = EpidemicModel(ILM, graph, population, inactive, followup, rates; changes=[change])
-      workspace = HistoryWorkspace(model)
+      workspace = LikelihoodWorkspace(model)
       for (candidate, candidate_jumps, p) in ((history, jumps, (scale=1.0,)),
                                               (edited, edited_jumps, (scale=1.0,)),
                                               (edited, edited_jumps, (scale=1.75,)),
@@ -170,7 +170,7 @@ end
     end
     @test log_sum_exp(scores) ≈ sum(replay(marginal, history, p))
     original_links = [Transmission(a1, nothing), Transmission(b1, a1), Transmission(a2, b1)]
-    workspace = HistoryWorkspace(joint)
+    workspace = LikelihoodWorkspace(joint)
     original_score = replay(joint, history, p; sources=original_links, workspace=workspace)
     @test exp(original_score.source) ≈ 0.64
     rejected_score = replay(joint, edited, p; sources=original_links, workspace=workspace)
@@ -287,7 +287,7 @@ end
                        (acquire=SourceRates(0.0, weights),))
   total = EpidemicModel(ILM, graph, population, initial, window,
                         (acquire=TotalRate([1.25, 0.0, 0.0]),))
-  pair_work, total_work = HistoryWorkspace(pair), HistoryWorkspace(total)
+  pair_work, total_work = LikelihoodWorkspace(pair), LikelihoodWorkspace(total)
   @test pair_work.infectious isa Vector{Int}
   @test total_work.infectious === nothing
   expected = log(1.25) - 0.5 * 1.25

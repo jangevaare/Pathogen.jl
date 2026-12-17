@@ -15,25 +15,33 @@ Transition(name::Symbol, from::Symbol, to::Symbol; acquisition::Bool=false) =
   Transition(name, from, to, acquisition)
 
 """
-    DiseaseGraph(states, transitions; infectious=[], labels=Dict(), colors=Dict())
+    DiseaseGraph(states, transitions; infectious=[], episode_states=nothing, labels=Dict(), colors=Dict())
     DiseaseGraph(SI | SIR | SEI | SEIR)
-    DiseaseGraph(:SIS | :SIRS)
+    DiseaseGraph(:SIS | :SIRS | :SEIRS)
 
 Define a finite state graph. Names are local to this graph. A person in
 an `infectious` state can contribute to another person's acquisition rate.
 A pair rate can further restrict that contribution. A state without exits
 is absorbing. Labels and plot colors can be overridden by state name.
+
+An episode starts at an acquisition. By default, `episode_states` includes
+acquisition destinations, infectious states and their precursors reachable
+without another acquisition. An initially latent person has an entry episode,
+an initially recovered person has none. Override this set to specify additional
+states, for example to permit sampling during convalescence.
 """
 struct DiseaseGraph
   states::Vector{Symbol}
   transitions::Vector{Transition}
   infectious::Set{Symbol}
+  episode_states::Set{Symbol}
   index::Dict{Symbol,Int}
   outgoing::Dict{Symbol,Vector{Int}}
   labels::Dict{Symbol,String}
   colors::Dict{Symbol,Any}
 
-  function DiseaseGraph(states, transitions; infectious=Symbol[], labels=Dict(), colors=Dict())
+  function DiseaseGraph(states, transitions; infectious=Symbol[], episode_states=nothing,
+                        labels=Dict(), colors=Dict())
     names = Symbol[states...]
     edges = Transition[transitions...]
     isempty(names) && throw(ArgumentError("A graph needs at least one state"))
@@ -51,7 +59,32 @@ struct DiseaseGraph
       index[edge.name] = k
       push!(outgoing[edge.from], k)
     end
-    return new(names, edges, Set{Symbol}(infectious), index, outgoing,
+    active = Set{Symbol}(infectious)
+    for edge in edges
+      edge.acquisition && push!(active, edge.to)
+    end
+    if episode_states === nothing
+      # Mark latent stages by walking back to, but never across, acquisitions.
+      changed = true
+      while changed
+        changed = false
+        for edge in edges
+          if !edge.acquisition && edge.to in active && !(edge.from in active)
+            push!(active, edge.from)
+            changed = true
+          end
+        end
+      end
+    else
+      issubset(active, episode_states) && issubset(episode_states, names) ||
+        throw(ArgumentError("Episode states must include every infectious state and acquisition destination"))
+      active = Set{Symbol}(episode_states)
+      for edge in edges
+        !edge.acquisition && edge.to in active && !(edge.from in active) &&
+          throw(ArgumentError("$(edge.name) must start an episode or continue a previous one"))
+      end
+    end
+    return new(names, edges, Set{Symbol}(infectious), active, index, outgoing,
                Dict(s => string(get(labels, s, s)) for s in names), Dict{Symbol,Any}(colors))
   end
 end
@@ -70,8 +103,12 @@ function DiseaseGraph(name::Symbol)
   elseif name === :SIRS
     return DiseaseGraph([:S, :I, :R], [acquire, Transition(:recover, :I, :R),
                                        Transition(:wane, :R, :S)]; infectious=[:I])
+  elseif name === :SEIRS
+    return DiseaseGraph([:S, :E, :I, :R],
+      [Transition(:acquire, :S, :E; acquisition=true), Transition(:progress, :E, :I),
+       Transition(:recover, :I, :R), Transition(:wane, :R, :S)]; infectious=[:I])
   end
-  throw(ArgumentError("Expected :SIS or :SIRS, or define a graph with states and transitions"))
+  throw(ArgumentError("Expected :SIS, :SIRS or :SEIRS, or define a graph with states and transitions"))
 end
 
 function Base.show(io::IO, g::DiseaseGraph)

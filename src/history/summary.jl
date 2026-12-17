@@ -132,6 +132,9 @@ function source_probabilities(fit::HistoryMCMC, i::Integer;
   for (_, _, d) in _retained(fit, burnin, thin)
     draws += 1
     supported = _each_source(m, d.history, d.parameters, request) do child, logs
+      if m isa EpidemicModel{PhyloILM}
+        logs = _genetic_source_logs(m, d.history, d.parameters, d.sources, child, logs)
+      end
       for (source, logweight) in logs
         key = source === nothing ? nothing : (source.individual, ordinals[source.individual])
         totals[key] = get(totals, key, 0.0) + exp(logweight)
@@ -148,6 +151,11 @@ function source_probabilities(fit::HistoryMCMC, i::Integer;
 end
 
 """Draw sources using the fit's fixed inputs and the draw's estimated parameters."""
-sample_sources(rng::AbstractRNG, fit::HistoryMCMC, draw::HistoryDraw) =
-  sample_sources(rng, fit.problem.model, draw.history, _fit_parameters(fit.problem, draw))
+function sample_sources(rng::AbstractRNG, fit::HistoryMCMC, draw::HistoryDraw)
+  if fit.problem.model isa EpidemicModel{PhyloILM}
+    isfinite(sum(replay(fit, draw))) || throw(ArgumentError("Expected a supported phylogenetic draw"))
+    return copy(draw.sources)
+  end
+  return sample_sources(rng, fit.problem.model, draw.history, _fit_parameters(fit.problem, draw))
+end
 sample_sources(fit::HistoryMCMC, draw::HistoryDraw) = sample_sources(_default_rng(), fit, draw)

@@ -7,6 +7,7 @@ struct HistoryProblem{M,L,D,P,R}
   priors::R
   hidden::Vector{Int}
   nmax::Int
+  constraints::Vector{EventWindow}
 end
 
 """A supported history, its parameters, any retained links, and the target score."""
@@ -42,7 +43,8 @@ _parameter_vector(p, priors) = Float64[getproperty(p, k) for k in keys(priors)]
 
 """
     MCMC(model::EpidemicModel, [law, data]; parameters=NamedTuple(),
-         priors=NamedTuple(), hidden=eachindex(model.initial), nmax=typemax(Int))
+         priors=NamedTuple(), hidden=eachindex(model.initial), nmax=typemax(Int),
+         constraints=EventWindow[])
     MCMC(observations::HistoryObservations; kwargs...)
 
 Fit a complete roster over fixed follow-up. `hidden` contains the people
@@ -51,6 +53,8 @@ history to `start!` to specify the other paths. An empty set fixes all
 paths. Observation data never implicitly fix a person's infection status.
 An optional finite `nmax` restricts the target to at most that many jumps
 per hidden person. Exceeding it rejects a proposal. Fixed paths are exempt.
+Use `constraints` for [`EventWindow`](@ref) bounds or exact dates on just
+part of a person's path.
 
 `parameters` contains fixed values and starting values. A named independent
 continuous prior in `priors` makes that scalar parameter uncertain. Rate and
@@ -59,7 +63,7 @@ values are never copied from a simulation by `MCMC(observations)`.
 """
 function MCMC(m::EpidemicModel{M}, law=nothing, data=nothing;
               parameters::NamedTuple=NamedTuple(), priors::NamedTuple=NamedTuple(),
-              hidden=eachindex(m.initial), nmax::Integer=typemax(Int)) where M
+              hidden=eachindex(m.initial), nmax::Integer=typemax(Int), constraints=EventWindow[]) where M
   law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
   people = collect(Int, hidden)
   allunique(people) && all(i -> 1 <= i <= length(m.initial), people) ||
@@ -71,8 +75,11 @@ function MCMC(m::EpidemicModel{M}, law=nothing, data=nothing;
       throw(ArgumentError("Expected a continuous univariate prior for $key"))
   end
   p = _parameters_from_vector(parameters, priors, _parameter_vector(parameters, priors))
-  problem = HistoryProblem(m, law, data, p, priors, people, Int(nmax))
-  links = M == TNILM ? Vector{Transmission} : Nothing
+  if M === PhyloILM
+    isempty(m.genetics.samples) && throw(ArgumentError("A genetic fit needs at least one sequence"))
+  end
+  problem = HistoryProblem(m, law, data, p, priors, people, Int(nmax), _constraints(m, constraints))
+  links = M === ILM ? Nothing : Vector{Transmission}
   chain = HistoryChain{HistoryDraw{typeof(p),links}}
   return HistoryMCMC(problem, chain[])
 end
@@ -101,7 +108,7 @@ end
 
 function _candidate(work, problem, h, p)
   h === nothing && return nothing
-  _within_limit(problem, h) || return nothing
+  _within_limit(problem, h) && _satisfies(h, problem.constraints) || return nothing
   score = _score!(work, problem.model, h, p, problem.law, problem.data, problem.priors)
   isfinite(_marginal(score)) && _has_support(problem.model, h, p) || return nothing
   return score
@@ -113,6 +120,12 @@ function _complete(rng, m::EpidemicModel{TNILM}, h, p, score)
   links, term = _draw_sources(rng, m, h, p)
   return HistoryDraw(h, p, links, _with_source(score, term))
 end
+function _complete(rng, m::EpidemicModel{PhyloILM}, h, p, score)
+  links, term = _draw_sources(rng, m, h, p)
+  joint = HistoryScore(score.epidemic, term, score.observation, score.prior,
+                       _genetic_score(m, h, p, links))
+  return HistoryDraw(h, p, links, joint)
+end
 function _complete(rng, m::EpidemicModel{ILM}, h, p, score)
   return HistoryDraw(h, p, nothing, _with_source(score, 0.0))
 end
@@ -122,7 +135,7 @@ _snapshot(draw) = HistoryDraw(copy(draw.history), deepcopy(draw.parameters),
 
 function _start_history(rng, problem, history, parameters, attempts)
   m = problem.model
-  work = HistoryWorkspace(m)
+  work = LikelihoodWorkspace(m)
   p = problem.parameters
   if parameters !== nothing
     all(k -> haskey(problem.priors, k), keys(parameters)) ||
@@ -141,9 +154,9 @@ function _start_history(rng, problem, history, parameters, attempts)
     score = _candidate(work, problem, h, p)
     if score !== nothing
       draw = _complete(rng, m, h, p, score)
-      return HistoryChain(draw, [_snapshot(draw)], rng)
+      isfinite(sum(draw.score)) && return HistoryChain(draw, [_snapshot(draw)], rng)
     end
-    history === nothing || break
+    history === nothing || (m isa EpidemicModel{PhyloILM} && score !== nothing) || break
   end
   throw(ArgumentError("No supported starting history found. Supply a feasible history to start!"))
 end
@@ -195,14 +208,15 @@ Use model-level replay to specify other fixed inputs.
 """
 function replay(fit::HistoryMCMC, d::HistoryDraw; workspace=nothing)
   prob = fit.problem
-  _within_limit(prob, d.history) && _same_fixed_paths(fit, d.history) ||
+  _within_limit(prob, d.history) && _satisfies(d.history, prob.constraints) &&
+    _same_fixed_paths(fit, d.history) ||
     return HistoryScore(0, 0, 0, -Inf, 0)
   return replay(prob.model, d.history, _fit_parameters(prob, d); law=prob.law, data=prob.data,
                 priors=prob.priors, sources=d.sources, workspace=workspace)
 end
 
 function _history_sweeps!(rng, mc, problem, n, moves)
-  work = HistoryWorkspace(problem.model)
+  work = LikelihoodWorkspace(problem.model)
   for sweep in 1:n
     state = mc.current
     for move in moves
@@ -217,8 +231,15 @@ end
 function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false)
   n >= 0 || throw(ArgumentError("Negative number of sweeps"))
   moves !== nothing && risk_update !== nothing &&
-    throw(ArgumentError("Specify a UpdateParameters within moves or use risk_update"))
-  steps = moves === nothing ? (ResamplePath(), UpdateParameters(risk_update)) : moves
+    throw(ArgumentError("Specify UpdateParameters within moves or use risk_update"))
+  if moves === nothing
+    steps = (ResamplePath(), UpdateParameters(risk_update))
+    if fit.problem.model isa EpidemicModel{PhyloILM}
+      steps = (steps..., ResampleSources())
+    end
+  else
+    steps = moves
+  end
   chains = fit.markov_chains
   isempty(chains) && throw(ArgumentError("Call start! before iterate!"))
   n == 0 && return fit

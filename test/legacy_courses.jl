@@ -61,6 +61,8 @@
   has_removal && (rates = merge(rates, (removal=0.5,)))
   conventional = EpidemicModel(ILM, h.graph, population, states, h.window, rates)
   joint = EpidemicModel(TNILM, h.graph, population, states, h.window, rates)
+  legacy = EpidemicModel(ILM, h.graph, population, states, h.window, rates; conditioning=:legacy)
+  @test replay(legacy, h).epidemic ≈ score
   first_total = has_removal ? 6.5 : 6.0
   last_total = has_removal ? 1.0 : 4.0
   adjusted = score + log(first_total) - first_total * first(h).time -
@@ -81,6 +83,7 @@
   @test first(Pathogen.loglikelihood(risk_parameters, risk_functions, empty_course,
                                      population, states)) == 0.0
   @test replay(conventional, empty_path).epidemic ≈ -5 * first_total
+  @test replay(legacy, empty_path).epidemic == 0.0
 
   times = collect(0.0:4.0)
   infectious = [1, has_latency ? 1 : 2, 2, has_removal ? 1 : 2, has_removal ? 0 : 2]
