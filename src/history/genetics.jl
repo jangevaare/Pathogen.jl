@@ -46,7 +46,9 @@ or a function of the same parameters as the hazards, e.g. `p -> JC69(p.λ)`.
 Omit the samples for a simulation. By default each entry episode and
 external introduction starts an independent stationary lineage. A finite
 root date at or before the start of follow-up specifies a shared ancestor.
-The one-pass adapters use `:legacy` for their original clock and report dates.
+Only the four one-pass presets allow `:legacy`. It restores both the old
+clock origin and the use of report dates, including reports after removal.
+For independently dated samples, use the default or a finite root date.
 """
 struct GeneticData{M,T}
   substitution::M
@@ -69,7 +71,12 @@ struct GeneticData{M,T}
   end
 end
 
-function _validate_samples(samples, root, n, span)
+function _validate_samples(samples, root, graph, n, span)
+  # A one-pass report always identifies its episode, even after removal.
+  # Applying this rule to recurrent infections could silently attach a
+  # sample collected between episodes to the previous infection.
+  root === :legacy && !_one_pass_preset(graph) &&
+    throw(ArgumentError("Legacy report dates require SI, SIR, SEI or SEIR. Use :independent or a shared root date."))
   root isa Real && root > span[1] &&
     throw(ArgumentError("The shared ancestor must precede or coincide with process entry"))
   for s in samples
@@ -81,7 +88,7 @@ end
 
 function _validate_genetics(g, graph, states, span)
   g isa GeneticData || throw(ArgumentError("PhyloILM requires GeneticData"))
-  _validate_samples(g.samples, g.root, length(states), span)
+  _validate_samples(g.samples, g.root, graph, length(states), span)
 end
 
 # Merge acquisitions and samples in time order. Entry episodes precede
@@ -273,7 +280,7 @@ genealogy(m::EpidemicModel{PhyloILM}, draw::HistoryDraw) =
   genealogy(m, draw.history, draw.sources)
 
 function genealogy(h::History, links::AbstractVector{Transmission}, data::GeneticData)
-  _validate_samples(data.samples, data.root, individuals(h), h.window)
+  _validate_samples(data.samples, data.root, h.graph, individuals(h), h.window)
   return _checked_genealogy(h, links, data.samples, data.root)
 end
 
@@ -448,7 +455,7 @@ function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph}, samples::Abstr
   all(s -> s.sequence === nothing, samples) || throw(ArgumentError("Supply collection dates only"))
   h, g = sim.history, sim.model.genetics
   rows = _ordered_samples(samples)
-  _validate_samples(rows, g.root, individuals(h), h.window)
+  _validate_samples(rows, g.root, h.graph, individuals(h), h.window)
   trees = _checked_genealogy(h, sim.sources, rows, g.root)
   model = _substitution(g.substitution, sim.parameters)
   model === nothing && throw(ArgumentError("Unsupported substitution parameters"))

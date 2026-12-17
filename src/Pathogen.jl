@@ -94,7 +94,6 @@ module Pathogen
   include("history/moves.jl")
   include("history/inference.jl")
   include("history/genetics.jl")
-  include("history/genetics_legacy.jl")
   include("history/conditional.jl")
   include("history/guided.jl")
   include("history/time_moves.jl")

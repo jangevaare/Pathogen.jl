@@ -119,6 +119,17 @@ end
     @test Pathogen.PhyloModels.loglikelihood(tree, JC69(rate), data) ≈ expected
   end
 
+  @testset "The fallback clock origin uses only dated samples" begin
+    events = Events{SI}(fill(-Inf, 3))
+    sequences = Union{Nothing,RNASeq}[nothing, RNASeq("A"), RNASeq("C")]
+    obs = EventObservations{SI}([1.0,2.0,3.0], sequences)
+    network = TransmissionNetwork(trues(3), falses(3,3))
+    tree, leaves = generate(Tree, events, obs, network)
+    @test leaves[1] === nothing
+    @test Pathogen.distance(tree, leaves[2]) == 0.0
+    @test Pathogen.distance(tree, leaves[3]) == 1.0
+  end
+
   @testset "Wholly unsampled initial lineage is pruned" begin
     events = Events{SEI}([-Inf, -Inf, 2.0], [NaN, -Inf, 3.0])
     sequences = Union{Nothing,RNASeq}[nothing, RNASeq("AC"), RNASeq("AG")]
@@ -170,4 +181,14 @@ end
                      transition(3.0, 'A', 'G') for b in ('A', 'C', 'G', 'U')) / 4)
   data = NodeRNA(leaves[i] => sequences[i] for i in eachindex(leaves))
   @test Pathogen.PhyloModels.loglikelihood(tree, JC69(rate), data) ≈ expected
+end
+
+@testset "A one-pass source traversal stops on cycles" begin
+  cycle = TransmissionNetwork(falses(2), Bool[0 1; 1 0])
+  @test_throws ArgumentError Pathogen._pathway_from(1, cycle)
+  @test_throws ArgumentError Pathogen._pathway_to(1, cycle)
+  chain = TransmissionNetwork([true, false], Bool[0 1; 0 0])
+  @test Pathogen._pathway_from(nothing, chain) == [nothing, 1, 2]
+  @test Pathogen._pathway_from(1, chain; depth=1, include_id=false) == [2]
+  @test Pathogen._pathway_to(2, chain) == [2, 1, nothing]
 end

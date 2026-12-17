@@ -66,6 +66,21 @@
   @test first(genealogy(shared, h, external)).root == -1.0
   @test replay(shared, h, p; sources=external).genetic ≈ log(0.25 * change(7.5) * change(1.5))
   @test_throws ArgumentError model(0.5)
+  # A sample between recovery and the next acquisition belongs to neither
+  # episode. The one-pass report convention cannot override this rule.
+  gap = [SequenceSample(90, 1, 3.0, RNASeq("A"))]
+  for root in (:independent, -1.0)
+    data = GeneticData(clock, gap; root=root)
+    absent = EpidemicModel(PhyloILM, g, pop, initial, window, rates; genetics=data)
+    @test replay(absent, h, p; sources=links).genetic == -Inf
+    @test_throws ArgumentError genealogy(h, links, data)
+  end
+  @test_throws ArgumentError model(:legacy)
+  @test_throws ArgumentError genealogy(h, links, GeneticData(clock, gap; root=:legacy))
+  preset = DiseaseGraph(SIR)
+  extended = DiseaseGraph(preset.states, preset.transitions;
+                          infectious=[:I], episode_states=[:I,:R])
+  @test !Pathogen._one_pass_preset(extended)
 
   # Condition on all other links. The external weight is 0.2 times
   # the stationary probability of C, the internal weight is P(A → C).

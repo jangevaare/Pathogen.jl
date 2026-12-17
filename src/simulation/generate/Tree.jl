@@ -1,97 +1,58 @@
-# Build outgoing adjacency once for traversal; sparse columns already provide
-# direct access to the (at most one) parent of each recipient.
-function _children(network::TransmissionNetwork)
-  children = [Int[] for _ in 1:individuals(network)]
-  for recipient in 1:individuals(network), k in nzrange(network.internal, recipient)
-    if nonzeros(network.internal)[k]
-      push!(children[rowvals(network.internal)[k]], recipient)
-    end
-  end
-  return children
+# The one-pass API uses roster indices for samples, the onset report as
+# collection date, and -Inf for samples already present at entry.
+function _legacy_samples(dates::AbstractVector)
+  return _ordered_samples(SequenceSample(i, i, dates[i]) for i in eachindex(dates)
+                          if !isnan(dates[i]))
 end
 
-function _pathway_from(
-  id::Int64,
-  network::TransmissionNetwork;
-  depth::Real=Inf,
-  include_id::Bool=true,
-  children=nothing)
-
-  local path
-  if network.external[id] || _source(id, network) !== nothing
-    path = Int64[]
-    push!(path, id)
-    path_lengths = [0]
-    while (length(path) > path_lengths[end]) & (depth >= length(path_lengths))
-      push!(path_lengths, length(path))
-      for j in path[(path_lengths[end-1]+1):path_lengths[end]]
-        append!(path, children === nothing ? findall(network.internal[j, :]) : children[j])
-      end
-    end
-    if include_id == false
-      popfirst!(path)
-    end
-  else
-    path = nothing
-  end
-  @logmsg LogLevel(-5000) "Transmission pathway from Individual $id: $path"
-  return path
+function _legacy_samples(obs::EventObservations)
+  obs.seq === nothing && return _legacy_samples(obs.infection)
+  return _ordered_samples(SequenceSample(i, i, obs.infection[i], obs.seq[i])
+                          for i in eachindex(obs.seq) if obs.seq[i] !== nothing)
 end
 
+_tree_start_time(events::Events, dates) = _tree_start_time(History(events), dates)
 
-function _pathway_from(
-  id::Nothing,
-  network::TransmissionNetwork;
-  depth::Real=Inf,
-  include_id::Bool=true,
-  children=nothing)
-
-  path = Union{Nothing, Int64}[nothing]
-  append!(path, findall(network.external))
-  path_lengths = [0; 1]
-  while (length(path) > path_lengths[end]) & (depth >= length(path_lengths)-1)
-    push!(path_lengths, length(path))
-    for j in path[(path_lengths[end-1]+1):path_lengths[end]]
-      append!(path, children === nothing ? findall(network.internal[j, :]) : children[j])
-    end
+function _legacy_genealogy(events, observations, network; strict=true)
+  dates = observations isa EventObservations ? observations.infection : observations
+  length(dates) == individuals(events) ||
+    throw(DimensionMismatch("Observation dates must match the roster"))
+  h = History(events)
+  samples = _legacy_samples(observations)
+  links = _episode_links(h, network)
+  build = strict ? _checked_genealogy : _genealogy
+  parts = build(h, links, samples, :legacy)
+  parts === nothing && return nothing, samples
+  part = first(parts)
+  introductions = length(part.tree.nodes[1].out)
+  if introductions > 1
+    @warn "Current support is intended for a single initial event with no external exposures" ExternalExposures=introductions
   end
-  if include_id == false
-    popfirst!(path)
-  end
-  @logmsg LogLevel(-5000) "Transmission pathway from external source: $path"
-  return path
+  return part, samples
 end
 
-function _pathway_to(
-  id::Int64,
-  network::TransmissionNetwork;
-  depth::Real=Inf,
-  include_id::Bool=true)
+"""
+    generate(Tree, events, observations, network)
 
-  local path
-  if network.external[id] || _source(id, network) !== nothing
-    path = Union{Nothing, Int64}[id]
-    next_id = _source(id, network)
-    while (length(path) < depth) && (next_id !== nothing)
-      push!(path, next_id)
-      next_id = _source(path[end], network)
-    end
-    push!(path, next_id)
-    if include_id == false
-      popfirst!(path)
-    end
-  else
-    path = nothing
-  end
-  @logmsg LogLevel(-5000) "Transmission pathway to Individual $id: $path"
-  return path
+One-pass tree and sample node IDs in roster order. A vector of report
+dates includes every dated person. With sequence observations, omit
+reports that have no sequence. For recurrent infections and independently
+dated samples use [`genealogy`](@ref).
+"""
+function generate(::Type{Tree}, events::Events{S},
+                  observations::Union{AbstractVector{<:Real},EventObservations{S}},
+                  network::TransmissionNetwork) where S
+  part, _ = _legacy_genealogy(events, observations, network)
+  leaves = Union{Nothing,Int}[get(part.leaves, i, nothing) for i in 1:individuals(events)]
+  return part.tree, leaves
 end
 
-function _source(id::Int64, network::TransmissionNetwork)
-  for k in nzrange(network.internal, id)
-    if nonzeros(network.internal)[k]
-      return rowvals(network.internal)[k]
-    end
-  end
-  return nothing
+function _sequence_data(events, observations, network)
+  # A legal date proposal under the hard bounds can still precede
+  # its ancestor or put an acquisition after sample collection.
+  part, samples = _legacy_genealogy(events, observations, network; strict=false)
+  part === nothing && return nothing, nothing
+  isempty(samples) && throw(ArgumentError("PhyloILM requires at least one sequence"))
+  sequences = _alignment(samples, typeof(first(samples).sequence))
+  return part.tree, _leaf_sequences(part, sequences)
 end
