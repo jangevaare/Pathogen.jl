@@ -5,8 +5,8 @@ Choose one event of a hidden person and draw its time conditional on the
 other events, its transition label, parameters and any retained sources.
 The proposal integrates the piecewise exponential epidemic density and
 scheduled visit probabilities over the feasible time intervals. It is a
-Gibbs update for fixed follow-up with these terms alone. Other observation
-laws and genetic evidence enter a Metropolis–Hastings correction. Exact
+Gibbs update with these terms alone under either fixed follow-up or
+first-jump conditioning. Other observation laws and genetic evidence enter a Metropolis–Hastings correction. Exact
 dates stay fixed. Use with moves that can change event counts when needed.
 """
 struct EventTimeGibbs end
@@ -54,10 +54,11 @@ function _time_advance!(states, active, graph, e)
   return nothing
 end
 
-function _time_jump(work, m, p, e, active, parents, period)
+function _time_jump(work, m, p, e, active, parents, period, first_jump)
   k = m.graph.index[e.transition]
   rate = _jump_rate(work, e.individual, k)
   rate > 0 || return -Inf
+  factor = first_jump ? _first_jump(rate, sum(work.rates)) : log(rate)
   if m.graph.transitions[k].acquisition && (parents !== nothing || m.tnprior !== nothing)
     child = EpisodeID(e.individual, e.id)
     options = _source_logs(m, getproperty(m.rates, e.transition), p, work.states,
@@ -65,18 +66,18 @@ function _time_jump(work, m, p, e, active, parents, period)
     isempty(options) && return -Inf
     if parents !== nothing
       for (parent, logprob) in options
-        parent === parents[child] && return log(rate) + logprob
+        parent === parents[child] && return factor + logprob
       end
       return -Inf
     end
   end
-  return log(rate)
+  return factor
 end
 
-function _time_boundary_jump(work, m, p, e, active, parents, period, next_period)
+function _time_boundary_jump(work, m, p, e, active, parents, period, next_period, first_jump)
   e === nothing && return 0.0
   next_period == period || _rates!(work, m, p, next_period)
-  return _time_jump(work, m, p, e, active, parents, next_period)
+  return _time_jump(work, m, p, e, active, parents, next_period, first_jump)
 end
 
 struct _TimePiece
@@ -101,12 +102,14 @@ function _time_pieces(problem, draw, work, e, lower, upper)
   parents = draw.sources === nothing ? nothing :
             Dict(link.child => link.source for link in draw.sources)
   fixed = Dict{Float64,Event}()
+  crossed = 0
   _reset!(work, m)
   states, active = work.states, zeros(Int, length(work.states))
   for other in h
     other.time >= upper && break
     other.id == e.id && continue
     if other.time <= lower
+      crossed += 1
       _time_advance!(states, active, m.graph, other)
     else
       fixed[_time_key(other.time)] = other
@@ -133,21 +136,33 @@ function _time_pieces(problem, draw, work, e, lower, upper)
     states[i], active[i] = edge.from, original_episode
     _rates!(work, m, p, period)
     slope = _RateSum()
-    for rate in work.rates
-      slope = _add_rate(slope, -rate)
+    # Under first-jump conditioning, neither the wait to the first
+    # jump nor survival after the last belongs to the target. The
+    # normalization follows whichever jump is first in this ordering.
+    first_jump = m.conditioning === :legacy && crossed == 0
+    last_jump = m.conditioning === :legacy && crossed == length(h) - 1
+    if !first_jump
+      for rate in work.rates
+        slope = _add_rate(slope, -rate)
+      end
     end
-    jump = _time_jump(work, m, p, e, active, parents, period)
-    before = _time_boundary_jump(work, m, p, fixed_event, active, parents, period, next_period)
+    jump = _time_jump(work, m, p, e, active, parents, period, first_jump)
+    before = _time_boundary_jump(work, m, p, fixed_event, active, parents, period, next_period, first_jump)
 
     states[i], active[i] = edge.to, new_episode
     _rates!(work, m, p, period)
-    for rate in work.rates
-      slope = _add_rate(slope, rate)
+    if !last_jump
+      for rate in work.rates
+        slope = _add_rate(slope, rate)
+      end
     end
-    after = _time_boundary_jump(work, m, p, fixed_event, active, parents, period, next_period)
+    after = _time_boundary_jump(work, m, p, fixed_event, active, parents, period, next_period, false)
     push!(pieces, _TimePiece(left, right, slope, jump,
                             before + visit_before, after + visit_after))
-    fixed_event === nothing || _time_advance!(states, active, m.graph, fixed_event)
+    if fixed_event !== nothing
+      _time_advance!(states, active, m.graph, fixed_event)
+      crossed += 1
+    end
     period = next_period
   end
   # A visit at the lower boundary sees the pre-event state throughout
@@ -229,8 +244,6 @@ function _nonlinear_time_score(problem, draw)
 end
 
 function apply_move(rng, ::EventTimeGibbs, problem, draw, work)
-  problem.model.conditioning === :fixed ||
-    throw(ArgumentError("EventTimeGibbs requires fixed follow-up"))
   h = draw.history
   h.ties === :reject || throw(ArgumentError("EventTimeGibbs requires an untied history"))
   hidden = Set(problem.hidden)

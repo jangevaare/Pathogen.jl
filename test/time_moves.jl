@@ -124,3 +124,34 @@ end
   @test Pathogen._move_kind(EventTimeGibbs(), fit.problem) === :mh
   @test all(apply_move(rng, EventTimeGibbs(), fit.problem, draw, work) === draw for _ in 1:8)
 end
+
+@testset "The first-jump normalizer follows the proposed order" begin
+  graph = DiseaseGraph(:SIS)
+  pop = Population(DataFrame(id=1:3))
+  initial = [:S, :S, :I]
+  # Person 1 can go before, between or after both fixed jumps. Pressure
+  # changes exactly at the first fixed jump, so its denominator depends
+  # on the proposed order as well as the period.
+  spark(p, pop, i, states, period) = 0.2 * (i + period)
+  m = EpidemicModel(TNILM, graph, pop, initial, (0, 2),
+      (acquire=SourceRates(spark, fill(0.35, 3, 3)), recover=0.4);
+      changes=[0.2, 0.6, 1.75], conditioning=:legacy)
+  h = History(graph, initial, m.window, [Event(12, 1, :acquire, 1.0),
+              Event(9, 2, :acquire, 0.6), Event(6, 3, :recover, 1.4)])
+  links = [Transmission(EpisodeID(2, 9), EpisodeID(3, 0)),
+           Transmission(EpisodeID(1, 12), nothing)]
+  fit = MCMC(m, VisitSchedule([(1, 0.8)]; sensitivity=0.8, specificity=0.9), [false];
+             hidden=[1])
+  d = operator_draw(fit, h, links)
+  pieces, masses = check_time_quadrature(fit, d, h.events[2])
+  @test all(>(0), masses)
+  @test first(pieces).slope.main > 0 && last(pieces).slope.main < 0
+  next = apply_move(StableRNG(42), EventTimeGibbs(), fit.problem, d, LikelihoodWorkspace(m))
+  @test next.history.events != h.events
+  @test operator_scores_match(next.score, replay(fit, next))
+
+  # With just one finite jump neither endpoint contributes survival.
+  single = History(graph, initial, m.window, [Event(12, 1, :acquire, 1.0)])
+  pieces, masses = check_time_quadrature(fit, operator_draw(fit, single, links[2:2]), first(single))
+  @test all(piece -> Pathogen._value(piece.slope) == 0, pieces)
+end
