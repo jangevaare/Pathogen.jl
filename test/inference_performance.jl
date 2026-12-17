@@ -190,6 +190,20 @@ end
     @test work.course.rate_total[] ≈ sum(work.course.event_rates) atol=1e-10
     @test Pathogen.loglikelihood(args...)[1] ≈ expected
     @test Pathogen.loglikelihood(args...; workspace=work)[1] ≈ expected
+    # A score or a list of acquisition IDs needs no pair columns.
+    ids = copy(tx)
+    fill!(tr.internal, NaN)
+    for cache in (nothing, Pathogen.TransmissionRateCache(n))
+      ll_only, columns, recorded = Pathogen.loglikelihood(args...; workspace=work,
+        transmission_rates_output=false, transmission_rate_cache=cache)
+      @test ll_only ≈ expected
+      @test columns === nothing && recorded == ids && all(isnan, tr.internal)
+      @test Pathogen.loglikelihood(args...; transmission_rates_output=false,
+        transmissions_output=false, transmission_rate_cache=cache)[1] ≈ expected
+    end
+    @test Pathogen.loglikelihood(args...; workspace=work)[1] ≈ expected
+    @test all(isfinite, tr.internal)
+    @test Pathogen.loglikelihood(args...; transmission_rates_output=false)[3] == ids
     # In-place edits of an existing Events object must invalidate cached ordering.
     for state in convert(DiseaseStates, S)[2:end], i in 1:n
       t = sim.events[state][i]

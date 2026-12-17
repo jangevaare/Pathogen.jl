@@ -291,11 +291,7 @@ function _course_rates(rf::RiskFunctions{S}, tr=nothing, cache=nothing) where S
     return value
   end
   spark = LocalRate(external)
-  weight = if tr === nothing
-    LocalRate((p, pop, i, j, states, period) -> _course_pair(rf, p.risk, pop, i, j))
-  else
-    LocalRate(_RecordedPair(rf, tr, cache))
-  end
+  weight = LocalRate(_CoursePair(rf, tr, cache))
   pressure = SourceRates(spark, weight)
   function rate(edge)
     edge.acquisition && return pressure

@@ -7,19 +7,20 @@ function _course_pair(rf, rp, pop, i, j)
                  rf.transmissibility(rp.transmissibility, pop, j))
 end
 
-struct _RecordedPair{R,C}
+struct _CoursePair{R,B,C}
   rf::R
-  columns::TransmissionRates
+  columns::B
   cache::C
 end
 
-function (w::_RecordedPair)(p, pop, i, j, states, period)
+function (w::_CoursePair)(p, pop, i, j, states, period)
   cached = w.cache === nothing ? nothing : w.cache.internal[j,i]
   if cached === nothing
     cached = _course_pair(w.rf, p.risk, pop, i, j)
     w.cache === nothing || (w.cache.internal[j,i] = cached)
   end
-  return w.columns.internal[j,i] = cached
+  w.columns === nothing || (w.columns.internal[j,i] = cached)
+  return cached
 end
 
 # This is an unbounded, homogeneous specialization for a continuing

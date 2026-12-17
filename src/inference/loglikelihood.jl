@@ -46,13 +46,15 @@ function loglikelihood(rp::RiskParameters{T},
   length(starting_states) == individuals(events) == n || throw(DimensionMismatch("Population, states and events must have equal lengths"))
   valid_states = convert(Tuple, T)
   all(state -> state in valid_states, starting_states) || throw(ArgumentError("Invalid initial disease state"))
-  work = workspace === nothing ? LikelihoodWorkspace(T, n) : workspace
+  # A score without source outputs needs only per-person exits. An
+  # explicit pair cache still memoizes rates at fixed parameters.
+  work = workspace === nothing ? LikelihoodWorkspace(T, n, transmission_rates_output ? TNILM : ILM) : workspace
   length(work.states) == n || throw(DimensionMismatch("Likelihood workspace size differs from population"))
   buffer = work.course
   rates = buffer.event_rates
-  tr = _clear_sources!(buffer.transmission_rates)
+  tr = transmission_rates_output ? _clear_sources!(buffer.transmission_rates) : nothing
   empty!(buffer.transmissions)
-  records = transmissions_output && tr !== nothing ? buffer.transmissions : nothing
+  records = transmissions_output && (workspace === nothing || buffer.transmission_rates !== nothing) ? buffer.transmissions : nothing
   m = _course_process(rates, rf, pop, starting_states, tr, transmission_rate_cache)
   h = _ordered_events(work, events)
   # Partial log densities cannot safely bound the final score. The

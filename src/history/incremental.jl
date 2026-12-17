@@ -171,7 +171,12 @@ end
 # When a source departs, keep columns for people who already acquired.
 # Their rates are conditional on the state just before acquisition. The
 # remaining recipients only need the contributions still active now.
-function _departing_rate(pair::LocalRate{<:_RecordedPair}, p, pop, i, j, states, period, was, now)
+function _departing_rate(pair::LocalRate{<:_CoursePair}, p, pop, i, j, states, period, was, now)
+  # Course weights never inspect states. When scoring without
+  # columns we can recover the contribution from the pair rate.
+  if pair.f.columns === nothing
+    return _pair_rate(pair, p, pop, i, j, states, period)
+  end
   values = pair.f.columns.internal
   old = values[j,i]
   values[j,i] = 0.0
