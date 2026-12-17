@@ -10,14 +10,17 @@ check compilation, timing and memory.
 julia --project=examples -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
 export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 GKSwstype=100
 julia --project=examples benchmark/validation.jl /tmp/pathogen-history
+julia --project=examples benchmark/recurrent_sources.jl /tmp/pathogen-episodes
 julia --project=examples benchmark/sir_validation.jl /tmp/pathogen-sir
 ```
 
-The runs here used source `b58e4e4dd4cb772143b6621b8a2a3c43dfd2e7eb`,
-Julia 1.13.5, Pathogen 0.6.0 and MCMCDiagnosticTools 0.3.20. Each Julia
-process was pinned to one logical CPU on an Intel Xeon Gold 5118. Timings
-describe this shared Linux machine. Use the exact targets and uncertainty
-estimates for a numerical comparison on another machine.
+The SIS and two-date experiments used revision
+`41ef7dc96f4444a73f80ff99382c5946d0c10173`. The SIR comparison used
+`c7e0a6416d0865fab3d3b6044282e2e634a0618b`. Both used Julia 1.13.5,
+Pathogen 0.6.0 and MCMCDiagnosticTools 0.3.20. Each Julia process was
+pinned to one logical CPU on an Intel Xeon Gold 5118. Timings describe
+this shared Linux machine. Use the exact targets and uncertainty estimates
+for a numerical comparison on another machine.
 
 The [diagnostic code](diagnostics.jl) uses every production draw for
 rank-normalized split R̂, bulk and tail effective sample sizes (ESS) and
@@ -34,20 +37,20 @@ The [fixed-window script](validation.jl) starts four independent streams
 from seed 81926. The starting histories have 0, 1, 2 and 3 jumps. Each
 chain runs 1,000 warmup and 20,000 production sweeps, giving 80,000
 retained draws per scenario. A separate dry run compiles the sampler
-first. The full script took 78.3 s including startup, checks,
+first. The full script took 78.8 s including startup, checks,
 diagnostics and plotting. The times below separate chain setup, warmup and
 production in seconds. The dry run includes compilation of newly encountered
 types and 20 sweeps. Setup includes any reference calculation.
 
 | Scenario | Dry run | Setup | Warmup | Production |
 | --- | ---: | ---: | ---: | ---: |
-| Negative test | 1.481 | 0.00035 | 0.007 | 0.110 |
-| Ignorable missed visit | 0.445 | 0.00047 | 0.142 | 0.111 |
-| Interacting people | 1.060 | 0.00050 | 0.018 | 0.459 |
-| Lower sensitivity | 0.001 | 0.00036 | 0.019 | 0.444 |
-| Uncertain risk and sensitivity | 1.811 | 0.00444 | 0.026 | 0.500 |
-| Two unordered dates, conventional | 0.737 | 0.00024 | 0.003 | 0.065 |
-| Two unordered dates, TN | 1.084 | 0.00033 | 0.010 | 0.282 |
+| Negative test | 1.747 | 0.00029 | 0.007 | 0.112 |
+| Ignorable missed visit | 0.512 | 0.00040 | 0.132 | 0.103 |
+| Interacting people | 1.164 | 0.00061 | 0.019 | 0.454 |
+| Lower sensitivity | 0.001 | 0.00041 | 0.019 | 0.461 |
+| Uncertain risk and sensitivity | 1.945 | 0.00392 | 0.022 | 0.497 |
+| Two unordered dates, conventional | 0.841 | 0.00027 | 0.003 | 0.063 |
+| Two unordered dates, TN | 1.126 | 0.00025 | 0.007 | 0.123 |
 
 For a susceptible person with acquisition and recovery rates 0.5 over
 `T = log(4)`, the chance of no acquisition is 1/2. Infectiousness at
@@ -62,18 +65,18 @@ test suite independently of the sampling check.
 
 | Scenario and quantity | Reference | Estimate | MCSE | R̂ | Bulk ESS | Tail ESS | ESS/s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Negative, acquired | 0.29412 | 0.29279 | 0.00215 | 1.00004 | 44,688 | — | 405,878 |
-| Negative, infectious | 0.11765 | 0.11545 | 0.00150 | 1.00003 | 45,269 | — | 411,162 |
-| Missed, acquired | 0.50000 | 0.49696 | 0.00176 | 0.99997 | 80,959 | — | 728,943 |
-| Missed, infectious | 0.37500 | 0.37133 | 0.00170 | 0.99998 | 81,134 | — | 730,515 |
-| Interacting, acquired | 0.52307 | 0.52448 | 0.00336 | 1.00015 | 22,107 | — | 48,202 |
-| Interacting, infectious | 0.27960 | 0.28246 | 0.00286 | 1.00025 | 24,816 | — | 54,108 |
-| Interacting, jumps | 0.86550 | 0.86829 | 0.00701 | 1.00022 | 20,433 | 22,107 | 44,552 |
-| Interacting, first time capped at T | 1.04397 | 1.04115 | 0.00270 | 1.00027 | 21,431 | — | 46,728 |
-| Lower sensitivity, acquired | 0.64939 | 0.64998 | 0.00247 | 1.00002 | 37,417 | — | 84,293 |
-| Lower sensitivity, infectious | 0.44915 | 0.45221 | 0.00263 | 1.00009 | 35,949 | — | 80,985 |
-| Uncertain, external rate | 0.43926 | 0.43792 | 0.00188 | 1.00011 | 29,467 | 31,276 | 58,936 |
-| Uncertain, sensitivity | 0.79252 | 0.79294 | 0.00060 | 1.00003 | 43,151 | 37,824 | 86,304 |
+| Negative, acquired | 0.29412 | 0.29279 | 0.00215 | 1.00004 | 44,688 | — | 397,609 |
+| Negative, infectious | 0.11765 | 0.11545 | 0.00150 | 1.00003 | 45,269 | — | 402,785 |
+| Missed, acquired | 0.50000 | 0.49696 | 0.00176 | 0.99997 | 80,959 | — | 789,413 |
+| Missed, infectious | 0.37500 | 0.37133 | 0.00170 | 0.99998 | 81,134 | — | 791,116 |
+| Interacting, acquired | 0.52307 | 0.52448 | 0.00336 | 1.00015 | 22,107 | — | 48,738 |
+| Interacting, infectious | 0.27960 | 0.28246 | 0.00286 | 1.00025 | 24,816 | — | 54,709 |
+| Interacting, jumps | 0.86550 | 0.86829 | 0.00701 | 1.00022 | 20,433 | 22,107 | 45,047 |
+| Interacting, first time capped at T | 1.04397 | 1.04115 | 0.00270 | 1.00027 | 21,431 | — | 47,248 |
+| Lower sensitivity, acquired | 0.64939 | 0.64997 | 0.00247 | 1.00002 | 37,417 | — | 81,137 |
+| Lower sensitivity, infectious | 0.44915 | 0.45221 | 0.00263 | 1.00009 | 35,949 | — | 77,953 |
+| Uncertain, external rate | 0.43926 | 0.43792 | 0.00188 | 1.00011 | 29,467 | 31,276 | 59,324 |
+| Uncertain, sensitivity | 0.79252 | 0.79294 | 0.00060 | 1.00003 | 43,151 | 37,824 | 86,873 |
 
 For the uncertain model the priors are `Gamma(2, 0.25)` on the acquisition
 rate and `Beta(8, 2)` on sensitivity. The four initial rates range from
@@ -130,10 +133,10 @@ ESS/s includes extraction of those probabilities or links.
 
 | Fit and quantity | Exact | Estimate | MCSE | R̂ | Bulk ESS | Tail ESS | ESS/s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Conventional, A first | 0.500 | 0.49958 | 0.00177 | 1.00001 | 79,679 | — | 1,226,891 |
-| Conventional, B infected A | 0.495 | 0.49542 | 0.00175 | 1.00001 | 79,679 | — | 339,508 |
-| TN, A first | 0.500 | 0.50341 | 0.00177 | 0.99999 | 79,644 | — | 282,460 |
-| TN, B infected A | 0.495 | 0.49183 | 0.00177 | 0.99999 | 79,414 | — | 278,198 |
+| Conventional, A first | 0.500 | 0.49957 | 0.00177 | 1.00001 | 79,679 | — | 1,257,955 |
+| Conventional, B infected A | 0.495 | 0.49542 | 0.00175 | 1.00001 | 79,679 | — | 377,332 |
+| TN, A first | 0.500 | 0.50341 | 0.00177 | 0.99999 | 79,644 | — | 647,687 |
+| TN, B infected A | 0.495 | 0.49188 | 0.00177 | 1.00000 | 79,555 | — | 629,128 |
 
 Visual checks of the four traces for all seven fixtures showed overlapping
 block means, with occasional excursions in the interacting model. The
@@ -141,9 +144,79 @@ largest R̂ was 1.00027. All comparisons to a reference passed the
 predefined six-MCSE tolerance. The small systems and short production
 times make the throughput figures specific to these fixtures.
 
+## Follow two links through a recurrent episode
+
+The [recurrent-source script](recurrent_sources.jl) uses the interacting
+example at sensitivity 0.8. Call the hidden person A and the known person
+B. In this fixture, the exact probability that A infected B is 0.135538.
+The probability of **A₁ → B₁ → A₂** is 0.008517. It includes draws with
+no A episode or just one in the denominator. A later acquisition by A
+does not invalidate the two specified links.
+
+The [reference calculation](../test/interaction_oracle.jl) restricts the
+pre-B paths to A's first infectious episode at B's acquisition and
+multiplies by the conditional probability 2/3 that A was B's source.
+After that instant A must recover, then acquire from B. An external
+second acquisition competes at rate 0.5 and rules out the specified
+links. The calculation tracks the two possible final states after a
+successful return and applies the final negative-test likelihood.
+
+Three workflows target these same quantities.
+
+- **Retrospective** uses `WholePath()` in a conventional fit and computes
+  source probabilities for each retained path.
+- **Temporary** adds `WithSources(ShiftTime(0.25))` to each conventional
+  sweep. It discards the temporary links before retaining the draw.
+- **Retained** uses `WholePath()` followed by `ShiftTime(0.25)` in a TN
+  fit. It checks whether both links are present in the same sampled network.
+
+The first two estimates average the product of the two conditional
+probabilities **within each draw**. The product is zero when either
+required episode is absent. Multiplying two means across draws would
+lose the dependence on timing and occurrence.
+
+The run used seed 81926 and the four starts described above. Each chain
+ran 1,000 warmup and 50,000 production sweeps. Times are seconds across
+all four chains. Extraction includes all four requested summaries. Saved
+fits occupied 60.5 MB, 60.5 MB and 83.3 MB, respectively.
+
+| Workflow | Dry run | Setup | Warmup | Production | Extraction | Matched sweeps per chain |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Retrospective | 4.283 | 0.00074 | 0.027 | 1.335 | 0.498 | 50,000 |
+| Temporary | 1.261 | 0.00087 | 0.050 | 2.668 | 0.665 | 27,495 |
+| Retained | 1.585 | 0.00059 | 0.031 | 1.827 | 0.119 | 47,091 |
+
+For comparable cost we take prefixes of each run using its measured
+average time per sweep, including extraction, up to a common 1.833 s.
+
+| Workflow | Quantity | Estimate | MCSE | R̂ | Bulk ESS | Tail ESS | ESS/s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Retrospective | A acquired | 0.524095 | 0.002148 | 1.00001 | 54,036 | — | 29,481 |
+| Retrospective | A infectious | 0.278915 | 0.001792 | 1.00002 | 62,596 | — | 34,152 |
+| Retrospective | A infected B | 0.137163 | 0.001336 | 1.00009 | 40,697 | — | 22,204 |
+| Retrospective | A₁ → B₁ → A₂ | 0.009018 | 0.000277 | 1.00006 | 51,194 | 51,194 | 27,931 |
+| Temporary | A acquired | 0.527205 | 0.002867 | 1.00011 | 30,324 | — | 16,544 |
+| Temporary | A infectious | 0.281988 | 0.002443 | 1.00013 | 33,928 | — | 18,511 |
+| Temporary | A infected B | 0.139074 | 0.001651 | 1.00007 | 26,903 | — | 14,678 |
+| Temporary | A₁ → B₁ → A₂ | 0.008337 | 0.000341 | 1.00010 | 31,200 | 31,200 | 17,022 |
+| Retained | A acquired | 0.523932 | 0.002194 | 1.00011 | 51,823 | — | 28,274 |
+| Retained | A infectious | 0.279082 | 0.001838 | 1.00004 | 59,547 | — | 32,489 |
+| Retained | A infected B | 0.138567 | 0.001380 | 1.00009 | 62,669 | — | 34,192 |
+| Retained | A₁ → B₁ → A₂ | 0.008876 | 0.000305 | 1.00002 | 94,480 | 94,480 | 51,548 |
+
+The traces of block means overlap across chains. For the rare two-link
+event some blocks have no occurrences and others show short spikes.
+All three matched estimates for the two-link event are within two MCSEs
+of the reference. The largest difference across all 12 matched estimates
+is 2.19 MCSEs. For the rare event, both the 5th and 95th percentiles
+are zero. The corresponding indicators coincide and have the same ESS.
+For the other three outcomes, the upper indicator is constant and tail
+ESS is undefined. These measurements compare complete
+workflows with different moves and estimators on a small example.
+
 ## SIR infection order on the notebook data
 
-The [SIR comparison](sir_validation.jl) uses the merged package, the
+The [SIR comparison](sir_validation.jl) reuses the
 notebook's 100-person simulation with seed 11235, the same two delay
 distributions with forcing and the same five-day bounds. The first
 initialization stream continues the data-generating stream. The other
@@ -155,39 +228,39 @@ to 2.5579. Both use `SIRTimeGibbs(link_rate=1.0)`. One also attempts
 The script checks the frozen covariances and replays stored draws at
 intervals of 100 sweeps.
 
-Compilation and a short dry run took 5.83 s, then shared initialization
-took 7.77 s. The linked-only run used 16.29 s for warmup and 73.04 s for
-9,000 production sweeps per chain. With reversals, warmup took 17.68 s
-and 8,000 production sweeps took 71.97 s. Retained fits occupied 191.1 MB
+Compilation and a short dry run took 6.23 s, then shared initialization
+took 7.89 s. The linked-only run used 16.72 s for warmup and 73.77 s for
+9,000 production sweeps per chain. With reversals, warmup took 17.80 s
+and 8,000 production sweeps took 71.78 s. Retained fits occupied 191.1 MB
 and 174.7 MB respectively. The following comparison uses a common
-production budget of about 72 seconds, retaining the first 8,868 and
+production budget of about 72 seconds, retaining the first 8,757 and
 8,000 sweeps per chain according to the measured mean cost per sweep.
 
 | Quantity | Moves | Mean | MCSE | R̂ | Bulk ESS | Tail ESS | ESS/s |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Outside hazard | Linked | 0.0001605 | 0.0000033 | 1.0050 | 1,579 | 1,839 | 21.9 |
-| Outside hazard | With reversals | 0.0001592 | 0.0000033 | 1.0017 | 1,593 | 1,639 | 22.1 |
-| Distance exponent | Linked | 3.8001 | 0.00309 | 1.0036 | 1,741 | 2,822 | 24.2 |
-| Distance exponent | With reversals | 3.8047 | 0.00287 | 1.0022 | 1,993 | 2,830 | 27.7 |
-| Removal coefficient | Linked | 0.09871 | 0.00023 | 1.0018 | 2,246 | 3,126 | 31.2 |
+| Outside hazard | Linked | 0.0001609 | 0.0000033 | 1.0051 | 1,567 | 1,805 | 21.8 |
+| Outside hazard | With reversals | 0.0001592 | 0.0000033 | 1.0017 | 1,593 | 1,639 | 22.2 |
+| Distance exponent | Linked | 3.8008 | 0.00309 | 1.0041 | 1,737 | 3,004 | 24.2 |
+| Distance exponent | With reversals | 3.8047 | 0.00287 | 1.0022 | 1,993 | 2,830 | 27.8 |
+| Removal coefficient | Linked | 0.09873 | 0.00023 | 1.0019 | 2,212 | 3,099 | 30.8 |
 | Removal coefficient | With reversals | 0.09882 | 0.00024 | 1.0034 | 2,106 | 2,670 | 29.3 |
-| Mean infection time | Linked | 19.9203 | 0.00262 | 1.0013 | 4,053 | 10,095 | 56.3 |
-| Mean infection time | With reversals | 19.9261 | 0.00244 | 1.0006 | 4,519 | 10,254 | 62.8 |
-| Time of 22 | Linked | 6.1809 | 0.06354 | 1.0402 | 115 | 1,257 | 1.60 |
-| Time of 22 | With reversals | 6.1127 | 0.00664 | 1.0001 | 12,254 | 18,667 | 170.3 |
-| Time of 22 minus 83 | Linked | 0.16774 | 0.07208 | 1.1233 | 37 | 191 | 0.51 |
-| Time of 22 minus 83 | With reversals | 0.11086 | 0.00387 | 1.0004 | 14,495 | 26,643 | 201.4 |
-| 22 first | Linked | 0.33460 | 0.09673 | 1.2108 | 24 | — | 0.33 |
-| 22 first | With reversals | 0.40934 | 0.00454 | 1.0006 | 11,721 | — | 162.9 |
-| 22 infected 83 | Linked | 0.33085 | 0.09633 | 1.2099 | 24 | — | 0.33 |
-| 22 infected 83 | With reversals | 0.40644 | 0.00450 | 1.0006 | 11,898 | — | 165.3 |
-| 83 infected 22 | Linked | 0.65612 | 0.09672 | 1.2059 | 24 | — | 0.34 |
-| 83 infected 22 | With reversals | 0.58425 | 0.00452 | 1.0006 | 11,872 | — | 165.0 |
+| Mean infection time | Linked | 19.9200 | 0.00264 | 1.0012 | 3,997 | 10,022 | 55.7 |
+| Mean infection time | With reversals | 19.9261 | 0.00244 | 1.0006 | 4,519 | 10,254 | 63.0 |
+| Time of 22 | Linked | 6.1827 | 0.06430 | 1.0406 | 113 | 1,222 | 1.58 |
+| Time of 22 | With reversals | 6.1127 | 0.00664 | 1.0001 | 12,254 | 18,667 | 170.7 |
+| Time of 22 minus 83 | Linked | 0.16954 | 0.07229 | 1.1234 | 37 | 185 | 0.51 |
+| Time of 22 minus 83 | With reversals | 0.11086 | 0.00387 | 1.0004 | 14,495 | 26,643 | 201.9 |
+| 22 first | Linked | 0.33251 | 0.09693 | 1.2109 | 24 | — | 0.33 |
+| 22 first | With reversals | 0.40934 | 0.00454 | 1.0006 | 11,721 | — | 163.3 |
+| 22 infected 83 | Linked | 0.32874 | 0.09653 | 1.2101 | 24 | — | 0.33 |
+| 22 infected 83 | With reversals | 0.40644 | 0.00450 | 1.0006 | 11,898 | — | 165.8 |
+| 83 infected 22 | Linked | 0.65816 | 0.09696 | 1.2062 | 24 | — | 0.33 |
+| 83 infected 22 | With reversals | 0.58425 | 0.00452 | 1.0006 | 11,872 | — | 165.4 |
 
 **The linked-only case order and source estimates mix poorly.** The
 traces stay in one order for thousands of sweeps while the mean date
 looks stable. The four estimates of the probability that 22 came first
-are 0.413, 0.147, 0.126 and 0.653. These discrepancies make the pooled
+are 0.418, 0.148, 0.115 and 0.648. These discrepancies make the pooled
 estimates and their reported MCSEs unreliable. With reversals the order
 traces repeatedly cross and the four estimates are 0.405, 0.415, 0.401
 and 0.417. Across the full runs, three of 99 individual dates had

@@ -296,6 +296,12 @@ treats the support constraint as source evidence and retains the epidemic
 density. It does not correct for a sampling design that excluded
 outbreaks according to the network.
 
+For reproducible draws, `sample_sources` considers external pressure
+first, followed by the supplied candidate list, or by the roster in
+index order when all pairs are considered. Renumbering the occurrences
+preserves this order. Reordering candidates can change the parents
+selected from the same random stream while preserving their probabilities.
+
 Fit `marginal` to integrate out sources or `joint` to keep them with
 each draw. The same visit results and priors can be used either way.
 
