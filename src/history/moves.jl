@@ -113,14 +113,41 @@ _move_kind(::ResampleSources, problem) = :gibbs
 _move_kind(move::WithSources, problem) = _move_kind(move.move, problem)
 _move_kind(move::UpdateParameters, problem) = move.update === nothing ? :mh : :callback
 
+function _propose_edit(work, problem, draw, h)
+  _allowed_path(problem, h) || return nothing
+  if problem.model.conditioning === :legacy
+    _same_marks(draw.history, h) || return nothing
+  end
+  change = _edit_score!(work, problem, draw, h)
+  change === nothing && return nothing
+  _supported(problem, h, draw.parameters, change.score) || return nothing
+  return change
+end
+
 # Check every component of an edit with specified parents. A proposal
 # never mutates the current state or installs its scratch data on rejection.
-function _rescore(work, problem, draw, h, links=draw.sources)
+function _joint_edit(work, problem, draw, h, links)
+  change = _propose_edit(work, problem, draw, h)
+  change === nothing && return nothing
   p = draw.parameters
-  score = _candidate(work, problem, h, p, draw)
-  score === nothing && return nothing
-  joint = _joint_score(problem.model, h, p, links, score)
-  return isfinite(sum(joint)) ? HistoryDraw(h, p, links, joint) : nothing
+  joint = _joint_score(problem.model, h, p, links, change.score)
+  isfinite(sum(joint)) || return nothing
+  ratio = (change.epidemic + change.observation) +
+          (joint.source - draw.score.source) + (joint.genetic - draw.score.genetic)
+  return HistoryDraw(h, p, links, joint), ratio
+end
+
+function _rescore(work, problem, draw, h, links=draw.sources)
+  result = _joint_edit(work, problem, draw, h, links)
+  return result === nothing ? nothing : first(result)
+end
+
+function _accept_edit(rng, work, problem, draw, h, links, logcorrection)
+  result = _joint_edit(work, problem, draw, h, links)
+  result === nothing && return _infeasible(work, draw)
+  proposed, ratio = result
+  log(rand(rng)) < ratio + logcorrection || return _rejected(work, draw)
+  return _accepted(work, proposed)
 end
 
 # In a marginal update, the conditional distribution of TN links is
@@ -133,19 +160,22 @@ end
 # The path proposal sees no links. With genetic data it proposes all
 # assignments from the normalized epidemic weights in each direction.
 # Exactly those joint source terms cancel. The genetic likelihood remains.
-function _path_accept(rng, work, problem, draw, proposed, logcorrection)
+function _path_accept(rng, work, problem, draw, proposed, logcorrection; conditional=false)
   m, p, old = problem.model, draw.parameters, draw.score
-  score = _candidate(work, problem, proposed, p, draw)
-  score === nothing && return _infeasible(work, _restore(rng, m, draw))
-  correction = logcorrection isa Real ? logcorrection : logcorrection(score)
+  change = _propose_edit(work, problem, draw, proposed)
+  change === nothing && return _infeasible(work, _restore(rng, m, draw))
+  score = change.score
+  correction = logcorrection isa Real ? logcorrection : logcorrection()
   isfinite(correction) || return _infeasible(work, _restore(rng, m, draw))
   if m isa EpidemicModel{PhyloILM}
     candidate = _complete(rng, m, proposed, p, score)
     isfinite(sum(candidate.score)) || return _infeasible(work, draw)
     score = candidate.score
   end
-  ratio = ((score.epidemic - old.epidemic) + correction) +
-          (score.observation - old.observation) + (score.genetic - old.genetic)
+  # Uniformization is reversible for the epidemic and visit factors.
+  # Cancel its epidemic ratio exactly, including in a genetic fit.
+  epidemic = conditional ? 0.0 : change.epidemic
+  ratio = (epidemic + correction) + change.observation + (score.genetic - old.genetic)
   if log(rand(rng)) < ratio
     state = m isa EpidemicModel{PhyloILM} ? candidate : _complete(rng, m, proposed, p, score)
     return _accepted(work, state)
@@ -163,13 +193,15 @@ supported state with a fresh score and, in a TN-ILM, all source links.
 Preserve fixed paths and any explicit jump bound on hidden paths.
 """
 function apply_move(rng, ::ResamplePath, problem, draw, work)
+  problem.model.conditioning === :fixed ||
+    throw(ArgumentError("ResamplePath requires fixed follow-up"))
   m, h, p = problem.model, draw.history, draw.parameters
   isempty(problem.hidden) && return _infeasible(work, _restore(rng, m, draw))
   i = rand(rng, problem.hidden)
   proposed = _propagate(rng, work, m, p, problem.nmax, i, h; fitting=true)
   # The fixed person-selection probability cancels. Jump times are
   # already ordered and marks discrete, so no Jacobian is needed.
-  function correction(score)
+  function correction()
     forward = _path_logdensity!(work, m, proposed, p, i)
     reverse = _path_logdensity!(work, m, h, p, i)
     return reverse - forward
@@ -255,10 +287,7 @@ function apply_move(rng, move::ShiftEventTime, problem, draw, work)
   isempty(options) && return _infeasible(work, draw)
   e = rand(rng, options)
   hnew = _time_edit(h, e, e.time + move.width * randn(rng))
-  proposed = _rescore(work, problem, draw, hnew)
-  proposed === nothing && return _infeasible(work, draw)
-  log(rand(rng)) < sum(proposed.score) - sum(draw.score) || return _rejected(work, draw)
-  return _accepted(work, proposed)
+  return _accept_edit(rng, work, problem, draw, hnew, draw.sources, 0.0)
 end
 
 function apply_move(rng, ::ResampleSources, problem, draw, work)

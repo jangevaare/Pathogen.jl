@@ -438,6 +438,8 @@ function _conditional_history(rng, work, problem, h, p, i, indices, requirements
 end
 
 function apply_move(rng, move::ConditionalPath, problem, draw, work)
+  problem.model.conditioning === :fixed ||
+    throw(ArgumentError("ConditionalPath requires fixed follow-up"))
   isempty(problem.hidden) && return _path_accept(rng, work, problem, draw, nothing, 0.0)
   h, p, m = draw.history, draw.parameters, problem.model
   allunique(_time_key(e.time) for e in h) ||
@@ -452,13 +454,7 @@ function apply_move(rng, move::ConditionalPath, problem, draw, work)
                                   max_grid=move.max_grid)
   proposed === nothing && return _path_accept(rng, work, problem, draw, nothing, 0.0)
   visitdiff = _path_visit_score(h, visits, i, indices) - _path_visit_score(proposed, visits, i, indices)
-  if m.conditioning === :fixed
-    correction = score -> draw.score.epidemic - score.epidemic + visitdiff
-  else
-    correction = _path_logdensity!(work, m, h, p; conditioning=:fixed) -
-                 _path_logdensity!(work, m, proposed, p; conditioning=:fixed) + visitdiff
-  end
-  return _path_accept(rng, work, problem, draw, proposed, correction)
+  return _path_accept(rng, work, problem, draw, proposed, visitdiff; conditional=true)
 end
 
 function _move_kind(::ConditionalPath, problem)

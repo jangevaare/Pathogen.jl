@@ -154,14 +154,6 @@ function _draw_translation(rng, problem, h, selected, width)
   return proposed, log(upper - lower) - log(reverse_upper - reverse_lower)
 end
 
-function _accept_network_move(rng, work, problem, draw, h, links, logcorrection)
-  proposed = _rescore(work, problem, draw, h, links)
-  proposed === nothing && return _infeasible(work, draw)
-  ratio = sum(proposed.score) - sum(draw.score) + logcorrection
-  log(rand(rng)) < ratio || return _rejected(work, draw)
-  return _accepted(work, proposed)
-end
-
 function apply_move(rng, move::LinkedShift, problem, draw, work)
   links = _joint_links(draw)
   isempty(links) && return _infeasible(work, draw)
@@ -174,7 +166,7 @@ function apply_move(rng, move::LinkedShift, problem, draw, work)
   selected = _episode_events(h, episodes)
   proposed, correction = _draw_translation(rng, problem, h, selected, move.width)
   proposed === nothing && return _infeasible(work, draw)
-  return _accept_network_move(rng, work, problem, draw, proposed, links, correction)
+  return _accept_edit(rng, work, problem, draw, proposed, links, correction)
 end
 
 function _reverse_episodes(h, links, link, selected)
@@ -224,7 +216,7 @@ function apply_move(rng, ::ReverseTransmission, problem, draw, work)
   # Choosing the old parent as the new child undoes the proposal. Swapping
   # the two acquisition dates in acquisition-plus-offset coordinates has
   # unit absolute Jacobian. The uniform acquisition count cancels.
-  return _accept_network_move(rng, work, problem, draw, proposed, revised, 0.0)
+  return _accept_edit(rng, work, problem, draw, proposed, revised, 0.0)
 end
 
 function _transmission_subtree(links, root)
@@ -289,5 +281,5 @@ function apply_move(rng, move::SubtreeMove, problem, draw, work)
   revised = copy(links)
   revised[index] = Transmission(root, parent)
   correction += log(length(options)) - log(length(reverse_options))
-  return _accept_network_move(rng, work, problem, draw, proposed, revised, correction)
+  return _accept_edit(rng, work, problem, draw, proposed, revised, correction)
 end

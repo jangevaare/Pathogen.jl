@@ -49,7 +49,9 @@ paths. Observation data never implicitly fix a person's infection status.
 An optional finite `nmax` restricts the target to at most that many jumps
 per hidden person. Exceeding it rejects a proposal. Fixed paths are exempt.
 Use `constraints` for [`EventWindow`](@ref) bounds or exact dates on just
-part of a person's path.
+part of a person's path. Under `conditioning=:legacy` supply a complete
+history to `start!`. Only the times of its given transitions can change.
+Use fixed follow-up to infer whether an episode occurred.
 
 `parameters` contains fixed values and starting values. A named independent
 continuous prior in `priors` makes that scalar parameter uncertain. Rate and
@@ -94,28 +96,40 @@ function _within_limit(problem, h)
   return all(i -> h.offsets[i+1] - h.offsets[i] <= problem.nmax, problem.hidden)
 end
 
+# Legacy conditioning omits the waiting law of the first jump. It is
+# defined for an observed set of jumps, not for comparing event counts.
+function _same_marks(a, b)
+  a.offsets == b.offsets || return false
+  for k in eachindex(a.order)
+    a.events[a.order[k]].transition == b.events[b.order[k]].transition || return false
+  end
+  return true
+end
+
 # The first supported start defines the data for people with known paths.
 # Ignore arbitrary editing IDs when checking a dispersed start or a replay.
 function _same_fixed_paths(fit, h)
   problem = fit.problem
   isempty(fit.markov_chains) && return true
-  length(problem.hidden) == length(problem.model.initial) && return true
   reference = first(first(fit.markov_chains).draws).history
+  problem.model.conditioning === :legacy && !_same_marks(reference,h) && return false
+  length(problem.hidden) == length(problem.model.initial) && return true
   hidden = Set(problem.hidden)
   fixed(path) = [(e.individual, e.transition, e.time) for e in path if !(e.individual in hidden)]
   return fixed(reference) == fixed(h)
 end
 
-function _candidate(work, problem, h, p, previous=nothing)
-  h === nothing && return nothing
-  _within_limit(problem, h) && _satisfies(h, problem.constraints) || return nothing
-  score = if previous === nothing
-    _score!(work, problem.model, h, p, problem.law, problem.data, problem.priors; incremental=true)
-  else
-    _edit_score!(work, problem, previous, h)
-  end
-  isfinite(_marginal(score)) && _has_support(problem.model, h, p) || return nothing
-  return score
+function _allowed_path(problem, h)
+  return h !== nothing && _within_limit(problem, h) && _satisfies(h, problem.constraints)
+end
+
+_supported(problem, h, p, score) = isfinite(_marginal(score)) && _has_support(problem.model, h, p)
+
+function _candidate(work, problem, h, p)
+  _allowed_path(problem, h) || return nothing
+  score = _score!(work, problem.model, h, p, problem.law, problem.data, problem.priors;
+                  incremental=true)
+  return _supported(problem, h, p, score) ? score : nothing
 end
 
 # A collapsed update in a joint chain must restore the current conditional
@@ -154,6 +168,9 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
   m = problem.model
   work = LikelihoodWorkspace(m)
   guided = initializer isa GuidedStart
+  if m.conditioning === :legacy && (guided || history === nothing)
+    throw(ArgumentError("Legacy conditioning needs a supplied history with fixed events. Use fixed follow-up to sample event counts."))
+  end
   guided || initializer === :simulation ||
     throw(ArgumentError("Choose GuidedStart() or :simulation as the initializer"))
   if history === nothing
@@ -368,7 +385,15 @@ end
 function _default_moves(problem, risk_update, split_parameters)
   # An unconstrained forward simulation would miss an exact date
   # with probability one, leaving even the person's free dates fixed.
-  steps = _hidden_pins(problem) ? (ConditionalPath(),) : (ResamplePath(),)
+  model = problem.model
+  steps = if model.conditioning === :legacy
+    width = (model.window[2] - model.window[1]) / 20
+    (ShiftEventTime(max(width, nextfloat(0.0))),)
+  elseif _hidden_pins(problem)
+    (ConditionalPath(),)
+  else
+    (ResamplePath(),)
+  end
   if split_parameters
     problem.model isa EpidemicModel{PhyloILM} ||
       throw(ArgumentError("split_parameters requires PhyloILM"))
@@ -387,7 +412,9 @@ function _default_moves(problem, risk_update, split_parameters)
   elseif risk_update !== nothing
     throw(ArgumentError("A parameter transition needs at least one prior"))
   end
-  return problem.model isa EpidemicModel{PhyloILM} ? (steps..., ResampleSources()) : steps
+  redraw = model isa EpidemicModel{PhyloILM} ||
+           (model isa EpidemicModel{TNILM} && model.conditioning === :legacy)
+  return redraw ? (steps..., ResampleSources()) : steps
 end
 
 function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false,
@@ -430,6 +457,8 @@ Run `n` complete sweeps of each chain. Retain initialization and every
 current state always advances, including on a distributed worker. Each move returns a
 complete state. The default path move is [`ResamplePath`](@ref), or
 [`ConditionalPath`](@ref) if any hidden path has an exact event date.
+Legacy conditioning keeps the event set fixed and uses
+[`ShiftEventTime`](@ref) with a standard deviation of 5% of the window.
 The default parameter proposal draws from the priors.
 A supplied `risk_update(rng, logdensity, current)` replaces that transition.
 Its vector follows prior order and integrates out sources when possible.

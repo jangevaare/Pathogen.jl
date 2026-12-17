@@ -68,3 +68,48 @@ end
   @test next.score.observation != state.score.observation
   @test next.score ≈ replay(fit, next)
 end
+
+# Make the accept/reject boundary independent of the Julia RNG version.
+struct EditTestRNG <: AbstractRNG end
+Random.rand(::EditTestRNG) = 0.8
+
+@testset "Small log ratios survive a large constant hazard" begin
+  m = EpidemicModel(ILM, DiseaseGraph(SI), Population(DataFrame(id=1:2)), [:S,:S],
+                    (0,1), (infection=[1.0,1e20],))
+  fit = MCMC(m; hidden=[1])
+  h = History(m.graph, m.initial, m.window)
+  proposed = History(m.graph, m.initial, m.window, [Event(1,1,:infection,0.25)])
+  start!(StableRNG(18), fit; history=h)
+  work = LikelihoodWorkspace(m)
+  draw = first(fit.markov_chains).current
+  @test replay(m, proposed).epidemic == draw.score.epidemic
+  # The independence proposal matches the conditional law. The change
+  # in log density (+0.75) cancels the reverse proposal term exactly.
+  next = Pathogen._path_accept(EditTestRNG(), work, fit.problem, draw, proposed, -0.75)
+  @test next.history.events == proposed.events
+  @test work.outcome == :accepted
+  later = retime(proposed, 1, 0.85)
+  # Delaying the jump loses 0.6. A uniform of 0.8 must reject.
+  @test Pathogen._accept_edit(EditTestRNG(), work, fit.problem, next, later, nothing, 0.0) === next
+  @test work.outcome == :rejected
+end
+
+@testset "First-jump conditioning keeps the observed event set fixed" begin
+  for T in (1.0,24.0)
+    m = EpidemicModel(ILM, DiseaseGraph(SI), Population(DataFrame(id=[1])), [:S],
+                      (0,T), (infection=1/T,); conditioning=:legacy)
+    fit = MCMC(m)
+    empty = History(m.graph, m.initial, m.window)
+    known = History(m.graph, m.initial, m.window, [Event(1,1,:infection,T/2)])
+    @test sum(replay(m, empty)) == sum(replay(m, known)) == 0.0
+    @test_throws ArgumentError start!(fit)
+    start!(StableRNG(98), fit; history=known)
+    @test_throws ArgumentError start!(fit; history=empty)
+    @test_throws ArgumentError iterate!(fit, 1; moves=(ConditionalPath(),))
+    @test_throws ArgumentError iterate!(fit, 1; moves=(ResamplePath(),))
+    iterate!(fit, 5)
+    rows = first(fit.markov_chains).draws
+    @test all(d -> length(d.history) == 1 && d.score == replay(fit,d), rows)
+    @test any(d -> first(d.history).time != T/2, rows)
+  end
+end

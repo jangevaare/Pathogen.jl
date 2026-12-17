@@ -161,9 +161,10 @@ end
 function _observation_edit(problem, draw, proposed, edited)
   p, h = draw.parameters, draw.history
   if problem.observation_index === nothing
-    return observation_loglikelihood(proposed, problem.law, problem.data, p)
+    score = observation_loglikelihood(proposed, problem.law, problem.data, p)
+    return score, score - draw.score.observation
   end
-  score = draw.score.observation
+  difference = _RateSum()
   for component in problem.observation_index, i in edited
     law = component.law
     if law isa VisitSchedule
@@ -171,19 +172,24 @@ function _observation_edit(problem, draw, proposed, edited)
         t = law.visits[k][2]
         old, new = state_at(h, i, t), state_at(proposed, i, t)
         old === new && continue
-        score += _visit_logprob(law, component.data, k, new, p) -
-                 _visit_logprob(law, component.data, k, old, p)
+        increase = _visit_logprob(law, component.data, k, new, p) -
+                   _visit_logprob(law, component.data, k, old, p)
+        isfinite(increase) || return -Inf, -Inf
+        difference = _add_rate(difference, increase)
       end
     else
-      score += _personal_reports(proposed, component, i, p) - _personal_reports(h, component, i, p)
+      increase = _personal_reports(proposed, component, i, p) - _personal_reports(h, component, i, p)
+      isfinite(increase) || return -Inf, -Inf
+      difference = _add_rate(difference, increase)
     end
   end
-  return score
+  delta = _value(difference)
+  return draw.score.observation + delta, delta
 end
 
-# The local calculation uses the same parameters throughout the edit.
-# Source weights and sequence trees are reconstructed after the epidemic
-# calculation, even if paths eventually return to the same disease states.
+# Keep the differences for acceptance even when adding a change to a
+# very large log density rounds back to its old value. Assignments and
+# sequence trees are reconstructed separately for the proposed path.
 function _edit_score!(work, problem, draw, h)
   m, p = problem.model, draw.parameters
   if m.conditioning === :fixed && h.ties === :reject && draw.history.ties === :reject
@@ -191,16 +197,19 @@ function _edit_score!(work, problem, draw, h)
     if table !== nothing
       edited = BitSet()
       delta = _edit_delta(m, p, draw.history, h, table, edited)
-      delta == -Inf && return HistoryScore(-Inf, 0, 0, draw.score.prior, 0)
+      delta == -Inf && return nothing
       old = draw.score.epidemic
       result = old + delta
       # Rebuild if catastrophic cancellation could conceal a residual.
       if isfinite(result) && !_cancellation(abs(old), abs(result))
         table.edits += 1
-        observed = _observation_edit(problem, draw, h, edited)
-        return HistoryScore(result, 0, observed, draw.score.prior, 0)
+        observed, difference = _observation_edit(problem, draw, h, edited)
+        score = HistoryScore(result, 0, observed, draw.score.prior, 0)
+        return (score=score, epidemic=delta, observation=difference)
       end
     end
   end
-  return _score!(work, m, h, p, problem.law, problem.data, problem.priors; incremental=true)
+  score = _score!(work, m, h, p, problem.law, problem.data, problem.priors; incremental=true)
+  return (score=score, epidemic=score.epidemic - draw.score.epidemic,
+          observation=score.observation - draw.score.observation)
 end
