@@ -38,6 +38,8 @@ function _propagate(rng, work, m, p, nmax, person=0, fixed=nothing; fitting=fals
   # bound applies per person, whereas the simulation safety limit is global.
   counts = fitting && person == 0 && nmax < typemax(Int) ? zeros(Int, length(m.initial)) : nothing
   proposed = 0
+  table = person == 0 ? _configure!(work.updates, m) : nothing
+  table === nothing || _fill_table!(table, m, p, work, period)
   while time < stop
     while fixed !== nothing && j <= length(fixed) && fixed.events[j].individual == person
       j += 1
@@ -45,12 +47,17 @@ function _propagate(rng, work, m, p, nmax, person=0, fixed=nothing; fitting=fals
     other = fixed === nothing || j > length(fixed) ? Inf : fixed.events[j].time
     change = _next_change(m, period)
     boundary = min(stop, change, other)
-    total = _rates!(work, m, p, period, person)
+    total = table === nothing ? _rates!(work, m, p, period, person) : _table_total(table)
     jump = total == 0 ? Inf : time + randexp(rng) / total
     if jump < boundary
       jump > time || throw(ArgumentError("Jump times are indistinguishable at this precision"))
-      k = _next_exit(rng, work, total)
-      i, edge = work.person[k], m.graph.transitions[work.edge[k]]
+      if table === nothing
+        k = _next_exit(rng, work, total)
+        i, edge = work.person[k], m.graph.transitions[work.edge[k]]
+      else
+        i, k = _draw_table_exit(rng, table, m, p, work.states, period, total)
+        edge = m.graph.transitions[k]
+      end
       proposed += 1
       if counts !== nothing
         counts[i] += 1
@@ -63,12 +70,19 @@ function _propagate(rng, work, m, p, nmax, person=0, fixed=nothing; fitting=fals
         nextid += 1
       end
       push!(events, Event(nextid, i, edge.name, jump))
-      work.states[i] = edge.to
+      if table === nothing
+        work.states[i] = edge.to
+      else
+        _table_jump!(table, m, p, work.states, period, i, edge)
+      end
       nextid += 1
       time = jump
     else
       time = boundary
-      change == time && (period += 1)
+      if change == time
+        period += 1
+        table === nothing || _fill_table!(table, m, p, work, period)
+      end
       if other == time
         e = fixed.events[j]
         push!(events, e)

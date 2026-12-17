@@ -173,7 +173,7 @@ function _time_segments(pieces)
   for k in reverse(eachindex(pieces))
     suffix[k] = suffix[k+1] + pieces[k].after
   end
-  segments = _SIRSegment[]
+  segments = _TimeSegment[]
   prefix, exposure = 0.0, _RateSum()
   for (k, piece) in enumerate(pieces)
     width = piece.right - piece.left
@@ -188,7 +188,7 @@ function _time_segments(pieces)
     if isfinite(factors)
       peak = slope > 0 ? next_exposure : exposure
       mass = _add_rate(_add_rate(peak, factors), _time_logscale(slope, width))
-      push!(segments, _SIRSegment(piece.left, piece.right, slope, mass))
+      push!(segments, _TimeSegment(piece.left, piece.right, slope, mass))
     end
     prefix += piece.before
     exposure = next_exposure
@@ -216,30 +216,10 @@ function _wide_time_segments(pieces, suffix)
     prefix += piece.before
     exposure = next_exposure
   end
-  isempty(masses) && return _SIRSegment[]
+  isempty(masses) && return _TimeSegment[]
   best = maximum(row -> row[3], masses)
-  return [_SIRSegment(p.left, p.right, slope, _RateSum(Float64(peak - best), scale))
+  return [_TimeSegment(p.left, p.right, slope, _RateSum(Float64(peak - best), scale))
           for (p, slope, peak, scale) in masses]
-end
-
-function _draw_conditional_time(rng, segments)
-  isempty(segments) && return nothing
-  best = first(segments).logmass
-  for s in segments
-    _log_difference(s.logmass, best) > 0 && (best = s.logmass)
-  end
-  probabilities = Weights([exp(_log_difference(s.logmass, best)) for s in segments])
-  segment = sample(rng, segments, probabilities)
-  return _truncated_exponential_time(segment.left, segment.right, segment.slope, rand(rng))
-end
-
-function _truncated_exponential_time(left, right, slope, u)
-  width = right - left
-  magnitude = abs(slope)
-  z = magnitude * width
-  distance = z <= eps(Float64) ? u * width : -log1p(u * expm1(-z)) / magnitude
-  time = slope > 0 ? right - distance : left + distance
-  return left < time < right ? time : nothing
 end
 
 function _nonlinear_time_score(problem, draw)

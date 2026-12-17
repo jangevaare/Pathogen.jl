@@ -61,10 +61,12 @@ function _parameter_prior(p, priors)
   return lp
 end
 
-function _score!(work, m, h, p, law, data, priors)
+function _score!(work, m, h, p, law, data, priors; incremental=false, refresh=false)
   prior = _parameter_prior(p, priors)
   isfinite(prior) || return HistoryScore(0, 0, 0, -Inf, 0)
-  epidemic = _path_logdensity!(work, m, h, p)
+  table = incremental ? _configure!(work.updates, m; refresh=refresh) : nothing
+  epidemic = table === nothing ? _path_logdensity!(work, m, h, p) :
+                                _sweep_logdensity!(work, m, h, p, table)
   observed = law === nothing ? 0.0 : observation_loglikelihood(h, law, data, p)
   return HistoryScore(epidemic, 0, observed, prior, 0)
 end
@@ -72,7 +74,7 @@ end
 """
     replay(model, history, parameters=NamedTuple();
            sources=nothing, law=nothing, data=nothing, priors=NamedTuple(),
-           workspace=nothing)
+           workspace=nothing, incremental=false)
 
 Recompute all terms from the original model, including endpoint survival
 for fixed follow-up. With `conditioning=:legacy`, condition the first jump on
@@ -80,10 +82,13 @@ a jump occurring and stop at the last jump. TNILM and PhyloILM need one source
 per acquisition. An impossible assignment has log probability `-Inf`.
 For an `ILM`, sources are integrated out. The optional
 `priors` named tuple maps parameter names to independent distributions.
+By default recompute every hazard at every jump. With `incremental=true`,
+update only affected exits for arrays, constants and [`LocalRate`](@ref)
+callbacks. Bare callbacks always use the general calculation.
 """
 function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
                 sources=nothing, law=nothing, data=nothing, priors=NamedTuple(),
-                workspace=nothing) where M
+                workspace=nothing, incremental::Bool=false) where M
   _check_history(m, h)
   law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
   if M !== ILM
@@ -92,7 +97,7 @@ function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
     throw(ArgumentError("Sources require TNILM or PhyloILM"))
   end
   work = workspace === nothing ? LikelihoodWorkspace(m) : workspace
-  score = _score!(work, m, h, p, law, data, priors)
+  score = _score!(work, m, h, p, law, data, priors; incremental=incremental, refresh=true)
   return _joint_score(m, h, p, sources, score)
 end
 

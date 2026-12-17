@@ -61,16 +61,6 @@ function _sir_reversal_logratio(e, parents, obs, extents, rates, c)
   return isfinite(result) ? result : -Inf
 end
 
-# Subtracting the rates first can discard a small hazard that matters
-# after cancellation. Accumulate the signed exposure integrals separately.
-function _exposure_difference(delta, old, new, duration)
-  for rate in (old, -new)
-    area = rate * duration
-    delta = _add_rate(_add_rate(delta, area), fma(rate, duration, -area))
-  end
-  return delta
-end
-
 function _sir_reversals!(rng, m, e, network, rates, infections, steps, mc)
   # Parents only need to persist until the full conditional network redraw.
   parents = [something(_source(i, network), 0) for i in eachindex(e.infection)]

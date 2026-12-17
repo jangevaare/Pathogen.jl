@@ -111,7 +111,7 @@ end
 function _candidate(work, problem, h, p)
   h === nothing && return nothing
   _within_limit(problem, h) && _satisfies(h, problem.constraints) || return nothing
-  score = _score!(work, problem.model, h, p, problem.law, problem.data, problem.priors)
+  score = _score!(work, problem.model, h, p, problem.law, problem.data, problem.priors; incremental=true)
   isfinite(_marginal(score)) && _has_support(problem.model, h, p) || return nothing
   return score
 end
@@ -261,13 +261,13 @@ Independently replay a saved history with the fit's model, data, priors
 and fixed parameters. Only parameters with priors come from the draw.
 Use model-level replay to specify other fixed inputs.
 """
-function replay(fit::MCMC{DiseaseGraph}, d::HistoryDraw; workspace=nothing)
+function replay(fit::MCMC{DiseaseGraph}, d::HistoryDraw; workspace=nothing, incremental::Bool=false)
   prob = fit.problem
   _within_limit(prob, d.history) && _satisfies(d.history, prob.constraints) &&
     _same_fixed_paths(fit, d.history) ||
     return HistoryScore(0, 0, 0, -Inf, 0)
   return replay(prob.model, d.history, _fit_parameters(prob, d); law=prob.law, data=prob.data,
-                priors=prob.priors, sources=d.sources, workspace=workspace)
+                priors=prob.priors, sources=d.sources, workspace=workspace, incremental=incremental)
 end
 
 _move_name(move) = string(nameof(typeof(move)))

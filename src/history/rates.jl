@@ -129,9 +129,10 @@ function Base.show(io::IO, m::EpidemicModel{M}) where M
 end
 
 function LikelihoodWorkspace(m::EpidemicModel)
-  needs_indices(r) = r isa SourceRates && r.candidates === nothing && !(r.pair isa FactorizedRates)
+  needs_indices(r) = r isa SourceRates && r.candidates === nothing &&
+                     !(r.pair isa Union{FactorizedRates,SparseMatrixCSC})
   indices = any(needs_indices, values(m.rates)) ? Int[] : nothing
-  return _workspace(DiseaseGraph, copy(m.initial), nothing, indices)
+  return _workspace(DiseaseGraph, copy(m.initial), nothing, indices, _RateTable())
 end
 
 function _reset!(work::LikelihoodWorkspace, m)
@@ -157,7 +158,13 @@ function _pair_rate(w::FactorizedRates, p, pop, i, j, states, period)
          _individual_rate(w.source, p, pop, j, states, period)
 end
 
-_candidates(r, i, states) = r.candidates === nothing ? eachindex(states) : r.candidates[i]
+function _candidates(r, i, states)
+  r.candidates === nothing || return r.candidates[i]
+  if r.pair isa SparseMatrixCSC
+    return view(rowvals(r.pair), nzrange(r.pair, i))
+  end
+  return eachindex(states)
+end
 _eligible(m, states, i, j) = i != j && states[j] in m.graph.infectious
 
 _source_sum(r, m, p, states, period) = nothing
@@ -186,7 +193,7 @@ function _hazard(r::SourceRates, m, p, i, states, period, mass, indices)
       return _checked_rate(value + pooled)
     end
   end
-  if indices !== nothing && r.candidates === nothing
+  if indices !== nothing && r.candidates === nothing && !(r.pair isa SparseMatrixCSC)
     for j in indices
       j == i && continue
       value += _pair_rate(r.pair, p, pop, i, j, states, period)

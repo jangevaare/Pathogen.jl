@@ -34,6 +34,7 @@ module Pathogen
   include("core/DiseaseStateSequence.jl")
   include("core/DiseaseState.jl")
   include("core/Population.jl")
+  include("core/rate_sums.jl")
   include("history/graph.jl")
   include("core/Events/Event.jl")
   include("history/history.jl")
@@ -84,6 +85,7 @@ module Pathogen
 
   # Fixed-window histories and observation laws
   include("history/rates.jl")
+  include("history/incremental.jl")
   include("history/observations.jl")
   include("history/constraints.jl")
   include("history/sources.jl")

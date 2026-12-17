@@ -36,7 +36,7 @@ function _course_model(fit::MCMC{S,M}, h, parameters) where {S<:DiseaseStateSequ
                        tnprior=fit.transmission_network_prior)
 end
 
-function replay(fit::MCMC{S,M}, draw::HistoryDraw; workspace=nothing) where {S<:DiseaseStateSequence,M}
+function replay(fit::MCMC{S,M}, draw::HistoryDraw; workspace=nothing, incremental::Bool=false) where {S<:DiseaseStateSequence,M}
   h, p = draw.history, draw.parameters
   events = getfield(draw, :history) isa Events ? getfield(draw, :history) : Events{S}(h)
   observation = _course_observation_score(fit, events)
@@ -44,7 +44,7 @@ function replay(fit::MCMC{S,M}, draw::HistoryDraw; workspace=nothing) where {S<:
   M === PhyloILM && (prior += logprior(p.substitution, fit.substitution_model_prior))
   h.initial == fit.starting_states || return HistoryScore(-Inf, 0, observation, prior, 0)
   model = _course_model(fit, h, p)
-  score = replay(model, h, p; sources=draw.sources, workspace=workspace)
+  score = replay(model, h, p; sources=draw.sources, workspace=workspace, incremental=incremental)
   return HistoryScore(score.epidemic, score.source, observation, prior, score.genetic)
 end
 

@@ -1,0 +1,117 @@
+using SparseArrays
+
+@testset "Incremental replay follows sparse, dense and local risk changes" begin
+  n = 6
+  pop = Population(DataFrame(id=1:n))
+  graph = DiseaseGraph([:S, :mild, :severe], [
+    Transition(:onset, :S, :mild; acquisition=true),
+    Transition(:worsen, :mild, :severe),
+    Transition(:recover, :severe, :S),
+    Transition(:clear, :mild, :S)
+  ]; infectious=[:mild, :severe])
+  initial = [:mild, :S, :S, :S, :S, :S]
+  h = History(graph, initial, (0, 4), [
+    Event(1, 2, :onset, 0.2), Event(2, 1, :worsen, 0.5),
+    Event(3, 3, :onset, 0.7), Event(4, 1, :recover, 1.2),
+    Event(5, 1, :onset, 1.5), Event(6, 2, :clear, 2.0),
+    Event(7, 4, :onset, 2.5), Event(8, 3, :worsen, 3.0)
+  ])
+  support = [[2,3], [1], [1,2], [2,3], [1,3], Int[]]
+  dense = [j in support[i] ? i/(j+1) : 0.0 for j=1:n, i=1:n]
+  lazy(p, pop, i, j, s, t) = dense[j, i]
+  severe(p, pop, i, j, s, t) = t * (s[j] === :severe ? 3 : 1) * dense[j, i]
+  spark(p, pop, i, s, t) = p.ϵ * i * t
+  model(rate) = EpidemicModel(ILM, graph, pop, initial, h.window,
+    (onset=rate, worsen=0.6, recover=0.25, clear=fill(0.1, n)); changes=[0.7, 1.7])
+  p = (ϵ=0.02,)
+  m = model(SourceRates(LocalRate(spark), dense))
+  work = LikelihoodWorkspace(m)
+  static = (SourceRates(LocalRate(spark), sparse(dense)),
+            SourceRates(LocalRate(spark), LocalRate(lazy); candidates=support),
+            SourceRates(LocalRate(spark), LocalRate(lazy)), m.rates.onset)
+  expected = replay(m, h, p).epidemic
+  for rate in static
+    spec = model(rate)
+    @test replay(spec, h, p; workspace=work, incremental=true).epidemic ≈ expected
+    @test replay(spec, h, p).epidemic ≈ expected
+  end
+  for rate in (SourceRates(LocalRate(spark), LocalRate(severe); candidates=support),
+               SourceRates(LocalRate(spark), LocalRate(severe)),
+               SourceRates(spark, severe), LocalRate(spark), 0.7)
+    spec = model(rate)
+    for history in (h, retime(h, 6, 1.6), History(graph, initial, h.window)), scale in (0.02, 0.05)
+      params = (ϵ=scale,)
+      ref = replay(spec, history, params)
+      @test replay(spec, history, params; workspace=work, incremental=true).epidemic ≈ ref.epidemic
+    end
+  end
+  # Undeclared dependencies invalidate the global rates.
+  global_rate(p, pop, i, s, t) = count(==(:mild), s) + 0.1 * t
+  spec = model(global_rate)
+  @test !Pathogen._has_local_rates(spec)
+  @test replay(spec, h; incremental=true) == replay(spec, h)
+  # Sparse support indexes all nonzero pairs, including inactive ones.
+  spec = model(first(static))
+  replay(spec, h, p; incremental=true, workspace=work)
+  @test work.updates.reverse[1][1] == [2,3,5]
+  @test work.updates.reverse[1][3] == [1,4,5]
+end
+
+@testset "Pooled factors, self exclusion, and a departing dominant source" begin
+  pop = Population(DataFrame(id=1:4))
+  graph = DiseaseGraph(:SIS)
+  initial = [:I, :I, :S, :S]
+  h = History(graph, initial, (0, 4), [Event(1, 1, :recover, 1e-20),
+    Event(2, 3, :acquire, 1.0), Event(3, 2, :recover, 2.5)])
+  sources = [1e20, 0.25, 0.5, 0.75]
+  recipients = [0.1, 1.0, 2.0, 0.3]
+  dense = sources * transpose(recipients)
+  spec(r) = EpidemicModel(ILM, graph, pop, initial, h.window,
+                          (acquire=SourceRates(0.01, r), recover=0.5))
+  expected = replay(spec(dense), h)
+  for pair in (dense, sparse(dense), FactorizedRates(recipients,sources))
+    m = spec(pair)
+    work = LikelihoodWorkspace(m)
+    @test replay(m, h; incremental=true, workspace=work).epidemic ≈ expected.epidemic
+    @test work.updates.pooled[1] == (pair isa FactorizedRates)
+    @test Pathogen._table_total(work.updates) ≈ 0.5 + 3*0.01 + 0.5*(0.1 + 1.0 + 0.3)
+  end
+  source_graph = DiseaseGraph([:carrier, :removed],
+    [Transition(:acquire, :carrier, :removed; acquisition=true)]; infectious=[:carrier])
+  m = EpidemicModel(ILM, source_graph, pop, fill(:carrier, 4), (0, 1),
+    (acquire=SourceRates(0.0, FactorizedRates([1.0,0.0,0.0,0.0],sources)),))
+  h = History(source_graph, m.initial, m.window)
+  @test replay(m, h; incremental=true).epidemic == -1.5
+end
+
+@testset "An isolated jump updates its affected neighbours only" begin
+  n = 50
+  pop = Population(DataFrame(id=1:n))
+  graph = DiseaseGraph(:SIS)
+  initial = fill(:S, n)
+  h = History(graph, initial, (0, 1), [Event(i, i, :acquire, i/(n+1)) for i in 1:25])
+  calls = Ref(0)
+  function pair(p, pop, i, j, s, period)
+    calls[] += 1
+    return 0.03
+  end
+  candidates = [i == 1 ? Int[] : [i-1] for i in 1:n]
+  model = EpidemicModel(ILM, graph, pop, initial, h.window,
+    (acquire=SourceRates(0.1, LocalRate(pair); candidates=candidates), recover=0.25))
+  ref = replay(model, h)
+  full = calls[]
+  calls[] = 0
+  fast = replay(model, h; incremental=true)
+  @test fast.epidemic ≈ ref.epidemic
+  @test calls[] <= full
+  # A dense lazy kernel with all positive pairs also avoids a fresh pair sum.
+  model = EpidemicModel(ILM, graph, pop, initial, h.window,
+    (acquire=SourceRates(0.1, LocalRate(pair)), recover=0.25))
+  calls[] = 0
+  ref = replay(model, h)
+  full = calls[]
+  calls[] = 0
+  fast = replay(model, h; incremental=true)
+  @test fast.epidemic ≈ ref.epidemic
+  @test calls[] < full ÷ 5
+end

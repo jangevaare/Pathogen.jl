@@ -17,7 +17,7 @@ Reusable scratch storage for one likelihood stream. Each chain needs its
 own workspace. Conventional models never allocate network buffers. The
 independent replay uses the state vector and one slot per positive exit.
 """
-mutable struct LikelihoodWorkspace{S,B,A}
+mutable struct LikelihoodWorkspace{S,B,A,U}
   states::Vector{Symbol}
   person::Vector{Int}
   edge::Vector{Int}
@@ -25,11 +25,12 @@ mutable struct LikelihoodWorkspace{S,B,A}
   infectious::A
   course::B
   outcome::Symbol
+  updates::U
 end
 
-function _workspace(::Type{S}, states, course, indices) where S
-  return LikelihoodWorkspace{S,typeof(course),typeof(indices)}(
-    states, Int[], Int[], Float64[], indices, course, :pending)
+function _workspace(::Type{S}, states, course, indices, updates=nothing) where S
+  return LikelihoodWorkspace{S,typeof(course),typeof(indices),typeof(updates)}(
+    states, Int[], Int[], Float64[], indices, course, :pending, updates)
 end
 
 function LikelihoodWorkspace(::Type{T}, n::Integer, ::Type{M}=TNILM) where {T <: DiseaseStateSequence,M <: AbstractILM}

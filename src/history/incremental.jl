@@ -1,0 +1,297 @@
+# Only use state-local updates for rates with a known dependency set.
+# An unannotated callback can inspect any member of the roster.
+_local_rate(r) = r isa Union{Real,AbstractVector,LocalRate}
+_local_pair(r) = r isa Union{AbstractMatrix,LocalRate}
+_local_pair(r::FactorizedRates) = _local_rate(r.recipient) && _local_rate(r.source)
+_local_rate(r::SourceRates) = _local_rate(r.external) && _local_pair(r.pair)
+_has_local_rates(m) = all(_local_rate, values(m.rates))
+
+# Recover people whose acquisition hazards can change when j enters or
+# leaves an infectious state. A missing list means all recipients.
+const _Recipients = Union{Nothing,Vector{Vector{Int}}}
+function _reverse_support(r, n)
+  if !(r isa SourceRates) || (r.candidates === nothing && !(r.pair isa SparseMatrixCSC))
+    return nothing
+  end
+  to = [Int[] for _ in 1:n]
+  for i in 1:n
+    for j in _candidates(r, i, 1:n)
+      j == i || push!(to[j], i)
+    end
+  end
+  return to
+end
+
+_recipients(reverse, states, j) = reverse === nothing ? eachindex(states) : reverse[j]
+
+# Pool the full product for disjoint source and recipient states. Otherwise
+# maintain explicit individual exit rates, including self-exclusion. Extreme
+# factors also take that route so underflow agrees with the pair definition.
+function _poolable(r, edge, graph, n)
+  r isa SourceRates && r.pair isa FactorizedRates && r.candidates === nothing || return false
+  edge.from in graph.infectious && return false
+  lo, hi = sqrt(floatmin(Float64)), sqrt(floatmax(Float64)) / n
+  normal(x) = x == 0 || lo <= x <= hi
+  for weights in (r.pair.source, r.pair.recipient)
+    if weights isa Real
+      normal(weights) || return false
+    elseif weights isa AbstractVector
+      all(normal, weights) || return false
+    else
+      return false
+    end
+  end
+  return true
+end
+
+# This table contains one slot per potential individual exit, never one
+# per pair. Only explicit sparse support requires a reverse index.
+mutable struct _RateTable
+  model::Any
+  reverse::Vector{_Recipients}
+  pooled::BitVector
+  source::Vector{_RateSum}
+  recipient::Vector{_RateSum}
+  slots::Vector{Float64}
+  total::_RateSum
+  jumps::Int
+  edits::Int
+end
+
+_RateTable() = _RateTable(nothing, _Recipients[], falses(0), _RateSum[], _RateSum[],
+                           Float64[], _RateSum(), 0, 0)
+
+function _configure!(table, m; refresh=false)
+  table === nothing && return nothing
+  if refresh || table.model !== m
+    _has_local_rates(m) || return nothing
+    n, ne = length(m.initial), length(m.graph.transitions)
+    resize!(table.reverse, ne)
+    resize!(table.pooled, ne)
+    for (k, r) in enumerate(values(m.rates))
+      table.reverse[k] = _reverse_support(r, n)
+      table.pooled[k] = _poolable(r, m.graph.transitions[k], m.graph, n)
+    end
+    resize!(table.source, ne)
+    resize!(table.recipient, ne)
+    resize!(table.slots, n * ne)
+    table.model = m
+    table.edits = 0
+  end
+  return table
+end
+
+_slot(states, i, k) = length(states) * (k-1) + i
+
+function _fill_edge!(table, m, p, states, period, k, r, indices)
+  n = length(states)
+  from = m.graph.transitions[k].from
+  base = table.total
+  sources, recipients = _RateSum(), _RateSum()
+  for i in 1:n
+    slot = _slot(states, i, k)
+    value = 0.0
+    if r isa SourceRates && table.pooled[k]
+      if states[i] in m.graph.infectious
+        q = _individual_rate(r.pair.source, p, m.population, i, states, period)
+        sources = _add_rate(sources, q)
+      elseif states[i] === from
+        s = _individual_rate(r.pair.recipient, p, m.population, i, states, period)
+        recipients = _add_rate(recipients, s)
+        value = _individual_rate(r.external, p, m.population, i, states, period)
+      end
+    elseif states[i] === from
+      value = _hazard(r, m, p, i, states, period, nothing, indices)
+    end
+    table.slots[slot] = value
+    base = _add_rate(base, value)
+  end
+  table.source[k], table.recipient[k] = sources, recipients
+  table.total = base
+end
+
+function _fill_table!(table, m, p, work, period)
+  states, indices = work.states, work.infectious
+  indices === nothing || _infectious_indices!(indices, states, m.graph.infectious)
+  table.total = _RateSum()
+  for (k, r) in enumerate(values(m.rates))
+    _fill_edge!(table, m, p, states, period, k, r, indices)
+  end
+  table.jumps = 0
+  return table
+end
+
+function _table_total(table)
+  total = table.total
+  for k in eachindex(table.pooled)
+    table.pooled[k] || continue
+    total = _add_rate(total, _value(table.source[k]) * _value(table.recipient[k]))
+  end
+  return _checked_rate(_value(total))
+end
+
+function _table_rate(table, m, p, states, period, i, k)
+  states[i] === m.graph.transitions[k].from || return 0.0
+  value = table.slots[_slot(states, i, k)]
+  if table.pooled[k]
+    r = getproperty(m.rates, m.graph.transitions[k].name)
+    s = _individual_rate(r.pair.recipient, p, m.population, i, states, period)
+    value += s * _value(table.source[k])
+  end
+  return _checked_rate(value)
+end
+
+function _set_slot!(table, slot, rate)
+  previous = table.slots[slot]
+  rate == previous && return
+  table.slots[slot] = rate
+  table.total = _add_rate(_add_rate(table.total, -previous), rate)
+end
+
+# If subtraction loses most of a large value, even compensated updates
+# can lose small surviving contributions. Rebuild that column or pool.
+_cancellation(old, new) = old > 0 && new <= sqrt(eps(Float64)) * old
+
+function _update_factor(weights, pool, m, p, states, period, j, was, now)
+  was == now && return pool
+  weight = _individual_rate(weights, p, m.population, j, states, period)
+  return _add_rate(pool, now ? weight : -weight)
+end
+
+function _pooled_jump!(table, m, p, states, period, k, r, j, was, now)
+  from = m.graph.transitions[k].from
+  previous, target = table.source[k], table.recipient[k]
+  sources = _update_factor(r.pair.source, previous, m, p, states, period, j,
+                           was in m.graph.infectious, now in m.graph.infectious)
+  recipients = _update_factor(r.pair.recipient, target, m, p, states, period, j,
+                              was === from, now === from)
+  if _cancellation(_value(previous), _value(sources)) || _cancellation(_value(target), _value(recipients))
+    # Recompute only the endangered sums, leaving the other edges alone.
+    sources, recipients = _RateSum(), _RateSum()
+    for i in eachindex(states)
+      if states[i] in m.graph.infectious
+        sources = _add_rate(sources, _individual_rate(r.pair.source, p, m.population, i, states, period))
+      elseif states[i] === from
+        recipients = _add_rate(recipients, _individual_rate(r.pair.recipient, p, m.population, i, states, period))
+      end
+    end
+  end
+  table.source[k], table.recipient[k] = sources, recipients
+  rate = now === from ? _individual_rate(r.external, p, m.population, j, states, period) : 0.0
+  _set_slot!(table, _slot(states, j, k), rate)
+end
+
+function _update_edge!(table, m, p, states, period, k, r, j, was, now)
+  from = m.graph.transitions[k].from
+  if r isa SourceRates && table.pooled[k]
+    _pooled_jump!(table, m, p, states, period, k, r, j, was, now)
+    return nothing
+  end
+  # Each recipient can have multiple outgoing transitions. The moving
+  # person's own exits are recalculated even in a noninfectious state.
+  if was === from || now === from
+    value = now === from ? _hazard(r, m, p, j, states, period, nothing, nothing) : 0.0
+    _set_slot!(table, _slot(states, j, k), value)
+  end
+  r isa SourceRates || return nothing
+  before, after = was in m.graph.infectious, now in m.graph.infectious
+  before || after || return nothing
+  before && after && r.pair isa AbstractMatrix && return nothing
+  for i in _recipients(table.reverse[k], states, j)
+    i != j && states[i] === from || continue
+    # A local callback can distinguish two infectious stages.
+    old = 0.0
+    if before
+      states[j] = was
+      try
+        old = _pair_rate(r.pair, p, m.population, i, j, states, period)
+      finally
+        states[j] = now
+      end
+    end
+    new = after ? _pair_rate(r.pair, p, m.population, i, j, states, period) : 0.0
+    old == new && continue
+    slot = _slot(states, i, k)
+    previous = table.slots[slot]
+    remaining = previous - old
+    value = if _cancellation(previous, remaining) || remaining < 0
+      _hazard(r, m, p, i, states, period, nothing, nothing)
+    else
+      remaining + new
+    end
+    _set_slot!(table, slot, _checked_rate(value))
+  end
+  return nothing
+end
+
+function _table_jump!(table, m, p, states, period, i, edge)
+  previous = _value(table.total)
+  states[i] = edge.to
+  for (k, r) in enumerate(values(m.rates))
+    _update_edge!(table, m, p, states, period, k, r, i, edge.from, edge.to)
+  end
+  table.jumps += 1
+  # Bound accumulated roundoff on long recurring paths. Summing slots
+  # does not revisit any pair hazards.
+  if table.jumps >= max(32, length(states)) || _cancellation(previous, _value(table.total))
+    table.total = foldl(_add_rate, table.slots; init=_RateSum())
+    table.jumps = 0
+  end
+  return nothing
+end
+
+# Incremental replay has no dependency on previously accepted path scores.
+# Build anew at each period boundary and whenever parameters change.
+function _sweep_logdensity!(work, m, h, p, table)
+  _reset!(work, m)
+  states = work.states
+  time, stop = m.window
+  period = 1
+  _fill_table!(table, m, p, work, period)
+  first_jump = m.conditioning === :legacy
+  ll = 0.0
+  for e in h
+    if !(time < e.time <= stop)
+      m.conditioning === :legacy && h.ties === :course &&
+        time == e.time && time > m.window[1] || return -Inf
+    end
+    while _next_change(m, period) <= e.time
+      boundary = m.changes[period]
+      first_jump || (ll -= _table_total(table) * (boundary - time))
+      time = boundary
+      period += 1
+      _fill_table!(table, m, p, work, period)
+    end
+    i, k = e.individual, m.graph.index[e.transition]
+    rate = _table_rate(table, m, p, states, period, i, k)
+    rate > 0 || return -Inf
+    total = _table_total(table)
+    ll += first_jump ? _first_jump(rate, total) : log(rate) - total * (e.time - time)
+    first_jump = false
+    time = e.time
+    _table_jump!(table, m, p, states, period, i, m.graph.transitions[k])
+  end
+  m.conditioning === :legacy && return ll
+  while time < stop
+    next = min(stop, _next_change(m, period))
+    ll -= _table_total(table) * (next - time)
+    time = next
+    period += 1
+    time < stop && _fill_table!(table, m, p, work, period)
+  end
+  return ll
+end
+
+function _draw_table_exit(rng, table, m, p, states, period, total)
+  threshold = rand(rng) * total
+  last_i, last_k = 0, 0
+  for k in eachindex(m.graph.transitions), i in eachindex(states)
+    value = _table_rate(table, m, p, states, period, i, k)
+    iszero(value) && continue
+    threshold -= value
+    threshold < 0 && return i, k
+    last_i, last_k = i, k
+  end
+  last_i > 0 || error("Positive total hazard without an eligible jump")
+  return last_i, last_k
+end

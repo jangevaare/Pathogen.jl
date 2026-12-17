@@ -87,19 +87,6 @@ end
 # Thus only the integrated total hazard from the first to the last finite
 # event varies. Its negative is piecewise linear in a date displacement.
 
-# Carry small rates through large changes of slope. A near neighbour can
-# contribute many orders of magnitude more than the other hazards combined.
-struct _RateSum
-  main::Float64
-  residual::Float64
-end
-_RateSum() = _RateSum(0.0, 0.0)
-function _add_rate(a::_RateSum, b)
-  s = a.main + b
-  error = abs(a.main) >= abs(b) ? (a.main - s) + b : (b - s) + a.main
-  return _RateSum(s, a.residual + error)
-end
-
 function _sir_rate(x)
   x = Float64(x)
   isfinite(x) && x >= 0 || throw(ArgumentError("SIR time updates need finite nonnegative rates"))
@@ -143,13 +130,6 @@ function _sir_rates(rf::RiskFunctions{SIR}, rp, pop, e::Events{SIR}, cache=nothi
   return (sparks=sparks, removal=removal, pair=pair, initial=initial, final=final)
 end
 
-struct _SIRSegment
-  left::Float64
-  right::Float64
-  slope::Float64
-  logmass::_RateSum
-end
-
 # Draw a single date in absolute time. Subtracting a very distant
 # current date and adding it back could erase a short waiting time.
 # Multiple infections instead share a single displacement.
@@ -158,13 +138,13 @@ mutable struct _SIRLine
   upper::Float64
   slope::_RateSum
   knots::Vector{Tuple{Float64,Float64}}
-  segments::Vector{_SIRSegment}
+  segments::Vector{_TimeSegment}
   moving::BitVector
   bounds::Vector{Tuple{Float64,Float64}}
   translation_rate::Float64
 end
 _SIRLine(n) = _SIRLine(-Inf, Inf, _RateSum(), Tuple{Float64,Float64}[],
-                       _SIRSegment[], falses(n), fill((-Inf, Inf), n), 0.0)
+                       _TimeSegment[], falses(n), fill((-Inf, Inf), n), 0.0)
 
 function _reset_line!(line, lo, hi, current)
   isfinite(lo) && isfinite(hi) && lo <= current <= hi ||
@@ -319,7 +299,7 @@ function _add_segment!(line, left, right, slope, f)
   mass = _add_rate(s > 0 ? g : f, scale)
   isfinite(mass.main) && isfinite(mass.residual) ||
     throw(ArgumentError("Nonfinite SIR conditional mass"))
-  push!(line.segments, _SIRSegment(left, right, s, mass))
+  push!(line.segments, _TimeSegment(left, right, s, mass))
   return g
 end
 
@@ -335,31 +315,7 @@ function _segments!(line)
   return line
 end
 
-_log_difference(a::_RateSum, b::_RateSum) = (a.main - b.main) + (a.residual - b.residual)
-
-# Draw the distance from the higher-density endpoint, so exp is evaluated
-# only at nonpositive arguments, including for a very steep segment.
-function _draw_sir_time(rng, line)
-  segments = line.segments
-  isempty(segments) && return nothing
-  if length(segments) == 1
-    segment = first(segments)
-  else
-    best = first(segments).logmass
-    for s in segments
-      _log_difference(s.logmass, best) > 0 && (best = s.logmass)
-    end
-    weights = Weights([exp(_log_difference(s.logmass, best)) for s in segments])
-    segment = sample(rng, segments, weights)
-  end
-  lo, hi, slope = segment.left, segment.right, segment.slope
-  width = hi - lo
-  z = abs(slope) * width
-  p = rand(rng)
-  d = z <= eps(Float64) ? p * width : -log1p(p * expm1(-z)) / abs(slope)
-  x = slope > 0 ? hi - d : lo + d
-  return line.lower < x < line.upper ? x : nothing
-end
+_draw_sir_time(rng, line) = _draw_conditional_time(rng, line.segments, (line.lower, line.upper))
 
 _set_sir_time!(e, line, id::Int, date) = (e.removal[id] = date)
 
