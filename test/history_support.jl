@@ -103,6 +103,20 @@ end
   @test sum(replay(fixed, first(fit.markov_chains).current)) == -Inf
   iterate!(fixed, 5)
   @test summary(fixed).p_acquired == [0.0, 0.0]
+  @test isempty(move_diagnostics(fixed).attempts)
+
+  # A known case set still has unknown parents. Count actual draws
+  # from this conditional instead of failed path proposals.
+  joint = EpidemicModel(TNILM, graph, m.population, m.initial, m.window,
+                        (infection=SourceRates(1.0, ones(2, 2)),))
+  fixed_links = MCMC(joint; hidden=Int[])
+  start!(StableRNG(35), fixed_links; history=other)
+  iterate!(StableRNG(36), fixed_links, 16)
+  diag = move_diagnostics(fixed_links)
+  @test diag.kind == [:gibbs] && diag.attempts == [16] && diag.infeasible == [0]
+  @test first(diag.changed) > 0
+  @test all(d -> d.history.events == other.events && d.score ≈ replay(fixed_links, d),
+            first(fixed_links.markov_chains).draws)
 end
 
 @testset "Replay and reconstruction use the receiving fit's fixed inputs" begin

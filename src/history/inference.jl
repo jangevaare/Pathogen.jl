@@ -403,7 +403,9 @@ function _default_moves(problem, risk_update, split_parameters)
   # An unconstrained forward simulation would miss an exact date
   # with probability one, leaving even the person's free dates fixed.
   model = problem.model
-  steps = if model.conditioning === :legacy
+  steps = if isempty(problem.hidden)
+    ()
+  elseif model.conditioning === :legacy
     width = (model.window[2] - model.window[1]) / 20
     (ShiftEventTime(max(width, nextfloat(0.0))),)
   elseif _hidden_pins(problem)
@@ -429,8 +431,10 @@ function _default_moves(problem, risk_update, split_parameters)
   elseif risk_update !== nothing
     throw(ArgumentError("A parameter transition needs at least one prior"))
   end
+  # In a fixed-window TN fit either path or parameter updates restore
+  # all links. If both are fixed, only the source draw is needed.
   redraw = model isa EpidemicModel{PhyloILM} ||
-           (model isa EpidemicModel{TNILM} && model.conditioning === :legacy)
+           (model isa EpidemicModel{TNILM} && (isempty(steps) || model.conditioning === :legacy))
   return redraw ? (steps..., ResampleSources()) : steps
 end
 
@@ -460,7 +464,8 @@ end
 Run `n` complete sweeps of each chain. Retain initialization and every
 `save_every`th completed sweep. Zero saves no additional draws. The
 current state always advances, including on a distributed worker. Each move returns a
-complete state. The default path move is [`ResamplePath`](@ref), or
+complete state. The default schedule omits path proposals when
+`hidden` is empty. Otherwise it uses [`ResamplePath`](@ref), or
 [`ConditionalPath`](@ref) if any hidden path has an exact event date.
 Legacy conditioning keeps the event set fixed and uses
 [`ShiftEventTime`](@ref) with a standard deviation of 5% of the window.

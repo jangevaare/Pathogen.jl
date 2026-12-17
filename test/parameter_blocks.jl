@@ -69,7 +69,7 @@ end
   @test any(d -> d.parameters.clock != p.clock, mc.draws)
   @test all(d -> d.score.genetic < 0 && sum(d.score) ≈ sum(replay(fit, d)), mc.draws)
   info = move_diagnostics(fit)
-  @test :gibbs in info.kind && :callback in info.kind && :mh in info.kind
+  @test sort(info.kind) == [:callback, :gibbs, :mh]
   @test all(ismissing, info.accepted[info.kind .!= :mh])
   @test_throws ArgumentError MCMC(model; parameters=p, priors=priors, substitution_parameters=(:other,))
   @test_throws ArgumentError iterate!(fit, 1; moves=(ResampleSources(),), split_parameters=true)
