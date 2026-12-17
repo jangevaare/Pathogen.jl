@@ -119,6 +119,14 @@ function _snapshot(d::HistoryDraw{P,L,H}) where {P,L,H<:Events}
                      substitution=d.parameters.substitution), deepcopy(getfield(d, :sources)), d.score)
 end
 
+# Install source terms only once the whole sweep has returned. In
+# particular, a failed extension must not change the next conditional.
+function _advance!(mc::MarkovChain{S}, step::Tuple{HistoryDraw,Any}, save_every) where S<:DiseaseStateSequence
+  state, terms = step
+  mc.tuning.network_logprobabilities = terms
+  return _advance!(mc, state, save_every)
+end
+
 function _advance!(mc, state, save_every)
   mc.current = state
   mc.iterations += 1

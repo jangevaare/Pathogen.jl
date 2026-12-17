@@ -163,7 +163,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
   end
   if conventional
     # No latent parents, pair cache, or conditional source term in this chain.
-    return _course_draw(mc, mcmc, new_events, new_rp, nothing, nothing,
+    return _course_draw(mcmc, new_events, new_rp, nothing, nothing,
                             new_base, nothing, 0.0)
   end
   if σ isa SIRTimeGibbs
@@ -189,7 +189,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
                                         transmissions, mcmc.starting_states)
   isfinite(sum(new_terms)) || error("Sampled network has zero conditional probability")
   _retain_cache!(transmission_rate_cache, new_tr_cache)
-  return _course_draw(mc, mcmc, new_events, new_rp, nothing, new_network,
+  return _course_draw(mcmc, new_events, new_rp, nothing, new_network,
                           new_base, new_terms, 0.0)
 end
 
@@ -346,19 +346,18 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
     end
   end
   _retain_cache!(transmission_rate_cache, new_tr_cache)
-  return _course_draw(mc, mcmc, new_events, new_rp, new_sm, new_network,
+  return _course_draw(mcmc, new_events, new_rp, new_sm, new_network,
                       new_base, new_terms, sequence)
 end
 
-function _course_draw(mc, fit, events, risk, substitution, network,
+function _course_draw(fit, events, risk, substitution, network,
                       base, terms, genetic)
   prior = logprior(risk, fit.risk_priors)
   substitution === nothing || (prior += logprior(substitution, fit.substitution_model_prior))
   source = terms === nothing ? 0.0 : sum(terms)
   score = HistoryScore(base - prior - genetic, source, 0.0, prior, genetic)
   state = HistoryDraw(events, (risk=risk, substitution=substitution), network, score)
-  mc.tuning.network_logprobabilities = terms
-  return state
+  return state, terms
 end
 
 function update!(rng::AbstractRNG, mc::MarkovChain{S}, args...; save_every::Integer=1,

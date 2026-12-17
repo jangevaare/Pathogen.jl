@@ -1,3 +1,6 @@
+struct InterruptReportMove end
+Pathogen.apply_move(rng, ::InterruptReportMove, problem, draw, work) = error("Interrupted extra move")
+
 @testset "Apply graph moves to one-pass observations" begin
   for family in (ILM, TNILM, PhyloILM)
     original, priors, bounds, states = rng_fixture(SEIR, family === PhyloILM)
@@ -26,8 +29,17 @@
       @test isfinite(sum(ref)) && isapprox(draw.score, ref; atol=1e-9)
     end
     wrong = family === ILM ? LinkedShift() : WithSources(LinkedShift())
-    for move in (ResamplePath(), wrong)
+    for move in (ResamplePath(), wrong, SIRTimeGibbs())
       @test_throws ArgumentError iterate!(rng, fit, 1, 0.1; extra_moves=(move,), progress=false)
+    end
+    if family === TNILM
+      accepted, terms = chain.current, chain.network_logprobabilities
+      @test_throws ErrorException iterate!(rng, fit, 1, 0.1; extra_moves=(InterruptReportMove(),),
+                                           progress=false)
+      @test chain.current === accepted
+      @test chain.network_logprobabilities === terms
+      iterate!(rng, fit, 1, 0.1; condition_on_network=true, progress=false)
+      @test chain.current.score ≈ replay(fit, chain.current)
     end
   end
 end

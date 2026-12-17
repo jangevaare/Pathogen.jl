@@ -160,6 +160,8 @@ function _course_schedule(fit::MCMC{S,M}, mc, moves) where {S,M}
     move isa Union{LinkedShift,ReverseTransmission,SubtreeMove,ResampleSources} && M === ILM &&
       throw(ArgumentError("This move needs retained links or WithSources"))
     inner = move isa WithSources ? move.move : move
+    inner isa SIRTimeGibbs &&
+      throw(ArgumentError("Use SIRTimeGibbs in place of the time standard deviation on a one-pass SIR fit"))
     inner isa Union{ResamplePath,ConditionalPath,UpdateParameters} &&
       throw(ArgumentError("Use extra_moves for dates and sources only. One-pass reports fix the case set."))
   end
@@ -178,8 +180,9 @@ function _course_schedule(fit::MCMC{S,M}, mc, moves) where {S,M}
   return (problem=problem, steps=steps, work=LikelihoodWorkspace(model))
 end
 
-function _apply_course_moves(rng, mc::MarkovChain{S,M}, draw, schedule) where {S,M}
-  schedule === nothing && return draw
+function _apply_course_moves(rng, mc::MarkovChain{S,M}, result, schedule) where {S,M}
+  schedule === nothing && return result
+  draw = first(result)
   problem = schedule.problem
   h = History(getfield(draw, :history), problem.model.window)
   links = M === ILM ? nothing : _episode_links(h, getfield(draw, :sources))
@@ -189,7 +192,7 @@ function _apply_course_moves(rng, mc::MarkovChain{S,M}, draw, schedule) where {S
   end
   state.parameters === draw.parameters ||
     throw(ArgumentError("Additional one-pass moves must leave the parameters fixed"))
-  state.history === h && state.sources == links && return draw
+  state.history === h && state.sources == links && return result
   _same_marks(h, state.history) || throw(ArgumentError("One-pass moves must preserve the case set"))
   # Restore the conditional probabilities used by the next compact
   # transition. Retiming can change the weights even for fixed links.
@@ -203,6 +206,5 @@ function _apply_course_moves(rng, mc::MarkovChain{S,M}, draw, schedule) where {S
     isfinite(logp) || error("The resulting one-pass network has zero support")
     TransmissionNetwork(next, state.sources), by_person
   end
-  mc.tuning.network_logprobabilities = terms
-  return HistoryDraw(events, p, net, state.score)
+  return HistoryDraw(events, p, net, state.score), terms
 end
