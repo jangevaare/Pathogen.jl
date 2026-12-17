@@ -181,6 +181,26 @@ end
   end
 end
 
+@testset "Translate related episodes together without requiring reattachment" begin
+  for family in (TNILM, PhyloILM)
+    fit, h, links, a, b, a2, e = subtree_fixture(family)
+    draw = operator_draw(fit, h, links)
+    draws = operator_try(LinkedShift(0.2; descendants=true), fit, draw, 715, 32)
+    @test all(d -> d.sources == links && operator_scores_match(d.score, replay(fit, d)), draws)
+    # The link B₁ → A₂ chooses B₁ as root. A₂ and its own child
+    # follow B₁, but the first episode of A stays where it was.
+    old = operator_dates(h)
+    @test any(draws) do d
+      dates = operator_dates(d.history)
+      delta = dates[b.id] - old[b.id]
+      delta != 0 && dates[a.id] == old[a.id] && dates[12] == old[12] &&
+        all(id -> isapprox(dates[id] - old[id], delta; atol=1e-14),
+            (22, a2.id, 14, e.id)) &&
+        (family === TNILM || d.score.genetic != draw.score.genetic)
+    end
+  end
+end
+
 @testset "Genetic correction for time and subtree moves" begin
   fit, h, links, a, b, a2, e = subtree_fixture(PhyloILM)
   draw = operator_draw(fit, h, links)

@@ -75,6 +75,11 @@ A stable average date can conceal chains that never change order.
   by the process window, event windows, within-person order and the width. The
   default width is `Inf`. The correction uses the forward and reverse interval
   lengths, and rescoring checks links to episodes outside the shifted pair.
+  When several cases occur in quick succession, try
+  `LinkedShift(width; descendants=true)`. It translates the parent and all
+  its descendants together. It preserves every link, so a parent with three
+  children is three times as likely to be selected as one with a single
+  child in either direction. All selected paths must be editable.
 - `ReverseTransmission()` selects a linked pair of hidden episodes acquired
   during follow-up, swaps their acquisition dates and keeps within-episode
   offsets. The former child takes the former parent's incoming link and any

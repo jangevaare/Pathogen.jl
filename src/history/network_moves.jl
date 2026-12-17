@@ -1,10 +1,13 @@
 """
-    LinkedShift([width=Inf])
+    LinkedShift([width=Inf]; descendants=false)
 
 Select an acquisition uniformly from the retained links. If it has a
 parent that also acquired infection during follow-up, translate both
 episode paths by a common displacement. An episode path runs from its
-acquisition to just before its next acquisition, if any. Transmission
+acquisition to just before its next acquisition, if any.
+With `descendants=true`, move that parent and all its descendants in
+the transmission network. This preserves a group of short transmission
+intervals without having to change the incoming link. Transmission
 links keep their episode IDs. Sequence samples retain their collection
 dates and are assigned to episodes on the updated paths. All translated
 events must belong to hidden people.
@@ -16,11 +19,14 @@ interval lengths and rescoring all data and links.
 """
 struct LinkedShift
   width::Float64
-  function LinkedShift(width::Real=Inf)
+  descendants::Bool
+  function LinkedShift(width::Real=Inf; descendants::Bool=false)
     width > 0 || throw(ArgumentError("Use a positive linked shift width"))
-    return new(width)
+    return new(width, descendants)
   end
 end
+
+_move_name(m::LinkedShift) = m.descendants ? "LinkedShift(descendants=true)" : "LinkedShift"
 
 """
     ReverseTransmission()
@@ -171,7 +177,9 @@ function apply_move(rng, move::LinkedShift, problem, draw, work)
   link = rand(rng, links)
   parent = link.source
   (parent === nothing || parent.id == 0) && return _infeasible(work, draw)
-  episodes = (parent, link.child)
+  # Sampling a link weights each parent by its number of children.
+  # A translation keeps the links fixed, so this weight cancels.
+  episodes = move.descendants ? _transmission_subtree(links, parent) : (parent, link.child)
   _editable_episodes(problem, episodes) || return _infeasible(work, draw)
   h = draw.history
   selected = _episode_events(h, episodes)
