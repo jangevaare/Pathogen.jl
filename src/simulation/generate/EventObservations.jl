@@ -1,3 +1,21 @@
+# A discrete CDF can underflow even when the allowed atoms have finite
+# log probabilities. In that rare case normalize those atoms directly.
+function _forced_integer_delay(rng, delay, limit)
+  days = ceil(Int, minimum(delay)):floor(Int, min(limit, maximum(delay)))
+  mass = -Inf
+  for day in days
+    mass = _report_logadd(mass, logpdf(delay, day))
+  end
+  isfinite(mass) || throw(ArgumentError("forced report has no delay mass by removal"))
+  target = mass - randexp(rng)
+  cumulative = -Inf
+  for day in days
+    cumulative = _report_logadd(cumulative, logpdf(delay, day))
+    cumulative >= target && return day
+  end
+  error("Inconsistent delay probabilities")
+end
+
 # Preserve the established seeded draws except when a tiny conditioning
 # probability would be lost by a probability-scale sampler.
 function _course_report_time(rng, delay, onset, stop)
@@ -6,11 +24,16 @@ function _course_report_time(rng, delay, onset, stop)
   if minimum(delay) >= 0
     # A discrete CDF includes a report exactly at removal. Conditioning
     # on zero mass can otherwise return a quantile with zero probability.
+    if delay isa DiscreteUnivariateDistribution && eltype(delay) <: Integer &&
+        cdf(delay, limit) < floatmin(Float64)
+      return onset + _forced_integer_delay(rng, delay, limit)
+    end
     mass = logcdf(delay, limit)
     isfinite(mass) || throw(ArgumentError("forced report has no delay mass by removal"))
     if delay isa ContinuousUnivariateDistribution && mass < log(floatmin(Float64))
       return _forced_report_time(rng, delay, onset, stop, mass)
-    elseif delay isa DiscreteUnivariateDistribution && applicable(truncated, delay, nothing, limit)
+    end
+    if delay isa DiscreteUnivariateDistribution && applicable(truncated, delay, nothing, limit)
       # Avoid subtracting two log zeros in older Distributions versions.
       # A nonnegative delay needs no further lower bound.
       lower = nothing

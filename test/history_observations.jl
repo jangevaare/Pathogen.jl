@@ -214,6 +214,27 @@ end
   @test observe(rng, sim, Binomial(2, 0.25), immediate; force=true).infection == [1.0]
 end
 
+@testset "Forced integer reports below probability-scale precision" begin
+  # In a Poisson law the ratio P(k-1) / P(k) is k/λ. Starting at the
+  # final atom avoids the underflow in the unconditional probabilities.
+  for (λ, lastday) in ((1000.0, 2), (3000.0, 1000))
+    delay = Poisson(λ)
+    @test isfinite(logpdf(delay, lastday))
+    @test cdf(delay, lastday) == 0.0
+    weights = ones(lastday + 1)
+    for k in lastday:-1:1
+      weights[k] = weights[k+1] * k / λ
+    end
+    cumulative = cumsum(weights) ./ sum(weights)
+    rng = MersenneTwister(713)
+    reference = copy(rng)
+    expected = [searchsortedfirst(cumulative, exp(-randexp(reference))) - 1 for _ in 1:64]
+    actual = [Pathogen._course_report_time(rng, delay, 1.0, lastday + 1.25) - 1.0 for _ in 1:64]
+    @test actual == expected
+    @test rand(rng) == rand(reference)
+  end
+end
+
 @testset "Custom observation support" begin
   graph = DiseaseGraph([:at_risk, :isolated], [Transition(:isolation, :at_risk, :isolated)])
   h = History(graph, [:at_risk], (0.0, 2.0), [Occurrence(1, 1, :isolation, 1.0)])
