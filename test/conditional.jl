@@ -131,6 +131,32 @@ end
 
 using SparseArrays
 
+@testset "Sparse trajectory boundaries preserve competing sources" begin
+  # Person 3 never interacts with the focal person 1, but competes
+  # with 1 to infect 2. Person 5 remains susceptible throughout.
+  g = DiseaseGraph(:SIS)
+  pop = Population(DataFrame(id=1:5))
+  graph_rates = sparse([1,3,4,1], [2,2,1,5], [2.0,4.0,1.0,3.0], 5,5)
+  candidates = [[4], [1,3], Int[], Int[], [1]]
+  lazy = LocalRate((p,pop,i,j,states,period) -> graph_rates[j,i])
+  h = History(g, fill(:S,5), (0,3), [Event(1,3,:acquire,0.4), Event(2,4,:acquire,0.8),
+      Event(3,2,:acquire,1.2), Event(4,3,:recover,1.8), Event(5,2,:recover,2.1),
+      Event(6,2,:acquire,2.5)])
+  indices = Dict(:S => 1, :I => 2)
+  for rate in (SourceRates(0.5,graph_rates), SourceRates(0.5,lazy; candidates=candidates),
+               SourceRates(0.5,Matrix(graph_rates)))
+    m = EpidemicModel(ILM, g, pop, h.initial, h.window, (acquire=rate,recover=0.5))
+    steps = Pathogen._path_steps(StableRNG(50), LikelihoodWorkspace(m), m, h, NamedTuple(),
+                                 1, indices, (), Dict{Float64,Vector{Float64}}())
+    sparse_support = rate.pair === graph_rates || rate.pair === lazy
+    @test all(t -> any(x -> x.time == t, steps) == !sparse_support, (0.4, 1.8))
+    @test any(x -> x.time == 0.8, steps)
+    @test exp.(first(x.emission for x in steps if x.time == 1.2)) ≈ [4.5,6.5]
+    @test exp.(first(x.emission for x in steps if x.time == 2.5)) ≈ [0.5,2.5]
+    @test sum(x.gap * x.other_exit[2] for x in steps) ≈ 3 * 3.0 + 2 * (1.2 + 0.4)
+  end
+end
+
 @testset "The focal survival term survives cancellation" begin
   # A third person has a very large, constant hazard. It has no bearing
   # on the first person's path. Only a rate of 2 to person 2 varies.

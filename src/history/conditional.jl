@@ -240,6 +240,27 @@ function _opportunities!(rng, grid, g, known, j, s, lo, hi, omega, exit, extras,
   return j, s
 end
 
+# With local hazards, only potential donors to i and recipients from i
+# can change the focal generator or the state-dependent part of survival.
+# Use structural support, including pairs inactive in the current path.
+function _path_neighbors(work, m, i)
+  table = _configure!(work.updates, m)
+  table === nothing && return nothing
+  neighbors = falses(length(m.initial))
+  for (k, r) in enumerate(values(m.rates))
+    r isa SourceRates || continue
+    recipients = table.reverse[k]
+    recipients === nothing && return nothing
+    for j in _candidates(r, i, m.initial)
+      neighbors[j] = true
+    end
+    for j in recipients[i]
+      neighbors[j] = true
+    end
+  end
+  return neighbors
+end
+
 function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
                      guided=0, affected=nothing, max_grid=100000)
   a, b = m.window
@@ -249,10 +270,17 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
   zeroes = zeros(ns)
   identity = _PathKernel([Tuple{Int,Float64}[] for _ in 1:ns], zeroes)
   include_others = guided == 0
-  others = Dict(_time_key(e.time) => e for e in h if e.individual != i)
+  neighbors = include_others ? _path_neighbors(work, m, i) : nothing
   known = include_others ? collect(events_for(h, i)) : Event[]
   pins = Dict{Float64,Int}()
-  bounds = Float64[b; m.changes; collect(keys(others)); collect(keys(visits))]
+  others = Dict{Float64,Event}()
+  bounds = Float64[b; m.changes; collect(keys(visits))]
+  for e in h
+    e.individual == i && continue
+    t = _time_key(e.time)
+    others[t] = e
+    (neighbors === nothing || neighbors[e.individual]) && push!(bounds, t)
+  end
   for requirement in requirements, (lo, hi) in values(requirement.windows)
     a < lo <= b && push!(bounds, lo)
     a < hi <= b && push!(bounds, hi)
@@ -263,6 +291,7 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
   _check_grid(length(bounds), max_grid)
   _reset!(work, m)
   s, j, period, lo = initial, 1, 1, a
+  cursor = 1
   grid = Float64[]
   steps = _PathStep[]
   for hi in bounds
@@ -273,12 +302,25 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
     j, s = _opportunities!(rng, grid, g, known, j, s, lo, hi, omega, exit, extras, indices, available)
     time = lo
     for t in grid
+      # A rounded virtual time can coincide with an omitted boundary.
+      haskey(others, _time_key(t)) && continue
       push!(steps, _PathStep(t, t - time, other_exit, kernel, zeroes, false))
       time = t
     end
     changed = _next_change(m, period) == hi
     changed && (period += 1)
     other = get(others, hi, nothing)
+    if neighbors !== nothing && other !== nothing
+      # A recipient of i can also be exposed to someone outside this
+      # neighborhood. Restore those states before evaluating its jump.
+      while cursor <= length(h.events) && h.events[cursor].time < hi
+        e = h.events[cursor]
+        if e.individual != i && !neighbors[e.individual]
+          work.states[e.individual] = transition(g, e.transition).to
+        end
+        cursor += 1
+      end
+    end
     pin = get(pins, hi, 0)
     pin != 0 && other !== nothing && return nothing
     boundary_kernel = identity
