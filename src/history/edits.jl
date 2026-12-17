@@ -158,11 +158,35 @@ function _personal_reports(h, component, i, p)
   return _report_score(h, law, onsets, reports, p)
 end
 
+# Subtract each independent observation term before adding differences.
+# Conditional path and time proposals already include scheduled visits.
+# Omitting those terms directly also avoids subtracting them twice when
+# a different channel has a much larger log likelihood.
+function _observation_difference(problem, h, p, proposed, q; skip_visits=false)
+  delta = _RateSum()
+  for (law, data) in _observations(problem.law, problem.data)
+    skip_visits && law isa VisitSchedule && continue
+    next = observation_loglikelihood(proposed, law, data, q)
+    isfinite(next) || return -Inf
+    previous = observation_loglikelihood(h, law, data, p)
+    delta = _add_rate(delta, next - previous)
+  end
+  return _value(delta)
+end
+
+function _observation_change(problem, draw, h, p, score)
+  old = draw.score.observation
+  if problem.law isa IndependentObservations && _wide_replay(old)
+    return _observation_difference(problem, draw.history, draw.parameters, h, p)
+  end
+  return score - old
+end
+
 function _observation_edit(problem, draw, proposed, edited)
   p, h = draw.parameters, draw.history
   if problem.observation_index === nothing
     score = observation_loglikelihood(proposed, problem.law, problem.data, p)
-    return score, score - draw.score.observation
+    return score, _observation_change(problem, draw, proposed, p, score)
   end
   difference = _RateSum()
   for component in problem.observation_index, i in edited
@@ -212,5 +236,5 @@ function _edit_score!(work, problem, draw, h)
   score = _score!(work, m, h, p, problem.law, problem.data, problem.priors; incremental=true)
   delta = _epidemic_difference(work, m, draw.history, p, draw.score.epidemic, h, p, score.epidemic)
   return (score=score, epidemic=delta,
-          observation=score.observation - draw.score.observation)
+          observation=_observation_change(problem, draw, h, p, score.observation))
 end

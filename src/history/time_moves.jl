@@ -237,15 +237,6 @@ function _wide_time_segments(pieces, suffix)
           for (p, slope, peak, scale) in masses]
 end
 
-function _nonlinear_time_score(problem, draw)
-  score = draw.score.genetic
-  for (law, data) in _observations(problem.law, problem.data)
-    law isa VisitSchedule && continue
-    score += observation_loglikelihood(draw.history, law, data, draw.parameters)
-  end
-  return score
-end
-
 function apply_move(rng, ::EventTimeGibbs, problem, draw, work)
   h = draw.history
   h.ties === :reject || throw(ArgumentError("EventTimeGibbs requires an untied history"))
@@ -262,7 +253,9 @@ function apply_move(rng, ::EventTimeGibbs, problem, draw, work)
   proposed = _rescore(work, problem, draw, retime(h, e.id, time))
   proposed === nothing && return _infeasible(work, draw)
   if _move_kind(EventTimeGibbs(), problem) === :mh
-    ratio = _nonlinear_time_score(problem, proposed) - _nonlinear_time_score(problem, draw)
+    ratio = proposed.score.genetic - draw.score.genetic
+    ratio += _observation_difference(problem, h, draw.parameters, proposed.history,
+                                     proposed.parameters; skip_visits=true)
     log(rand(rng)) < ratio || return _rejected(work, draw)
   end
   return _accepted(work, proposed)

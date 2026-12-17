@@ -72,14 +72,6 @@ function _sample_emissions(problem, i, visits)
   return visits
 end
 
-function _path_visit_score(h, visits, i, indices)
-  score = 0.0
-  for t in sort!(collect(keys(visits)))
-    score += visits[t][indices[state_at(h, i, t)]]
-  end
-  return score
-end
-
 struct _PathKernel
   # Each entry retains its transition mark, even with identical endpoints.
   edges::Vector{Vector{Tuple{Int,Float64}}}
@@ -141,28 +133,33 @@ function _trajectory_rates!(work, m, p, i, period, include_others)
   if table !== nothing
     return _focal_rates!(work.states, m, p, i, period, table.reverse)
   end
-  # A rate without a dependency declaration may read anyone's state.
-  rates = zeros(length(m.graph.transitions))
-  other_exit = zeros(length(m.graph.states))
-  exit = similar(other_exit)
-  for (s, state) in enumerate(m.graph.states)
-    work.states[i] = state
-    _rates!(work, m, p, period)
-    focal = 0.0
-    others = 0.0
-    for a in eachindex(work.rates)
-      rate = work.rates[a]
-      if work.person[a] == i
-        rates[work.edge[a]] = rate
-        focal += rate
-      else
-        others += rate
+  # A callback may read the whole roster. Remove the common part of
+  # each bystander's exit before summing. One large unrelated hazard
+  # must not erase the survival cost of a different person's exposure.
+  states = work.states
+  rates, exit, other_exit = _focal_rates!(states, m, p, i, period, nothing)
+  totals = fill(_RateSum(), length(other_exit))
+  for (k, r) in enumerate(values(m.rates))
+    from = m.graph.transitions[k].from
+    for j in eachindex(states)
+      j != i && states[j] === from || continue
+      for (s, state) in enumerate(m.graph.states)
+        states[i] = state
+        other_exit[s] = _hazard(r, m, p, j, states, period, nothing, nothing)
+      end
+      common = minimum(other_exit)
+      for s in eachindex(totals)
+        totals[s] = _add_rate(totals[s], other_exit[s] - common)
       end
     end
-    exit[s] = focal
-    other_exit[s] = others
   end
-  other_exit .-= minimum(other_exit)
+  smallest = first(totals)
+  for total in totals
+    _log_difference(total, smallest) < 0 && (smallest = total)
+  end
+  for s in eachindex(totals)
+    other_exit[s] = _checked_rate(_log_difference(totals[s], smallest))
+  end
   return rates, exit, other_exit
 end
 
@@ -453,8 +450,7 @@ function apply_move(rng, move::ConditionalPath, problem, draw, work)
   proposed = _conditional_history(rng, work, problem, h, p, i, indices, requirements, visits;
                                   max_grid=move.max_grid)
   proposed === nothing && return _path_accept(rng, work, problem, draw, nothing, 0.0)
-  visitdiff = _path_visit_score(h, visits, i, indices) - _path_visit_score(proposed, visits, i, indices)
-  return _path_accept(rng, work, problem, draw, proposed, visitdiff; conditional=true)
+  return _path_accept(rng, work, problem, draw, proposed, 0.0; conditional=true)
 end
 
 function _move_kind(::ConditionalPath, problem)

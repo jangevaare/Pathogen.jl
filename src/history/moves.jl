@@ -174,8 +174,12 @@ function _path_accept(rng, work, problem, draw, proposed, logcorrection; conditi
   end
   # Uniformization is reversible for the epidemic and visit factors.
   # Cancel its epidemic ratio exactly, including in a genetic fit.
-  epidemic = conditional ? 0.0 : change.epidemic
-  ratio = (epidemic + correction) + change.observation + (score.genetic - old.genetic)
+  if conditional
+    ratio = _observation_difference(problem, draw.history, p, proposed, p; skip_visits=true)
+  else
+    ratio = change.epidemic + correction + change.observation
+  end
+  ratio += score.genetic - old.genetic
   if log(rand(rng)) < ratio
     state = m isa EpidemicModel{PhyloILM} ? candidate : _complete(rng, m, proposed, p, score)
     return _accepted(work, state)
@@ -252,7 +256,7 @@ function apply_move(rng, move::UpdateParameters, problem, draw, work)
     old = draw.score
     ratio = _epidemic_difference(work, m, draw.history, p, old.epidemic,
                                  draw.history, q, score.epidemic)
-    ratio += score.observation - old.observation
+    ratio += _observation_change(problem, draw, draw.history, q, score.observation)
     move.covariance === nothing || (ratio += score.prior - old.prior)
     if m isa EpidemicModel{PhyloILM}
       ratio += (score.source - old.source) + (score.genetic - old.genetic)
@@ -262,12 +266,14 @@ function apply_move(rng, move::UpdateParameters, problem, draw, work)
     function target(x)
       q, score = evaluate(x)
       score === nothing && return -Inf
-      _wide_replay(draw.score.epidemic) || return sum(score)
+      (_wide_replay(draw.score.epidemic) || _wide_replay(draw.score.observation)) ||
+        return sum(score)
       # Subtract a fixed reference throughout the callback, including
       # its evaluation of the current parameter vector.
       change = _epidemic_difference(work, m, draw.history, p, draw.score.epidemic,
                                     draw.history, q, score.epidemic)
-      return change + score.observation + score.prior + score.source + score.genetic
+      change += _observation_change(problem, draw, draw.history, q, score.observation)
+      return change + score.prior + score.source + score.genetic
     end
     x = move.update(rng, target, _parameter_vector(p, priors))
     # The returned point can differ from the callback's last probe.

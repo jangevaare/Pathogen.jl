@@ -143,3 +143,39 @@ using SparseArrays
   @test other == [0.0,2.0]
   @test work.updates.reverse[1][1] == [2]
 end
+
+@testset "Conditional paths ignore unrelated large rates and evidence" begin
+  pop = Population(DataFrame(id=1:3))
+  function total(p, pop, j, states, period)
+    j == 1 && return 1.0
+    j == 2 && return states[1] === :I ? 2.0 : 0.0
+    return 1e20
+  end
+  m = EpidemicModel(ILM, DiseaseGraph(:SIS), pop, fill(:S, 3), (0,1),
+                    (acquire=total, recover=0.0))
+  _, exits, other = Pathogen._trajectory_rates!(LikelihoodWorkspace(m), m, NamedTuple(), 1, 1, true)
+  @test exits == [1.0, 0.0]
+  @test other == [0.0, 2.0]
+  # No recovery. After the acquisition, the susceptible bystander
+  # contributes survival exp(-2(1-t)). The third person's rate cancels.
+  mass = exp([-1.0 1.0; 0.0 -other[2]])[1,:]
+  @test mass[2] / sum(mass) ≈ (1-exp(-1)) / (2-exp(-1))
+
+  lone = EpidemicModel(ILM, SI, Population(DataFrame(id=[1])), [:S], (0, 1), (infection=1.0,))
+  test = VisitSchedule([(1,1.0)]; sensitivity=0.8, specificity=0.9)
+  constant = CallbackObservation((rng,h,p) -> true, (h,d,p) -> -1e20)
+  base = MCMC(lone, test, [true])
+  both = MCMC(lone, IndependentObservations(test, constant), ([true], true))
+  h = History(lone.graph, lone.initial, lone.window)
+  acquired = History(lone.graph, lone.initial, lone.window, [Event(1,1,:infection,0.5)])
+  p = NamedTuple()
+  @test Pathogen._observation_difference(both.problem, h, p, acquired, p) ≈ log(8.0)
+  @test Pathogen._observation_difference(both.problem, h, p, acquired, p; skip_visits=true) == 0
+  for fit in (base, both)
+    start!(StableRNG(12), fit; history=h)
+    iterate!(StableRNG(500), fit, 16; moves=(ConditionalPath(),))
+  end
+  paths(fit) = [d.history.events for d in first(fit.markov_chains).draws]
+  @test any(x -> !isempty(x), paths(base))
+  @test paths(base) == paths(both)
+end
