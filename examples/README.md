@@ -1,4 +1,54 @@
-# Read or run the Pathogen.jl notebooks
+# Run Pathogen.jl examples
+
+## Try the 0.6 scripts
+
+Start from the repository root with
+`julia --project=. -e 'using Pkg; Pkg.instantiate()'`. The first three
+scripts use the package environment. They need neither Jupyter nor saved
+chains.
+
+```sh
+julia --project=. examples/sis_visits.jl
+julia --project=. examples/attribution.jl
+julia --project=. examples/severity_reports.jl
+```
+
+- [SIS visits](sis_visits.jl) starts with an exact negative-test calculation.
+  It then simulates two interacting people, schedules tests and withholds
+  one person's whole history. Compare `p_acquired` with `p_infectious`,
+  inspect conditional dates and sources and change the assumed sensitivity.
+- [Attribution](attribution.jl) sums joint probabilities over the possible
+  sources for two unordered infection dates. A conventional fit reconstructs
+  sources after sampling. A TN fit retains them.
+- [Severity reports](severity_reports.jl) models detection, a reporting
+  delay, late entry, gaps and suppression at recovery. Two short fits show
+  how to fix ascertainment or give it an informative prior.
+
+The remaining scripts use Julia 1.13 or later with plotting, data and
+sampler dependencies in the examples environment.
+
+```sh
+julia --project=examples -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
+julia --project=examples examples/custom_course.jl
+julia --project=examples examples/hagelloch_ilm.jl
+julia --project=examples -e 'include("examples/slice_risk.jl"); display(summary(slice_example(); burnin=101))'
+```
+
+The [nine-state example](custom_course.jl) plots a simulated trajectory.
+To save it from a headless session use
+`GKSwstype=100 julia --project=examples -e 'include("examples/custom_course.jl"); savefig(custom_course(), "course.png")'`.
+The [Hagelloch example](hagelloch_ilm.jl) keeps the notebook's individual
+data, risks, observations and delay bounds and fits a conventional ILM.
+The [slice example](slice_risk.jl) runs a one-pass source-aware SIR fit.
+The [migration guide](../docs/migration.md) shows the corresponding calls
+side by side. For a short automated check of all six scripts run
+`GKSwstype=100 julia --project=examples examples/check.jl`.
+
+Use the [longer comparisons](../benchmark/validation.md) for Monte Carlo
+uncertainty, timing and checks of case order. The short automated check
+only verifies that the workflows execute.
+
+## Read the notebooks
 
 Each [notebook](../README.md#example-notebooks) contains a full fit with
 four independently initialized chains. Start with a question about the

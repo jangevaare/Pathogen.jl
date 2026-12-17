@@ -12,16 +12,26 @@ Authors: Justin Angevaare, Zeny Feng, Rob Deardon
 
 ![Simulated SIR counts and network snapshots at five times](examples/SIR%20Simulation/epiplot.png)
 
-Pathogen.jl is a Julia package for individual-level models of infectious diseases (Deardon et al., 2010). It supports stochastic simulation and Bayesian inference for SEIR, SEI, SIR, and SI models. Users can specify how individual risk factors affect susceptibility, transmissibility, latency, removal, and external infection.
+Pathogen.jl is a Julia package for stochastic simulation and Bayesian
+inference with individual-level models of infectious diseases. Use SI,
+SIR, SEI, SEIR, SIS or SIRS, or define a finite disease graph with your
+own state names, competing transitions and recurrent episodes.
 
 ![Simulated SIR counts and the middle 95% of sampled counts across four chains](examples/SIR%20Simulation/posterior.png)
 
-Pathogen.jl samples event times and transmission pathways along with the
-model parameters. In a TN-ILM, a Gibbs step draws the transmission network
-given the current times and risks. In a PhyloILM, the sampler also tests
-proposed links against the sequence likelihood. See the [algorithm overview](https://arxiv.org/abs/2002.05850).
+Choose `ContinuousTimeILM` for histories and risks with sources integrated
+out. A TN-ILM also retains who infected whom. For a decomposable conventional
+fit, you can recover source probabilities afterwards. A PhyloILM checks
+proposed links against sequence data on the derived tree. It supports the
+four one-pass courses. See the [algorithm overview](https://arxiv.org/abs/2002.05850)
+and the [0.6 migration guide](docs/migration.md).
 
 ## Installation
+
+To use the unreleased 0.6 interfaces from this checkout, run
+`julia --project=. -e 'using Pkg; Pkg.instantiate()'` at the repository
+root. Start Julia there with `julia --project=.`. The package supports
+Julia 1.1 and later 1.x releases. The notebooks use Julia 1.13 or later.
 
 To install the current release, press `]` at the Julia prompt and run the following command.
 
@@ -36,6 +46,34 @@ pkg> add Pathogen#master
 ```
 
 ![Simulated network beside the posterior network](examples/SIR%20Simulation/posterior_tn.png)
+
+## Infer whether an episode occurred
+
+A negative test at the end of follow-up can mean that someone recovered,
+never acquired infection, or is still infectious. Here a known person's
+entire SIS history is uncertain. The fit uses total rates directly.
+
+```julia
+using Pathogen, Random
+T = log(4.0)
+pop = Population(DataFrame(id=[1]))
+model = EpidemicModel(ContinuousTimeILM, DiseaseGraph(:SIS), pop, [:S],
+                      (0, T), (acquire=0.5, recover=0.5))
+tests = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
+fit = MCMC(model, tests, [false])
+start!(MersenneTwister(601), fit, 4)
+iterate!(fit, 5000)
+display(summary(fit; burnin=501))
+```
+
+The exact probability of any acquisition is 5/17. The probability of
+being infectious at the visit is 2/17. Run
+`julia --project=. examples/sis_visits.jl` for the derivation, a simulated
+interacting population, intermittent visits and an ascertainment check.
+The [history guide](docs/histories.md) shows how to define hazards,
+generate and score observations, fix known paths and reconstruct parents.
+The [examples guide](examples/README.md) also covers severity-dependent
+reporting, a nine-state model and the conventional Hagelloch fit.
 
 ## Example notebooks
 
@@ -87,21 +125,29 @@ sequences, chain initialization, proposals, and acceptance decisions. The same
 RNG-first convention applies to stochastic `generate` methods and the internal
 `initialize`, `update!`, and `_accept` methods.
 
-With multiple chains, `start!` seeds independent initialization streams.
+For one-pass fits with multiple chains, `start!` seeds independent initialization streams.
 The first call to `iterate!` draws one `UInt64` per chain in chain order.
 Each chain keeps its own `MersenneTwister` for later calls, independent of
 worker scheduling. A single chain uses the supplied RNG directly. Keep and
 reuse that RNG when continuing the chain. Exact streams may differ across
 Julia and dependency versions and between single-chain and multi-chain runs.
 
+For a fixed-window history fit, `start!(rng, fit, 4)` seeds four independent
+streams. `iterate!(fit, n)` continues each chain's stream. Use
+`distributed=true` with workers that have loaded Pathogen and the model
+callbacks. A single serial history chain can also take an explicit RNG.
+
 ## Inference performance
 
-Inference reuses a likelihood workspace and two transmission-rate cache buffers
+The one-pass TN and phylogenetic samplers reuse a likelihood workspace and two transmission-rate cache buffers
 within each chain. Removal events subtract the departing infector's contribution
 from susceptible hazards, and parameter proposals reuse event ordering when the
 event times are unchanged. Dense pairwise risk functions still require quadratic
-work and rate storage; these changes do not assume a distance cutoff or discard
-small transmission risks.
+work and rate storage. Conventional fits evaluate pair contributions on
+demand. Fixed-window fits can avoid pair evaluation altogether with total
+rates, or use sparse candidates and factorized rates for exact structural
+models. See the [runtime and memory measurements](benchmark/history.md)
+and [four-chain validation](benchmark/validation.md).
 
 Sampled `TransmissionNetwork.internal` matrices now use Julia's sparse Boolean
 matrix storage. Matrix indexing and construction from dense Boolean matrices

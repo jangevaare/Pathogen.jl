@@ -18,8 +18,13 @@
 - Resample a hidden person's entire path, including occurrence and timing.
   Save separate score components and episode links, and summarize occurrence
   separately from state at a visit and from attribution given occurrence.
-- Correct handling of initial removals and zero-rate stops. See the
-  [migration guide](docs/migration.md) for assumptions and compatibility.
+- Preserve initial exposures and removals, apply simulation stopping
+  limits on continuation and check removal-only reports for compatibility
+  with the initial states. Handle very small forced-delay probabilities.
+- Keep reported cases without sequences in PhyloILM fits and omit
+  unsampled lineages with no sampled descendants from the sequence tree.
+  See the [migration guide](docs/migration.md) for assumptions and
+  compatibility.
 
 ## 0.5.0 (unreleased)
 
