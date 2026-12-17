@@ -82,3 +82,57 @@ end
   rates.pair[3, 4] = 0.0
   @test ratio(3) == -Inf
 end
+
+@testset "Select the SIR schedule from the graph and rate assumptions" begin
+  g = DiseaseGraph([:immune, :naive, :shedding], [
+    Transition(:clear, :shedding, :immune),
+    Transition(:acquire, :naive, :shedding; acquisition=true)]; infectious=[:shedding])
+  initial = [:shedding, :naive, :naive, :naive]
+  pop = Population(DataFrame(id=1:4))
+  pair = LocalRate((p, pop, i, j, states, period) ->
+    states[j] === :shedding && states[i] === :naive ? 1.0 : 0.0)
+  rates = (acquire=SourceRates(0.1, pair; candidates=[[2], [1,3], [1,2], [2]]),
+           clear=LocalRate((p, pop, i, s, k) -> s[i] === :shedding ? 0.4 : 0.0))
+  h = History(g, initial, (0, 5), [Event(7, 2, :acquire, 1.0), Event(8, 3, :acquire, 2.0),
+                                 Event(13, 1, :clear, 3.0), Event(19, 2, :clear, 4.0)])
+  schedule = SIRTimeGibbs(link_rate=0.5, reversals=4)
+  for family in (TNILM, ILM), mode in (:fixed, :legacy)
+    m = EpidemicModel(family, g, pop, initial, h.window, rates; conditioning=mode)
+    fit = MCMC(m; hidden=[2,3], constraints=[EventWindow(2, :clear, 4.0),
+                                             EventWindow(2, :acquire, 0.25, 2.75)])
+    start!(StableRNG(185), fit; history=h)
+    step = family === ILM ? WithSources(schedule) : schedule
+    iterate!(StableRNG(41), fit, 5; moves=(step,))
+    draws = first(fit.markov_chains).draws
+    @test any(d -> d.history.events != h.events, draws)
+    for d in draws
+      @test d.score ≈ replay(fit, d)
+      @test (d.sources === nothing) == (family === ILM)
+      by_id = Dict(e.id => e.time for e in d.history)
+      @test by_id[13] == 3.0 && by_id[19] == 4.0 && 0.25 <= by_id[7] <= 2.75
+    end
+  end
+
+  # For the sole acquisition, fixed follow-up contributes a slope given
+  # by removal minus acquisition. First-jump conditioning makes it uniform.
+  pop1 = Population(DataFrame(id=[1]))
+  lone = History(g, [:naive], (0, 2), [Event(1, 1, :acquire, 1)])
+  simple = (acquire=SourceRates(0.5, zeros(1, 1)), clear=0.7)
+  net = TransmissionNetwork(lone, [Transmission(EpisodeID(1, 1), nothing)])
+  for mode in (:fixed, :legacy)
+    m = EpidemicModel(TNILM, g, pop1, lone.initial, lone.window, simple; conditioning=mode)
+    edges = Pathogen._sir_edges(g)
+    dates, limits = Pathogen._sir_dates(MCMC(m).problem, lone, first(edges))
+    table = Pathogen._sir_rates(m, dates, NamedTuple(), edges...)
+    line = Pathogen._SIRLine(1)
+    Pathogen._sir_line!(line, table, dates, limits, nothing, net, Pathogen._children(net), [1])
+    @test length(line.segments) == 1
+    @test first(line.segments).slope ≈ (mode === :fixed ? 0.2 : 0.0)
+  end
+  @test_throws ArgumentError Pathogen._sir_edges(DiseaseGraph(:SIS))
+  @test_throws ArgumentError Pathogen._sir_edges(DiseaseGraph(SEIR))
+  varying = EpidemicModel(TNILM, g, pop1, lone.initial, lone.window, simple; changes=[0.25])
+  fit = MCMC(varying)
+  start!(StableRNG(320), fit; history=lone)
+  @test_throws ArgumentError iterate!(fit, 1; moves=(schedule,))
+end

@@ -17,7 +17,16 @@ change which person was infected first when their windows overlap.
 
 Requires finite, nonnegative delay bounds and time-independent, finite,
 nonnegative rates for every possible source and recipient. The set of
-observed events stays fixed. Omit `event_batches` for this update.
+observed events stays fixed during the update. Omit `event_batches` for this update.
+
+For a graph fit use `moves=(SIRTimeGibbs(),)` in a TNILM or wrap the
+schedule in [`WithSources`](@ref) for an ILM with decomposed rates.
+The graph must be a susceptible → infectious → removed chain, with
+any state and transition names. Requires local, time-independent rates,
+no network prior and only hard [`EventWindow`](@ref) constraints.
+Both fixed follow-up and first-jump conditioning are supported. This
+schedule uses a dense scratch table. Include a path move if counts
+are unknown and a parameter move if any parameters are uncertain.
 """
 struct SIRTimeGibbs
   link_rate::Float64
@@ -96,38 +105,49 @@ end
 # The replay cache stores only some pairs. An infection can move past
 # another infection, making a previously unused directed rate relevant.
 function _sir_rates(rf::RiskFunctions{SIR}, rp, pop, e::Events{SIR}, cache=nothing)
+  spark(i) = rf.sparks(rp.sparks, pop, i)
+  recover(i) = rf.removal(rp.removal, pop, i)
+  susceptibility(i) = rf.susceptibility(rp.susceptibility, pop, i)
+  candidates(i) = eachindex(e.infection)
+  function contribution(i, j, scale)
+    w = cache === nothing ? nothing : cache.internal[j, i]
+    if w === nothing
+      w = _sir_rate(scale * rf.infectivity(rp.infectivity, pop, i, j) *
+                    rf.transmissibility(rp.transmissibility, pop, j))
+      cache === nothing || (cache.internal[j, i] = w)
+    end
+    return w
+  end
+  return _sir_table(e, spark, recover, susceptibility, candidates, contribution, :legacy)
+end
+
+function _sir_table(e, spark, recover, susceptibility, candidates, contribution, conditioning)
   n = individuals(e)
   sparks, removal, pair = zeros(n), zeros(n), zeros(n, n)
   initial, final = _RateSum(), _RateSum()
   for j in 1:n
     if !isnan(e.infection[j]) && e.removal[j] != -Inf
-      removal[j] = _sir_rate(rf.removal(rp.removal, pop, j))
+      removal[j] = _sir_rate(recover(j))
       e.infection[j] == -Inf && (initial = _add_rate(initial, removal[j]))
       isnan(e.removal[j]) && (final = _add_rate(final, removal[j]))
     end
   end
   for i in 1:n
     e.infection[i] == -Inf && continue
-    sparks[i] = _sir_rate(rf.sparks(rp.sparks, pop, i))
+    sparks[i] = _sir_rate(spark(i))
     initial = _add_rate(initial, sparks[i])
     isnan(e.infection[i]) && (final = _add_rate(final, sparks[i]))
-    susceptibility = rf.susceptibility(rp.susceptibility, pop, i)
-    for j in 1:n
+    scale = susceptibility(i)
+    for j in candidates(i)
       (j == i || isnan(e.infection[j]) || e.removal[j] == -Inf) && continue
-      w = cache === nothing ? nothing : cache.internal[j, i]
-      if w === nothing
-        w = _sir_rate(susceptibility * rf.infectivity(rp.infectivity, pop, i, j) *
-                      rf.transmissibility(rp.transmissibility, pop, j))
-        cache === nothing || (cache.internal[j, i] = w)
-      end
-      pair[j, i] = _sir_rate(w)
+      w = pair[j, i] = _sir_rate(contribution(i, j, scale))
       e.infection[j] == -Inf && (initial = _add_rate(initial, w))
       if isnan(e.infection[i]) && isnan(e.removal[j])
         final = _add_rate(final, w)
       end
     end
   end
-  return (sparks=sparks, removal=removal, pair=pair, initial=initial, final=final)
+  return (sparks=sparks, removal=removal, pair=pair, initial=initial, final=final, conditioning=conditioning)
 end
 
 # Draw a single date in absolute time. Subtracting a very distant
@@ -175,9 +195,10 @@ function _after!(l, t, rate)
   end
 end
 
-# Replay conditions on the first event and stops at the last. When
-# either endpoint moves, undo any survival outside that interval.
+# Only the first-jump convention removes survival up to the first
+# and after the last event. Fixed follow-up keeps both integrals.
 function _endpoints!(line, rates, first_fixed, last_fixed, first_moving, last_moving)
+  rates.conditioning === :fixed && return _segments!(line)
   if first_fixed == Inf
     # All finite dates translate together. With no endpoint survival
     # terms the conditional is uniform, including for a sole finite date.
@@ -197,12 +218,11 @@ _until_time(t) = isnan(t) ? Inf : t
 # A single removal. The current observation model requires detection by
 # the latent removal time. An initial case can have a finite removal.
 function _sir_line!(l, rates, e, extents, obs, network, children, id::Int)
-  detected = isnan(obs.infection[id]) ? -Inf : obs.infection[id]
-  lower = max(obs.removal[id] - extents.removal[2], detected, e.infection[id])
+  lower, upper = _removal_report_bounds(id, extents, obs)
+  lower = max(lower, e.infection[id])
   for child in children[id]
     lower = max(lower, e.infection[child])
   end
-  upper = obs.removal[id] - extents.removal[1]
   _reset_line!(l, lower, upper, e.removal[id])
   l.slope = _add_rate(l.slope, -rates.removal[id])
   a, b = Inf, -Inf
@@ -231,8 +251,8 @@ function _sir_line!(l, rates, e, extents, obs, network, children, group)
   for j in group
     ij = e.infection[j] - current
     u, v = min(u, ij), max(v, ij)
-    lower = obs.infection[j] - extents.infection[2]
-    upper = min(obs.infection[j] - extents.infection[1], _until_time(e.removal[j]))
+    lower, upper = _onset_bounds(j, extents, obs)
+    upper = min(upper, _until_time(e.removal[j]))
     parent = _source(j, network)
     if parent !== nothing
       # Even if the parent moves with j, its removal stays put.
@@ -356,6 +376,10 @@ function _sir_times(rng, move, m, rp, events, network, cache, plan, mc)
   isempty(infections) && isempty(removals) && return events
   e = copy(events)
   rates = _sir_rates(m.risk_functions, rp, m.population, e, cache)
+  return _sir_sweep!(rng, move, m, e, network, rates, infections, removals, mc)
+end
+
+function _sir_sweep!(rng, move, m, e, network, rates, infections, removals, mc)
   children = _children(network)
   line = _SIRLine(individuals(e))
   groups = _infection_groups(infections, e, network, children, rates, move.link_rate)
@@ -368,7 +392,7 @@ function _sir_times(rng, move, m, rp, events, network, cache, plan, mc)
     draw === nothing || _set_sir_time!(e, line, step, draw)
     date = step isa Integer ? e.removal[step] : e.infection[first(step)]
     label = step isa Integer ? "Removal" : length(step) == 1 ? "Infection" : "Linked shift"
-    _tally!(mc, label, :gibbs, true, first_date != date, started; feasible=draw !== nothing)
+    mc === nothing || _tally!(mc, label, :gibbs, true, first_date != date, started; feasible=draw !== nothing)
   end
   if move.reversals > 0 && !isempty(infections)
     _sir_reversals!(rng, m, e, network, rates, infections, move.reversals, mc)

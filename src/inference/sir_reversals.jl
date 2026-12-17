@@ -22,10 +22,9 @@ function _sir_reversal_logratio(e, parents, obs, extents, rates, c)
   p > 0 || return -Inf
   a, b = e.infection[p], e.infection[c]
   isfinite(a) && isfinite(b) && a < b || return -Inf
-  lo, hi = extents.infection
   for k in (p, c)
-    t = obs.infection[k]
-    t - hi <= a && b <= t - lo && b < _until_time(e.removal[k]) || return -Inf
+    lo, hi = _onset_bounds(k, extents, obs)
+    lo <= a && b <= hi && b < _until_time(e.removal[k]) || return -Inf
   end
   h = parents[p]
   w = rates.pair
@@ -72,6 +71,6 @@ function _sir_reversals!(rng, m, e, network, rates, infections, steps, mc)
     ratio = _sir_reversal_logratio(e, parents, m.event_observations, m.event_extents, rates, c)
     accepted = isfinite(ratio) && log(rand(rng)) <= ratio
     accepted && _reverse_transmission!(e, parents, c)
-    _tally!(mc, "Reversal", :mh, accepted, accepted, started; feasible=isfinite(ratio))
+    mc === nothing || _tally!(mc, "Reversal", :mh, accepted, accepted, started; feasible=isfinite(ratio))
   end
 end

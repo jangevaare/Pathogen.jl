@@ -99,6 +99,7 @@ module Pathogen
   include("history/guided.jl")
   include("history/time_moves.jl")
   include("history/network_moves.jl")
+  include("history/sir_times.jl")
   include("history/summary.jl")
   include("inference/replay.jl")
 
