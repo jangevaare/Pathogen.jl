@@ -136,3 +136,33 @@ end
   start!(StableRNG(320), fit; history=lone)
   @test_throws ArgumentError iterate!(fit, 1; moves=(schedule,))
 end
+
+@testset "Extreme SIR time conditionals preserve finite support" begin
+  rng = StableRNG(562)
+  # The integral across the entire interval overflows, yet almost all
+  # mass is near the upper endpoint and the draw is representable.
+  g = DiseaseGraph([:well,:ill,:immune], [Transition(:onset,:well,:ill; acquisition=true),
+                    Transition(:clear,:ill,:immune)]; infectious=[:ill], episode_states=[:well,:ill])
+  m = EpidemicModel(TNILM, g, Population(DataFrame(id=[1])), [:well], (-1e300, 0.0),
+                    (onset=SourceRates(0.1, zeros(1,1)), clear=1e300))
+  fit = MCMC(m)
+  h = History(g, m.initial, m.window, [Event(1,1,:onset,-1e-301)])
+  start!(rng, fit; history=h)
+  iterate!(rng, fit, 1; moves=(SIRTimeGibbs(),))
+  d = first(fit.markov_chains).current
+  @test -1e-298 < first(d.history).time < 0
+  @test first(d.history).time != first(h).time
+  @test d.score ≈ replay(fit, d)
+
+  # All representable uniform draws fall within a rounding interval
+  # around the fixed event at 1.0. Do not manufacture a simultaneous jump.
+  rates = (infection=SourceRates(0.1, [0.0 0.0; 2e20 0.0]), removal=[1e20,0.0])
+  m = EpidemicModel(TNILM, SIR, Population(DataFrame(id=[1,2])), [:S,:S], (0,2), rates)
+  h = History(m.graph, m.initial, m.window, [Event(1,1,:infection,0.5), Event(2,2,:infection,1.0)])
+  fit = MCMC(m; hidden=[1])
+  start!(rng, fit; history=h)
+  iterate!(rng, fit, 1; moves=(SIRTimeGibbs(),))
+  d = first(fit.markov_chains).current
+  @test d.history.events == h.events
+  @test d.score ≈ replay(fit, d)
+end

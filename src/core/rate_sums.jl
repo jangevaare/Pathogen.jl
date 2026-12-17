@@ -30,6 +30,65 @@ struct _TimeSegment
   logmass::_RateSum
 end
 
+struct _TimePiece
+  left::Float64
+  right::Float64
+  slope::_RateSum
+  jump::Float64
+  before::Float64
+  after::Float64
+end
+
+function _time_logscale(slope, width)
+  z = abs(slope) * width
+  return z <= eps(Float64) ? log(width) : log(-expm1(-z)) - log(abs(slope))
+end
+
+# Integrate each exponential relative to the higher endpoint. Keep
+# small differences between large masses until normalization. Both
+# the general and optimized conditionals use the same overflow path.
+function _add_segment!(segments, left, right, slope, exposure, factors=0.0)
+  width = right - left
+  width > 0 || return exposure
+  rise = slope.main * width
+  error = fma(slope.main, width, -rise) + slope.residual * width
+  after = _add_rate(_add_rate(exposure, rise), error)
+  isfinite(after.main) && isfinite(after.residual) || return nothing
+  if isfinite(factors)
+    s = _value(slope)
+    peak = s > 0 ? after : exposure
+    mass = _add_rate(_add_rate(peak, factors), _time_logscale(s, width))
+    push!(segments, _TimeSegment(left, right, s, mass))
+  end
+  return after
+end
+
+# Very large rates and windows can overflow an exposure even though the
+# distribution near its mode is representable. Recenter the log masses
+# in wider arithmetic before converting them back to Float64.
+function _wide_time_segments(pieces, suffix)
+  masses = Tuple{_TimePiece,Float64,Rational{BigInt},Float64}[]
+  prefix, exposure = 0.0, zero(Rational{BigInt})
+  for (k, piece) in enumerate(pieces)
+    width = piece.right - piece.left
+    exact_slope = Rational{BigInt}(piece.slope.main) + Rational{BigInt}(piece.slope.residual)
+    slope = Float64(exact_slope)
+    next_exposure = exposure + exact_slope * Rational{BigInt}(width)
+    factors = prefix + suffix[k] + piece.jump
+    if isfinite(factors)
+      peak = max(exposure, next_exposure)
+      logscale = factors + _time_logscale(slope, width)
+      push!(masses, (piece, slope, peak, logscale))
+    end
+    prefix += piece.before
+    exposure = next_exposure
+  end
+  isempty(masses) && return _TimeSegment[]
+  best = maximum(row -> row[3], masses)
+  return [_TimeSegment(p.left, p.right, slope, _RateSum(Float64(peak - best), scale))
+          for (p, slope, peak, scale) in masses]
+end
+
 function _draw_conditional_time(rng, segments, limits=nothing)
   isempty(segments) && return nothing
   if length(segments) == 1 && limits !== nothing

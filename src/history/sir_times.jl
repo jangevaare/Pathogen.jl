@@ -74,11 +74,12 @@ function apply_move(rng, move::SIRTimeGibbs, problem, draw, work)
   acquire, remove = _sir_edges(m.graph)
   dates, limits = _sir_dates(problem, h, acquire)
   rates = _sir_rates(m, dates, p, acquire, remove)
-  network = TransmissionNetwork(h, draw.sources)
+  # Only an infectious entry can transmit before a dated acquisition.
+  network = TransmissionNetwork(h, draw.sources; initial=h.initial .== acquire.to)
   infections = findall(isfinite, dates.infection)
   removals = shuffle!(rng, findall(isfinite, dates.removal))
   bounds = (event_extents=limits, event_observations=nothing)
-  _sir_sweep!(rng, move, bounds, dates, network, rates, infections, removals, nothing)
+  _sir_sweep!(rng, move, bounds, dates, network, rates, infections, removals, nothing; strict=true)
   jumps = map(h.events) do e
     times = e.transition === acquire.name ? dates.infection : dates.removal
     Event(e.id, e.individual, e.transition, times[e.individual])

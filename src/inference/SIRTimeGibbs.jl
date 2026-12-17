@@ -305,33 +305,29 @@ function _sir_line!(l, rates, e, extents, obs, network, children, group)
   return _endpoints!(l, rates, a, b, u, v)
 end
 
-function _add_segment!(line, left, right, slope, f)
-  width = right - left
-  width > 0.0 || return f
-  s = slope.main + slope.residual
-  # Evaluate each integral relative to its higher endpoint. Keep the
-  # small difference between two large log masses until normalization.
-  rise = slope.main * width
-  error = fma(slope.main, width, -rise) + slope.residual * width
-  g = _add_rate(_add_rate(f, rise), error)
-  z = abs(s) * width
-  scale = z <= eps(Float64) ? log(width) : log(-expm1(-z)) - log(abs(s))
-  mass = _add_rate(s > 0 ? g : f, scale)
-  isfinite(mass.main) && isfinite(mass.residual) ||
-    throw(ArgumentError("Nonfinite SIR conditional mass"))
-  push!(line.segments, _TimeSegment(left, right, s, mass))
-  return g
+function _wide_sir_segments!(line)
+  pieces = _TimePiece[]
+  left, slope = line.lower, line.slope
+  for (right, change) in line.knots
+    left < right && push!(pieces, _TimePiece(left, right, slope, 0.0, 0.0, 0.0))
+    left, slope = right, _add_rate(slope, change)
+  end
+  left < line.upper && push!(pieces, _TimePiece(left, line.upper, slope, 0.0, 0.0, 0.0))
+  line.segments = _wide_time_segments(pieces, zeros(length(pieces)))
+  return line
 end
 
 function _segments!(line)
   sort!(line.knots; by=first)
   left, slope, f = line.lower, line.slope, _RateSum()
   for (right, change) in line.knots
-    f = _add_segment!(line, left, right, slope, f)
+    f = _add_segment!(line.segments, left, right, slope, f)
+    f === nothing && return _wide_sir_segments!(line)
     left = right
     slope = _add_rate(slope, change)
   end
-  _add_segment!(line, left, line.upper, slope, f)
+  _add_segment!(line.segments, left, line.upper, slope, f) === nothing &&
+    return _wide_sir_segments!(line)
   return line
 end
 
@@ -379,7 +375,20 @@ function _sir_times(rng, move, m, rp, events, network, cache, plan, mc)
   return _sir_sweep!(rng, move, m, e, network, rates, infections, removals, mc)
 end
 
-function _sir_sweep!(rng, move, m, e, network, rates, infections, removals, mc)
+# A continuous draw can round exactly onto an existing jump. Check
+# actual dates too, since not all events cause a change of slope.
+_sir_collision(e, line, id::Int, t) = any(==(t), e.infection) || any(==(t), e.removal)
+function _sir_collision(e, line, group, draw)
+  for i in group
+    t = length(group) == 1 ? draw : e.infection[i] + draw
+    for j in eachindex(e.infection)
+      (t == e.removal[j] || (!line.moving[j] && t == e.infection[j])) && return true
+    end
+  end
+  return false
+end
+
+function _sir_sweep!(rng, move, m, e, network, rates, infections, removals, mc; strict=false)
   children = _children(network)
   line = _SIRLine(individuals(e))
   groups = _infection_groups(infections, e, network, children, rates, move.link_rate)
@@ -389,6 +398,9 @@ function _sir_sweep!(rng, move, m, e, network, rates, infections, removals, mc)
     first_date = step isa Integer ? e.removal[step] : e.infection[first(step)]
     _sir_line!(line, rates, e, m.event_extents, m.event_observations, network, children, step)
     draw = _draw_sir_time(rng, line)
+    if strict && draw !== nothing && _sir_collision(e, line, step, draw)
+      draw = nothing
+    end
     draw === nothing || _set_sir_time!(e, line, step, draw)
     date = step isa Integer ? e.removal[step] : e.infection[first(step)]
     label = step isa Integer ? "Removal" : length(step) == 1 ? "Infection" : "Linked shift"
