@@ -1,0 +1,126 @@
+function operator_draw(fit, h, links=nothing)
+  problem = fit.problem
+  p = problem.parameters
+  score = replay(problem.model, h, p; sources=links, law=problem.law,
+                 data=problem.data, priors=problem.priors)
+  @test isfinite(sum(score))
+  return HistoryDraw(h, p, links, score)
+end
+
+operator_scores_match(a, b) = all(name -> getproperty(a, name) ≈ getproperty(b, name),
+                                    (:epidemic, :source, :observation, :prior, :genetic))
+
+function check_time_quadrature(fit, draw, e)
+  problem, h = fit.problem, draw.history
+  work = Pathogen.LikelihoodWorkspace(problem.model)
+  lower, upper = Pathogen._conditional_time_bounds(problem, h, e)
+  pieces = Pathogen._time_pieces(problem, draw, work, e, lower, upper)
+  segments = Pathogen._time_segments(pieces)
+  function density(t)
+    changed = retime(h, e.id, t)
+    updated = HistoryDraw(changed, draw.parameters, draw.sources, draw.score)
+    return exp(sum(replay(fit, updated)) - sum(draw.score))
+  end
+  function integral(left, right)
+    step = (right - left) / 96
+    return step * sum(density(left + (k - 0.5) * step) for k in 1:96)
+  end
+  masses = [integral(piece.left, piece.right) for piece in pieces]
+  peak = first(segments).logmass
+  actual = zeros(length(pieces))
+  for s in segments
+    k = findfirst(piece -> piece.left == s.left, pieces)
+    actual[k] = exp(Pathogen._log_difference(s.logmass, peak))
+    for u in (0.1, 0.55, 0.9)
+      t = Pathogen._truncated_exponential_time(s.left, s.right, s.slope, u)
+      cdf = integral(s.left, t) / masses[k]
+      @test cdf ≈ (s.slope > 0 ? 1 - u : u) atol=2e-5
+    end
+  end
+  @test actual ./ sum(actual) ≈ masses ./ sum(masses) atol=2e-5
+  return pieces, masses
+end
+
+@testset "Time conditional with latency, gaps, visits and retained parent" begin
+  graph = DiseaseGraph([:susceptible, :latent, :infectious, :removed],
+    [Transition(:expose, :susceptible, :latent; acquisition=true),
+     Transition(:incubate, :latent, :infectious),
+     Transition(:remove, :infectious, :removed)]; infectious=[:infectious])
+  initial = [:susceptible, :susceptible, :susceptible, :infectious]
+  incubation(p, pop, i, states, period) = period == 2 ? 0.0 : period == 1 ? 0.7 : 1.2
+  rates = (expose=SourceRates(0.2, fill(0.9, 4, 4)), incubate=incubation, remove=0.4)
+  model = EpidemicModel(TNILM, graph, Population(DataFrame(id=1:4)), initial, (0, 4), rates;
+                        changes=[0.9, 1.3, 2.05])
+  h = History(graph, initial, model.window,
+              [Event(11, 1, :expose, 0.25), Event(12, 1, :incubate, 0.6),
+               Event(13, 1, :remove, 2.75), Event(21, 2, :expose, 1.8),
+               Event(22, 2, :incubate, 1.95), Event(23, 2, :remove, 3.25)])
+  links = [Transmission(EpisodeID(1,11), EpisodeID(4,0)),
+           Transmission(EpisodeID(2,21), EpisodeID(1,11))]
+  law = VisitSchedule([(1, 0.75), (1, 1.5), (1, 2.0)]; positive_states=[:infectious],
+                      sensitivity=0.8, specificity=0.9)
+  fit = MCMC(model, law, [false, true, true]; hidden=[1],
+             constraints=[EventWindow(1, :expose, 0.25), EventWindow(1, :remove, 2.75),
+                          EventWindow(1, :incubate, 0.4, 2.6)])
+  draw = operator_draw(fit, h, links)
+  pieces, masses = check_time_quadrature(fit, draw, h.events[2])
+  @test any(piece -> piece.left == 0.9 && piece.right == 1.3, pieces)
+  @test all(masses[k] == 0 for (k, piece) in enumerate(pieces)
+            if piece.left == 0.9 || piece.left >= 1.8)
+  @test Pathogen._move_kind(EventTimeGibbs(), fit.problem) === :gibbs
+  rng = StableRNG(4731)
+  work = Pathogen.LikelihoodWorkspace(model)
+  updated = [apply_move(rng, EventTimeGibbs(), fit.problem, draw, work) for _ in 1:18]
+  @test any(d -> d.history.events != h.events, updated)
+  @test all(d -> d.sources == links && operator_scores_match(d.score, replay(fit, d)), updated)
+  @test all(d -> all(e.time < 1.8 for e in events_for(d.history, 1) if e.id == 12), updated)
+end
+
+@testset "Time conditional for a recurrent marginal graph" begin
+  graph = DiseaseGraph([:susceptible, :infectious],
+    [Transition(:acquire, :susceptible, :infectious; acquisition=true),
+     Transition(:recover, :infectious, :susceptible)]; infectious=[:infectious])
+  initial = [:susceptible, :susceptible]
+  acquire(p, pop, i, states, period) = 0.3period + 1.25 * (states[3-i] == :infectious)
+  model = EpidemicModel(ILM, graph, Population(DataFrame(id=1:2)), initial, (0, 2.8),
+                        (acquire=acquire, recover=0.7); changes=[1.35])
+  h = History(graph, initial, model.window,
+              [Event(31, 1, :acquire, 0.2), Event(32, 1, :recover, 0.8),
+               Event(33, 1, :acquire, 1.2), Event(34, 1, :recover, 2.4),
+               Event(41, 2, :acquire, 0.5), Event(42, 2, :recover, 1.9)])
+  law = VisitSchedule([(1, 1.0), (1, 1.7)]; positive_states=[:infectious],
+                      sensitivity=0.8, specificity=0.9)
+  constraint = EventWindow(1, :acquire, 0.9, 2.0; occurrence=2)
+  fit = MCMC(model, law, [false, true]; hidden=[1], constraints=[constraint])
+  e = first(e for e in h if e.id == 33)
+  pieces, masses = check_time_quadrature(fit, operator_draw(fit, h), e)
+  @test first(pieces).left == 0.9
+  @test last(pieces).right == 2.0
+  @test all(masses .> 0)
+end
+
+@testset "Truncated exponential inversion and nonlinear time correction" begin
+  drawtime = Pathogen._truncated_exponential_time
+  @test drawtime(0.0, 1.0, 0.0, 0.25) == 0.25
+  @test drawtime(0.0, 1e300, -1.0, 0.25) ≈ -log(0.75)
+  @test drawtime(-1e300, 0.0, 1.0, 0.25) ≈ log(0.75)
+  @test drawtime(0.0, 1e300, -1e300, 0.25) ≈ -log(0.75) / 1e300 rtol=1e-12
+  huge = Pathogen._TimePiece(0.0, 1e300, Pathogen._RateSum(-1e300, 0.0), 0.0, 0.0, 0.0)
+  segments = Pathogen._time_segments([huge])
+  @test length(segments) == 1
+  @test 0 < Pathogen._draw_conditional_time(StableRNG(4730), segments) < 1e-299
+
+  graph = DiseaseGraph(SI)
+  model = EpidemicModel(ILM, graph, Population(DataFrame(id=[1])), [:S], (0, 1),
+                        (infection=0.7,))
+  h = History(graph, model.initial, model.window, [Event(1, 1, :infection, 0.1)])
+  success(h) = -1e9 * abs(first(h).time - 0.1)
+  law = CallbackObservation((rng, h, p) -> log(rand(rng)) < success(h),
+                           (h, data, p) -> data ? success(h) : log(-expm1(success(h))))
+  fit = MCMC(model, law, true)
+  draw = operator_draw(fit, h)
+  work = Pathogen.LikelihoodWorkspace(model)
+  rng = StableRNG(4732)
+  @test Pathogen._move_kind(EventTimeGibbs(), fit.problem) === :mh
+  @test all(apply_move(rng, EventTimeGibbs(), fit.problem, draw, work) === draw for _ in 1:8)
+end

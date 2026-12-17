@@ -1,0 +1,293 @@
+"""
+    LinkedShift([width=Inf])
+
+Select an acquisition uniformly from the retained links. If it has a
+parent that also acquired infection during follow-up, translate both
+episode paths by a common displacement. An episode path runs from its
+acquisition to just before its next acquisition, if any. Transmission
+links keep their episode IDs. Sequence samples retain their collection
+dates and are assigned to episodes on the updated paths. All translated
+events must belong to hidden people.
+
+The displacement is uniform after truncation by the process window,
+event windows, within-person order, and the optional positive `width`
+in either direction. Metropolis–Hastings accounts for the two truncated
+interval lengths and rescoring all data and links.
+"""
+struct LinkedShift
+  width::Float64
+  function LinkedShift(width::Real=Inf)
+    width > 0 || throw(ArgumentError("Use a positive linked shift width"))
+    return new(width)
+  end
+end
+
+"""
+    ReverseTransmission()
+
+Select a retained acquisition uniformly. Exchange its acquisition time
+with its parent's time and translate each episode path by the same
+amount as its acquisition. The former child inherits the incoming link
+and the former parent's children acquired strictly between the two dates.
+All other links stay in place. Both episodes must have acquired infection
+during follow-up and belong to hidden people. Invalid paths, links, or
+observations reject the proposal.
+"""
+struct ReverseTransmission end
+
+"""
+    SubtreeMove(; width=0.0)
+
+Select the root of a transmission subtree uniformly among acquisitions
+during follow-up. Propose a different eligible parent outside the
+subtree, including external pressure where supported. With positive
+`width`, first translate all the subtree's episode paths by a common
+displacement as in [`LinkedShift`](@ref). A width of `Inf` uses the
+whole truncated interval. All translated events must belong to hidden
+people. The correction includes the candidate parent counts, both
+displacement interval lengths, and the complete target density.
+"""
+struct SubtreeMove
+  width::Float64
+  function SubtreeMove(; width::Real=0.0)
+    width >= 0 || throw(ArgumentError("Use a nonnegative subtree shift width"))
+    return new(width)
+  end
+end
+
+function _joint_links(draw)
+  draw.sources === nothing &&
+    throw(ArgumentError("This move requires episode links. Use a TNILM, PhyloILM or WithSources."))
+  return draw.sources
+end
+
+# Episode paths partition the jumps by most recent acquisition, so the
+# same selected IDs refer to the same blocks in the reverse proposal.
+function _episode_events(h, episodes)
+  active = zeros(Int, individuals(h))
+  selected = Dict{Int,EpisodeID}()
+  for e in h
+    i = e.individual
+    if transition(h.graph, e.transition).acquisition
+      active[i] = e.id
+    end
+    episode = EpisodeID(i, active[i])
+    episode in episodes && (selected[e.id] = episode)
+  end
+  return selected
+end
+
+function _editable_episodes(problem, episodes)
+  hidden = Set(problem.hidden)
+  return all(e -> e.individual in hidden, episodes)
+end
+
+function _time_rewrite(h, dates)
+  previous = fill(h.window[1], individuals(h))
+  previous_changed = falses(individuals(h))
+  occupied = Set(_time_key(e.time) for e in h if !haskey(dates, e.id))
+  events = Event[]
+  for e in h
+    t = get(dates, e.id, e.time)
+    changed = haskey(dates, e.id)
+    i = e.individual
+    if changed || previous_changed[i]
+      h.window[1] < t <= h.window[2] && previous[i] < t || return nothing
+    end
+    if changed
+      key = _time_key(t)
+      key in occupied && return nothing
+      push!(occupied, key)
+      push!(events, Event(e.id, i, e.transition, t))
+    else
+      push!(events, e)
+    end
+    previous[i], previous_changed[i] = t, changed
+  end
+  return History(h.graph, h.initial, h.window, events; ties=h.ties)
+end
+
+function _translation_bounds(problem, h, selected, width)
+  lower, upper = -width, width
+  previous = fill(h.window[1], individuals(h))
+  previous_moved = falses(individuals(h))
+  for e in h
+    i = e.individual
+    moved = haskey(selected, e.id)
+    if moved
+      lo, hi = _event_time_bounds(problem, h, e)
+      lower, upper = max(lower, lo - e.time), min(upper, hi - e.time)
+      if !previous_moved[i]
+        lower = max(lower, previous[i] - e.time)
+      end
+    elseif previous_moved[i]
+      upper = min(upper, e.time - previous[i])
+    end
+    previous[i], previous_moved[i] = e.time, moved
+  end
+  return lower, upper
+end
+
+function _translated_history(h, selected, shift)
+  dates = Dict{Int,Float64}()
+  for e in h
+    haskey(selected, e.id) || continue
+    t = e.time + shift
+    t == e.time && return nothing
+    dates[e.id] = t
+  end
+  return _time_rewrite(h, dates)
+end
+
+# The remaining feasibility checks can reject parts of this structural
+# interval. They are applied after sampling, so its full width enters q.
+function _draw_translation(rng, problem, h, selected, width)
+  lower, upper = _translation_bounds(problem, h, selected, width)
+  lower < upper || return nothing, 0.0
+  shift = lower + rand(rng) * (upper - lower)
+  lower < shift < upper || return nothing, 0.0
+  proposed = _translated_history(h, selected, shift)
+  proposed === nothing && return nothing, 0.0
+  reverse_lower, reverse_upper = _translation_bounds(problem, proposed, selected, width)
+  reverse_lower <= -shift <= reverse_upper && reverse_lower < reverse_upper ||
+    return nothing, 0.0
+  return proposed, log(upper - lower) - log(reverse_upper - reverse_lower)
+end
+
+function _accept_network_move(rng, work, problem, draw, h, links, logcorrection)
+  proposed = _rescore(work, problem, draw, h, links)
+  proposed === nothing && return _infeasible(work, draw)
+  ratio = sum(proposed.score) - sum(draw.score) + logcorrection
+  log(rand(rng)) < ratio || return _rejected(work, draw)
+  return _accepted(work, proposed)
+end
+
+function apply_move(rng, move::LinkedShift, problem, draw, work)
+  links = _joint_links(draw)
+  isempty(links) && return _infeasible(work, draw)
+  link = rand(rng, links)
+  parent = link.source
+  (parent === nothing || parent.id == 0) && return _infeasible(work, draw)
+  episodes = (parent, link.child)
+  _editable_episodes(problem, episodes) || return _infeasible(work, draw)
+  h = draw.history
+  selected = _episode_events(h, episodes)
+  proposed, correction = _draw_translation(rng, problem, h, selected, move.width)
+  proposed === nothing && return _infeasible(work, draw)
+  return _accept_network_move(rng, work, problem, draw, proposed, links, correction)
+end
+
+function _reverse_episodes(h, links, link, selected)
+  daughter, parent = link.child, link.source
+  times = Dict(e.id => e.time for e in acquisitions(h))
+  early, late = times[parent.id], times[daughter.id]
+  early < late || return nothing, links
+  dates = Dict{Int,Float64}()
+  for e in h
+    episode = get(selected, e.id, nothing)
+    if episode === parent
+      dates[e.id] = late + (e.time - early)
+    elseif episode === daughter
+      dates[e.id] = early + (e.time - late)
+    end
+  end
+  proposed = _time_rewrite(h, dates)
+  proposed === nothing && return nothing, links
+  ancestor = links[findfirst(other -> other.child === parent, links)].source
+  reassigned = Transmission[]
+  for other in links
+    child, source = other.child, other.source
+    if child === parent
+      source = daughter
+    elseif child === daughter
+      source = ancestor
+    elseif source === parent && early < times[child.id] < late
+      source = daughter
+    end
+    push!(reassigned, Transmission(child, source))
+  end
+  return proposed, reassigned
+end
+
+function apply_move(rng, ::ReverseTransmission, problem, draw, work)
+  links = _joint_links(draw)
+  isempty(links) && return _infeasible(work, draw)
+  link = rand(rng, links)
+  parent = link.source
+  (parent === nothing || parent.id == 0) && return _infeasible(work, draw)
+  episodes = (parent, link.child)
+  _editable_episodes(problem, episodes) || return _infeasible(work, draw)
+  h = draw.history
+  selected = _episode_events(h, episodes)
+  proposed, revised = _reverse_episodes(h, links, link, selected)
+  proposed === nothing && return _infeasible(work, draw)
+  # Choosing the old parent as the new child undoes the proposal. Swapping
+  # the two acquisition dates in acquisition-plus-offset coordinates has
+  # unit absolute Jacobian. The uniform acquisition count cancels.
+  return _accept_network_move(rng, work, problem, draw, proposed, revised, 0.0)
+end
+
+function _transmission_subtree(links, root)
+  children = Dict{EpisodeID,Vector{EpisodeID}}()
+  for link in links
+    link.source === nothing && continue
+    push!(get!(() -> EpisodeID[], children, link.source), link.child)
+  end
+  stack, subtree = [root], Set([root])
+  while !isempty(stack)
+    node = pop!(stack)
+    haskey(children, node) || continue
+    for child in children[node]
+      child in subtree && continue
+      push!(subtree, child)
+      push!(stack, child)
+    end
+  end
+  return subtree
+end
+
+function _subtree_parents(m, h, p, root, subtree, current)
+  states = copy(h.initial)
+  active = zeros(Int, length(states))
+  parents = Union{Nothing,EpisodeID}[]
+  for e in h
+    if e.id == root.id
+      period = 1 + searchsortedlast(m.changes, e.time)
+      rates = getproperty(m.rates, e.transition)
+      logs = _source_logs(m, rates, p, states, active, e.individual, period)
+      for (candidate, _) in logs
+        candidate === current || candidate in subtree || push!(parents, candidate)
+      end
+      break
+    end
+    _time_advance!(states, active, m.graph, e)
+  end
+  return parents
+end
+
+function apply_move(rng, move::SubtreeMove, problem, draw, work)
+  links = _joint_links(draw)
+  isempty(links) && return _infeasible(work, draw)
+  index = rand(rng, eachindex(links))
+  link = links[index]
+  root = link.child
+  subtree = _transmission_subtree(links, root)
+  h = draw.history
+  proposed, correction = h, 0.0
+  if move.width > 0
+    _editable_episodes(problem, subtree) || return _infeasible(work, draw)
+    selected = _episode_events(h, subtree)
+    proposed, correction = _draw_translation(rng, problem, h, selected, move.width)
+    proposed === nothing && return _infeasible(work, draw)
+  end
+  m, p = problem.model, draw.parameters
+  options = _subtree_parents(m, proposed, p, root, subtree, link.source)
+  isempty(options) && return _infeasible(work, draw)
+  parent = rand(rng, options)
+  reverse_options = _subtree_parents(m, h, p, root, subtree, parent)
+  link.source in reverse_options || return _infeasible(work, draw)
+  revised = copy(links)
+  revised[index] = Transmission(root, parent)
+  correction += log(length(options)) - log(length(reverse_options))
+  return _accept_network_move(rng, work, problem, draw, proposed, revised, correction)
+end
