@@ -99,6 +99,58 @@ end
   @test all(masses .> 0)
 end
 
+@testset "A bystander's external pressure cancels in the time conditional" begin
+  pop = Population(DataFrame(id=1:2))
+  for pair in ([0.0 2.0; 0.0 0.0], (p, pop, i, j, states, period) -> 2.0)
+    m = EpidemicModel(ILM, SI, pop, [:S, :S], (0, 1),
+                      (infection=SourceRates([1.0, 1e20], pair),))
+    h = History(m.graph, m.initial, m.window, [Event(3, 1, :infection, 0.25)])
+    fit = MCMC(m; hidden=[1])
+    d = operator_draw(fit, h)
+    pieces = Pathogen._time_pieces(fit.problem, d, LikelihoodWorkspace(m), first(h), 0.0, 1.0)
+    # The log density is -t - 2(1-t) up to a constant. Rounding
+    # 1e20 + 2 before differencing would reverse the slope.
+    @test first(Pathogen._time_segments(pieces)).slope == 1.0
+  end
+end
+
+@testset "Very different risk scales in the time conditional" begin
+  function slope(model, event)
+    h = History(model.graph, model.initial, model.window, [event])
+    fit = MCMC(model)
+    d = operator_draw(fit, h)
+    pieces = Pathogen._time_pieces(fit.problem, d, LikelihoodWorkspace(model), event, model.window...)
+    return first(Pathogen._time_segments(pieces)).slope
+  end
+
+  # Two very different hazards still apply to person 1 after person 2's
+  # removal. Their contributions cancel, leaving the unit removal rate.
+  pop = Population(DataFrame(id=1:3))
+  weight(p, pop, i, j, s, k) = j == 3 ? 1e20 : 0.0
+  rates = (infection=SourceRates([1e40, 0.0, 0.0], weight), removal=[0.0, 1.0, 0.0])
+  m = EpidemicModel(ILM, SIR, pop, [:S, :I, :I], (0, 1), rates)
+  @test slope(m, Event(1, 2, :removal, 0.25)) == -1.0
+
+  # An intermediate sum can overflow even when the true total is finite.
+  top = floatmax(Float64)
+  unit = top - prevfloat(top)
+  pressure(p, pop, i, j, s, k) = i == 2 ? 1.5unit : 0.0
+  rates = (infection=SourceRates([top - 2unit, 0.5unit, 0.0], pressure), removal=1.0)
+  m = EpidemicModel(ILM, SIR, pop, [:S, :S, :I], (0, 1e-308), rates)
+  @test slope(m, Event(1, 3, :removal, 5e-309)) == -1.5unit
+
+  # The jump and reference replay must use the same factorized pressure.
+  weights = [0.0, prevfloat(1.0), 5 * 2.0^-56, 5 * 2.0^-56]
+  rates = (infection=SourceRates(0.0, FactorizedRates(top, weights)),)
+  m = EpidemicModel(ILM, SI, Population(DataFrame(id=1:4)), [:S,:I,:I,:I], (0, 1e-308), rates)
+  event = Event(1, 1, :infection, 5e-309)
+  @test slope(m, event) == -top
+  fit = MCMC(m)
+  start!(StableRNG(24), fit; history=History(m.graph, m.initial, m.window, [event]))
+  iterate!(fit, 3; moves=(EventTimeGibbs(),))
+  @test all(d -> d.score ≈ replay(fit, d), first(fit.markov_chains).draws)
+end
+
 @testset "Truncated exponential inversion and nonlinear time correction" begin
   drawtime = Pathogen._truncated_exponential_time
   @test drawtime(0.0, 1.0, 0.0, 0.25) == 0.25

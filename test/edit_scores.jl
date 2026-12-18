@@ -24,6 +24,40 @@
   again = Pathogen._rescore(work, fit.problem, next, h)
   @test again.score ≈ draw.score
   @test again.sources == draw.sources
+
+  # A full replay every 256 sweeps limits drift from local differences.
+  # A restart or a recording interval must not shift that boundary.
+  schedule = (moves=(ShiftEventTime(0.1),), save_every=256)
+  whole = deepcopy(fit)
+  iterate!(fit, 255; schedule...)
+  iterate!(fit, 3; schedule...)
+  iterate!(whole, 258; schedule...)
+  resumed, single = first(fit.markov_chains), first(whole.markov_chains)
+  @test resumed.saved_sweeps == [0, 256]
+  @test first(resumed.draws).history.events == h.events
+  @test last(resumed.draws).score == replay(fit, last(resumed.draws))
+  @test resumed.current.history.events == single.current.history.events
+  @test resumed.current.score == single.current.score
+end
+
+@testset "Very large common exposure leaves a small but real edit" begin
+  graph = DiseaseGraph([:S, :mild, :severe], [
+    Transition(:acquire, :S, :mild; acquisition=true),
+    Transition(:progress, :mild, :severe)
+  ]; infectious=[:mild, :severe])
+  # Only the fourth person's risk changes with severity. The two
+  # other exposures cancel exactly, even though both are very large.
+  weight(p, pop, i, j, s, k) = i == 2 ? 1e40 : i == 3 ? 1e20 : Float64(s[j] === :mild)
+  rates = (acquire=SourceRates(0.0, LocalRate(weight)), progress=1.0)
+  model = EpidemicModel(ILM, graph, Population(DataFrame(id=1:4)), [:mild,:S,:S,:S], (0,1), rates)
+  fit = MCMC(model)
+  h = History(graph, model.initial, model.window, [Event(1, 1, :progress, 0.25)])
+  start!(StableRNG(58), fit; history=h)
+  d = first(fit.markov_chains).current
+  change = Pathogen._edit_score!(LikelihoodWorkspace(model), fit.problem, d, retime(h, 1, 0.75))
+  # Each extra unit of time incurs one unit of progression hazard
+  # and one of acquisition hazard for person 4.
+  @test change.epidemic ≈ -1.0
 end
 
 @testset "Edits across changes, jumps, visits, suppressions and entry" begin

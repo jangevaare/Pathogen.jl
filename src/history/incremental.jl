@@ -263,14 +263,15 @@ function _change_exposure!(table, m, p, states, period, k, r, j, was, now,
     previous = @inbounds slots[slot]
     remaining = previous - old
     peak = @inbounds peaks[slot]
-    rebuild = before && (_cancellation(peak, remaining) || remaining < 0)
+    combined = remaining + new
+    rebuild = !isfinite(combined) || (before && (_cancellation(peak, remaining) || remaining < 0))
     value = if active == 0
       # After the last departure no roundoff can support another infection.
       _individual_rate(r.external, p, m.population, i, states, period)
     elseif rebuild
       _hazard(r, m, p, i, states, period, nothing, nothing)
     else
-      _checked_rate(remaining + new)
+      combined
     end
     @inbounds slots[slot] = value
     @inbounds peaks[slot] = active == 0 || rebuild ? value : max(peak, value)

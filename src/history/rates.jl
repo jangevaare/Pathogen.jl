@@ -221,7 +221,10 @@ function _hazard(r::SourceRates, m, p, i, states, period, mass, indices)
       end
     end
   end
-  return _checked_rate(value)
+  # A rounded partial sum can overflow even if the individual
+  # contributions still add up to a representable rate.
+  isfinite(value) && return _checked_rate(value)
+  return _checked_rate(_add_exit(zero(_ExactRate), m, p, states, period, r, i, 1.0))
 end
 
 # Specialize the inner loop on one concrete rate function. The selected person
@@ -265,7 +268,8 @@ function _rates!(work, m, p, period, person=0)
   for (k, rate) in enumerate(values(m.rates))
     total += _exit_rates!(work, m, p, period, person, k, rate, indices)
   end
-  return _checked_rate(total)
+  isfinite(total) && return _checked_rate(total)
+  return _checked_rate(sum(_ExactRate, work.rates))
 end
 
 """

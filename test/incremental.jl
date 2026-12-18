@@ -144,6 +144,25 @@ end
   score = replay(model, h; workspace=work, incremental=true)
   @test isfinite(score.epidemic) && score ≈ replay(model, h)
   @test Pathogen._table_total(work.updates) == floatmax(Float64)
+
+  unit = floatmax(Float64) - prevfloat(floatmax(Float64))
+  # Full replay must also tolerate overflow before the final rounding.
+  pressure = [floatmax(Float64) - 2unit, 0.5unit, 1.5unit]
+  pop = Population(DataFrame(id=1:3))
+  direct = EpidemicModel(ILM, SI, pop, fill(:S, 3), (0, 1e-308), (infection=pressure,))
+  empty = History(direct.graph, direct.initial, direct.window)
+  @test replay(direct, empty).epidemic == -floatmax(Float64) * 1e-308
+  @test replay(direct, empty; incremental=true) ≈ replay(direct, empty)
+
+  # The incoming contribution is half a unit. Adding it to the rounded
+  # previous hazard overflows, while the full sum still rounds to floatmax.
+  weights = zeros(3, 3)
+  weights[2, 1], weights[3, 1] = 1.75unit, 0.5unit
+  rates = (exposure=SourceRates([pressure[1], 0.0, 0.0], weights), infection=1.0, removal=0.0)
+  model = EpidemicModel(ILM, SEIR, pop, [:S, :I, :E], (0, 1e-308), rates)
+  h = History(model.graph, model.initial, model.window, [Event(3, 3, :infection, 5e-309)])
+  @test isfinite(sum(replay(model, h)))
+  @test replay(model, h; incremental=true) ≈ replay(model, h)
 end
 
 @testset "An isolated jump updates its affected neighbours only" begin

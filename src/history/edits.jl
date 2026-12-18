@@ -279,7 +279,10 @@ end
 # sequence trees are reconstructed separately for the proposed path.
 function _edit_score!(work, problem, draw, h)
   m, p = problem.model, draw.parameters
-  if m.conditioning === :fixed && h.ties === :reject && draw.history.ties === :reject
+  # A very large common survival cost can obscure a change even in
+  # a compensated sum. Full replay can difference these paths exactly.
+  if m.conditioning === :fixed && h.ties === :reject && draw.history.ties === :reject &&
+     !_wide_replay(draw.score.epidemic)
     table = _configure!(work.updates, m)
     if table !== nothing
       edited = BitSet()

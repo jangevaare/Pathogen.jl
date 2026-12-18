@@ -58,14 +58,25 @@ function _time_advance!(states, active, graph, e)
 end
 
 function _time_jump(work, m, p, e, active, parents, period, first_jump)
-  k = m.graph.index[e.transition]
-  rate = _jump_rate(work, e.individual, k)
-  rate > 0 || return -Inf
-  factor = first_jump ? _first_jump(rate, sum(work.rates)) : log(rate)
-  if m.graph.transitions[k].acquisition && (parents !== nothing || m.tnprior !== nothing)
-    child = EpisodeID(e.individual, e.id)
-    options = _source_logs(m, getproperty(m.rates, e.transition), p, work.states,
-                           active, e.individual, period)
+  e === nothing && return 0.0
+  edge = transition(m.graph, e.transition)
+  i = e.individual
+  work.states[i] === edge.from || return -Inf
+  r = getproperty(m.rates, e.transition)
+  if first_jump
+    total = _rates!(work, m, p, period)
+    rate = _jump_rate(work, i, m.graph.index[e.transition])
+    rate > 0 || return -Inf
+    factor = _first_jump(rate, total)
+  else
+    mass = _source_sum(r, m, p, work.states, period)
+    rate = _hazard(r, m, p, i, work.states, period, mass, nothing)
+    rate > 0 || return -Inf
+    factor = log(rate)
+  end
+  if edge.acquisition && (parents !== nothing || m.tnprior !== nothing)
+    child = EpisodeID(i, e.id)
+    options = _source_logs(m, r, p, work.states, active, i, period)
     isempty(options) && return -Inf
     if parents !== nothing
       for (parent, logprob) in options
@@ -77,10 +88,45 @@ function _time_jump(work, m, p, e, active, parents, period, first_jump)
   return factor
 end
 
-function _time_boundary_jump(work, m, p, e, active, parents, period, next_period, first_jump)
-  e === nothing && return 0.0
-  next_period == period || _rates!(work, m, p, next_period)
-  return _time_jump(work, m, p, e, active, parents, next_period, first_jump)
+# Only exits involving i can change in a local model. At either end
+# of legacy follow-up just one side contributes survival, so include
+# the entire roster there and for callbacks with unknown dependencies.
+# Keep pair and external terms separate until after taking differences.
+function _time_exits(slope, m, p, states, period, i, table, sign)
+  for (k, r) in enumerate(values(m.rates))
+    from = m.graph.transitions[k].from
+    if table === nothing
+      for j in eachindex(states)
+        states[j] === from || continue
+        slope = _add_exit(slope, m, p, states, period, r, j, sign)
+      end
+    else
+      slope = _changed_exits(slope, m, p, states, (i,), period, from, r, table.reverse[k], sign)
+    end
+  end
+  return slope
+end
+
+# A change of order can change which end of legacy follow-up has a
+# waiting-time contribution. Evaluate both sides on the same interval.
+function _time_slope!(states, m, p, period, i, edge, table, first_jump, last_jump, width)
+  affected = first_jump || last_jump ? nothing : table
+  function difference(total)
+    states[i] = edge.from
+    before = first_jump ? total : _time_exits(total, m, p, states, period, i, affected, -1.0)
+    states[i] = edge.to
+    slope = last_jump ? before : _time_exits(before, m, p, states, period, i, affected, 1.0)
+    return before, slope
+  end
+  before, slope = difference(_RateSum())
+  # Even the compensation can lose a third, much smaller term. On
+  # extreme scales form the difference before converting to Float64.
+  scale = max(abs(_value(before)), abs(_value(slope))) * width
+  isfinite(scale) && !_wide_replay(scale) && return slope
+  exact = last(difference(zero(_ExactRate)))
+  main = Float64(exact)
+  isfinite(main) || throw(DomainError(exact, "The change in total exit rate must be finite"))
+  return _RateSum(main, Float64(exact - _ExactRate(main)))
 end
 
 # Within the selected person's adjacent events, its state is the only
@@ -118,6 +164,7 @@ function _time_pieces(problem, draw, work, e, lower, upper)
   append!(knots, (_time_key(t) for t in m.changes if lower < t < upper))
   sort!(unique!(knots))
 
+  table = _configure!(work.updates, m)
   pieces = _TimePiece[]
   period = _period(m, lower)
   for k in 1:length(knots)-1
@@ -125,32 +172,18 @@ function _time_pieces(problem, draw, work, e, lower, upper)
     next_period = _period(m, right)
     fixed_event = get(fixed, right, nothing)
     visit_before, visit_after = get(visits, right, (0.0, 0.0))
-    # Accumulate negative and positive rates separately. Subtracting two
-    # rounded totals can erase a small difference beside a dominant rate.
-    states[i], active[i] = edge.from, original_episode
-    _rates!(work, m, p, period)
-    slope = _RateSum()
     # Under first-jump conditioning, neither the wait to the first
     # jump nor survival after the last belongs to the target. The
     # normalization follows whichever jump is first in this ordering.
     first_jump = m.conditioning === :legacy && crossed == 0
     last_jump = m.conditioning === :legacy && crossed == length(h) - 1
-    if !first_jump
-      for rate in work.rates
-        slope = _add_rate(slope, -rate)
-      end
-    end
+    states[i], active[i] = edge.from, original_episode
     jump = _time_jump(work, m, p, e, active, parents, period, first_jump)
-    before = _time_boundary_jump(work, m, p, fixed_event, active, parents, period, next_period, first_jump)
+    before = _time_jump(work, m, p, fixed_event, active, parents, next_period, first_jump)
 
-    states[i], active[i] = edge.to, new_episode
-    _rates!(work, m, p, period)
-    if !last_jump
-      for rate in work.rates
-        slope = _add_rate(slope, rate)
-      end
-    end
-    after = _time_boundary_jump(work, m, p, fixed_event, active, parents, period, next_period, false)
+    slope = _time_slope!(states, m, p, period, i, edge, table, first_jump, last_jump, right - left)
+    active[i] = new_episode
+    after = _time_jump(work, m, p, fixed_event, active, parents, next_period, false)
     push!(pieces, _TimePiece(left, right, slope, jump,
                             before + visit_before, after + visit_after))
     if fixed_event !== nothing
