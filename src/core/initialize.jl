@@ -3,10 +3,11 @@
 # one-pass TN or Phylo fit needs the whole column at the acquisition.
 # A callback may read an untyped covariate. Keep the cache lookup and
 # all subsequent additions concrete even when Julia cannot infer its type.
-function _course_pair(rf, rp, pop, i, j)::Float64
-  return rf.susceptibility(rp.susceptibility, pop, i) *
-         rf.infectivity(rp.infectivity, pop, i, j) *
-         rf.transmissibility(rp.transmissibility, pop, j)
+function _course_pair(rf, rp, pop, i, j)
+  value = rf.susceptibility(rp.susceptibility, pop, i) *
+          rf.infectivity(rp.infectivity, pop, i, j) *
+          rf.transmissibility(rp.transmissibility, pop, j)
+  return Float64(value)::Float64
 end
 
 struct _CoursePair{R,B,C}
