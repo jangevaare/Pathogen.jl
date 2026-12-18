@@ -1,10 +1,12 @@
 # The four standard RiskFunctions constructors have one acquisition
 # transition. Materialize the contributions for that transition when a
 # one-pass TN or Phylo fit needs the whole column at the acquisition.
-function _course_pair(rf, rp, pop, i, j)
-  return Float64(rf.susceptibility(rp.susceptibility, pop, i) *
-                 rf.infectivity(rp.infectivity, pop, i, j) *
-                 rf.transmissibility(rp.transmissibility, pop, j))
+# A callback may read an untyped covariate. Keep the cache lookup and
+# all subsequent additions concrete even when Julia cannot infer its type.
+function _course_pair(rf, rp, pop, i, j)::Float64
+  return rf.susceptibility(rp.susceptibility, pop, i) *
+         rf.infectivity(rp.infectivity, pop, i, j) *
+         rf.transmissibility(rp.transmissibility, pop, j)
 end
 
 struct _CoursePair{R,B,C}

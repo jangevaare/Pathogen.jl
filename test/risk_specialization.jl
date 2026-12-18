@@ -42,4 +42,10 @@ specialized_infectivity(rf, rp, pop, i, j) = rf.infectivity(rp.infectivity, pop,
   rf = RiskFunctions{SI}(perf_one, perf_one, (p, pop, i, j) -> 0.0, perf_one)
   sim = Simulation(pop, [State_I, State_S], rf, parameter_free)
   @test sim.event_rates.infection == [0.0, 1.0]
+
+  # A mixed covariate table should not propagate Any into the rate updates.
+  mixed = Population(pop.risks, Any[0 3; 2.5 0])
+  pair = RiskFunctions{SI}(perf_one, perf_one, perf_distance_pair, perf_one)
+  @test (@inferred Pathogen._course_pair(pair, parameter_free, mixed, 2, 1)) === 3.0
+  @test (@inferred Pathogen._pair_rate(mixed.distances, nothing, mixed, 1, 2, nothing, 1)) === 2.5
 end

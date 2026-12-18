@@ -233,7 +233,9 @@ rate can become the only possible source after a date change.
 
 In a pair callback, capture a concrete covariate vector outside the inner
 loop when possible. For a column named `x`, capture `x = pop.risks[!, :x]` once
-and refer to `x[i]` and `x[j]` when computing the rate.
+and refer to `x[i]` and `x[j]` when computing the rate. Use distinct names
+for the full array and a single entry. Assigning to `x` inside a nested
+function can overwrite the captured variable on each call.
 
 For attribution, supply `SourceRates` for every acquisition. A different
 person can contribute while infectious just before the acquisition and with a

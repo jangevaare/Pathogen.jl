@@ -140,7 +140,7 @@ end
 
 _period(m, t) = 1 + searchsortedlast(m.changes, _time_key(t))
 
-function _checked_rate(x::Real)
+function _checked_rate(x::Real)::Float64
   r = Float64(x)
   0.0 <= r < Inf || throw(DomainError(x, "Rates must be finite and nonnegative"))
   return r

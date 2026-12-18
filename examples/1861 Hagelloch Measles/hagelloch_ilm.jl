@@ -13,10 +13,10 @@ function hagelloch_ilm(rng=MersenneTwister(4321); attempts=500, sweeps=100)
     # Keep the notebook's definitions of household and classroom.
     points = eachrow(Matrix(select(risks, :x, :y)))
     distance = [euclidean(a, b) for a in points, b in points]
-    classroom = [a == b && a != 0 for a in risks.class, b in risks.class]
-    household = distance .== 0.0
-    distance[household] .= Inf
-    pop = Population(risks, tuple.(distance, classroom, household))
+    same_class = [a == b && a != 0 for a in risks.class, b in risks.class]
+    same_household = distance .== 0.0
+    distance[same_household] .= Inf
+    pop = Population(risks, tuple.(distance, same_class, same_household))
 
     constant_risk(p, pop, i) = p[1]
     unit_risk(p, pop, i) = 1.0
