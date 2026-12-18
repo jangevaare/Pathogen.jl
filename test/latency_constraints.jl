@@ -57,7 +57,12 @@ end
   @test proposal_log(proposed, current, new_network) == -Inf
   @test proposal_log(dates(0.75), proposed, new_network) == -Inf  # Source onset after exposure on a tie.
   @test isfinite(proposal_log(dates(2.4), proposed, new_network))  # Source removal after exposure on a tie.
-  @test proposal_log(dates(2.5), proposed, network(nothing)) == -Inf  # Recipient exposure before source onset.
+  # The same strict child bound applies when fixed parents are indexed.
+  external = network(nothing)
+  tied = dates(2.5)
+  @test proposal_log(tied, proposed, external) == -Inf
+  @test Pathogen._event_logproposal(tied, proposed, indices, σ, extents, obs,
+                                    external, Pathogen._children(external)) == -Inf
 end
 
 @testset "One-pass inference moves exact zero-latency dates" begin
