@@ -121,7 +121,21 @@ function _table_total(table)
     table.pooled[k] || continue
     total = _add_rate(total, _value(table.source[k]) * _value(table.recipient[k]))
   end
-  return _checked_rate(_value(total))
+  value = _value(total)
+  return isfinite(value) ? _checked_rate(value) : _wide_table_total(table)
+end
+
+# An incoming contribution can overflow the leading sum even when
+# the negative residual leaves room for it. Combine the original
+# slots and both parts of each pool before rounding on this rare path.
+function _wide_table_total(table)
+  exact(pool) = _ExactRate(pool.main) + _ExactRate(pool.residual)
+  combined = sum(_ExactRate, table.slots)
+  for k in eachindex(table.pooled)
+    table.pooled[k] || continue
+    combined += exact(table.source[k]) * exact(table.recipient[k])
+  end
+  return _checked_rate(combined)
 end
 
 function _table_rate(table, m, p, states, period, i, k)
@@ -131,6 +145,7 @@ function _table_rate(table, m, p, states, period, i, k)
     r = getproperty(m.rates, m.graph.transitions[k].name)
     s = _individual_rate(r.pair.recipient, p, m.population, i, states, period)
     value += s * _value(table.source[k])
+    isfinite(value) || return _hazard(r, m, p, i, states, period, nothing, nothing)
   end
   return _checked_rate(value)
 end

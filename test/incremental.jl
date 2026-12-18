@@ -154,6 +154,29 @@ end
   @test replay(direct, empty).epidemic == -floatmax(Float64) * 1e-308
   @test replay(direct, empty; incremental=true) ≈ replay(direct, empty)
 
+  # The leading sum of these external rates rounds up by 3/4 of a
+  # unit. The pool adds exactly that much, for a total of floatmax.
+  a = 2.0^485
+  factors = FactorizedRates([0.0, 1.5a, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, a])
+  outside = [floatmax(Float64) - 3unit, 0.75unit, 0.75unit, 0.75unit, 0.0]
+  pooled = EpidemicModel(ILM, SI, Population(DataFrame(id=1:5)), [:S, :S, :S, :S, :I],
+                         (0, 1e-308), (infection=SourceRates(outside, factors),))
+  empty = History(pooled.graph, pooled.initial, pooled.window)
+  score = replay(pooled, empty; incremental=true)
+  @test score.epidemic == -floatmax(Float64) * 1e-308
+  @test score ≈ replay(pooled, empty)
+  simulated = simulate!(StableRNG(312), Simulation(pooled))
+  @test isfinite(sum(replay(pooled, simulated.history)))
+
+  # The two donor weights sum to a after rounding. Their actual combined
+  # contribution is just below half a unit at the acquisition.
+  sources = [0.0, prevfloat(a), 2.0^431]
+  pressure_rate = SourceRates(floatmax(Float64), FactorizedRates(a, sources))
+  rounded = EpidemicModel(ILM, SI, pop, [:S, :I, :I], (0, 1e-308), (infection=pressure_rate,))
+  path = History(rounded.graph, rounded.initial, rounded.window, [Event(1, 1, :infection, 5e-309)])
+  @test isfinite(sum(replay(rounded, path)))
+  @test replay(rounded, path; incremental=true) ≈ replay(rounded, path)
+
   # The incoming contribution is half a unit. Adding it to the rounded
   # previous hazard overflows, while the full sum still rounds to floatmax.
   weights = zeros(3, 3)
