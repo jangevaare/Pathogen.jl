@@ -258,6 +258,28 @@ end
   @test source_probabilities(model, history)[EpisodeID(1, 1)] == Dict(EpisodeID(2, 0) => 0.5, EpisodeID(3, 0) => 0.5)
 end
 
+@testset "Pooled pressure and external pressure together can round to infinity" begin
+  top = floatmax(Float64)
+  unit = top - prevfloat(top)
+  # The source weights add to 1.0 in roster order. Each small pair rate
+  # is just under 5/8 of a unit, leaving room for the external pressure.
+  weights = [0.0, 1 - 4 * 2.0^-53, fill(5 * 2.0^-56, 4)...]
+  pop = Population(DataFrame(id=1:6))
+  initial = [:S, :I, :I, :I, :I, :I]
+  rates = (infection=SourceRates(unit, FactorizedRates(top, weights)),)
+  m = EpidemicModel(ILM, SI, pop, initial, (0, 1e-308), rates)
+  h = History(m.graph, m.initial, m.window, [Event(1, 1, :infection, 5e-309)])
+  work = LikelihoodWorkspace(m)
+  @test Pathogen._rates!(work, m, NamedTuple(), 1) == prevfloat(top)
+  score = replay(m, h)
+  @test isfinite(score.epidemic)
+  @test replay(m, h; incremental=true) ≈ score
+
+  # A genuinely unrepresentable total must still fail.
+  excessive = (infection=SourceRates(3unit, FactorizedRates(top, weights)),)
+  @test_throws DomainError replay(EpidemicModel(ILM, SI, pop, initial, m.window, excessive), h)
+end
+
 @testset "A pooled rate must have at least one representable source" begin
   graph = DiseaseGraph(SI)
   initial = [:S, :I, :I, :I, :I]

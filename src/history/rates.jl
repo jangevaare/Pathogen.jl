@@ -199,12 +199,14 @@ function _hazard(r::SourceRates, m, p, i, states, period, mass, indices)
   value = _individual_rate(r.external, p, pop, i, states, period)
   if mass !== nothing && !(states[i] in m.graph.infectious)
     recipient = _individual_rate(r.pair.recipient, p, pop, i, states, period)
+    (iszero(mass) || iszero(recipient)) && return value
     pooled = recipient * mass
-    # Near underflow a positive pooled product can be made up entirely
-    # of pairs that round to zero. Match the explicit source weights.
-    if iszero(mass) || iszero(recipient) ||
-        (isfinite(pooled) && pooled >= length(states) * floatmin(Float64))
-      return _checked_rate(value + pooled)
+    combined = value + pooled
+    # Rounding the source sum first can cause overflow when external
+    # pressure is added, or hide underflow of individual pair rates.
+    # In either case evaluate the original contributions below.
+    if isfinite(combined) && pooled >= length(states) * floatmin(Float64)
+      return combined
     end
   end
   if indices !== nothing && r.candidates === nothing && !(r.pair isa SparseMatrixCSC)
