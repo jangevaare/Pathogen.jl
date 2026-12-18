@@ -115,8 +115,10 @@ produce one report. The default selects the first qualifying onset per person.
 With `recurrent=true`, each qualifying onset can report independently given
 the path and parameters. Set `Report(i, t; occurrence=k)` if its qualifying
 onset ordinal is known. Without an ordinal, the likelihood sums over one-to-one
-matches and includes silence for unmatched onsets. This calculation can be
-exponential in the number of reports per person with unknown onset ordinals.
+matches and includes silence for unmatched onsets. A report earlier than
+the next onset has to be assigned by then. This keeps separated episodes
+inexpensive. When many matches remain possible, the worst-case cost is
+exponential in the number of unlabelled reports for that person.
 An entry state alone produces no report. The law assumes no false-positive reports.
 
 ```julia

@@ -144,7 +144,8 @@ the history. The default selects the first matching onset per person.
 With `recurrent=true`, select every such onset and include the onset
 ordinal in simulated reports. Reports without ordinals are scored by
 summing over their possible one-to-one associations. This calculation
-can be exponential in the number of unlabelled reports per person.
+drops assignments that cannot explain earlier reports. Its worst-case
+cost is exponential in the number of unlabelled reports per person.
 An entry state alone does not generate a report.
 `coverage` maps individual indices to collections of `(start, stop)` intervals
 inside process follow-up. Missing keys or empty collections mean no coverage.
@@ -382,23 +383,34 @@ function _report_score(h, law, onsets, reports, p, score)
   # Each path through the recursion is a different matching. Emission times
   # are dated, so there is no extra factorial for observing the sorted list.
   mass = isempty(unknown) ? nothing : Dict(BitSet() => zero(score))
+  remaining = length(onsets) - length(labelled)
   for (onset, stop, k) in onsets
     term = _report_term(h, law, onset, stop, get(labelled, k, nothing), p)
     if haskey(labelled, k) || mass === nothing
       score += term
     else
-      matched = [_report_term(h, law, onset, stop, t, p) for t in unknown]
+      # Later onsets cannot explain earlier reports. A report at the
+      # next onset is still possible there, because delays may be zero.
+      deadline = k < length(onsets) ? first(onsets[k+1]).time : Inf
+      due = BitSet(j for j in eachindex(unknown) if unknown[j] < deadline)
+      remaining -= 1
+      matched = [(j, _report_term(h, law, onset, stop, t, p))
+                 for (j, t) in enumerate(unknown) if onset.time <= t < stop]
       next = empty(mass)
       for (used, weight) in mass
-        if term > -Inf
+        # Silence also needs enough later, unlabelled onsets for all
+        # reports that remain to be assigned.
+        if term > -Inf && length(unknown) - length(used) <= remaining && issubset(due, used)
           next[used] = _report_logadd(get(next, used, -Inf), weight + term)
         end
-        for j in eachindex(matched)
-          (j in used || matched[j] == -Inf) && continue
+        for (j, logprob) in matched
+          (j in used || logprob == -Inf) && continue
           assigned = push!(copy(used), j)
-          next[assigned] = _report_logadd(get(next, assigned, -Inf), weight + matched[j])
+          issubset(due, assigned) || continue
+          next[assigned] = _report_logadd(get(next, assigned, -Inf), weight + logprob)
         end
       end
+      isempty(next) && return -Inf
       mass = next
     end
   end

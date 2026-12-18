@@ -279,6 +279,27 @@ end
   @test exp(observation_loglikelihood(h, suppressed, [Report(1, 1.5, 1)])) ≈ 0.5
 end
 
+@testset "Match unlabelled reports in date order with a known episode" begin
+  events = [Event(k, 1, isodd(k) ? :acquire : :recover, k) for k in 1:9]
+  h = History(DiseaseGraph(:SIS), [:S], (0, 11), events)
+  law = DelayedReports([:acquire], Dict(1 => [(0, 11)]); recurrent=true,
+                       delay=Uniform(0, 4), detection=0.6)
+  mass(data) = exp(observation_loglikelihood(h, law, data))
+  # One report has a known episode. The others are out of order.
+  # Day 3 could be a delayed report or coincide with the next onset.
+  known = Report(1, 6.8, 3)
+  data = [Report(1, 9.5), known, Report(1, 3.0), Report(1, 8.0)]
+  reference = 0.0
+  for a in 1:5, b in 1:5, c in 1:5
+    allunique((a, b, c, 3)) || continue
+    reference += mass([Report(1, 9.5, a), known, Report(1, 3.0, b), Report(1, 8.0, c)])
+  end
+  @test reference > 0
+  @test mass(data) ≈ reference
+  @test mass(reverse(data)) ≈ reference
+  @test mass([Report(1, 1.5), Report(1, 2.5)]) == 0
+end
+
 @testset "A simulated report must have a representable delay" begin
   t = 2.0^53
   graph = DiseaseGraph(SI)
