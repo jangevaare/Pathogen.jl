@@ -121,6 +121,11 @@ inexpensive. When many matches remain possible, the worst-case cost is
 exponential in the number of unlabelled reports for that person.
 An entry state alone produces no report. The law assumes no false-positive reports.
 
+If a continuous delay has infinite density at zero, a report exactly at a
+known onset can have log density `Inf`. Fitting requires a finite starting
+score. For dates rounded to a common day, model the recorded interval
+with a callback that integrates the delay probability over that day.
+
 ```julia
 reports = DelayedReports([:acquire], Dict(1 => [(0.0, 4.0)]);
                          delay=Uniform(0.0, 1.0), detection=0.6, recurrent=true)

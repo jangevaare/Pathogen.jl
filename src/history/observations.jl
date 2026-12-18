@@ -264,7 +264,9 @@ end
 
 function _report_logadd(a, b)
   lower, upper = minmax(a, b)
-  return isinf(lower) && lower < 0 ? upper : upper + log1p(exp(lower - upper))
+  # Distinct report assignments can both have infinite density at
+  # zero delay. Their sum is infinite without evaluating Inf - Inf.
+  return lower == -Inf || upper == Inf ? upper : upper + log1p(exp(lower - upper))
 end
 
 function _report_time_supported(time, onset, stop, windows)
@@ -387,6 +389,7 @@ function _report_score(h, law, onsets, reports, p, score)
   for (onset, stop, k) in onsets
     term = _report_term(h, law, onset, stop, get(labelled, k, nothing), p)
     if haskey(labelled, k) || mass === nothing
+      term == -Inf && return -Inf
       score += term
     else
       # Later onsets cannot explain earlier reports. A report at the
@@ -414,7 +417,9 @@ function _report_score(h, law, onsets, reports, p, score)
       mass = next
     end
   end
-  return mass === nothing ? score : score + get(mass, BitSet(eachindex(unknown)), -Inf)
+  mass === nothing && return score
+  matches = get(mass, BitSet(eachindex(unknown)), -Inf)
+  return matches == -Inf ? -Inf : score + matches
 end
 
 function observation_loglikelihood(h::History, law::DelayedReports, data::AbstractVector,
@@ -434,7 +439,9 @@ function _report_loglikelihood(h, law, data, parameters, score)
     push!(get!(Vector{Report}, reports, r.individual), r)
   end
   for (i, onsets) in group
-    score += _report_score(h, law, onsets, get(reports, i, ()), parameters, zero(score))
+    term = _report_score(h, law, onsets, get(reports, i, ()), parameters, zero(score))
+    term == -Inf && return -Inf
+    score += term
   end
   return score
 end

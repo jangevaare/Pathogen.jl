@@ -300,6 +300,20 @@ end
   @test mass([Report(1, 1.5), Report(1, 2.5)]) == 0
 end
 
+@testset "Singular delay density and impossible report assignments" begin
+  events = [Event(k, 1, isodd(k) ? :acquire : :recover, k) for k in 1:7]
+  push!(events, Event(8, 2, :acquire, 8))
+  h = History(DiseaseGraph(:SIS), [:S, :S], (0, 9), events)
+  law = DelayedReports([:acquire], Dict(i => [(0, 9)] for i in 1:2);
+                       recurrent=true, delay=Gamma(0.5, 1), detection=0.5)
+  score(data) = observation_loglikelihood(h, law, data)
+  # The second onset coincides with the first report. More than one
+  # assignment of the later report permits this zero delay.
+  @test score([Report(1, 3), Report(1, 8)]) == Inf
+  @test score([Report(1, 3, 2), Report(1, 4, 3)]) == -Inf
+  @test score([Report(1, 3), Report(2, 7)]) == -Inf
+end
+
 @testset "A simulated report must have a representable delay" begin
   t = 2.0^53
   graph = DiseaseGraph(SI)
