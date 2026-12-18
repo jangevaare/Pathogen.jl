@@ -132,13 +132,8 @@ function generate(rng::AbstractRNG, ::Type{Events}, mcmc::MCMC)
   return generate(rng, Events, mcmc.event_observations, mcmc.event_extents, mcmc.starting_states)
 end
 
-function _event_bounds(event, extents, obs, events, network)
-  return network === nothing ? _bounds(event, extents, obs, events) :
-                               _bounds(event, extents, obs, events, network)
-end
-
 function _event_distribution(event, σ, extents, obs, events, network=nothing)
-  return _event_distribution(event, σ, _event_bounds(event, extents, obs, events, network))
+  return _event_distribution(event, σ, _bounds(event, extents, obs, events, network))
 end
 
 function _event_distribution(event, σ, bounds)
@@ -174,9 +169,9 @@ end
 _linked_latency(id, state, extents, events) =
   extents.exposure == (0.0, 0.0) && state in (State_E, State_I) && isfinite(events.exposure[id])
 
-_batch_bounds(event, linked, extents, obs, events, network) =
-  linked ? _instantaneous_onset_bounds(event.individual, extents, obs, events, network) :
-           _event_bounds(event, extents, obs, events, network)
+_batch_bounds(event, linked, extents, obs, events, network, children) =
+  linked ? _instantaneous_onset_bounds(event.individual, extents, obs, events, network, children) :
+           _bounds(event, extents, obs, events, network, children)
 
 function _set_batch_time!(events, event, time, linked)
   if linked
@@ -189,7 +184,7 @@ end
 # A batch is a sequence of conditional proposals. Its reverse density uses the
 # same index order, starting at the proposed history and restoring the old times.
 function _propose_events(rng::AbstractRNG, current::Events{T}, indices,
-                         σ::Float64, extents, obs, network=nothing) where T
+                         σ::Float64, extents, obs, network=nothing, children=nothing) where T
   proposed = copy(current)
   σ == 0.0 && return proposed, 0.0
   states = _destinations(T)
@@ -199,7 +194,7 @@ function _propose_events(rng::AbstractRNG, current::Events{T}, indices,
     id, state = mod1(index, n), states[fld(index-1, n)+1]
     event = _course_event(T, proposed[state][id], id, state, n)
     linked = _linked_latency(id, state, extents, proposed)
-    bounds = _batch_bounds(event, linked, extents, obs, proposed, network)
+    bounds = _batch_bounds(event, linked, extents, obs, proposed, network, children)
     linked && !(bounds[1] <= event.time <= bounds[2]) && return proposed, -Inf
     distribution = _event_distribution(event, σ, bounds)
     distribution === nothing && continue
@@ -211,7 +206,7 @@ function _propose_events(rng::AbstractRNG, current::Events{T}, indices,
 end
 
 function _event_logproposal(target::Events{T}, source::Events{T}, indices,
-                            σ::Float64, extents, obs, network=nothing) where T
+                            σ::Float64, extents, obs, network=nothing, children=nothing) where T
   intermediate = copy(source)
   states = _destinations(T)
   n = individuals(source)
@@ -226,7 +221,7 @@ function _event_logproposal(target::Events{T}, source::Events{T}, indices,
       time == event.time || return -Inf
       continue
     end
-    lower, upper = _batch_bounds(event, linked, extents, obs, intermediate, network)
+    lower, upper = _batch_bounds(event, linked, extents, obs, intermediate, network, children)
     linked && !(lower <= event.time <= upper) && return -Inf
     lower == upper == time == event.time && continue
     lower < upper && lower <= time <= upper || return -Inf

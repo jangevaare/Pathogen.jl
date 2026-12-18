@@ -108,6 +108,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
       _update_risk(rng, risk_update, mcmc, new_rp, new_events, network, work, new_base)
     _tally!(mc, "risk_update", :callback, true, _changed_risks(new_rp, before), started)
   end
+  children = condition_on_network && event_batches > 0 ? _children(new_network) : nothing
   rates_match = risk_update !== nothing
   first_step = risk_update === nothing ? 1 : 2
   for i = first_step:(1 + event_batches)
@@ -122,9 +123,9 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
       batch_indices = aug_order[_event_batch(length(aug_order), event_batches, i-1)]
       network = condition_on_network ? new_network : nothing
       proposed_events, log_forward = _propose_events(rng, new_events, batch_indices,
-        σ, mcmc.event_extents, mcmc.event_observations, network)
+        σ, mcmc.event_extents, mcmc.event_observations, network, children)
       log_proposal_ratio = _event_logproposal(new_events, proposed_events, batch_indices,
-        σ, mcmc.event_extents, mcmc.event_observations, network) - log_forward
+        σ, mcmc.event_extents, mcmc.event_observations, network, children) - log_forward
       proposed_rp = new_rp
       proposed_tr_cache = new_tr_cache
     end
@@ -249,6 +250,8 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
       new_base = risk_base + logprior(new_sm, mcmc.substitution_model_prior) + sequence
     end
   end
+  # Only uncoupled date batches keep the same parents throughout the sweep.
+  children = !DA_couple && event_batches > 0 ? _children(new_network) : nothing
   steps = DA_couple ? 1 + event_batches : 2 + event_batches
   first_step = risk_update === nothing ? 1 : 2
   for i = first_step:steps
@@ -265,7 +268,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
     elseif time_batch
       batch_indices = aug_order[_event_batch(length(aug_order), event_batches, i-1)]
       proposed_events, log_forward = _propose_events(rng, new_events, batch_indices,
-        σ, mcmc.event_extents, mcmc.event_observations, new_network)
+        σ, mcmc.event_extents, mcmc.event_observations, new_network, children)
       if DA_couple
         redrawn = [index for index in batch_indices if index <= individuals(new_events)]
       end
@@ -294,7 +297,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
         end
         if time_batch
           log_proposal_ratio = _event_logproposal(new_events, proposed_events, batch_indices,
-            σ, mcmc.event_extents, mcmc.event_observations, proposed_network) - log_forward
+            σ, mcmc.event_extents, mcmc.event_observations, proposed_network, children) - log_forward
         end
         proposed_terms = _network_logprobabilities(proposed_network, rates,
           mcmc.transmission_network_prior, transmissions, mcmc.starting_states)

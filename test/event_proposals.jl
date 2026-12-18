@@ -70,6 +70,30 @@ end
         logpdf(truncated(Normal(0.6, σ), 0.1, 0.8), 0.2)
 end
 
+@testset "Date bounds follow the child dates and current parents" begin
+  obs = EventObservations{SEIR}([2.5, 3.5, 4.5], [6.0, 6.0, 7.0])
+  extents = EventExtents{SEIR}((0.5, 4.0), 3.0, 5.0)
+  events = Events{SEIR}([0.0, 2.0, 3.5], [1.0, 3.0, 4.0], [5.0, 6.0, 7.0])
+  network = TransmissionNetwork([true, false, false], Bool[0 1 1; 0 0 0; 0 0 0])
+  children = Pathogen._children(network)
+  for index in (nothing, children)
+    @test Pathogen._bounds(1, State_I, extents, obs, events, network, index) == (0.5, 2.0)
+    @test Pathogen._bounds(1, State_R, extents, obs, events, network, index) == (3.5, 6.0)
+    @test Pathogen._bounds(2, State_E, extents, obs, events, network, index) == (1.0, 2.5)
+  end
+  events.exposure[2] = 2.25
+  @test Pathogen._bounds(1, State_I, extents, obs, events, network, children) == (0.5, 2.25)
+
+  # Only the new parent can support an earlier removal of person 1.
+  other = TransmissionNetwork([true, false, false], Bool[0 1 0; 0 0 1; 0 0 0])
+  target = copy(events)
+  target.removal[1] = 2.75
+  logq(net, index) = Pathogen._event_logproposal(target, events, [7], 1.0, extents, obs, net, index)
+  @test logq(network, nothing) == logq(network, children) == -Inf
+  @test logq(other, nothing) == logq(other, Pathogen._children(other))
+  @test logq(other, nothing) ≈ logpdf(truncated(Normal(5.0, 1.0), 2.5, 6.0), 2.75)
+end
+
 function uniform_time_chain(phylo; coupled=false, draws=6000)
   pop = Population(DataFrame(x=[1.0]), zeros(1, 1))
   rf = RiskFunctions{SI}(perf_constant, perf_one, perf_distance_pair, perf_one)
