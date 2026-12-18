@@ -1,16 +1,17 @@
 function generate(rng::AbstractRNG, ::Type{Transmission}, tr::TransmissionRates,
                   prior::Union{Nothing, TNDistribution}, id::Int64)
-  internal = [_transmission_weight(tr, prior, source, id) for source in 1:individuals(tr)]
-  external_or_internal = Weights([_transmission_weight(tr, prior, 0, id), sum(internal)])
-  if sum(external_or_internal) == 0.0
-    @error "All transmission rates = 0.0, No transmission generated" external_or_internal
-    return NoTransmission()
-  elseif sample(rng, [true; false], external_or_internal)
-    return ExogenousTransmission(id)
-  else
-    source = sample(rng, 1:individuals(tr), Weights(internal))
-    return EndogenousTransmission(id, source)
+  if prior !== nothing
+    logs = _course_origins(tr, prior, id)
+    isempty(logs) && return nothing
+    j = first(_draw_origin(rng, logs))
+    return j == 0 ? ExogenousTransmission(id) : EndogenousTransmission(id, j)
   end
+  # Preserve the two-stage draw used by the notebook simulations.
+  internal = view(tr.internal, :, id)
+  totals = Weights([tr.external[id], sum(internal)])
+  iszero(sum(totals)) && return nothing
+  sample(rng, [true, false], totals) && return ExogenousTransmission(id)
+  return EndogenousTransmission(id, sample(rng, 1:individuals(tr), Weights(internal)))
 end
 
 function generate(
@@ -71,120 +72,161 @@ end
 function generate(
   rng::AbstractRNG,
   ::Type{Events},
-  obs::EventObservations{T, M},
-  extents::EventExtents{T}) where {
-  T <: DiseaseStateSequence,
-  M <: ILM}
-  events = Events{T}(individuals(obs))
-  exposed_state = State_E ∈ T
-  removed_state = State_R ∈ T
-  for i = 1:individuals(obs)
+  obs::EventObservations{T},
+  extents::EventExtents{T}) where T <: DiseaseStateSequence
+  states = fill(State_S, individuals(obs))
+  for i in eachindex(states)
     if obs.infection[i] == -Inf
-      update!(events, Event{T}(-Inf, i, State_I))
-      if exposed_state
-        update!(events, Event{T}(-Inf, i, State_E))
-      end
-    elseif !isnan(obs.infection[i])
-      i_lb = obs.infection[i] - extents.infection[2]
-      i_ub = obs.infection[i] - extents.infection[1]
-      i_time = i_lb == i_ub ? i_lb : rand(rng, Uniform(i_lb, i_ub))
-      update!(events, Event{T}(i_time, i, State_I))
-      if exposed_state
-        e_lb = i_time - extents.exposure[2]
-        e_ub = i_time - extents.exposure[1]
-        e_time = e_lb == e_ub ? e_lb : rand(rng, Uniform(e_lb, e_ub))
-        update!(events, Event{T}(e_time, i, State_E))
-      end
-    else
-      continue
-    end
-    # Conditioning on infection at the start leaves a later observed removal
-    # in the history. Omitting it would keep the initial source infectious.
-    if removed_state && !isnan(obs.removal[i])
-      r_lb = max(obs.infection[i], obs.removal[i] - extents.removal[2])
-      r_ub = obs.removal[i] - extents.removal[1]
-      r_time = r_lb == r_ub ? r_lb : rand(rng, Uniform(r_lb, r_ub))
-      update!(events, Event{T}(r_time, i, State_R))
+      states[i] = State_R ∈ T && obs.removal[i] == -Inf ? State_R : State_I
     end
   end
-  return events
+  return generate(rng, Events, obs, extents, states)
 end
 
 function generate(
   rng::AbstractRNG,
   ::Type{Events},
-  mcmc::MCMC{T}) where {
-  T <: DiseaseStateSequence}
-  return generate(rng, Events, mcmc.event_observations, mcmc.event_extents)
+  obs::EventObservations{T},
+  extents::EventExtents{T},
+  starting_states::DiseaseStates) where T <: DiseaseStateSequence
+  length(starting_states) == individuals(obs) ||
+    throw(DimensionMismatch("Observations and starting states must have equal lengths"))
+  events = Events{T}(starting_states)
+  for i in eachindex(starting_states)
+    report = obs.infection[i]
+    if events.infection[i] == -Inf
+      (report == -Inf || isnan(report)) ||
+        throw(ArgumentError("Infection report conflicts with starting state for individual $i"))
+    elseif !isnan(report)
+      isfinite(report) ||
+        throw(ArgumentError("Expected a finite infection report for individual $i"))
+      i_lb = report - extents.infection[2]
+      i_ub = report - extents.infection[1]
+      i_time = i_lb == i_ub ? i_lb : rand(rng, Uniform(i_lb, i_ub))
+      events.infection[i] = i_time
+      if State_E ∈ T && events.exposure[i] != -Inf
+        e_lb = i_time - extents.exposure[2]
+        e_ub = i_time - extents.exposure[1]
+        events.exposure[i] = e_lb == e_ub ? e_lb : rand(rng, Uniform(e_lb, e_ub))
+      end
+    end
+    if State_R ∈ T && !isnan(obs.removal[i])
+      isnan(events.infection[i]) &&
+        throw(ArgumentError("A removal report needs a known initial infection or an onset report for individual $i"))
+      report = obs.removal[i]
+      if events.removal[i] == -Inf
+        report == -Inf ||
+          throw(ArgumentError("Removal report conflicts with starting state for individual $i"))
+      else
+        isfinite(report) ||
+          throw(ArgumentError("Expected a finite removal report for individual $i"))
+        r_lb, r_ub = _removal_report_bounds(i, extents, obs)
+        events.removal[i] = r_lb == r_ub ? r_lb : rand(rng, Uniform(r_lb, r_ub))
+      end
+    end
+  end
+  return events
 end
 
-function _event_bounds(event, extents, obs, events, network)
-  return network === nothing ? _bounds(event, extents, obs, events) :
-                               _bounds(event, extents, obs, events, network)
+function generate(rng::AbstractRNG, ::Type{Events}, mcmc::MCMC)
+  return generate(rng, Events, mcmc.event_observations, mcmc.event_extents, mcmc.starting_states)
 end
 
 function _event_distribution(event, σ, extents, obs, events, network=nothing)
-  lower, upper = _event_bounds(event, extents, obs, events, network)
+  return _event_distribution(event, σ, _bounds(event, extents, obs, events, network))
+end
+
+function _event_distribution(event, σ, bounds)
+  lower, upper = bounds
   # An exactly observed date has a point mass. A continuous truncated
   # normal over an interval of width zero would have no normalizer.
   lower == upper == event.time && return nothing
-  return truncated(Normal(_time(event), σ), lower, upper)
+  return truncated(Normal(event.time, σ), lower, upper)
 end
 
-function generate(rng::AbstractRNG, ::Type{Event}, last_event::Event{T},
+function generate(rng::AbstractRNG, ::Type{Event}, last_event::Event,
                   σ::Float64, extents::EventExtents{T}, obs::EventObservations,
                   events::Events{T}) where T <: DiseaseStateSequence
   proposal = _event_distribution(last_event, σ, extents, obs, events)
   return proposal === nothing ? last_event : Event(rand(rng, proposal), last_event)
 end
 
-function generate(rng::AbstractRNG, ::Type{Event}, last_event::Event{T},
+function generate(rng::AbstractRNG, ::Type{Event}, last_event::Event,
                   σ::Float64, extents::EventExtents{T}, obs::EventObservations,
                   events::Events{T}, network::TransmissionNetwork) where T <: DiseaseStateSequence
   proposal = _event_distribution(last_event, σ, extents, obs, events, network)
   return proposal === nothing ? last_event : Event(rand(rng, proposal), last_event)
 end
 
+# With zero latency, exposure and onset are one time coordinate. When
+# both columns are in a batch, apply the move at their first position.
+function _batch_indices(indices, extents, events)
+  extents.exposure == (0.0, 0.0) || return indices
+  n = individuals(events)
+  return unique(index -> index <= n ? index + n : index, indices)
+end
+
+_linked_latency(id, state, extents, events) =
+  extents.exposure == (0.0, 0.0) && state in (State_E, State_I) && isfinite(events.exposure[id])
+
+_batch_bounds(event, linked, extents, obs, events, network, children) =
+  linked ? _instantaneous_onset_bounds(event.individual, extents, obs, events, network, children) :
+           _bounds(event, extents, obs, events, network, children)
+
+function _set_batch_time!(events, event, time, linked)
+  if linked
+    events.exposure[event.individual] = events.infection[event.individual] = _time_key(time)
+  else
+    update!(events, Event(time, event))
+  end
+end
+
 # A batch is a sequence of conditional proposals. Its reverse density uses the
 # same index order, starting at the proposed history and restoring the old times.
 function _propose_events(rng::AbstractRNG, current::Events{T}, indices,
-                         σ::Float64, extents, obs, network=nothing) where T
+                         σ::Float64, extents, obs, network=nothing, children=nothing) where T
   proposed = copy(current)
   σ == 0.0 && return proposed, 0.0
-  states = convert(DiseaseStates, T)[2:end]
+  states = _destinations(T)
   n = individuals(current)
   log_forward = 0.0
-  for index in indices
+  for index in _batch_indices(indices, extents, current)
     id, state = mod1(index, n), states[fld(index-1, n)+1]
-    event = Event{T}(proposed[state][id], id, state)
-    distribution = _event_distribution(event, σ, extents, obs, proposed, network)
+    event = _course_event(T, proposed[state][id], id, state, n)
+    linked = _linked_latency(id, state, extents, proposed)
+    bounds = _batch_bounds(event, linked, extents, obs, proposed, network, children)
+    linked && !(bounds[1] <= event.time <= bounds[2]) && return proposed, -Inf
+    distribution = _event_distribution(event, σ, bounds)
     distribution === nothing && continue
     time = rand(rng, distribution)
     log_forward += logpdf(distribution, time)
-    update!(proposed, Event(time, event))
+    _set_batch_time!(proposed, event, time, linked)
   end
   return proposed, log_forward
 end
 
 function _event_logproposal(target::Events{T}, source::Events{T}, indices,
-                            σ::Float64, extents, obs, network=nothing) where T
+                            σ::Float64, extents, obs, network=nothing, children=nothing) where T
   intermediate = copy(source)
-  states = convert(DiseaseStates, T)[2:end]
+  states = _destinations(T)
   n = individuals(source)
   log_density = 0.0
-  for index in indices
+  for index in _batch_indices(indices, extents, source)
     id, state = mod1(index, n), states[fld(index-1, n)+1]
-    event = Event{T}(intermediate[state][id], id, state)
+    event = _course_event(T, intermediate[state][id], id, state, n)
     time = target[state][id]
+    linked = _linked_latency(id, state, extents, intermediate)
+    linked && target.exposure[id] != target.infection[id] && return -Inf
     if σ == 0.0
       time == event.time || return -Inf
       continue
     end
-    lower, upper = _event_bounds(event, extents, obs, intermediate, network)
+    lower, upper = _batch_bounds(event, linked, extents, obs, intermediate, network, children)
+    linked && !(lower <= event.time <= upper) && return -Inf
     lower == upper == time == event.time && continue
     lower < upper && lower <= time <= upper || return -Inf
     log_density += logpdf(truncated(Normal(event.time, σ), lower, upper), time)
-    update!(intermediate, Event(time, event))
+    _set_batch_time!(intermediate, event, time, linked)
   end
   return log_density
 end

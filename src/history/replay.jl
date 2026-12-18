@@ -1,0 +1,142 @@
+function _jump_rate(work, i, k)
+  for a in eachindex(work.person)
+    if work.person[a] == i && work.edge[a] == k
+      return work.rates[a]
+    end
+  end
+  return 0.0
+end
+
+_next_change(m, period) = period <= length(m.changes) ? m.changes[period] : Inf
+
+# Log densities can agree in Float64 while their difference is of
+# order one. On this rare path, integrate the supplied floating-point
+# rates and dates as exact binary fractions. Widening after adding
+# a small pair rate to a large external rate would already be too late.
+_wide_replay(x) = abs(x) >= 2.0^40 && isfinite(x)
+const _ExactRate = Rational{BigInt}
+_add_rate(total::_ExactRate, value) = total + _ExactRate(value)
+
+function _reference_rates!(work, m, p, period, person, ::Type{F}) where F
+  total = _rates!(work, m, p, period, person)
+  F === Float64 && return total
+  exact = zero(F)
+  for k in eachindex(work.rates)
+    r = values(m.rates)[work.edge[k]]
+    exact = _add_exit(exact, m, p, work.states, period, r, work.person[k], 1.0)
+  end
+  return exact
+end
+
+function _epidemic_difference(work, m, current, p, old, proposed, q, new)
+  _wide_replay(old) || return new - old
+  a = _path_logdensity!(work, m, current, p; accumulator=_ExactRate)
+  b = _path_logdensity!(work, m, proposed, q; accumulator=_ExactRate)
+  return Float64(b - a)
+end
+
+# Setting person > 0 scores just that subject's proposal law. Others'
+# jumps then act as deterministic changes to the proposal's environment.
+function _path_logdensity!(work, m, h, p, person=0;
+                           conditioning=person == 0 ? m.conditioning : :fixed,
+                           window=h.window, accumulator::Type{F}=Float64) where F
+  _reset!(work, m)
+  time, stop = F.(window)
+  period = 1
+  ll = zero(F)
+  first_jump = conditioning === :legacy
+  for e in h
+    date = F(e.time)
+    time < date <= stop || (conditioning === :legacy && h.ties === :course &&
+      time == e.time && time > m.window[1]) || return -Inf
+    while _next_change(m, period) <= e.time
+      boundary = F(m.changes[period])
+      first_jump || (ll -= _reference_rates!(work, m, p, period, person, F) * (boundary - time))
+      time = boundary
+      period += 1
+    end
+    total = _reference_rates!(work, m, p, period, person, F)
+    first_jump || (ll -= total * (date - time))
+    k = m.graph.index[e.transition]
+    edge = m.graph.transitions[k]
+    i = e.individual
+    work.states[i] == edge.from || return -Inf
+    if person == 0 || person == i
+      rate = F(_jump_rate(work, i, k))
+      rate > 0 || return -Inf
+      ll += F(first_jump ? _first_jump(rate, total) : log(rate))
+      first_jump = false
+    end
+    work.states[i] = edge.to
+    time = date
+  end
+  conditioning === :legacy && return ll
+  # Account for all survivors, including a history with no events.
+  while time < stop
+    # Promote the date only after comparing it with the Inf sentinel.
+    boundary = F(min(window[2], _next_change(m, period)))
+    ll -= _reference_rates!(work, m, p, period, person, F) * (boundary - time)
+    time = boundary
+    period += 1
+  end
+  return ll
+end
+
+function _parameter_prior(p, priors)
+  lp = 0.0
+  for key in keys(priors)
+    lp += logpdf(getproperty(priors, key), getproperty(p, key))
+  end
+  return lp
+end
+
+function _score!(work, m, h, p, law, data, priors; incremental=false, refresh=false)
+  prior = _parameter_prior(p, priors)
+  isfinite(prior) || return HistoryScore(0, 0, 0, -Inf, 0)
+  table = incremental ? _configure!(work.updates, m; refresh=refresh) : nothing
+  epidemic = table === nothing ? _path_logdensity!(work, m, h, p) :
+                                _sweep_logdensity!(work, m, h, p, table)
+  observed = law === nothing ? 0.0 : observation_loglikelihood(h, law, data, p)
+  return HistoryScore(epidemic, 0, observed, prior, 0)
+end
+
+"""
+    replay(model, history, parameters=NamedTuple();
+           sources=nothing, law=nothing, data=nothing, priors=NamedTuple(),
+           workspace=nothing, incremental=false)
+
+Recompute all terms from the original model, including endpoint survival
+for fixed follow-up. With `conditioning=:legacy`, condition the first jump on
+a jump occurring and stop at the last jump. TNILM and PhyloILM need one source
+per acquisition. An impossible assignment has log probability `-Inf`.
+For an `ILM`, sources are integrated out. The optional
+`priors` named tuple maps parameter names to independent distributions.
+By default recompute every hazard at every jump. With `incremental=true`,
+update only affected exits for arrays, constants and [`LocalRate`](@ref)
+callbacks. Bare callbacks always use the general calculation.
+"""
+function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
+                sources=nothing, law=nothing, data=nothing, priors=NamedTuple(),
+                workspace=nothing, incremental::Bool=false) where M
+  _check_history(m, h)
+  law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
+  if M !== ILM
+    sources isa AbstractVector{Transmission} || throw(ArgumentError("$M needs episode links"))
+  elseif sources !== nothing
+    throw(ArgumentError("Sources require TNILM or PhyloILM"))
+  end
+  work = workspace === nothing ? LikelihoodWorkspace(m) : workspace
+  score = _score!(work, m, h, p, law, data, priors; incremental=incremental, refresh=true)
+  return _joint_score(m, h, p, sources, score)
+end
+
+function _joint_score(m::EpidemicModel{M}, h, p, sources, score) where M
+  M === ILM && return score
+  isfinite(score.prior) || return score
+  source = _source_score(m, h, p, sources)
+  if M === PhyloILM && isfinite(source) && isfinite(_marginal(score))
+    genetic = _genetic_score(m, h, p, sources)
+    return HistoryScore(score.epidemic, source, score.observation, score.prior, genetic)
+  end
+  return _with_source(score, source)
+end

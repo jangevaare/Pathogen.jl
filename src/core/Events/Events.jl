@@ -1,3 +1,12 @@
+"""
+    Events{S}(initial)
+    Events{S}(times)
+
+Compact one-pass dates for SI, SIR, SEI or SEIR. Columns are the
+destinations in course order. `-Inf` marks stages reached before entry,
+and `NaN` marks stages that have not been reached. For recurrent or
+branching histories, use [`History`](@ref).
+"""
 struct Events{T <: DiseaseStateSequence}
   exposure::Union{Nothing, Vector{Float64}}
   infection::Vector{Float64}
@@ -59,13 +68,11 @@ end
 
 function Events{T}(x::DiseaseStates) where T <: DiseaseStateSequence
   events = Events{T}(length(x))
-  for i = 1:length(x)
-    if x[i] in convert(DiseaseStates, T)
-      for j = convert(DiseaseStates, T)[2:findfirst(Ref(x[i]) .== convert(DiseaseStates, T))]
-        events[j][i] = -Inf
-      end
-    else
-      @error "Invalid initial state for individual $i"
+  for i in eachindex(x)
+    x[i] in T || throw(ArgumentError("Invalid initial state for individual $i"))
+    for edge in _course(T)
+      edge.from == x[i] && break
+      events[edge.to][i] = -Inf
     end
   end
   return events
@@ -102,14 +109,14 @@ end
 
 function Base.convert(::Type{Array{Float64, 2}}, x::Events{T}) where T <: DiseaseStateSequence
   # hcat preserves the column dimension even when there is just one state.
-  return hcat((x[state] for state in Iterators.drop(convert(Tuple, T), 1))...)
+  return hcat((x[state] for state in _destinations(T))...)
 end
 
 function Base.convert(::Type{Vector{Float64}}, x::Events{T}) where T <: DiseaseStateSequence
-  return x[convert(DiseaseStates, T)[2:end]][:]
+  return vec(convert(Matrix{Float64}, x))
 end
 
-function Base.convert(::Type{Array{Float64, 2}}, x::Array{Events{T}, 1}) where T <: DiseaseStateSequence
+function Base.convert(::Type{Array{Float64, 2}}, x::AbstractVector{Events{T}}) where T <: DiseaseStateSequence
   isempty(x) && return Matrix{Float64}(undef, 0, 0)
   firstrow = convert(Vector{Float64}, first(x))
   y = Matrix{Float64}(undef, length(x), length(firstrow))
@@ -130,11 +137,11 @@ function Base.maximum(x::Events{T}) where T <: DiseaseStateSequence
   return maximum(y[(y .!== NaN) .& (y .> -Inf)])
 end
 
-function mean(x::Vector{Events{T}}) where T <: DiseaseStateSequence
+function mean(x::AbstractVector{Events{T}}) where T <: DiseaseStateSequence
   return Events{T}(mean([convert(Array{Float64, 2}, i) for i in x]))
 end
 
 # Proposal batches own their vectors; retained chain samples must never be edited.
 function Base.copy(x::Events{T}) where T <: DiseaseStateSequence
-  return Events{T}((copy(x[state]) for state in convert(DiseaseStates, T)[2:end])...)
+  return Events{T}((copy(x[state]) for state in _destinations(T))...)
 end

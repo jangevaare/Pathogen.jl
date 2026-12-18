@@ -1,38 +1,26 @@
+"""
+    simulate!([rng,] sim::Simulation; tmax=Inf, nmax=100000, pmax=Inf)
+
+Advance a compact one-pass simulation up to an absolute time, a cumulative
+jump count or a processing limit in seconds. A jump at `tmax` is included.
+If the hazard is zero, stop and advance the clock to a finite `tmax`.
+Calling again with a larger limit continues from the current state.
+These stopping rules do not define the follow-up of a one-pass likelihood.
+"""
 function simulate!(rng::AbstractRNG,
-                   sim::Simulation;
+                   sim::Simulation{T};
                    tmax::Float64=Inf,
                    nmax::Int64=100000,
-                   pmax::Float64=Inf)
-  if tmax <= 0.0
-    @error "The simulation time maximum must be > 0.0"
-  elseif nmax < 1
-    @error "The iteration maximum must be > 0"
-  elseif pmax <= 0.0
-    @error "The processing time maximum must be > 0.0"
-  else
-    @debug "Simulating until: \n* a simulation time maximum of $tmax,\n* an iteration maximum of $nmax, or,\n* a processing time maximum of $pmax seconds.\n"
-  end
-  stoptime = time() + pmax
-  while true
-    # Generate the new event and associated specific transmission when applicable
-    event = generate(rng, Event, sim.event_rates, sim.time)
-    transmission = generate(rng, Transmission, sim.transmission_rates, event)
-    if _time(event) > tmax
-      sim.time = tmax
-      @debug "Simulation stopped: simulation time maximum reached"
-      break
-    else
-      update!(sim, event, transmission)
-    end
-    if sim.iterations >= nmax
-      @debug "Simulation stopped: iteration maximum reached"
-      break
-    elseif pmax < Inf && time() >= stoptime
-      @debug "Simulation stopped: processing time maximum reached"
-      break
-    end
-  end
-  return sim
+                   pmax::Float64=Inf) where T <: DiseaseStateSequence
+  tmax >= sim.time || throw(ArgumentError("tmax cannot precede the current time"))
+  nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
+  pmax > 0 || throw(ArgumentError("pmax must be positive"))
+  (tmax == sim.time || sim.iterations >= nmax) && return sim
+  m = _course_process(sim.event_rates, sim.risk_functions, sim.population,
+                      sim.disease_states, sim.transmission_rates)
+  work = (states=sim.disease_states,)
+  return _run_process!(rng, sim, work, sim.event_rates.table, m, sim.parameters, sim.time,
+                       tmax, nmax; deadline=time() + pmax)
 end
 
 simulate!(sim::Simulation; kwargs...) = simulate!(_default_rng(), sim; kwargs...)

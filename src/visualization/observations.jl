@@ -3,7 +3,7 @@ function _count_by_state(
   state::DiseaseState,
   time::Float64) where {
     T <: DiseaseStateSequence,
-    M <: ILM}
+    M <: AbstractILM}
   n_ids = 0
   if state == State_I && State_R ∈ T
   # E/I at or before time and I/R after time or never
@@ -25,7 +25,7 @@ function _obs_curve(
   min::Float64,
   max::Float64) where {
     T <: DiseaseStateSequence,
-    M <: ILM}
+    M <: AbstractILM}
   if min >= max
     @error "Minimum time must be less than maximum time"
   end
@@ -49,11 +49,11 @@ end
   min::Float64,
   max::Float64) where {
     T <: DiseaseStateSequence,
-    M <: ILM}
+    M <: AbstractILM}
   xguide --> "Time"
   yguide --> "N"
   linewidth --> 2.0
-  linecolor --> _state_color(state)
+  linecolor --> _state_color(T, state)
   label --> ""
   seriestype --> :steppost
   _obs_curve(events, state, min, max)
@@ -63,7 +63,7 @@ end
   events::EventObservations{T, M},
   state::DiseaseState) where {
     T <: DiseaseStateSequence,
-    M <: ILM}
+    M <: AbstractILM}
   events, state, 0.0, maximum(events)
 end
 
@@ -72,16 +72,16 @@ end
   min::Float64,
   max::Float64) where {
     T <: DiseaseStateSequence,
-    M <: ILM}
+    M <: AbstractILM}
   @series begin
-    linecolor --> _state_color(State_I)
-    label --> "I"
+    linecolor --> _state_color(T, State_I)
+    label --> string(State_I)
     events, State_I, min, max
   end
   if State_R ∈ T
     @series begin
-      linecolor --> _state_color(State_R)
-      label --> "R"
+      linecolor --> _state_color(T, State_R)
+      label --> string(State_R)
       events, State_R, min, max
     end
   end
@@ -90,6 +90,6 @@ end
 @recipe function f(
   events::EventObservations{T, M}) where {
     T <: DiseaseStateSequence,
-    M <: ILM}
+    M <: AbstractILM}
   events, minimum(events), maximum(events)
 end

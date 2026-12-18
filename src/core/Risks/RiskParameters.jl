@@ -29,7 +29,7 @@ function Base.convert(::Type{Vector{Float64}},
 end
 
 function Base.convert(::Type{Array{Float64, 2}},
-                      x::Vector{<:RiskParameters{T}}) where T <: DiseaseStateSequence
+                      x::AbstractVector{<:RiskParameters{T}}) where T <: DiseaseStateSequence
   isempty(x) && return Matrix{Float64}(undef, 0, 0)
   width = length(first(x))
   all(row -> length(row) == width, x) || throw(DimensionMismatch("Parameter counts must match"))

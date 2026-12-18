@@ -4,7 +4,9 @@ import PhyloTrees._treeplot
 include("display.jl")
 include("array_interfaces.jl")
 
-addprocs(3)
+# Multiple chains can share a worker. Use one extra process by default to
+# keep the combined Julia heaps small in constrained test environments.
+addprocs(parse(Int, get(ENV, "PATHOGEN_TEST_WORKERS", "1")))
 
 @everywhere using Pathogen
 @everywhere include(joinpath(@__DIR__, "risk_functions.jl"))
@@ -704,7 +706,8 @@ end
 function rng_snapshot(mc)
   (mc.iterations, [convert(Array{Float64, 2}, e) for e in mc.events],
    [convert(Vector{Float64}, rp) for rp in mc.risk_parameters],
-   [(tn.external, tn.internal) for tn in mc.transmission_network],
+   mc.transmission_network === nothing ? nothing :
+     [(tn.external, tn.internal) for tn in mc.transmission_network],
    mc.substitution_model === nothing ? nothing :
      [Tuple(getproperty(sm, f) for f in propertynames(sm)) for sm in mc.substitution_model],
    mc.log_posterior)
@@ -791,6 +794,7 @@ include("inference_performance.jl")
 include("risk_specialization.jl")
 
 include("event_proposals.jl")
+include("latency_constraints.jl")
 
 include("network_probabilities.jl")
 
@@ -799,3 +803,24 @@ include("resume.jl")
 include("sir_times.jl")
 
 include("tree_invariants.jl")
+include("genetics.jl")
+
+include("history.jl")
+include("legacy_courses.jl")
+include("shared_chains.jl")
+include("course_moves.jl")
+include("parameter_blocks.jl")
+include("history_observations.jl")
+include("history_equivalence.jl")
+include("incremental.jl")
+include("edit_scores.jl")
+include("history_simulation.jl")
+include("history_inference.jl")
+include("history_moves.jl")
+include("conditional.jl")
+include("guided.jl")
+include("time_moves.jl")
+include("network_moves.jl")
+include("history_support.jl")
+include("conventional.jl")
+include("one_pass_support.jl")

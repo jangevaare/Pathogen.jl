@@ -1,4 +1,4 @@
-# Display helpers for the four notebooks. All model inputs live in the notebooks.
+# Display helpers shared by the notebooks. All model inputs live in the notebooks.
 using Plots.PlotMeasures: mm
 
 gr(; dpi=125, fmt=:png, legend=false, titlefontsize=12, guidefontsize=10,

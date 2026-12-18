@@ -1,4 +1,4 @@
-# Run slice_example() after loading this file. See examples/README.md for setup.
+# Run slice_example() after loading this file. See docs/examples.md for setup.
 using Pathogen, Random
 import AbstractMCMC, LogDensityProblems
 using SliceSampling: RandPermGibbs, SliceSteppingOut

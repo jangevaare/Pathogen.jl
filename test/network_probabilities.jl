@@ -40,6 +40,23 @@
   @test Pathogen._retained_network_logratio(proposed, current, [2, 3]) == 0.0
 end
 
+@testset "Positive source support survives extreme prior scales" begin
+  for scale in (1e-200, 1e200)
+    prior = TNPrior([scale], zeros(1,1))
+    rates = Pathogen.TransmissionRates([scale], zeros(1,1))
+    @test Pathogen._has_network_support(rates, prior, [1])
+    link = generate(StableRNG(183), Transmission, rates, prior, 1)
+    @test link == ExogenousTransmission(1)
+    net = TransmissionNetwork(1)
+    Pathogen.update!(net, link)
+    @test Pathogen._network_logprobabilities(net, rates, prior, [1], [:S]) == [0.0]
+    m = EpidemicModel(TNILM, DiseaseGraph(SI), Population(DataFrame(id=[1])),
+        [:S], (0,1), (infection=SourceRates(scale, zeros(1,1)),); tnprior=prior)
+    h = History(m.graph, m.initial, m.window, [Event(1,1,:infection,0.5)])
+    @test replay(m,h; sources=[link]).source == 0.0
+  end
+end
+
 function joint_network_fixture(phylo)
   pop = Population(DataFrame(x=ones(3)), [0.0 1.0 2.0; 0.0 0.0 4.0; 0.0 0.5 0.0])
   rf = RiskFunctions{SI}((p, pop, i) -> 0.0, perf_one, perf_distance_pair, perf_one)

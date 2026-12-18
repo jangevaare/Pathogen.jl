@@ -22,10 +22,9 @@ function _sir_reversal_logratio(e, parents, obs, extents, rates, c)
   p > 0 || return -Inf
   a, b = e.infection[p], e.infection[c]
   isfinite(a) && isfinite(b) && a < b || return -Inf
-  lo, hi = extents.infection
   for k in (p, c)
-    t = obs.infection[k]
-    t - hi <= a && b <= t - lo && b < _until_time(e.removal[k]) || return -Inf
+    lo, hi = _onset_bounds(k, extents, obs)
+    lo <= a && b <= hi && b < _until_time(e.removal[k]) || return -Inf
   end
   h = parents[p]
   w = rates.pair
@@ -61,26 +60,17 @@ function _sir_reversal_logratio(e, parents, obs, extents, rates, c)
   return isfinite(result) ? result : -Inf
 end
 
-# Subtracting the rates first can discard a small hazard that matters
-# after cancellation. Accumulate the signed exposure integrals separately.
-function _exposure_difference(delta, old, new, duration)
-  for rate in (old, -new)
-    area = rate * duration
-    delta = _add_rate(_add_rate(delta, area), fma(rate, duration, -area))
-  end
-  return delta
-end
-
-function _sir_reversals!(rng, m, e, network, rates, infections, steps)
+function _sir_reversals!(rng, m, e, network, rates, infections, steps, mc)
   # Parents only need to persist until the full conditional network redraw.
   parents = [something(_source(i, network), 0) for i in eachindex(e.infection)]
   for _ in 1:steps
     # Sample all finite recipients with replacement, including ineligible
     # ones. The inverse chooses the old parent with the same probability.
+    started = time_ns()
     c = rand(rng, infections)
     ratio = _sir_reversal_logratio(e, parents, m.event_observations, m.event_extents, rates, c)
-    if isfinite(ratio) && log(rand(rng)) <= ratio
-      _reverse_transmission!(e, parents, c)
-    end
+    accepted = isfinite(ratio) && log(rand(rng)) <= ratio
+    accepted && _reverse_transmission!(e, parents, c)
+    mc === nothing || _tally!(mc, "Reversal", :mh, accepted, accepted, started; feasible=isfinite(ratio))
   end
 end

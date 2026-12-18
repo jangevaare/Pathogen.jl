@@ -1,3 +1,36 @@
+# The conditional probability can underflow before taking its logarithm.
+function _first_jump(rate, total)
+  fraction = rate / total
+  return fraction < floatmin(Float64) ? log(rate) - log(total) : log(fraction)
+end
+
+# This iterator is the ordered view of a one-pass History. Cache the
+# permutation when the dates stay fixed over several parameter updates.
+struct _ColumnEvents{S}
+  times::Vector{Float64}
+  order::Vector{Int}
+  n::Int
+  ties::Symbol
+end
+
+function _ordered_events(work, events::Events{S}) where S
+  order = _event_order!(work, events)
+  return _ColumnEvents{S}(work.course.event_times, order, individuals(events), :course)
+end
+
+@inline function Base.iterate(h::_ColumnEvents{S}, cursor=1) where S
+  while cursor <= length(h.order)
+    id = h.order[cursor]
+    t = h.times[id]
+    cursor += 1
+    t == -Inf && continue
+    isnan(t) && break
+    edge = _course(S)[fld(id - 1, h.n)+1]
+    return Event(id, mod1(id, h.n), edge.name, t), cursor
+  end
+  return nothing
+end
+
 function loglikelihood(rp::RiskParameters{T},
                        rf::RiskFunctions{T},
                        events::Events{T},
@@ -11,61 +44,23 @@ function loglikelihood(rp::RiskParameters{T},
                        workspace::Union{Nothing, LikelihoodWorkspace{T}}=nothing) where T <: DiseaseStateSequence
   n = individuals(pop)
   length(starting_states) == individuals(events) == n || throw(DimensionMismatch("Population, states and events must have equal lengths"))
-  valid_states = convert(DiseaseStates, T)
+  valid_states = convert(Tuple, T)
   all(state -> state in valid_states, starting_states) || throw(ArgumentError("Invalid initial disease state"))
-  work = workspace === nothing ? LikelihoodWorkspace(T, n) : workspace
-  length(work.disease_states) == n || throw(DimensionMismatch("Likelihood workspace size differs from population"))
-  copyto!(work.disease_states, starting_states)
-  tr, rates = work.transmission_rates, work.event_rates
-  _initialize!(tr, work.disease_states, pop, rf, rp)
-  _initialize!(rates, tr, work.disease_states, pop, rf, rp)
-  work.rate_total[] = sum(rates)
-  empty!(work.transmissions)
-  event_order = _event_order!(work, events)
-  states = valid_states[2:end]
-  ll = 0.0
-  last_time = nothing
-  for (i, index) in enumerate(event_order)
-    id = mod1(index, n)
-    new_state = states[fld(index-1, n)+1]
-    time = events[new_state][id]
-    time == -Inf && continue
-    isnan(time) && break
-    event = Event{T}(time, id, new_state)
-    if _new_transmission(event) && transmissions_output
-      push!(work.transmissions, id)
-    end
-    if loglikelihood_output
-      # Refresh occasionally to bound drift from incremental total updates.
-      if i % 256 == 0 || work.rate_total[] <= 0.0
-        work.rate_total[] = sum(rates)
-      end
-      total = work.rate_total[]
-      event_rate = rates[new_state][id]
-      if !(total > 0.0 && event_rate > 0.0) || !isfinite(total) || !isfinite(event_rate)
-        ll = -Inf
-        break
-      end
-      if last_time === nothing
-        # A positive first-event probability can underflow before taking its log.
-        fraction = event_rate / total
-        ll += fraction < floatmin(Float64) ? log(event_rate) - log(total) : log(fraction)
-      else
-        ll += log(event_rate) - total * (time - last_time)
-      end
-      # Partial continuous-time log densities are not acceptance bounds. The
-      # threshold keyword remains accepted, but cannot safely prune this replay.
-      if !isfinite(ll)
-        ll = -Inf
-        break
-      end
-    end
-    last_time = time
-    update!(work.disease_states, event)
-    update!(tr, rates, event, work.disease_states, pop, rf, rp;
-            transmission_rate_cache=transmission_rate_cache, rate_total=work.rate_total)
-  end
-  return loglikelihood_output ? ll : nothing,
-         transmission_rates_output ? tr : nothing,
-         transmissions_output ? work.transmissions : nothing
+  # A score without source outputs needs only per-person exits. An
+  # explicit pair cache still memoizes rates at fixed parameters.
+  work = workspace === nothing ? LikelihoodWorkspace(T, n, transmission_rates_output ? TNILM : ILM) : workspace
+  length(work.states) == n || throw(DimensionMismatch("Likelihood workspace size differs from population"))
+  buffer = work.course
+  rates = buffer.event_rates
+  tr = transmission_rates_output ? _clear_sources!(buffer.transmission_rates) : nothing
+  empty!(buffer.transmissions)
+  records = transmissions_output && (workspace === nothing || buffer.transmission_rates !== nothing) ? buffer.transmissions : nothing
+  m = _course_process(rates, rf, pop, starting_states, tr, transmission_rate_cache)
+  h = _ordered_events(work, events)
+  # Partial log densities cannot safely bound the final score. The
+  # early_decision_value keyword remains accepted but does not prune.
+  ll = _sweep_logdensity!(work, m, h, (risk=rp,), rates.table;
+                          record=records, score=loglikelihood_output)
+  buffer.rate_total[] = _table_total(rates.table)
+  return loglikelihood_output ? ll : nothing, transmission_rates_output ? tr : nothing, records
 end

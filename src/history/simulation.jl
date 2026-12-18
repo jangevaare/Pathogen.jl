@@ -1,0 +1,193 @@
+"""
+    Simulation(model::EpidemicModel, parameters=NamedTuple())
+
+Construct a simulation without generating any events yet. A conventional
+simulation never draws sources. The model and the parameters are retained
+for generating observations.
+"""
+function Simulation(m::EpidemicModel{M}, p=NamedTuple()) where M
+  links = M === ILM ? nothing : Transmission[]
+  return Simulation{DiseaseGraph,M,typeof(m),typeof(p),Union{Nothing,History},typeof(links),Nothing}(
+    m, p, nothing, links, nothing)
+end
+
+# Exponential competition, restarting only at an actual change of hazard.
+# A zero rate skips ahead to the next scheduled change or the end.
+function _next_exit(rng, work, total)
+  u = rand(rng) * total
+  for k in eachindex(work.rates)
+    u -= work.rates[k]
+    u < 0 && return k
+  end
+  return lastindex(work.rates)
+end
+
+# Sample a marked jump before the next fixed change in risk. The
+# one-pass sampler draws the mark first to preserve old simulation
+# streams. Both storage formats use the same rates and state updates.
+function _arrival(rng, events::Vector{Event}, work, table, m, p, time, boundary, period, person, id)
+  total = table === nothing ? _rates!(work, m, p, period, person) : _table_total(table)
+  total > 0 || return nothing
+  jump = time + randexp(rng) / total
+  # Scheduled hazards change before a coincident jump. Fixed jumps of
+  # another person also take precedence over a proposed event here.
+  jump < boundary || (jump == boundary == m.window[2] && person == 0) || return nothing
+  if table === nothing
+    slot = _next_exit(rng, work, total)
+    i, k = work.person[slot], work.edge[slot]
+  else
+    i, k = _draw_table_exit(rng, table, m, p, work.states, period, total)
+  end
+  return Event(id, i, m.graph.transitions[k].name, jump), nothing
+end
+
+_record_jump!(events::Vector{Event}, event, link) = push!(events, event)
+
+# The stopping rule belongs to the caller. Forward proposals replace
+# only the chosen person's jumps. Other jumps are fixed changes to that
+# person's environment. Simulation from a prefix keeps the original IDs.
+function _run_process!(rng, output, work, table, m, p, time, stop, nmax;
+                       person=0, fixed=nothing, fitting=false, deadline=Inf)
+  period = 1 + count(t -> t <= time, m.changes)
+  continuing = output isa Simulation
+  if !continuing && table !== nothing
+    _fill_table!(table, m, p, work, period)
+  end
+  reserved = if fixed !== nothing
+    Set(e.id for e in fixed if e.individual != person)
+  elseif !continuing && !isempty(output)
+    Set(e.id for e in output)
+  else
+    nothing
+  end
+  counts = fitting && person == 0 && nmax < typemax(Int) ? zeros(Int, length(m.initial)) : nothing
+  proposed = continuing ? output.iterations : length(output)
+  nextid, j = 1, 1
+  while time < stop
+    while fixed !== nothing && j <= length(fixed) && fixed.events[j].individual == person
+      j += 1
+    end
+    other = fixed === nothing || j > length(fixed) ? Inf : fixed.events[j].time
+    change = _next_change(m, period)
+    boundary = min(stop, change, other)
+    while reserved !== nothing && nextid in reserved
+      nextid += 1
+    end
+    arrival = _arrival(rng, output, work, table, m, p, time, boundary, period, person, nextid)
+    if arrival === nothing
+      isfinite(boundary) || break
+      time = boundary
+      if change == time
+        period += 1
+        table === nothing || _fill_table!(table, m, p, work, period)
+      end
+      if other == time
+        e = fixed.events[j]
+        push!(output, e)
+        work.states[e.individual] = transition(m.graph, e.transition).to
+        j += 1
+      end
+      continue
+    end
+    event, link = arrival
+    event.time > time || throw(ArgumentError("Jump times are indistinguishable at this precision"))
+    i, edge = event.individual, transition(m.graph, event.transition)
+    proposed += 1
+    if counts !== nothing
+      counts[i] += 1
+      counts[i] > nmax && return nothing
+    elseif proposed > nmax
+      fitting && return nothing
+      throw(ArgumentError("Exceeded nmax before completing follow-up"))
+    end
+    _record_jump!(output, event, link)
+    if table === nothing
+      work.states[i] = edge.to
+    else
+      _table_jump!(table, m, p, work.states, period, i, edge)
+    end
+    nextid += 1
+    time = event.time
+    if continuing && (proposed == nmax || (isfinite(deadline) && Base.time() >= deadline))
+      break
+    end
+  end
+  continuing && (output.course.time = time)
+  return output
+end
+
+function _propagate(rng, work, m, p, nmax, person=0, fixed=nothing; fitting=false, prefix=nothing)
+  _reset!(work, m)
+  events = prefix === nothing ? Event[] : copy(prefix.events)
+  for e in events
+    work.states[e.individual] = transition(m.graph, e.transition).to
+  end
+  time = prefix === nothing ? m.window[1] : prefix.window[2]
+  table = person == 0 ? _configure!(work.updates, m) : nothing
+  output = _run_process!(rng, events, work, table, m, p, time, m.window[2], nmax;
+                         person=person, fixed=fixed, fitting=fitting)
+  return output === nothing ? nothing : History(m.graph, m.initial, m.window, events)
+end
+
+function _prefix!(work, m::EpidemicModel{M}, p, from, nmax) where M
+  from === nothing && return nothing
+  from isa Simulation{DiseaseGraph,M} && from.history !== nothing ||
+    throw(ArgumentError("Supply a completed simulation of the same model family"))
+  h = from.history
+  _check_history(m, h; prefix=true)
+  length(h) <= nmax || throw(ArgumentError("The prefix exceeds nmax"))
+  isfinite(_path_logdensity!(work, m, h, p; conditioning=:fixed)) ||
+    throw(ArgumentError("The prefix is not supported by these rates"))
+  if M !== ILM && !isfinite(_source_score(m, h, p, from.sources))
+    throw(ArgumentError("The supplied sources are not supported in the extended model"))
+  end
+  return h
+end
+
+"""
+    simulate!([rng,] simulation::Simulation{DiseaseGraph}; nmax=100000, attempts=1000, from=nothing)
+
+Generate a new path for the whole window. Exceeding the jump limit raises
+an error and leaves the previous result intact. A stopped simulation with
+incomplete follow-up would have a different likelihood. When a TN prior
+rules out every source at a jump, retry the whole path up to `attempts`
+times. At fixed parameters this conditions on source support.
+
+To extend follow-up, construct a model with the same entry conditions
+and a later endpoint, then supply the previous simulation as `from`.
+The earlier history and sources stay fixed. Only the continuation is
+drawn, conditional on that prefix, and `nmax` counts all events.
+"""
+function simulate!(rng::AbstractRNG, sim::Simulation{DiseaseGraph}; nmax::Integer=100000,
+                   attempts::Integer=1000, from=nothing)
+  nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
+  attempts > 0 || throw(ArgumentError("attempts must be positive"))
+  m, p = sim.model, sim.parameters
+  work = LikelihoodWorkspace(m)
+  prefix = _prefix!(work, m, p, from, nmax)
+  retained = from === nothing ? nothing : from.sources
+  for attempt in 1:attempts
+    h = _propagate(rng, work, m, p, nmax; prefix=prefix)
+    _has_support(m, h, p) || continue
+    links = sim.sources === nothing ? nothing : first(_draw_sources(rng, m, h, p, retained))
+    sim.history = h
+    sim.sources = links
+    return sim
+  end
+  throw(ArgumentError("No history supported by the network prior after $attempts attempts"))
+end
+
+"""Model, observation law and data, without simulated histories or parameters."""
+struct HistoryObservations{M,L,D}
+  model::M
+  law::L
+  data::D
+end
+
+function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph}, law)
+  sim.history === nothing && throw(ArgumentError("Call simulate! before observe"))
+  return HistoryObservations(sim.model, law, observe(rng, sim.history, law, sim.parameters))
+end
+
+observe(sim::Simulation{DiseaseGraph}, law) = observe(_default_rng(), sim, law)
+observe(h::History, law, p=NamedTuple()) = observe(_default_rng(), h, law, p)

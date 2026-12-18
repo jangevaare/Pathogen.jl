@@ -1,0 +1,71 @@
+function _epidemic_curve(h::History, state::Symbol)
+  haskey(h.graph.outgoing, state) || throw(ArgumentError("Unknown state $state"))
+  n = count(==(state), h.initial)
+  times, counts = [h.window[1]], [n]
+  for e in h
+    edge = transition(h.graph, e.transition)
+    delta = (edge.to == state) - (edge.from == state)
+    iszero(delta) && continue
+    n += delta
+    push!(times, e.time)
+    push!(counts, n)
+  end
+  if last(times) < h.window[2]
+    push!(times, h.window[2])
+    push!(counts, n)
+  end
+  return times, counts
+end
+
+@recipe function f(h::History, state::Symbol)
+  xguide --> "Time"
+  yguide --> "Individuals"
+  label --> h.graph.labels[state]
+  linecolor --> get(h.graph.colors, state, findfirst(==(state), h.graph.states))
+  seriestype --> :steppost
+  _epidemic_curve(h, state)
+end
+
+@recipe function f(h::History)
+  for state in h.graph.states
+    @series begin
+      h, state
+    end
+  end
+end
+
+function _count_by_state(h::History, state::Symbol, time)
+  _check_time(h, time, :right)
+  haskey(h.graph.outgoing, state) || throw(ArgumentError("Unknown state $state"))
+  n = count(==(state), h.initial)
+  for e in h
+    e.time > time && break
+    edge = transition(h.graph, e.transition)
+    n += (edge.to == state) - (edge.from == state)
+  end
+  return n
+end
+
+# Use the same pointwise credible bands as for the compact one-pass fits.
+@recipe function f(fit::MCMC{DiseaseGraph}, state::Symbol, times;
+                   burnin=1, thin=1, credibleinterval=0.95)
+  g = fit.problem.model.graph
+  histories = History[d.history for (_, _, d) in _retained(fit, burnin, thin)]
+  color = get(g.colors, state, findfirst(==(state), g.states))
+  xguide --> "Time"
+  yguide --> "Individuals"
+  fillcolor --> color
+  linecolor --> color
+  fillalpha --> 0.4
+  label --> g.labels[state]
+  seriestype := :shape
+  _epidemic_curve_distribution(histories, state, times; credibleinterval=credibleinterval)
+end
+
+@recipe function f(fit::MCMC{DiseaseGraph}, times)
+  for state in fit.problem.model.graph.states
+    @series begin
+      fit, state, times
+    end
+  end
+end

@@ -1,7 +1,7 @@
 function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
                                  max_lposterior::Float64, workspace=nothing) where {
                                  S <: DiseaseStateSequence,
-                                 M <: ILM}
+                                 M <: AbstractILM}
   events = generate(rng, Events, mcmc)
   rparams = generate(rng, RiskParameters, mcmc)
   lprior = logprior(rparams, mcmc.risk_priors)
@@ -9,32 +9,31 @@ function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
     sm = generate(rng, mcmc.substitution_model, mcmc.substitution_model_prior)
     lprior += logprior(sm, mcmc.substitution_model_prior)
   end
+  workspace === nothing && (workspace = LikelihoodWorkspace(S, individuals(mcmc.population), M))
   llikelihood, tr, tx = loglikelihood(rparams, mcmc.risk_functions, events,
                                       mcmc.population, mcmc.starting_states; workspace=workspace)
   base_posterior = llikelihood + lprior
   # Network and sequence log probabilities cannot increase this upper bound.
   base_posterior > max_lposterior || return nothing
+  if M == ILM
+    return MarkovChain{S, M}(events, rparams, base_posterior; prior=lprior)
+  end
   _has_network_support(tr, mcmc.transmission_network_prior, tx) || return nothing
   network = generate(rng, TransmissionNetwork, tr, mcmc, tx)
   terms = _network_logprobabilities(network, tr, mcmc.transmission_network_prior,
                                     tx, mcmc.starting_states)
   base_posterior + sum(terms) > max_lposterior || return nothing
   if M <: PhyloILM
-    tree, obs_nodes = generate(Tree, events, mcmc.event_observations, network)
-    leaf_data = Dict{Int64, RNASeq}()
-    for k in eachindex(obs_nodes)
-      if !isnothing(obs_nodes[k])
-        leaf_data[obs_nodes[k]] = mcmc.event_observations.seq[k]
-      end
-    end
-    base_posterior += PhyloModels.loglikelihood(tree, sm, leaf_data)
+    tree, leaf_data = _sequence_data(events, mcmc.event_observations, network)
+    sequence = _sequence_loglikelihood(tree, sm, leaf_data)
+    base_posterior += sequence
   end
   base_posterior + sum(terms) > max_lposterior || return nothing
   if M <: PhyloILM
-    return MarkovChain{S, M}(events, network, rparams, sm, base_posterior;
+    return MarkovChain{S, M}(events, network, rparams, sm, base_posterior; prior=lprior, genetic=sequence,
                              network_logprobabilities=terms)
   else
-    return MarkovChain{S, M}(events, network, rparams, base_posterior;
+    return MarkovChain{S, M}(events, network, rparams, base_posterior; prior=lprior,
                              network_logprobabilities=terms)
   end
 end
@@ -42,25 +41,26 @@ end
 function initialize(rng::AbstractRNG, ::Type{MarkovChain},
                     mcmc::MCMC{S, M},
                     progress_channel::Union{Nothing, RemoteChannel}=nothing;
-                    attempts::Int64=1000) where {
+                    attempts::Int64=1000, progress::Bool=true) where {
                     S <: DiseaseStateSequence,
-                    M <: ILM}
+                    M <: AbstractILM}
   if attempts <= 0
     throw(ErrorException("Must have at least 1 initialization attempt"))
   end
   # Each attempt consumes the rates before returning. The saved chain owns
   # its sampled network and log probabilities, so this buffer can be reused.
-  workspace = LikelihoodWorkspace(S, individuals(mcmc.population))
+  workspace = LikelihoodWorkspace(S, individuals(mcmc.population), M)
   max_lposterior = -Inf
   markov_chain = nothing
-  pmeter = progress_channel === nothing ? Progress(attempts; desc="Initialization progress") : nothing
+  pmeter = progress && progress_channel === nothing ? Progress(attempts; desc="Initialization progress") : nothing
   for i in 1:attempts
     initialization = _initialization_attempt(rng, mcmc, max_lposterior, workspace)
     if initialization !== nothing
       markov_chain = initialization
       max_lposterior = markov_chain.log_posterior[1]
     end
-    progress_channel === nothing ? next!(pmeter) : put!(progress_channel, true)
+    pmeter === nothing || next!(pmeter)
+    progress_channel === nothing || put!(progress_channel, true)
   end
   pmeter === nothing || finish!(pmeter)
   markov_chain === nothing && @error "Failed to initialize Markov Chain"

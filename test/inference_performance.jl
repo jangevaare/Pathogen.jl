@@ -16,10 +16,11 @@ perf_covariate_rate(p, pop, i) = pop.risks[i, :rate]
   tr = Pathogen.initialize(Pathogen.TransmissionRates, states, pop, rf, rp)
   rates = Pathogen.initialize(Pathogen.EventRates, tr, states, pop, rf, rp)
   total = Ref(sum(rates))
-  event = Pathogen.Event{SIR}(0.0, 1, State_R)
-  Pathogen.update!(states, event)
+  event = Pathogen._course_event(SIR, 0.0, 1, State_R, length(states))
+  Pathogen.update!(states, event, SIR)
   Pathogen.update!(tr, rates, event, states, pop, rf, rp; rate_total=total)
   @test rates.infection[3] == 1.0
+  @test_throws DimensionMismatch Pathogen.update!(tr, rates, event, states[1:2], pop, rf, rp)
   @test total[] == sum(rates) == 2.0
   events = Events{SIR}([-Inf, -Inf, 0.01], [0.0, NaN, NaN])
   ll = Pathogen.loglikelihood(rp, rf, events, pop, [State_I, State_I, State_S])[1]
@@ -30,7 +31,7 @@ perf_covariate_rate(p, pop, i) = pop.risks[i, :rate]
   work = Pathogen.LikelihoodWorkspace(SIR, 3)
   ll = Pathogen.loglikelihood(rp, rf, events, pop, fill(State_I, 3); workspace=work)[1]
   @test ll ≈ -3.0
-  @test work.rate_total[] == sum(work.event_rates) == 2.0
+  @test work.course.rate_total[] == sum(work.course.event_rates) == 2.0
 end
 
 @testset "Child traversal and significant transmission propagation" begin
@@ -55,16 +56,28 @@ end
     end
     times = [collect(0.0:n-1) fill(NaN, n)]
     times[network.external, 1] .= -Inf
-    for observed in (Int[], [n], [2, 5, n])
+    for observed in (Int[], [1], [n], [2, 5, n], [1, n])
       times[:, 2] .= NaN
       times[observed, 2] = observed .+ 1.0
-      expected = [times[i, 1] == -Inf || any(times[Pathogen._pathway_from(i, network), 2] .>= times[i, 1]) for i in 1:n]
-      @test Pathogen._significant_transmissions(times, network, children) == expected
+      1 in observed && (times[1, 2] = -Inf)
+      # Enumerate each subtree independently. An acquisition at entry
+      # needs a sampled descendant or its own sample, including at -Inf.
+      expected = [any(j -> !isnan(times[j, 2]) && times[j, 2] >= times[i, 1],
+                      Pathogen._pathway_from(i, network)) for i in 1:n]
+      path = History(Events{SI}(times[:, 1]))
+      links = Pathogen._episode_links(path, network)
+      marks = Pathogen._lineage_events(path, links, Pathogen._legacy_samples(times[:, 2]), true)
+      ancestors = first(Pathogen._sampled_ancestry(marks))
+      @test sort([a.individual for a in ancestors]) == findall(expected)
+      @test expected[1] == any(j -> j in observed, Pathogen._pathway_from(1, network))
+      if shape == :forest
+        @test expected[7] == (n in observed)
+      end
     end
   end
   cyclic = TransmissionNetwork(2)
   cyclic.internal[1, 2] = cyclic.internal[2, 1] = true
-  @test_throws ArgumentError Pathogen._significant_transmissions(zeros(2, 2), cyclic, Pathogen._children(cyclic))
+  @test_throws ArgumentError generate(Tree, Events{SI}([1.0, 2.0]), [2.0, 3.0], cyclic)
 end
 
 @testset "Event proposals own their vectors and cover every event" begin
@@ -72,7 +85,7 @@ end
     states = convert(DiseaseStates, S)[2:end]
     original = Events{S}((fill(Float64(i), 4) for i in eachindex(states))...)
     proposal = copy(original)
-    Pathogen.update!(proposal, Pathogen.Event{S}(12.0, 2, states[1]))
+    Pathogen.update!(proposal, Pathogen._course_event(S, 12.0, 2, states[1], Pathogen.individuals(proposal)))
     @test original[states[1]][2] == 1.0
     @test proposal[states[1]][2] == 12.0
     for state in states
@@ -175,19 +188,33 @@ end
     expected = perf_reference_ll(sim)
     ll, tr, tx = Pathogen.loglikelihood(args...; workspace=work)
     @test ll ≈ expected
-    @test work.rate_total[] ≈ sum(work.event_rates) atol=1e-10
+    @test work.course.rate_total[] ≈ sum(work.course.event_rates) atol=1e-10
     @test Pathogen.loglikelihood(args...)[1] ≈ expected
     @test Pathogen.loglikelihood(args...; workspace=work)[1] ≈ expected
+    # A score or a list of acquisition IDs needs no pair columns.
+    ids = copy(tx)
+    fill!(tr.internal, NaN)
+    for cache in (nothing, Pathogen.TransmissionRateCache(n))
+      ll_only, columns, recorded = Pathogen.loglikelihood(args...; workspace=work,
+        transmission_rates_output=false, transmission_rate_cache=cache)
+      @test ll_only ≈ expected
+      @test columns === nothing && recorded == ids && all(isnan, tr.internal)
+      @test Pathogen.loglikelihood(args...; transmission_rates_output=false,
+        transmissions_output=false, transmission_rate_cache=cache)[1] ≈ expected
+    end
+    @test Pathogen.loglikelihood(args...; workspace=work)[1] ≈ expected
+    @test all(isfinite, tr.internal)
+    @test Pathogen.loglikelihood(args...; transmission_rates_output=false)[3] == ids
     # In-place edits of an existing Events object must invalidate cached ordering.
     for state in convert(DiseaseStates, S)[2:end], i in 1:n
       t = sim.events[state][i]
       isfinite(t) && (sim.events[state][i] += 0.1)
     end
     @test Pathogen.loglikelihood(args...; workspace=work)[1] ≈ perf_reference_ll(sim)
-    @test work.event_order == sortperm(convert(Vector{Float64}, sim.events))
+    @test work.course.event_order == sortperm(convert(Vector{Float64}, sim.events))
     @test Pathogen.loglikelihood(args...; workspace=work, loglikelihood_output=false,
                                transmission_rates_output=false, transmissions_output=false) == (nothing, nothing, nothing)
-    @test tr === work.transmission_rates
+    @test tr === work.course.transmission_rates
     @test_throws DimensionMismatch Pathogen.loglikelihood(args...; workspace=Pathogen.LikelihoodWorkspace(S, n+1))
   end
   events = Events{SIR}([0.0, 1.0], [2.0, 3.0])
@@ -195,7 +222,7 @@ end
   before = copy(Pathogen._event_order!(work, events))
   events.removal[1] = 0.5
   @test Pathogen._event_order!(work, events) != before
-  @test work.event_order == sortperm(convert(Vector{Float64}, events))
+  @test work.course.event_order == sortperm(convert(Vector{Float64}, events))
 end
 
 @testset "Empty augmentation and explicit batch validation" begin
@@ -216,13 +243,13 @@ end
     history = [(0.1, 2, State_I), (0.2, 1, State_R), (0.3, 3, State_I), (0.4, 2, State_R), (0.5, 3, State_R)]
     for (t, id, state) in history
       if S == SEIR && state == State_I
-        exposure = Pathogen.Event{S}(t-0.01, id, State_E)
-        Pathogen.update!(states, exposure)
+        exposure = Pathogen._course_event(S, t-0.01, id, State_E, length(states))
+        Pathogen.update!(states, exposure, S)
         Pathogen.update!(tr, rates, exposure, states, sim.population, sim.risk_functions, sim.risk_parameters)
       end
       historical = copy(tr.internal[:, states .!= Ref(State_S)])
-      event = Pathogen.Event{S}(t, id, state)
-      Pathogen.update!(states, event)
+      event = Pathogen._course_event(S, t, id, state, length(states))
+      Pathogen.update!(states, event, S)
       Pathogen.update!(tr, rates, event, states, sim.population, sim.risk_functions, sim.risk_parameters)
       expected_tr = Pathogen.initialize(Pathogen.TransmissionRates, states, sim.population, sim.risk_functions, sim.risk_parameters)
       expected = Pathogen.initialize(Pathogen.EventRates, expected_tr, states, sim.population, sim.risk_functions, sim.risk_parameters)
@@ -268,7 +295,7 @@ end
           Pathogen.update!(a, cached, mcmc, Σ, 0.02; transmission_rate_cache=cache, likelihood_workspace=work)
           Pathogen.update!(b, fresh, mcmc, Σ, 0.02)
         end
-        @test work.proposal_cache.internal !== cache.internal
+        @test work.course.proposal_cache.internal !== cache.internal
         @test cached.log_posterior[end] ≈ fresh.log_posterior[end]
         @test convert(Vector{Float64}, cached.risk_parameters[end]) == convert(Vector{Float64}, fresh.risk_parameters[end])
         @test isequal(convert(Vector{Float64}, cached.events[end]), convert(Vector{Float64}, fresh.events[end]))

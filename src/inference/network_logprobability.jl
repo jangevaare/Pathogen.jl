@@ -1,24 +1,73 @@
-# These are the same source weights used by generate(Transmission, ...).
-function _transmission_weight(tr::TransmissionRates, prior, source::Integer, id::Integer)
-  rate = source == 0 ? tr.external[id] : tr.internal[source, id]
-  prior === nothing && return rate
-  return rate * (source == 0 ? prior.external[id] : prior.internal[source, id])
+function _check_network_prior(prior, n)
+  prior === nothing && return
+  individuals(prior) == n || throw(DimensionMismatch("Network prior size differs from roster"))
+  for a in (prior.external, prior.internal)
+    all(x -> isfinite(x) && x >= 0, a) || throw(ArgumentError("Invalid source weights"))
+  end
 end
 
-function _transmission_total(tr::TransmissionRates, prior, id::Integer)
-  total = 0.0
-  for source in 0:individuals(tr)
-    weight = _transmission_weight(tr, prior, source, id)
-    isfinite(weight) && weight >= 0.0 || return NaN
-    total += weight
+# Add the logarithms before normalizing. A positive rate and prior can
+# each be representable even when their product underflows or overflows.
+function _origin_log!(logs, origin, rate, weight)
+  if rate > 0 && weight > 0
+    push!(logs, origin => log(rate) + log(weight))
   end
-  return total
+  return logs
 end
+
+function _normalize_origins!(logs)
+  isempty(logs) && return logs
+  peak = maximum(last, logs)
+  normalizer = log(sum(exp(x - peak) for (_, x) in logs))
+  for k in eachindex(logs)
+    source, value = logs[k]
+    logs[k] = source => (value - peak) - normalizer
+  end
+  return logs
+end
+
+function _draw_origin(rng, logs)
+  u = rand(rng)
+  for option in logs
+    u -= exp(last(option))
+    u < 0 && return option
+  end
+  return last(logs)
+end
+
+function _course_origins(tr, prior, id)
+  logs = Pair{Int,Float64}[]
+  _origin_log!(logs, 0, tr.external[id], prior.external[id])
+  for source in 1:individuals(tr)
+    _origin_log!(logs, source, tr.internal[source, id], prior.internal[source, id])
+  end
+  return _normalize_origins!(logs)
+end
+
+function _course_source_log(tr, ::Nothing, source, id)
+  # Without extra weights the epidemic sum already supplies a finite
+  # normalizer and the selected rate can be read directly.
+  rate = source == 0 ? tr.external[id] : tr.internal[source, id]
+  total = sum(tr, id)
+  return rate > 0 && isfinite(total) && total > 0 ? log(rate) - log(total) : -Inf
+end
+
+function _course_source_log(tr, prior, source, id)
+  for (j, logprob) in _course_origins(tr, prior, id)
+    j == source && return logprob
+  end
+  return -Inf
+end
+
+_has_network_support(::Nothing, ::Nothing, ::Nothing) = true
 
 function _has_network_support(tr::TransmissionRates, prior, transmissions)
-  # A finite epidemic likelihood already establishes support without a prior.
   prior === nothing && return true
-  return all(id -> 0.0 < _transmission_total(tr, prior, id) < Inf, transmissions)
+  for i in transmissions
+    tr.external[i] > 0 && prior.external[i] > 0 && continue
+    any(j -> tr.internal[j,i] > 0 && prior.internal[j,i] > 0, 1:individuals(tr)) || return false
+  end
+  return true
 end
 
 function _network_logprobabilities(network::TransmissionNetwork, tr::TransmissionRates,
@@ -49,10 +98,7 @@ function _network_logprobabilities(network::TransmissionNetwork, tr::Transmissio
       terms[id] = -Inf
       continue
     end
-    selected = _transmission_weight(tr, prior, source, id)
-    total = _transmission_total(tr, prior, id)
-    terms[id] = selected > 0.0 && isfinite(total) && total > 0.0 ?
-                log(selected) - log(total) : -Inf
+    terms[id] = _course_source_log(tr, prior, source, id)
   end
   return terms
 end

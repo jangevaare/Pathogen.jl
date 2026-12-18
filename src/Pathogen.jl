@@ -34,8 +34,12 @@ module Pathogen
   include("core/DiseaseStateSequence.jl")
   include("core/DiseaseState.jl")
   include("core/Population.jl")
+  include("core/rate_sums.jl")
+  include("history/graph.jl")
   include("core/Events/Event.jl")
+  include("history/history.jl")
   include("core/Events/Events.jl")
+  include("history/courses.jl")
   include("core/Events/EventRates.jl")
   include("core/Events/EventObservations.jl")
   include("core/Risks/AbstractRisk.jl")
@@ -65,7 +69,6 @@ module Pathogen
   include("inference/LikelihoodWorkspace.jl")
   include("inference/MarkovChain.jl")
   include("inference/MCMC.jl")
-  include("inference/_accept.jl")
   include("inference/_bounds.jl")
   include("inference/network_logprobability.jl")
   include("inference/generate.jl")
@@ -79,8 +82,29 @@ module Pathogen
   include("inference/iterate!.jl")
   include("inference/summary.jl")
 
+  # Fixed-window histories and observation laws
+  include("history/rates.jl")
+  include("history/incremental.jl")
+  include("history/observations.jl")
+  include("history/constraints.jl")
+  include("history/sources.jl")
+  include("history/replay.jl")
+  include("history/edits.jl")
+  include("history/simulation.jl")
+  include("history/moves.jl")
+  include("history/inference.jl")
+  include("history/genetics.jl")
+  include("history/conditional.jl")
+  include("history/guided.jl")
+  include("history/time_moves.jl")
+  include("history/network_moves.jl")
+  include("history/sir_times.jl")
+  include("history/summary.jl")
+  include("inference/replay.jl")
+
   # Visualization
   include("visualization/epidemic_curve.jl")
+  include("visualization/history.jl")
   include("visualization/epidemic_curve_distribution.jl")
   include("visualization/observations.jl")
   include("visualization/population.jl")
@@ -97,10 +121,21 @@ module Pathogen
   end
 
   export
-    ILM, TransmissionNetworkILM, TNILM, PhylodynamicILM, PhyloILM,
+    AbstractILM, ILM, TNILM, PhyloILM, TransmissionNetworkILM, PhylodynamicILM,
     SEIR, SEI, SIR, SI, DiseaseStateSequence,
     DiseaseState, DiseaseStates,
+    DiseaseGraph, Transition, Event, History, transition,
+    acquisitions, events_for, state_at, state_counts, retime,
     State_S, State_E, State_I, State_R,
+    EpidemicModel, LocalRate, SourceRates, FactorizedRates,
+    LikelihoodWorkspace, HistoryScore, HistoryObservations, replay,
+    VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,
+    observation_loglikelihood, EventWindow,
+    SequenceSample, GeneticData, genealogy,
+    EpisodeID, Transmission, source_probabilities, sample_sources,
+    HistoryDraw, history_draws, move_diagnostics, apply_move, ResamplePath, UpdateParameters,
+    ShiftEventTime, SwapPaths, ResampleSources, WithSources,
+    GuidedStart, ConditionalPath, EventTimeGibbs, LinkedShift, ReverseTransmission, SubtreeMove,
     RiskFunctions, RiskParameters, RiskPriors,
     Population,
     AbstractTransmissionNetwork,
@@ -108,11 +143,11 @@ module Pathogen
     TransmissionNetworkDistribution, TNDistribution,
     TransmissionNetworkPrior, TNPrior,
     TransmissionNetworkPosterior, TNPosterior,
-    EndogenousTransmission, ExogenousTransmission, NoTransmission,
+    EndogenousTransmission, ExogenousTransmission,
     Simulation,
     next!, simulate!, generate,
     Events, EventObservations, EventExtents,
     observe,
-    MCMC, start!, iterate!, SIRTimeGibbs,
+    MCMC, MarkovChain, start!, iterate!, SIRTimeGibbs,
     summary, mean, mode, innerjoin, leftantijoin
 end

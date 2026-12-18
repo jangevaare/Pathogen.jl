@@ -18,7 +18,7 @@ function _trace_indices(mask::AbstractVector{Bool}, values)
 end
 
 @recipe function f(iter::_TraceIndices,
-                   x::Vector{<:RiskParameters{T}}) where {T <: DiseaseStateSequence}
+                   x::AbstractVector{<:RiskParameters{T}}) where {T <: DiseaseStateSequence}
   xguide --> "Iteration"
   yguide --> "Value"
   legend --> :none
@@ -28,7 +28,7 @@ end
   indices, convert(Array{Float64, 2}, x[indices])
 end
 
-@recipe function f(iter::_TraceIndices, x::Vector{T}) where {T <: NASM}
+@recipe function f(iter::_TraceIndices, x::AbstractVector{T}) where {T <: NASM}
   xguide --> "Iteration"
   yguide --> "Value"
   legend --> :none
@@ -38,7 +38,7 @@ end
   indices, convert(Array{Float64, 2}, x[indices])
 end
 
-@recipe function f(iter::_TraceIndices, p::Int64, x::MCMC{S, M}) where {S <: DiseaseStateSequence, M <: ILM}
+@recipe function f(iter::_TraceIndices, p::Int64, x::MCMC{S, M}) where {S <: DiseaseStateSequence, M <: AbstractILM}
   np = length(x.markov_chains[1].risk_parameters[1])
   sp = 0
   if M == PhyloILM
@@ -71,7 +71,7 @@ end
   end
 end
 
-@recipe function f(iter::_TraceIndices, x::MCMC{S, M}) where {S <: DiseaseStateSequence, M <: ILM}
+@recipe function f(iter::_TraceIndices, x::MCMC{S, M}) where {S <: DiseaseStateSequence, M <: AbstractILM}
   np = length(x.markov_chains[1].risk_parameters[1])
   if M == PhyloILM
     np += length(x.markov_chains[1].substitution_model[1])

@@ -1,325 +1,58 @@
-# Build outgoing adjacency once for traversal; sparse columns already provide
-# direct access to the (at most one) parent of each recipient.
-function _children(network::TransmissionNetwork)
-  children = [Int[] for _ in 1:individuals(network)]
-  for recipient in 1:individuals(network), k in nzrange(network.internal, recipient)
-    if nonzeros(network.internal)[k]
-      push!(children[rowvals(network.internal)[k]], recipient)
-    end
-  end
-  return children
+# The one-pass API uses roster indices for samples, the onset report as
+# collection date, and -Inf for samples already present at entry.
+function _legacy_samples(dates::AbstractVector)
+  return _ordered_samples(SequenceSample(i, i, dates[i]) for i in eachindex(dates)
+                          if !isnan(dates[i]))
 end
 
-# Propagate the latest descendant observation from leaves towards roots. This
-# replaces constructing a separate list of all descendants for every person.
-function _significant_transmissions(event_times, network::TransmissionNetwork, children)
-  n = individuals(network)
-  latest = [isnan(event_times[i, 2]) ? -Inf : event_times[i, 2] for i in 1:n]
-  pending = length.(children)
-  ready = findall(iszero, pending)
-  processed = 0
-  while !isempty(ready)
-    child = pop!(ready)
-    processed += 1
-    parent = _source(child, network)
-    if parent !== nothing
-      latest[parent] = max(latest[parent], latest[child])
-      pending[parent] -= 1
-      pending[parent] == 0 && push!(ready, parent)
-    end
-  end
-  processed == n || throw(ArgumentError("Transmission network contains a cycle"))
-  return [event_times[i, 1] == -Inf ||
-          ((network.external[i] || _source(i, network) !== nothing) && latest[i] >= event_times[i, 1]) for i in 1:n]
+function _legacy_samples(obs::EventObservations)
+  obs.seq === nothing && return _legacy_samples(obs.infection)
+  return _ordered_samples(SequenceSample(i, i, obs.infection[i], obs.seq[i])
+                          for i in eachindex(obs.seq) if obs.seq[i] !== nothing)
 end
 
-function _pathway_from(
-  id::Int64,
-  network::TransmissionNetwork;
-  depth::Real=Inf,
-  include_id::Bool=true,
-  children=nothing)
+_tree_start_time(events::Events, dates) = _tree_start_time(History(events), dates)
 
-  local path
-  if network.external[id] || _source(id, network) !== nothing
-    path = Int64[]
-    push!(path, id)
-    path_lengths = [0]
-    while (length(path) > path_lengths[end]) & (depth >= length(path_lengths))
-      push!(path_lengths, length(path))
-      for j in path[(path_lengths[end-1]+1):path_lengths[end]]
-        append!(path, children === nothing ? findall(network.internal[j, :]) : children[j])
-      end
-    end
-    if include_id == false
-      popfirst!(path)
-    end
-  else
-    path = nothing
+function _legacy_genealogy(events, observations, network; strict=true)
+  dates = observations isa EventObservations ? observations.infection : observations
+  length(dates) == individuals(events) ||
+    throw(DimensionMismatch("Observation dates must match the roster"))
+  h = History(events)
+  samples = _legacy_samples(observations)
+  links = _episode_links(h, network)
+  build = strict ? _checked_genealogy : _genealogy
+  parts = build(h, links, samples, :legacy)
+  parts === nothing && return nothing, samples
+  part = first(parts)
+  introductions = length(part.tree.nodes[1].out)
+  if introductions > 1
+    @warn "Current support is intended for a single initial event with no external exposures" ExternalExposures=introductions
   end
-  @logmsg LogLevel(-5000) "Transmission pathway from Individual $id: $path"
-  return path
+  return part, samples
 end
 
+"""
+    generate(Tree, events, observations, network)
 
-function _pathway_from(
-  id::Nothing,
-  network::TransmissionNetwork;
-  depth::Real=Inf,
-  include_id::Bool=true,
-  children=nothing)
-
-  path = Union{Nothing, Int64}[nothing]
-  append!(path, findall(network.external))
-  path_lengths = [0; 1]
-  while (length(path) > path_lengths[end]) & (depth >= length(path_lengths)-1)
-    push!(path_lengths, length(path))
-    for j in path[(path_lengths[end-1]+1):path_lengths[end]]
-      append!(path, children === nothing ? findall(network.internal[j, :]) : children[j])
-    end
-  end
-  if include_id == false
-    popfirst!(path)
-  end
-  @logmsg LogLevel(-5000) "Transmission pathway from external source: $path"
-  return path
+One-pass tree and sample node IDs in roster order. A vector of report
+dates includes every dated person. With sequence observations, omit
+reports that have no sequence. For recurrent infections and independently
+dated samples use [`genealogy`](@ref).
+"""
+function generate(::Type{Tree}, events::Events{S},
+                  observations::Union{AbstractVector{<:Real},EventObservations{S}},
+                  network::TransmissionNetwork) where S
+  part, _ = _legacy_genealogy(events, observations, network)
+  leaves = Union{Nothing,Int}[get(part.leaves, i, nothing) for i in 1:individuals(events)]
+  return part.tree, leaves
 end
 
-function _pathway_to(
-  id::Int64,
-  network::TransmissionNetwork;
-  depth::Real=Inf,
-  include_id::Bool=true)
-
-  local path
-  if network.external[id] || _source(id, network) !== nothing
-    path = Union{Nothing, Int64}[id]
-    next_id = _source(id, network)
-    while (length(path) < depth) && (next_id !== nothing)
-      push!(path, next_id)
-      next_id = _source(path[end], network)
-    end
-    push!(path, next_id)
-    if include_id == false
-      popfirst!(path)
-    end
-  else
-    path = nothing
-  end
-  @logmsg LogLevel(-5000) "Transmission pathway to Individual $id: $path"
-  return path
-end
-
-function _source(id::Int64, network::TransmissionNetwork)
-  for k in nzrange(network.internal, id)
-    if nonzeros(network.internal)[k]
-      return rowvals(network.internal)[k]
-    end
-  end
-  return nothing
-end
-
-# Initial states use -Inf and missing events use NaN. A tree can contain
-# only these entries, so reducing a filtered vector of times can fail.
-function _tree_start_time(events::Events, observations)
-  dated = filter(isfinite, convert(Matrix{Float64}, events))
-  isempty(dated) || return minimum(dated)
-  observed = filter(isfinite, observations)
-  return isempty(observed) ? 0.0 : minimum(observed)
-end
-
-# A tree built here starts at node 1 and only grows. The public branch!
-# also supports trees with gaps in their IDs and scans both dictionaries
-# for their largest keys. Here the lengths already give the next IDs.
-function _append_tree_branch!(tree::Tree, source::Int, branch_length::Float64)
-  target, edge = length(tree.nodes) + 1, length(tree.branches) + 1
-  parent = tree.nodes[source]
-  branch = Base.valtype(typeof(tree.branches))(source, target, branch_length)
-  child = Base.valtype(typeof(tree.nodes))()
-  push!(parent.out, edge)
-  push!(child.in, edge)
-  tree.nodes[target] = child
-  tree.branches[edge] = branch
-  return tree
-end
-
-# Children are already in population order. Keep the first on a tie, as
-# argmax would, without materializing a vector of preceding transmissions.
-function _last_transmission(children, significant, dates, time, include_equal)
-  latest = nothing
-  for id in children
-    significant[id] || continue
-    t = dates[id, 1]
-    if (t < time || (include_equal && t == time)) && (latest === nothing || t > dates[latest, 1])
-      latest = id
-    end
-  end
-  return latest
-end
-
-function generate(
-  ::Type{Tree},
-  events::Events{S},
-  obs::Vector{Float64},
-  network::TransmissionNetwork) where {
-  S <: DiseaseStateSequence}
-
-  if length(obs) != individuals(events)
-    throw(ErrorException("Infection observation vector does not match number of individuals in population"))
-  end
-
-  # Initialization
-  expos = 0
-  tree = Tree()
-  # At most one acquisition node, an observation and its leaf per person.
-  sizehint!(tree.nodes, 3 * length(obs) + 1)
-  sizehint!(tree.branches, 3 * length(obs))
-  addnode!(tree) # Root/MRCA node
-  local event_times
-  local parent_node
-  local branch_length
-
-  if State_E in S
-    event_times = [events.exposure obs]
-  else
-    event_times = [events.infection obs]
-  end
-  event_nodes = Array{Union{Nothing, Int64}, 2}(fill(nothing, size(event_times)))
-  event_order = sortperm(event_times[:])
-  event_lookup = CartesianIndices(size(event_times))
-  @logmsg LogLevel(-5000) "event_nodes, event_order, and event_lookup created" ArraySize = size(event_times)
-
-  children = _children(network)
-  significant_transmissions = _significant_transmissions(event_times, network, children)
-  @logmsg LogLevel(-5000) "Significant transmitters" significant_transmissions
-
-  start_time = _tree_start_time(events, obs)
-
-  # Iterate through all events to build tree
-  for i = eachindex(event_order)
-
-    event_time = event_times[event_order[i]]
-
-    # Stop when no remaining valid event times
-    isnan(event_time) && break
-
-    # Determine the individual and event type
-    event_individual, event_type = Tuple(event_lookup[event_order[i]])
-
-    @debug "Building phylogenetic tree..." Event = i Individual = event_individual Type = event_type == 1 ? "Transmission" : "Observation" Time = event_time Index = event_order[i]
-
-    # For purposes of tree generation, replace -Inf times (initial condition coding) with start_time
-    if event_time == -Inf
-      @logmsg LogLevel(-5000) "Setting -Inf event time to $(start_time)"
-      event_time = start_time
-    end
-
-    # For transmission events...
-    if event_type == 1
-
-      # Add transmission event to tree only if it is significant
-      if significant_transmissions[event_individual]
-
-        # For significant external transmission events...
-        if network.external[event_individual]
-          @logmsg LogLevel(-5000) "Event $i is a significant external transmission"
-          parent_node = 1
-          expos += 1
-          if expos > 1
-            @warn "Current support is intended for a single initial event with no external exposures" ExternalExposures = expos
-          end
-          branch_length = event_time - start_time
-          @logmsg LogLevel(-5000) "Set parent node to the root" ParentNode = parent_node BranchLength = branch_length
-          _append_tree_branch!(tree, parent_node, branch_length)
-
-          # Record tree and node ID
-          event_nodes[event_order[i]] = length(tree.nodes)
-
-        # For other significant transmission events...
-        else
-
-          # Determine source of transmission
-          source = _source(event_individual, network)
-
-          # If initial condition, no source
-          if source === nothing
-            @warn "Shouldn't be!"
-
-          # Previous significant transmissions from this source of transmission
-          else
-            @logmsg LogLevel(-5000) "Event $i is a significant internal transmission" Source = source
-            prior = _last_transmission(children[source], significant_transmissions,
-                                       event_times, event_time, false)
-            sampled = event_times[source, 2]
-            # At a tie the transmission precedes the sample in event_order.
-            # Only earlier samples have an existing observation node.
-            if sampled < event_time && (prior === nothing || sampled > event_times[prior, 1])
-              parent_node = parentnode(tree, event_nodes[source, 2])
-              branch_length = event_time - max(sampled, start_time)
-            elseif prior !== nothing
-              parent_node = event_nodes[prior, 1]
-              branch_length = event_time - event_times[prior, 1]
-            else
-              parent_node = event_nodes[source, 1]
-              branch_length = event_time - max(event_times[source, 1], start_time)
-            end
-            # Add branch and node
-            @logmsg LogLevel(-5000) "branch! information" Individual = event_individual Source = source ParentNode = parent_node Node = length(tree.nodes) + 1 BranchLength = branch_length
-            _append_tree_branch!(tree, parent_node, branch_length)
-
-            # Record node id
-            event_nodes[event_order[i]] = length(tree.nodes)
-          end
-        end
-      else
-        @logmsg LogLevel(-5000) "Event $i is an insignificant transmission"
-      end
-
-    # Infection observation event
-    elseif event_type == 2
-      # A simultaneous sample is on the transmitting lineage, with zero
-      # additional branch length. Compare raw dates so an initial sample
-      # marked -Inf cannot refer to the as-yet unprocessed first finite event.
-      parent_id = _last_transmission(children[event_individual], significant_transmissions,
-                                     event_times, event_times[event_individual, 2], true)
-      if parent_id !== nothing
-        parent_node = event_nodes[parent_id, 1]
-        branch_length = event_time - event_times[parent_id, 1]
-      else
-        # Individual has not transmitted to others prior to being observed as infected
-        @logmsg LogLevel(-5000) "Individual $event_individual has not transmitted to others prior to their detection"
-        parent_node = event_nodes[event_individual, 1]
-        branch_length = event_time - max(event_times[event_individual, 1], start_time)
-      end
-
-      if any(child -> event_times[child, 1] >= event_time && significant_transmissions[child], children[event_individual])
-        # Individual goes on to have significant transmissions
-        # Internal node for observation
-        @logmsg LogLevel(-5000) "Individual $event_individual has significant future transmissions, add internal node for observation" ParentNode = parent_node BranchLength = branch_length
-        _append_tree_branch!(tree, parent_node, branch_length)
-        # Add zero-length branch so observation event will be a leaf node
-        @logmsg LogLevel(-5000) "Add a zero length branch to ensure observation of individual $event_individual is a leaf node" ParentNode = length(tree.nodes) BranchLength = 0.0
-        _append_tree_branch!(tree, length(tree.nodes), 0.0)
-
-      else
-        # Individual does not go one to have any significant transmissions
-        # so will surely be a leaf node
-        @logmsg LogLevel(-5000) "Individual $event_individual does not have significant future transmissions - their infection observation represents a leaf node" ParentNode = parent_node BranchLength = branch_length
-        _append_tree_branch!(tree, parent_node, branch_length)
-      end
-      # Record leaf node id
-      event_nodes[event_order[i]] = length(tree.nodes)
-    end
-  end
-  return tree, event_nodes[:,2]
-end
-
-function generate(
-  ::Type{Tree},
-  events::Events{S},
-  obs::EventObservations{S, M},
-  network::TransmissionNetwork) where {
-  S <: DiseaseStateSequence,
-  M <:ILM}
-  return generate(Tree, events, obs.infection, network)
+function _sequence_data(events, observations, network)
+  # A legal date proposal under the hard bounds can still precede
+  # its ancestor or put an acquisition after sample collection.
+  part, samples = _legacy_genealogy(events, observations, network; strict=false)
+  part === nothing && return nothing, nothing
+  isempty(samples) && throw(ArgumentError("PhyloILM requires at least one sequence"))
+  sequences = _alignment(samples, typeof(first(samples).sequence))
+  return part.tree, _leaf_sequences(part, sequences)
 end

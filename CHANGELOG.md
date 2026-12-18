@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+- Define local disease states and named transitions with `DiseaseGraph`.
+  Track repeated episodes, competing causes and returns to susceptibility
+  on a fixed roster. The state names `State_S` through `State_R` now refer
+  to symbols. The old state bits and numeric conversions have been removed.
+- Use `AbstractILM` for dispatch across model families. Use `ILM` for
+  marginal inference without sampling networks.
+  Reconstruct sources on demand when individual contributions are available.
+  Existing one-pass constructors still select TN-ILM or PhyloILM.
+- Simulate and replay complete fixed windows with piecewise-constant rates,
+  including empty paths and survival after the last jump. Supply totals,
+  lazy pair functions, matrices, structural zeros or factorized rates.
+- Generate and score scheduled tests, delayed reports or a custom observation
+  law. Estimate observation parameters with explicit priors. The established
+  `EventExtents` workflow continues to specify hard bounds.
+- Start from visits, reports and pinned dates with `GuidedStart`. Use
+  `ConditionalPath` to add, remove or retime episodes. The proposal
+  includes the effect on others, including those who stay susceptible.
+- Link dated sequence samples to episodes in `PhyloILM`. Reconstruct
+  the genealogy after changing a date, infection history or parent.
+  Use independent introductions or specify a shared origin.
+- Choose event-time updates, linked shifts, transmission reversals and
+  subtree moves by their assumptions, including on custom graphs.
+  Add these to a one-pass fit with `extra_moves`.
+- Update affected rates and rescore changed intervals for local hazards.
+  Check any saved draw against full replay. Keep separate score components,
+  adaptation and move diagnostics, and use `save_every` to limit storage.
+- Summarize episode occurrence separately from state at a visit and
+  attribution given occurrence. Run the examples in the shared `docs`
+  environment. See [example setup](docs/examples.md).
+- Preserve initial exposures and removals, apply simulation stopping
+  limits on continuation and check removal-only reports for compatibility
+  with the initial states. Handle very small forced-delay probabilities
+  and reject forced reports with zero delay mass by removal.
+- Keep reported cases without sequences in PhyloILM fits and omit
+  unsampled lineages with no sampled descendants from the sequence tree.
+  See the [migration guide](docs/migration.md) for assumptions and
+  compatibility.
+
 ## 0.5.0 (unreleased)
 
 - Read all four example notebooks with full-run figures, animations and
