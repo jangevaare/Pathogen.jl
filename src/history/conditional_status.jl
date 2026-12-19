@@ -212,6 +212,8 @@ function _status_boundary!(message, work, m, p, i, period, event, observations, 
 end
 
 function _conditional_status(problem, draw, i, time)
+  # A query can lie strictly between two adjacent Float64 event times.
+  time == Float64(time) || return _conditional_status(problem, draw, i, time, BigFloat)
   try
     return _conditional_status(problem, draw, i, time, Float64)
   catch err
@@ -226,7 +228,7 @@ function _conditional_status(problem, draw, i, time, ::Type{T}) where T
   _check_history(m, h)
   g = m.graph
   a, b = _time_key.(m.window)
-  time = _time_key(Float64(time))
+  time = _time_key(convert(T,time))
   indices = Dict(s => j for (j, s) in enumerate(g.states))
   work = LikelihoodWorkspace(m)
   n = length(g.states)
@@ -239,7 +241,7 @@ function _conditional_status(problem, draw, i, time, ::Type{T}) where T
     haskey(others, t) && throw(ArgumentError("Conditional status requires distinct times for the other paths' jumps"))
     others[t] = e
   end
-  bounds = sort!(unique!(Float64[a; time; b; m.changes; collect(keys(visits)); collect(keys(others))]))
+  bounds = sort!(unique!(T[a; time; b; m.changes; collect(keys(visits)); collect(keys(others))]))
   query = searchsortedfirst(bounds, time)
 
   alpha = fill(T(-Inf), 2n)
@@ -318,6 +320,8 @@ chains. Use `burnin` and `thin` as in [`history_draws`](@ref).
 function conditional_status(fit::MCMC{DiseaseGraph}, draw::HistoryDraw, i::Integer,
                             time::Real=last(fit.problem.model.window))
   _check_conditional_status(fit, i, time)
+  _allowed_path(fit.problem,draw.history) && _same_fixed_paths(fit,draw.history) ||
+    throw(ArgumentError("The supplied history conflicts with the fit's constraints or fixed paths"))
   return _conditional_status(fit.problem, draw, i, time)
 end
 

@@ -10,6 +10,9 @@
   events = [Event(1, 2, :acquire, 0.7), Event(2, 2, :recover, 1.2)]
   start!(StableRNG(7), fit; history=History(g, m.initial, m.window, events))
   d = first(fit.markov_chains).current
+  empty = History(g, m.initial, m.window)
+  foreign = HistoryDraw(empty, d.parameters, nothing, replay(m, empty))
+  @test_throws ArgumentError conditional_status(fit, foreign, 1)
   @test Pathogen._conditional_status_support(fit, 1)
   @test !Pathogen._conditional_status_support(fit, 2)
   @test !Pathogen._conditional_status_support(fit, 3)
@@ -271,4 +274,17 @@ end
   @test status.infectious ≈ odds / (1 + odds)
   @test status.ever ≈ status.infectious
   @test status.states[:X] == 0
+end
+
+@testset "Status between adjacent event times" begin
+  g = DiseaseGraph(SI)
+  pop = Population(DataFrame(id=[1]))
+  m = EpidemicModel(ILM,g,pop,[:S],(1.,nextfloat(1.)),(infection=2.0^52,))
+  fit = MCMC(m)
+  start!(StableRNG(995),fit;history=History(g,m.initial,m.window))
+  d = first(fit.markov_chains).current
+  mid = BigFloat(1) + eps(1.)/2
+  @test conditional_status(fit,d,1,mid).ever ≈ -expm1(-0.5)
+  plan = sampling_plan(fit,InferenceQuestion(:ever,1;time=mid);strategy=:forward)
+  @test posterior_estimates(fit,plan;burnin=0).estimate[1] ≈ -expm1(-0.5)
 end
