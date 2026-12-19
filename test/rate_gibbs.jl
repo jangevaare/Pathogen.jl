@@ -101,3 +101,26 @@
           2+1.5+2+3
   end
 end
+@testset "Large competing counts use bounded rejection, including endpoint modes" begin
+  rng = StableRNG(918)
+  for (a,b,u,v) in ((1.,1.,1.,1.), (1.,1.,1.,.05), (1.,1.,.04,1.),
+                    (1.1,0.5,.93,.97), (0.6,0.15,.2,.4), (0.2,0.3,.6,.6))
+    d = Pathogen._RatePair(a,b,1.,2.,fill(u,128),fill(v,128))
+    mirror = Pathogen._RatePair(b,a,2.,1.,d.v,d.u)
+    bounds = Pathogen._share_bounds(d)
+    @test length(bounds) < 50
+    for right in (false,true)
+      parts = sort([t for t in bounds if t.right == right]; by=t->t.l)
+      @test first(parts).l == 0 && last(parts).r == 0.5
+      @test all(j -> parts[j].r == parts[j+1].l,1:length(parts)-1)
+      law = right ? mirror : d
+      @test all(parts) do t
+        all((0.001,0.15,0.5,0.85,0.999)) do fraction
+          z = t.l+fraction*(t.r-t.l)
+          Pathogen._share_density(law,z) <= Pathogen._share_upper(t,z)+1.e-10
+        end
+      end
+    end
+    @test all(>(0),Pathogen._draw_pair(rng,d))
+  end
+end

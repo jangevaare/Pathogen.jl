@@ -231,10 +231,11 @@ end
 # A tangent anywhere on the log-concave share density gives an upper
 # bound. The rough mode and curvature affect efficiency only.
 function _share_envelope(d)
-  d.a > 1 && d.b > 1 || return nothing
+  d.a >= 1 && d.b >= 1 || return nothing
   lo, hi, z = 0.0, 1.0, 0.5
   for _ in 1:48
     slope, precision = _share_slope(d,z)
+    iszero(precision) && break
     if abs(slope) < 0.03*sqrt(precision)
       h = inv(sqrt(precision))
       a, b = max(0.5*z,z-h), min(0.5*(1+z),z+h)
@@ -250,28 +251,95 @@ function _share_envelope(d)
     z = lo < next < hi ? next : (lo+hi)/2
     0 < z < 1 || return nothing
   end
-  return nothing
+  # A mode may be on the boundary for an exponential prior. One
+  # tangent at the best available point is also valid for a flat share.
+  t = _share_tangent(d,0.0,1.0,z)
+  return (left=t,right=t,pr=0.5)
 end
 _share_upper(t,z) = t.height+t.slope*(z-t.peak)
 
+# A shape below one adds an integrable singularity at an endpoint.
+# Split at one half and use distance z to the nearer endpoint. On each
+# side the extra factor from the far endpoint is at most 2^(1-shape).
+# In a narrow region at zero integrate z^(shape-1) exactly. Farther
+# away its maximum on each [l,2l] is at most twice its minimum.
+struct _ShareBound
+  right::Bool
+  l::Float64
+  r::Float64
+  slope::Float64
+  power::Float64
+  height::Float64
+  peak::Float64
+  mass::Float64
+end
+_share_upper(t::_ShareBound,z) = t.height+t.slope*(z-t.peak)+(t.power-1)*log(z)
+
+function _bound_share!(out,t,d,right)
+  l = right ? 1-t.r : t.l
+  r = min(0.5,right ? 1-t.l : t.r)
+  l < r || return
+  slope = right ? -t.slope : t.slope
+  peak = right ? 1-t.peak : t.peak
+  near, far = right ? (d.a,d.b) : (d.b,d.a)
+  power = min(near,1.0)
+  height = t.height+max(1-far,0.0)*log(2.0)
+  if l == 0 && power < 1
+    b = min(r,inv(1+abs(slope)))
+    h = height+slope*((slope > 0 ? b : l)-peak)
+    mass = h+power*log(b)-log(power)
+    push!(out,_ShareBound(right,0.0,b,0.0,power,h,0.0,mass))
+    l = b
+  end
+  while l < r
+    b = power < 1 ? min(r,2*l) : r
+    top = slope > 0 ? b : l
+    h = height+slope*(top-peak)
+    power < 1 && (h += (power-1)*log(l))
+    mass = h+_time_logscale(slope,b-l)
+    push!(out,_ShareBound(right,l,b,slope,1.0,h,top,mass))
+    l = b
+  end
+end
+
+function _share_bounds(d)
+  smooth = _RatePair(max(1.0,d.a),max(1.0,d.b),d.rx,d.ry,d.u,d.v)
+  env = _share_envelope(smooth)
+  env === nothing && throw(_UnstableRates())
+  bounds = _ShareBound[]
+  for t in (env.left === env.right ? (env.left,) : (env.left,env.right))
+    isfinite(t.mass) && isfinite(t.slope) || throw(_UnstableRates())
+    _bound_share!(bounds,t,d,false)
+    _bound_share!(bounds,t,d,true)
+  end
+  return bounds
+end
+
 function _draw_pair(rng,d)
   n = length(d.u)
-  envelope = n >= 32 ? _share_envelope(d) : nothing
-  if envelope !== nothing
-    for _ in 1:256
-      t = rand(rng) < envelope.pr ? envelope.left : envelope.right
-      z = _truncated_exponential_time(t.l,t.r,t.slope,rand(rng))
-      z === nothing && continue
-      diff = _share_density(d,z)-_share_upper(t,z)
-      diff <= 1.e-9 || throw(_UnstableRates())
-      if -randexp(rng) < diff
-        s = rand(rng,Gamma(d.a+d.b+n,1.0))
-        return (s*(1-z)/d.rx,s*z/d.ry)
-      end
+  if n < 32
+    k = n == 0 ? 0 : sample(rng,0:n,Weights(_component_weights(d)))
+    return (rand(rng,Gamma(d.a+n-k,inv(d.rx))),rand(rng,Gamma(d.b+k,inv(d.ry))))
+  end
+  bounds = _share_bounds(d)
+  peak = maximum(t -> t.mass,bounds)
+  weights = Weights([exp(t.mass-peak) for t in bounds])
+  reverse = _RatePair(d.b,d.a,d.ry,d.rx,d.v,d.u)
+  for _ in 1:2048
+    t = sample(rng,bounds,weights)
+    z = t.power == 1 ? _truncated_exponential_time(t.l,t.r,t.slope,rand(rng)) :
+                       t.r * rand(rng)^(1/t.power)
+    z === nothing && continue
+    z > 0 || throw(_UnstableRates())
+    diff = _share_density(t.right ? reverse : d,z)-_share_upper(t,z)
+    diff <= 1.e-9 || throw(_UnstableRates())
+    if -randexp(rng) < diff
+      s = rand(rng,Gamma(d.a+d.b+n,1.0))
+      x, y = t.right ? (z,1-z) : (1-z,z)
+      return (s*x/d.rx,s*y/d.ry)
     end
   end
-  k = n == 0 ? 0 : sample(rng,0:n,Weights(_component_weights(d)))
-  return (rand(rng,Gamma(d.a+n-k,inv(d.rx))),rand(rng,Gamma(d.b+k,inv(d.ry))))
+  throw(_UnstableRates())
 end
 
 function apply_move(rng, move::Union{RateGibbs,RateScale}, problem, draw, work)
