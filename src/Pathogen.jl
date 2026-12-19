@@ -84,6 +84,7 @@ module Pathogen
 
   # Fixed-window histories and observation laws
   include("history/rates.jl")
+  include("history/features.jl")
   include("history/incremental.jl")
   include("history/observations.jl")
   include("history/constraints.jl")

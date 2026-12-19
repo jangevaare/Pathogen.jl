@@ -26,6 +26,13 @@ const _ParameterBlocks = Dict{Int,_ParameterTuning}
 
 _model_only(fit::MCMC{DiseaseGraph}) = fit.problem
 
+function _with_rate_cache(prob::InferenceProblem)
+  m = _with_rate_cache(prob.model)
+  m === prob.model && return prob
+  return InferenceProblem(m, prob.law, prob.data, prob.parameters, prob.priors, prob.hidden,
+                          prob.nmax, prob.constraints, prob.substitution_parameters, prob.observation_index)
+end
+
 function Base.show(io::IO, fit::MCMC{DiseaseGraph})
   print(io, fit.problem.model, ", ", length(fit.markov_chains), " history chains")
 end
@@ -370,8 +377,9 @@ function _apply_step(rng, step, problem, old, work, interval)
   return state
 end
 
-function _history_sweeps!(rng, mc, problem, n, moves, save_every, interval, until,
+function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, until,
                           regularization, progress=false, channel=nothing)
+  problem = _with_rate_cache(original)
   work = LikelihoodWorkspace(problem.model)
   steps = map(enumerate(moves)) do pair
     _prepare_move(mc, problem, last(pair), first(pair))
@@ -384,7 +392,7 @@ function _history_sweeps!(rng, mc, problem, n, moves, save_every, interval, unti
     # Limit rounding drift from local differences. Use the absolute sweep
     # so splitting a run never changes its numerical path.
     if (mc.iterations + 1) % 256 == 0 && _has_local_rates(problem.model)
-      score = replay(problem.model, state.history, state.parameters; sources=state.sources,
+      score = replay(original.model, state.history, state.parameters; sources=state.sources,
                      law=problem.law, data=problem.data, priors=problem.priors)
       isfinite(sum(score)) || error("The current history has no support under full replay")
       state = HistoryDraw(state.history, state.parameters, state.sources, score)

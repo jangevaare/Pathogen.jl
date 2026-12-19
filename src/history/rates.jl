@@ -275,15 +275,32 @@ function _rates!(work, m, p, period, person=0)
 end
 
 """
-    LocalRate(f)
+    LocalRate(f; parameters=nothing, states=true, period=true, cache=0)
 
-Declare the state dependencies of a rate callback to enable incremental
-updates. An individual rate may read `states[i]`. A pair rate may also
-read `states[j]`. Parameters, population data and the declared period
-may be used freely. Use a bare function if other people's states matter.
+An individual rate reads at most `states[i]`. A pair rate can also read
+`states[j]`. Use a bare callback for dependencies on other people.
+
+For a reusable feature, list the parameters it reads, e.g.
+`LocalRate(kernel; parameters=(:range,), states=false, period=false, cache=4096)`.
+The callback receives only the listed parameters. Specify `parameters=()`
+for fixed inputs. Disabled arguments are passed as `nothing`. Without a
+declaration the original callback signature and arguments are unchanged.
+
+A positive `cache` bounds the number of stored values per rate, per chain.
+The key includes the roster indices, declared parameters, endpoint states
+and period. The population and captured data must stay fixed during a run.
+Simulation, incremental replay and each call to `iterate!` start with fresh
+caches. Full `replay` evaluates the unmodified function for comparison.
 """
 struct LocalRate{F}
   f::F
+  function LocalRate(f; parameters=nothing, states::Bool=true, period::Bool=true, cache::Integer=0)
+    if parameters === nothing && states && period && cache == 0
+      return new{typeof(f)}(f)
+    end
+    g = _declared_rate(f, parameters, states, period, cache)
+    return new{typeof(g)}(g)
+  end
 end
 (r::LocalRate)(args...) = r.f(args...)
 

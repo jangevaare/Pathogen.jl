@@ -126,6 +126,7 @@ function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
     throw(ArgumentError("Sources require TNILM or PhyloILM"))
   end
   work = workspace === nothing ? LikelihoodWorkspace(m) : workspace
+  incremental && (m = _with_rate_cache(m))
   score = _score!(work, m, h, p, law, data, priors; incremental=incremental, refresh=true)
   return _joint_score(m, h, p, sources, score)
 end
