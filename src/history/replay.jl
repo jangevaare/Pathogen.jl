@@ -85,7 +85,7 @@ end
 function _parameter_prior(p, priors)
   lp = 0.0
   for key in keys(priors)
-    lp += logpdf(getproperty(priors, key), getproperty(p, key))
+    lp += _prior_logpdf(getproperty(priors, key), getproperty(p, key))
   end
   return lp
 end
