@@ -101,6 +101,7 @@ module Pathogen
   include("history/guided.jl")
   include("history/time_moves.jl")
   include("history/network_moves.jl")
+  include("history/pair_times.jl")
   include("history/sir_times.jl")
   include("history/summary.jl")
   include("inference/replay.jl")
@@ -139,6 +140,7 @@ module Pathogen
     HistoryDraw, history_draws, move_diagnostics, apply_move, ResamplePath, UpdateParameters,
     ShiftEventTime, SwapPaths, ResampleSources, WithSources,
     GuidedStart, ConditionalPath, EventTimeGibbs, LinkedShift, ReverseTransmission, SubtreeMove,
+    PairTimeMove,
     RiskFunctions, RiskParameters, RiskPriors,
     Population,
     AbstractTransmissionNetwork,
