@@ -37,6 +37,8 @@
   and reuse integrated hazards across edits and parameter proposals.
   Use exact Gamma, competing-rate and common-scale updates where supported.
   Dense calculations can group events without changing their times.
+  A positive rate or product of pair factors that rounds to zero now
+  raises a `DomainError` when evaluated.
 - Move paired acquisition dates together or change their order with
   `PairTimeMove`. Reuse unchanged genetic likelihood terms and bound the
   memory used for large sequence alignments.

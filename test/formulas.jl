@@ -23,6 +23,13 @@
   @test_throws ArgumentError x^9
   @test_throws ArgumentError x * risk * risk
   @test_throws DomainError x * -0.1
+  # A positive factor can be amplified by a later coefficient. Never
+  # turn it into a structural zero during construction or evaluation.
+  @test_throws DomainError (1.e-170 * x) * 1.e-154
+  @test_throws DomainError x * (big"1e-500")
+  @test_throws DomainError (x * [1.e-200])((beta=1.e-200,),pop,1,init,1)
+  @test ((1.e-170 * x) * [1.e-154])((beta=1.e24,),pop,1,init,1) ≈ 1.e-300
+  @test ((1.e-170 * x) * 0.0)((beta=1.e24,),pop,1,init,1) == 0.
   @test_throws DomainError (x+y)((beta=-0.1,outside=0.2),pop,1,init,1)
   @test_throws DimensionMismatch model((acquire=x * W, recover=1.0))
   @test_throws DimensionMismatch model((acquire=SourceRates(y,x * risk), recover=1.0))

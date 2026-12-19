@@ -179,6 +179,12 @@ tests provide very little information about three rates. A prior describes
 plausible values before using these observations. Julia's `Gamma` takes
 shape and scale.
 
+Rates use `Float64`. A positive input or product of pair factors that
+rounds to zero raises a `DomainError` when evaluated. Rescale rates,
+durations and priors together if you change time units. Check calculations
+inside a custom rate function too. Once it returns zero the model cannot
+distinguish a lost contribution from an impossible contact.
+
 The prepared score keeps the integrated time at risk and the contributions
 at jumps. Its derivatives are on the original parameter scale. Add the
 other score components for a full fit. Rebuild a standalone preparation if

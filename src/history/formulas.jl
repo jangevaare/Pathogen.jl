@@ -25,7 +25,8 @@ parameters = (outside=0.05, beta=0.2, gamma=0.4)
 Simulation and [`replay`](@ref) evaluate the formula directly.
 [`prepare_rates`](@ref) can separate its coefficients from the named
 parameters for repeated calculations on one history. Declare the inputs
-of each local coefficient for that optimization.
+of each local coefficient for that optimization. Scalar factors are combined
+as Float64 during construction. Rescale them if the product would underflow.
 """
 struct RateFormula{T<:Tuple}
   terms::T
@@ -52,7 +53,11 @@ function _product(a::_RateTerm, b::_RateTerm)
     throw(ArgumentError("Precompute the product of two features or use one LocalRate"))
   end
   powers = Tuple(sort!(Symbol[a.powers..., b.powers...]))
-  return _RateTerm(powers, _checked_rate(a.scale * b.scale), c)
+  scale = _checked_rate(a.scale * b.scale)
+  if iszero(scale) && a.scale > 0 && b.scale > 0
+    throw(DomainError((a.scale,b.scale), "Product of rate factors rounds to zero. Rescale the factors."))
+  end
+  return _RateTerm(powers, scale, c)
 end
 
 Base.:+(a::RateFormula, b::RateFormula) = RateFormula((a.terms..., b.terms...))
@@ -108,7 +113,7 @@ function _wide_term(t,p,feature)
   for key in t.powers
     v *= _checked_rate(getproperty(p,key))
   end
-  return Float64(v)
+  return _checked_rate(v)
 end
 @inline function _term_value(t, p, feature)
   w = t.scale
@@ -120,7 +125,9 @@ end
     end
     w = product
   end
-  return w*feature
+  rate = w*feature
+  iszero(rate) && w > 0 && feature > 0 && return _wide_term(t,p,feature)
+  return rate
 end
 
 function (r::RateFormula)(p, pop, i, states, period)

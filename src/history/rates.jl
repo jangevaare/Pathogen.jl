@@ -3,7 +3,8 @@
 
 Pair rate `recipient[i] * source[j]`. Each argument is an individual rate
 as in [`EpidemicModel`](@ref). The sum over eligible sources is computed
-once per interval when the full product applies.
+once per interval when the full product applies. The factors and each
+positive pair rate must be representable as finite nonzero Float64 values.
 """
 struct FactorizedRates{A,B}
   recipient::A
@@ -150,6 +151,7 @@ _period(m, t) = 1 + searchsortedlast(m.changes, _time_key(t))
 function _checked_rate(x::Real)::Float64
   r = Float64(x)
   0.0 <= r < Inf || throw(DomainError(x, "Rates must be finite and nonnegative"))
+  iszero(r) && !iszero(x) && throw(DomainError(x, "Rate rounds to zero. Rescale the units."))
   return r
 end
 
@@ -160,8 +162,13 @@ _individual_rate(r, p, pop, i, states, period) = _checked_rate(r(p, pop, i, stat
 _pair_rate(w::AbstractMatrix, p, pop, i, j, states, period) = _checked_rate(w[j, i])
 _pair_rate(w, p, pop, i, j, states, period) = _checked_rate(w(p, pop, i, j, states, period))
 function _pair_rate(w::FactorizedRates, p, pop, i, j, states, period)
-  return _individual_rate(w.recipient, p, pop, i, states, period) *
-         _individual_rate(w.source, p, pop, j, states, period)
+  a = _individual_rate(w.recipient, p, pop, i, states, period)
+  b = _individual_rate(w.source, p, pop, j, states, period)
+  product = a*b
+  if iszero(product) && a > 0 && b > 0
+    throw(DomainError((a,b), "Pair rate rounds to zero. Rescale the units."))
+  end
+  return product
 end
 
 # For a difference of exit rates, keep external and pair terms separate.
@@ -192,14 +199,16 @@ _eligible(m, states, i, j) = i != j && states[j] in m.graph.infectious
 
 _source_sum(r, m, p, states, period) = nothing
 function _source_sum(r::SourceRates{E,P,Nothing}, m, p, states, period) where {E,P<:FactorizedRates}
-  total = 0.0
+  total, smallest = 0.0, Inf
   for j in eachindex(states)
     if states[j] in m.graph.infectious
-      total += _individual_rate(r.pair.source, p, m.population, j, states, period)
+      w = _individual_rate(r.pair.source, p, m.population, j, states, period)
+      total += w
+      w > 0 && (smallest = min(smallest,w))
     end
   end
   # Individual products can remain finite even if the unscaled sum overflows.
-  return isfinite(total) ? total : nothing
+  return isfinite(total) ? (total,smallest) : nothing
 end
 
 _hazard(r, m, p, i, states, period, mass, indices) = _individual_rate(r, p, m.population, i, states, period)
@@ -208,8 +217,12 @@ function _hazard(r::SourceRates, m, p, i, states, period, mass, indices)
   value = _individual_rate(r.external, p, pop, i, states, period)
   if mass !== nothing && !(states[i] in m.graph.infectious)
     recipient = _individual_rate(r.pair.recipient, p, pop, i, states, period)
-    (iszero(mass) || iszero(recipient)) && return value
-    pooled = recipient * mass
+    total, smallest = mass
+    (iszero(total) || iszero(recipient)) && return value
+    # A large contributor can mask an unrepresentable positive pair.
+    recipient * smallest > 0 ||
+      throw(DomainError((recipient,smallest), "Pair rate rounds to zero. Rescale the units."))
+    pooled = recipient * total
     combined = value + pooled
     # Rounding the source sum first can cause overflow when external
     # pressure is added, or hide underflow of individual pair rates.
