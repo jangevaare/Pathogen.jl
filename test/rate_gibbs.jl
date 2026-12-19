@@ -104,6 +104,9 @@ end
 @testset "Large competing counts use bounded rejection, including endpoint modes" begin
   rng = StableRNG(918)
   for (a,b,u,v) in ((1.,1.,1.,1.), (1.,1.,1.,.05), (1.,1.,.04,1.),
+                    # The mode is at one. Bisection after a Newton
+                    # step can round up to exactly one on this path.
+                    (1.,2.,1.,1/1.0001),
                     (1.1,0.5,.93,.97), (0.6,0.15,.2,.4), (0.2,0.3,.6,.6))
     d = Pathogen._RatePair(a,b,1.,2.,fill(u,128),fill(v,128))
     mirror = Pathogen._RatePair(b,a,2.,1.,d.v,d.u)

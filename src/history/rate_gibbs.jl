@@ -250,22 +250,23 @@ function _share_envelope(d)
     if abs(slope) < 0.03*sqrt(precision)
       h = inv(sqrt(precision))
       a, b = max(0.5*z,z-h), min(0.5*(1+z),z+h)
-      0 < a < z < b < 1 || return nothing
+      0 < a < z < b < 1 || break
       left = _share_tangent(d,0.0,z,a)
       right = _share_tangent(d,z,1.0,b)
-      pr = inv(1+exp(right.mass-left.mass))
-      0 < pr < 1 || return nothing
-      return (left=left,right=right,pr=pr)
+      return (left=left,right=right)
     end
     slope > 0 ? (lo = z) : (hi = z)
     next = z+slope/precision
-    z = lo < next < hi ? next : (lo+hi)/2
-    0 < z < 1 || return nothing
+    next = lo < next < hi ? next : (lo+hi)/2
+    # If bisection rounds to an endpoint, keep the last interior
+    # tangent. The bound is valid even when the mode is at 0 or 1.
+    lo < next < hi || break
+    z = next
   end
   # A mode may be on the boundary for an exponential prior. One
   # tangent at the best available point is also valid for a flat share.
   t = _share_tangent(d,0.0,1.0,z)
-  return (left=t,right=t,pr=0.5)
+  return (left=t,right=t)
 end
 _share_upper(t,z) = t.height+t.slope*(z-t.peak)
 
