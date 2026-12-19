@@ -48,6 +48,11 @@ end
   iterate!(fit,3,result.plan;distributed=false)
   iterate!(continued,2,result.plan;distributed=true)
   iterate!(continued,1,result.plan;distributed=false)
+  streamed = typeof(fit)(fit.problem,deepcopy(fit.markov_chains))
+  rows = question_draws!(streamed,4,result.plan;distributed=true,every=3)
+  @test rows.sweep == [9,9] && rows.chain == [1,2]
+  @test rows.value ≈ fill(5/17,2)
+  @test all(mc -> mc.iterations == 11 && last(mc.saved_sweeps) == 7,streamed.markov_chains)
   for (a,b) in zip(fit.markov_chains,continued.markov_chains)
     @test a.saved_sweeps == b.saved_sweeps == 0:7
     @test [d.history.events for d in a.draws] == [d.history.events for d in b.draws]
@@ -139,6 +144,8 @@ end
   iterate!(rng,fit,3,result.plan;progress=false)
   iterate!(rng,fit,3,result.plan;progress=false)
   @test first(fit.markov_chains).adapted_Σrp === nothing
+  measured = question_draws!(rng,fit,4,result.plan;progress=false,save_every=1)
+  @test isequal(measured,question_draws(fit,result.plan;burnin=7))
   @test all(d -> isapprox(d.score,replay(fit,d);atol=1e-9),first(fit.markov_chains).draws)
   @test all(isfinite,posterior_estimates(fit,result.plan).estimate)
 

@@ -105,24 +105,36 @@ function _chain_jobs(run, jobs, distributed, progress, steps, description)
   end
 end
 
-function _advance_chains!(run, rng, fit, n, distributed, progress)
+_run_recorded!(run, stream, mc, show, channel, ::Nothing) =
+  run(stream, mc, show, channel, nothing)
+
+function _advance_chains!(run, rng, fit, n, distributed, progress, recorder)
   chains = fit.markov_chains
   isempty(chains) && throw(ArgumentError("Call start! before iterate!"))
   n >= 0 || throw(ArgumentError("The number of sweeps must be nonnegative"))
   n == 0 && return fit
+  # Stage recorded chunks even in serial runs. A numerical answer can
+  # fail after earlier sweeps have completed. Install the new state and
+  # counters only after all requested answers have been computed.
+  jobs = distributed || recorder !== nothing ? _checkpoint.(chains) : chains
   if length(chains) == 1 && !distributed
-    mc = first(chains)
-    run(rng === nothing ? mc.chain_rng : rng, mc, progress, nothing)
-    return fit
+    mc = first(jobs)
+    result = _run_recorded!(run, rng === nothing ? mc.chain_rng : rng, mc, progress, nothing, recorder)
+    recorder === nothing && return fit
+    _append_chunk!(first(chains),mc)
+    return [last(result)]
   end
-  for mc in chains
+  for mc in jobs
     if mc.chain_rng === nothing
       mc.chain_rng = MersenneTwister(rand(rng, UInt64))
     end
   end
-  jobs = distributed ? _checkpoint.(chains) : chains
   chunks = _chain_jobs(jobs, distributed, progress, n, "MCMC progress") do mc, channel
-    run(mc.chain_rng, mc, false, channel)
+    _run_recorded!(run, mc.chain_rng, mc, false, channel, recorder)
+  end
+  if recorder !== nothing
+    foreach(_append_chunk!, chains, first.(chunks))
+    return last.(chunks)
   end
   distributed && foreach(_append_chunk!, chains, chunks)
   return fit
@@ -180,12 +192,12 @@ end
 _model_only(m::MCMC{<:DiseaseStateSequence}) = typeof(m)(m.problem, similar(m.markov_chains, 0))
 
 function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true,
-                      distributed::Bool=length(mcmc.markov_chains)>1, kwargs...)
+                      distributed::Bool=length(mcmc.markov_chains)>1, _recorder=nothing, kwargs...)
   model = _model_only(mcmc)
   options = (; kwargs...)
-  return _advance_chains!(rng, mcmc, n, distributed, progress) do stream, mc, show, channel
+  return _advance_chains!(rng, mcmc, n, distributed, progress, _recorder) do stream, mc, show, channel, monitor
     _run_chain!(stream, mc, model, n, initial, σ;
-                progress=show, progress_channel=channel, options...)
+                progress=show, progress_channel=channel, monitor=monitor, options...)
   end
 end
 

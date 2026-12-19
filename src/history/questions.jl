@@ -23,7 +23,7 @@ struct InferenceQuestion
   kind::Symbol
   person::Int
   other::Int
-  time::Union{Nothing,Float64}
+  time::Union{Nothing,Float64,BigFloat}
   episode::Int
   other_episode::Int
   parameter::Union{Nothing,Symbol}
@@ -47,7 +47,8 @@ struct InferenceQuestion
     episode == 1 || kind in (:date,:order,:source) ||
       throw(ArgumentError("Status and count questions refer to all episodes through the query time"))
     other_episode == 1 || kind === :order || throw(ArgumentError("Use other_episode only for order"))
-    return new(kind,i,j,time,episode,other_episode,nothing,estimator)
+    when = time === nothing ? nothing : time == Float64(time) ? Float64(time) : BigFloat(time)
+    return new(kind,i,j,when,episode,other_episode,nothing,estimator)
   end
   function InferenceQuestion(kind::Symbol, name::Symbol)
     kind === :parameter || throw(ArgumentError("Specify :parameter and a prior name"))
@@ -116,7 +117,8 @@ function _question_value(fit,d,q,method)
   if q.kind in (:infectious,:ever,:episodes)
     t = q.time === nothing ? _summary_end(fit) : q.time
     if method === :conditional
-      probs = conditional_status(fit,d,q.person,t)
+      # The draw came from this fit and the plan has checked support.
+      probs = _conditional_status(fit.problem,d,q.person,t)
       return q.kind === :ever ? probs.ever : probs.infectious
     end
     info = _person_draw(getfield(d,:history),q.person,t)
@@ -198,7 +200,6 @@ function question_draws(fit::MCMC,plan;burnin::Integer=1,thin::Integer=1)
   isempty(plan.questions) && throw(ArgumentError("Select at least one question"))
   chain, sweep, index = Int[], Int[], Int[]
   results = Union{Missing,Float64}[]
-  labels = map(_question_label,plan.questions)
   for (c,s,d) in _retained(fit,burnin,thin)
     v = _question_values(fit,d,plan.questions,plan.estimators)
     for j in eachindex(v)
@@ -208,9 +209,79 @@ function question_draws(fit::MCMC,plan;burnin::Integer=1,thin::Integer=1)
       push!(results,v[j])
     end
   end
-  return DataFrame(chain=chain,sweep=sweep,index=index,question=labels[index],
-                   estimator=plan.estimators[index],value=results)
+  return _question_frame(plan,chain,sweep,index,results)
 end
+
+function _question_frame(plan,chain,sweep,index,values)
+  labels = map(_question_label,plan.questions)
+  return DataFrame(chain=chain,sweep=sweep,index=index,question=labels[index],
+                   estimator=plan.estimators[index],value=values)
+end
+
+# Record numeric answers on the worker. Neither the worker specification
+# nor the returned columns need the fit's previous draws.
+struct _QuestionRecorder{F}
+  model::F
+  questions::Vector{InferenceQuestion}
+  estimators::Vector{Symbol}
+  every::Int
+end
+
+function _run_recorded!(run,stream,mc,show,channel,record::_QuestionRecorder)
+  sweeps, values = Int[], Union{Missing,Float64}[]
+  function monitor(draw)
+    # The transition is complete. _advance! installs it after this call.
+    t = mc.iterations+1
+    t % record.every == 0 || return
+    push!(sweeps,t)
+    for (q,method) in zip(record.questions,record.estimators)
+      push!(values,_question_value(record.model,draw,q,method))
+    end
+  end
+  run(stream,mc,show,channel,monitor)
+  return mc,(sweeps=sweeps,values=values)
+end
+
+function _stream_questions!(rng,fit,n,plan,every,save_every,kwargs)
+  n > 0 && every > 0 || throw(ArgumentError("Use a positive sweep count and recording interval"))
+  k = length(plan.questions)
+  k > 0 || throw(ArgumentError("Select at least one question"))
+  model = typeof(fit)(fit.problem,similar(fit.markov_chains,0))
+  record = _QuestionRecorder(model,plan.questions,plan.estimators,Int(every))
+  start = rng === nothing ? (fit,) : (rng,fit)
+  chunks = iterate!(start...,n,plan;save_every=save_every,_recorder=record,kwargs...)
+  chain, sweep, index = Int[], Int[], Int[]
+  values = Union{Missing,Float64}[]
+  for (c,chunk) in enumerate(chunks)
+    append!(values,chunk.values)
+    for t in chunk.sweeps, j in 1:k
+      push!(chain,c)
+      push!(sweep,t)
+      push!(index,j)
+    end
+  end
+  return _question_frame(plan,chain,sweep,index,values)
+end
+
+"""
+    question_draws!([rng,] fit, n, plan; every=1, save_every=0, kwargs...)
+
+Advance the chains by `n` sweeps and return numeric answers in the same
+format as [`question_draws`](@ref). Record on absolute sweep numbers
+divisible by `every`. The table covers this call only. Run warmup first.
+Each successful call updates the restart state. If evaluating a question
+fails, the fit keeps its earlier checkpoint. A caller-supplied random
+stream or a callback with side effects may already have advanced.
+By default no new histories are saved. Set `save_every` to a positive interval to also keep complete
+draws for new questions, cluster summaries or retrospective attribution.
+Pass the same plan and settings when resuming. Other keywords go to
+[`iterate!`](@ref). For long runs, process the returned table in chunks.
+"""
+question_draws!(rng::AbstractRNG,fit::MCMC,n::Integer,plan;every::Integer=1,
+                save_every::Integer=0,kwargs...) =
+  _stream_questions!(rng,fit,n,plan,every,save_every,kwargs)
+question_draws!(fit::MCMC,n::Integer,plan;every::Integer=1,save_every::Integer=0,kwargs...) =
+  _stream_questions!(nothing,fit,n,plan,every,save_every,kwargs)
 
 """
     posterior_estimates(fit, plan; burnin=1, thin=1)
@@ -237,7 +308,8 @@ function posterior_estimates(fit::MCMC,plan;burnin::Integer=1,thin::Integer=1)
       ismissing(x) && continue
       changed[j] |= counts[j] > 0 && x != means[j]
       counts[j] += 1
-      means[j] += (x-means[j])/counts[j]
+      delta = x - means[j]
+      means[j] += isfinite(delta) ? delta/counts[j] : x/counts[j] - means[j]/counts[j]
     end
   end
   estimates = Union{Missing,Float64}[counts[j]==0 ? missing : means[j] for j in 1:n]

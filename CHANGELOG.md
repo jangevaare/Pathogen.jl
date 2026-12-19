@@ -30,6 +30,7 @@
   adaptation and move diagnostics, and use `save_every` to limit storage.
 - Use `InferenceQuestion` and `sampling_plan` to select compatible moves and
   estimates. Compare schedules on separate pilot chains with `tune_sampler`.
+  Use `question_draws!` to record numeric answers without storing every history.
   Integrate over a person's possible paths with `conditional_status` when
   the model and observation process allow it.
 - Express simple rates with `RateFormula`, cache declared local features

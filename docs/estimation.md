@@ -91,6 +91,20 @@ attempts an average of one path per hidden person every `length(hidden)`
 sweeps. Compare the actual number of changes and the precision of all
 important answers. See [choosing moves](operators.md) for manual schedules.
 
+## Limit memory in longer runs
+
+After warmup, use `rows = question_draws!(rng, fit, 1000, pilot.plan)`
+to advance your chains and keep just the requested answers. The rows
+contain the chain and sweep numbers. The model retains its restart
+state and any histories saved before this call. You can repeat the
+call in chunks. The `!` means this function changes the fit.
+`question_draws(fit, plan)` reads previously saved histories.
+
+Use `every=2, save_every=50` to record answers every second sweep and
+also save each fiftieth complete state. To ask about a different person,
+reconstruct sources later or estimate reproduction from histories, keep
+enough complete states. Numeric answers alone cannot recover a network.
+
 ## Reuse a rate calculation
 
 A source contributes `pair[j,i]` when person `j` is infectious and

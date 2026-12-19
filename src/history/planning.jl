@@ -386,7 +386,7 @@ function _plan_options(fit,plan,kwargs)
   given = (;kwargs...)
   if plan.frozen
     for k in keys(given)
-      k in (:distributed,:progress,:save_every) && continue
+      k in (:distributed,:progress,:save_every,:_recorder) && continue
       k in (:adapt_cov,:adapt_until) && given[k] == 0 && continue
       throw(ArgumentError("Pilot settings are frozen. Use a new plan to change $k."))
     end

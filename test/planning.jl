@@ -41,11 +41,45 @@ using SparseArrays
     @test result.estimate[4] ≈ summary(fit).mean_first_time[1]
   end
 
+  # The same stream should give identical dates and missing values
+  # whether histories are retained or only their answers are recorded.
+  compact = typeof(fit)(fit.problem,deepcopy(fit.markov_chains))
+  a,b = StableRNG(71),StableRNG(71)
+  iterate!(a,fit,13,plan)
+  streamed = question_draws!(b,compact,13,plan;every=2,save_every=6)
+  actual = question_draws(fit,plan;burnin=26)
+  @test isequal(streamed,actual[iseven.(actual.sweep),:])
+  @test rand(a) == rand(b)
+  @test first(compact.markov_chains).saved_sweeps[end-1:end] == [30,36]
+  @test first(compact.markov_chains).iterations == 38
+  @test first(compact.markov_chains).current.history.events == first(fit.markov_chains).current.history.events
+  @test_throws ArgumentError question_draws!(b,compact,13,plan;every=0)
+  @test_throws ArgumentError question_draws!(compact,0,plan)
+  @test_throws ArgumentError question_draws!(compact,2,sampling_plan(compact))
+
   pinned = MCMC(m;constraints=[EventWindow(1,:acquire,0.5,0.5)])
   @test_throws ArgumentError sampling_plan(pinned,ever;strategy=:forward)
   @test_throws ArgumentError sampling_plan(pinned,InferenceQuestion(:ever,1;estimator=:conditional))
   @test sampling_plan(pinned,ever).estimators == [:draw]
   @test_throws ArgumentError iterate!(rng,pinned,1,plan)
+end
+
+@testset "Recording failures leave the previous chain intact" begin
+  g = DiseaseGraph([:S,:I,:B,:D],[
+    Transition(:acquire,:S,:I;acquisition=true),
+    Transition(:die,:B,:D)];infectious=[:I])
+  m = EpidemicModel(ILM,g,Population(DataFrame(id=1:2)),[:S,:B],(0.,1.),
+                    (acquire=1.,die=(p,pop,i,s,k) -> s[1] === :I ? 1.e200 : 2.e200))
+  fit = MCMC(m;hidden=[1])
+  start!(StableRNG(151),fit;history=History(g,m.initial,m.window))
+  plan = sampling_plan(fit,InferenceQuestion(:ever,1;estimator=:conditional);strategy=:forward)
+  mc = first(fit.markov_chains)
+  current = mc.current
+  expected = rand(deepcopy(mc.chain_rng))
+  @test_throws ArgumentError question_draws!(fit,4,plan;every=3,save_every=1)
+  @test isempty(mc.stats) && iszero(mc.iterations) && mc.current === current
+  @test mc.saved_sweeps == [0]
+  @test rand(deepcopy(mc.chain_rng)) == expected
 end
 
 @testset "Plans respect model, evidence and fixed inputs" begin

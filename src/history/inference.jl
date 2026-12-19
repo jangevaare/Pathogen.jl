@@ -466,7 +466,7 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, dist
                            progress::Bool=false,
                            save_every::Integer=1, adapt_cov::Int=100, adapt_until::Int=0,
                            regularization::Real=1e-6, split_parameters::Bool=false,
-                           _automatic::Bool=false)
+                           _automatic::Bool=false, _recorder=nothing)
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
   n >= 0 || throw(ArgumentError("Negative number of sweeps"))
   adapt_cov >= 0 && adapt_until >= 0 || throw(ArgumentError("Invalid adaptation interval or cutoff"))
@@ -475,9 +475,9 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, dist
     throw(ArgumentError("Use explicit UpdateParameters moves or the default schedule options"))
   problem = _model_only(fit)
   steps = moves === nothing ? _default_moves(problem, risk_update, split_parameters) : moves
-  return _advance_chains!(rng, fit, n, distributed, progress) do stream, mc, show, channel
+  return _advance_chains!(rng, fit, n, distributed, progress, _recorder) do stream, mc, show, channel, monitor
     _history_sweeps!(stream, mc, problem, n, steps, save_every, adapt_cov, adapt_until,
-                     Float64(regularization), show, channel, nothing, _automatic)
+                     Float64(regularization), show, channel, monitor, _automatic)
   end
 end
 
