@@ -48,7 +48,8 @@ _move_name(move::PairTimeMove) =
 # current windows or order. The same two IDs have the same probability
 # after an edit, since only dates change.
 function _random_acquisition_pair(rng, h, hidden)
-  episodes = [EpisodeID(e.individual, e.id) for e in acquisitions(h) if e.individual in hidden]
+  editable = BitSet(hidden)
+  episodes = [EpisodeID(e.individual, e.id) for e in acquisitions(h) if e.individual in editable]
   n = length(episodes)
   n >= 2 || return nothing
   i, j = rand(rng, 1:n), rand(rng, 1:(n - 1))
@@ -107,6 +108,9 @@ function _pair_time_history(h, direction, displacement)
     sign == 0 && continue
     t = e.time + sign * displacement
     t == e.time && return nothing
+    # Reject a displacement so large that the inverse loses the original
+    # date. Allow the small roundoff of a translation in calendar units.
+    isapprox(t - sign*displacement, e.time; rtol=sqrt(eps(Float64)), atol=eps(Float64)) || return nothing
     dates[e.id] = t
   end
   return _time_rewrite(h, dates)
@@ -164,7 +168,8 @@ function _accept_linked_pair(rng, problem, draw, work, pair, link, proposed, cor
   forced = _pair_link(proposed, pair)
   new = _try_draw_sources(rng, m, proposed, p, (forced,))
   new === nothing && return _infeasible(work, draw)
-  genetic = m isa EpidemicModel{PhyloILM} ? _genetic_score(m, proposed, p, new.links) : 0.0
+  genetic = m isa EpidemicModel{PhyloILM} ?
+    _genetic_score(m, proposed, p, new.links, _genetic_cache(work,m,draw)) : 0.0
   isfinite(genetic) || return _infeasible(work, draw)
   score = HistoryScore(change.score.epidemic, new.term, change.score.observation,
                        change.score.prior, genetic)

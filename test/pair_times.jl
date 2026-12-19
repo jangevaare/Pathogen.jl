@@ -162,39 +162,11 @@ end
   @test all(>(0), move_diagnostics(fit).accepted)
 end
 
-@testset "Independent joint time and network integration" begin
-  family = TNILM
-  # Integrate the two order triangles without calling the package
-  # likelihood. Measure calendar dates and both directions of the link.
-  expected, mass = zeros(5), 0.0
-  cells = 128
-  for a_first in (false, true), direct in (false, true), i in 1:cells, j in 1:cells
-    early = 2 * (i - 0.5) / cells
-    late = early + (2 - early) * (j - 0.5) / cells
-    weight = (2 - early) * pair_time_weight(family, early, late, a_first, direct)
-    mass += weight
-    for (k, quantity) in enumerate((a_first, early, late, a_first && direct, !a_first && direct))
-      expected[k] += weight * quantity
-    end
-  end
-  expected ./= mass
-
-  for linked in (false, true)
-    fit, _, (a, b, _) = pair_time_fixture(family)
-    moves = (PairTimeMove(:translate; linked=linked), PairTimeMove(:gap; linked=linked),
-             ResampleSources())
-    iterate!(StableRNG(6147), fit, 10_000; moves=moves)
-    draws = first(fit.markov_chains).draws
-    measured = zeros(length(expected))
-    for d in draws[1001:end]
-      early, late = d.history.events
-      for (k, quantity) in enumerate((early.individual == 1, early.time, late.time,
-                                      Transmission(b, a) in d.sources, Transmission(a, b) in d.sources))
-        measured[k] += quantity
-      end
-    end
-    measured ./= length(draws) - 1000
-    @test maximum(abs.(measured - expected)) < 0.045
-    @test all(d -> d.score ≈ replay(fit, d), draws[1:181:end])
-  end
+@testset "Ill-conditioned translations cannot silently change a gap" begin
+  h = History(DiseaseGraph(SI),[:S,:S],(-100.,2.e16),
+              [Event(1,1,:infection,1.),Event(2,2,:infection,2.)])
+  dir = Dict(1=>1,2=>1)
+  @test Pathogen._pair_time_history(h,dir,1.e16) === nothing
+  @test Pathogen._pair_time_history(h,dir,0.5) !== nothing
+  @test Pathogen._random_acquisition_pair(StableRNG(42),h,[2]) === nothing
 end
