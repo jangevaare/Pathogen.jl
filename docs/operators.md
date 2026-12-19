@@ -123,6 +123,8 @@ even for recurrent disease. A missing episode or a required link that
 is absent leaves the state unchanged. Choosing repeatedly until a link
 is found would change the proposal probability. Keep other moves for
 the rest of the outbreak and for creating or removing links.
+A reversal must recover the original dates when applied twice. A proposal
+that loses a short interval through rounding is rejected.
 
 For paired dates, linked shifts and timed subtree moves, both starting points
 and both displacements must lie strictly inside their proposal intervals.

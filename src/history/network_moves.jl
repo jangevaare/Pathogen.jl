@@ -37,7 +37,8 @@ amount as its acquisition. The former child inherits the incoming link
 and the former parent's children acquired strictly between the two dates.
 All other links stay in place. Both episodes must have acquired infection
 during follow-up and belong to hidden people. Invalid paths, links, or
-observations reject the proposal.
+observations reject the proposal. A swap that cannot restore the original
+dates in floating-point arithmetic also fails.
 
 Set `pair=(i,j)` to focus on a question about two specific people.
 Select one follow-up acquisition uniformly for each person. If either
@@ -81,8 +82,9 @@ function _pair_link(h, pair)
 end
 
 function _select_link(rng, h, links, people)
-  isempty(links) && return nothing
-  people === nothing && return rand(rng, links)
+  if people === nothing
+    return isempty(links) ? nothing : rand(rng, links)
+  end
   pair = _person_episodes(rng, h, people)
   pair === nothing && return nothing
   link = _pair_link(h, pair)
@@ -282,11 +284,15 @@ function _reverse_episodes(h, links, link, selected)
   dates = Dict{Int,Float64}()
   for e in h
     episode = get(selected, e.id, nothing)
-    if episode === parent
-      dates[e.id] = late + (e.time - early)
-    elseif episode === daughter
-      dates[e.id] = early + (e.time - late)
-    end
+    episode === parent || episode === daughter || continue
+    from, to = episode === parent ? (early,late) : (late,early)
+    offset = e.time - from
+    date = to + offset
+    # This swap is deterministic. Its inverse must recover even a
+    # tightly constrained onset after moving to a distant date.
+    isfinite(date) && from + (date - to) == e.time &&
+      isapprox(date - to, offset) || return nothing, links
+    dates[e.id] = date
   end
   proposed = _time_rewrite(h, dates)
   proposed === nothing && return nothing, links

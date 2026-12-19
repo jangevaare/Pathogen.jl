@@ -260,3 +260,44 @@ end
   @test Pathogen._person_episodes(rng,h,(2,3)) === nothing
   @test_throws ArgumentError Pathogen._person_episodes(rng,h,(1,4))
 end
+
+@testset "A focused reversal chooses among recurrent episodes" begin
+  g = DiseaseGraph(:SIS)
+  rates = (acquire=SourceRates(0.4,[0. 0.8; 0.8 0.]), recover=0.3)
+  m = EpidemicModel(TNILM,g,Population(DataFrame(id=1:2)),[:S,:S],(0.,8.),rates)
+  h = History(g,m.initial,m.window,[
+    Event(1,1,:acquire,1.), Event(2,2,:acquire,1.5),
+    Event(3,1,:recover,2.5), Event(4,2,:recover,3.),
+    Event(5,1,:acquire,3.5), Event(6,2,:acquire,4.5),
+    Event(7,1,:recover,6.), Event(8,2,:recover,7.)])
+  a,b,c,d = EpisodeID(1,1),EpisodeID(2,2),EpisodeID(1,5),EpisodeID(2,6)
+  z = [Transmission(a,nothing),Transmission(b,a),Transmission(c,nothing),Transmission(d,c)]
+  fit = MCMC(m)
+  start!(StableRNG(8),fit;history=h,sources=z)
+  draw = first(fit.markov_chains).current
+  work = LikelihoodWorkspace(m)
+  flip = ReverseTransmission(pair=(1,2))
+  # The test stream selects the last episode of each person. The
+  # selector has probability 1/4 of this choice in both directions.
+  change(x) = apply_move(PairTimeTestRNG([0.]),flip,fit.problem,x,work)
+  next = change(draw)
+  @test next.history.events[1:4] == h.events[1:4]
+  @test next.sources == [z[1],z[2],Transmission(d,nothing),Transmission(c,d)]
+  @test next.score ≈ replay(fit,next)
+  back = change(next)
+  @test back.history.events == h.events && back.sources == z
+  @test back.score ≈ draw.score
+  @test_throws ArgumentError Pathogen._select_link(StableRNG(8),History(g,m.initial,m.window),
+                                                   Transmission[],(1,3))
+end
+
+@testset "A reversal cannot round away a latent period" begin
+  g, T = DiseaseGraph(:SEIRS), 2.0^53
+  h = History(g,[:S,:S],(0.,T+8.),[Event(1,1,:acquire,1.), Event(2,1,:progress,3.9),
+                                      Event(3,2,:acquire,T), Event(4,2,:progress,T+2.)])
+  a,b = EpisodeID(1,1),EpisodeID(2,3)
+  z = [Transmission(a,nothing),Transmission(b,a)]
+  selected = Pathogen._episode_events(h,(a,b))
+  # The offset 2.9 would round to 2, putting onset at 3 on return.
+  @test first(Pathogen._reverse_episodes(h,z,z[2],selected)) === nothing
+end
