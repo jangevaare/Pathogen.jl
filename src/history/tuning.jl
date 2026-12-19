@@ -126,12 +126,17 @@ end
 # occurrence do not become spurious consecutive observed cases.
 function _batch_errors(x,batches)
   n, chains = size(x)
-  # Scale by the largest absolute value before taking differences. Dates
-  # can share a large offset, and their uncentred sums need not fit.
-  scale = 0.0
+  # Subtract a common calendar offset before scaling. For a range
+  # spanning zero, subtracting an endpoint could overflow instead.
+  lower, upper = Inf, -Inf
   for y in x
-    ismissing(y) || (scale = max(scale,abs(y)))
+    ismissing(y) && continue
+    lower, upper = min(lower,y), max(upper,y)
   end
+  lower > upper && return (mean=missing,occurrence=0.0,mcse=missing,
+                           occurrence_mcse=missing,flat=true,sparse=true)
+  origin = clamp(0.0,lower,upper)
+  scale = max(upper-origin,origin-lower)
   iszero(scale) && (scale = 1.0)
   total, used = 0.0, 0
   flat = false
@@ -144,13 +149,11 @@ function _batch_errors(x,batches)
       ismissing(first_value) && (first_value = y)
       changed |= y != first_value
       used += 1
-      total += y/scale
+      total += (y-origin)/scale
     end
     # An absent episode is not a second distinct observation of its date.
     flat |= !changed
   end
-  used > 0 || return (mean=missing,occurrence=0.0,mcse=missing,
-                       occurrence_mcse=missing,flat=true,sparse=true)
   center = total/used
   frequency = used/length(x)
   variation, presence = 0.0, 0.0
@@ -165,7 +168,7 @@ function _batch_errors(x,batches)
       for i in lo:hi
         y = x[i,c]
         ismissing(y) && continue
-        residual += y/scale-center
+        residual += (y-origin)/scale-center
         hits += 1
       end
       occupied += hits > 0
@@ -184,8 +187,15 @@ function _batch_errors(x,batches)
     v = max(v,between/(chains*(chains-1)))
     f = max(f,between_presence/(chains*(chains-1)))
   end
-  return (mean=center*scale,occurrence=frequency,mcse=sparse ? missing : sqrt(v)*scale,
-          occurrence_mcse=sqrt(f),flat=flat,sparse=sparse)
+  # Equal batch means can occur by chance, particularly for rare
+  # indicators. Treat differences at roundoff in the scaled range as
+  # unresolved too. Only known constants can win with zero pilot loss.
+  error = sqrt(v)*scale
+  mcse = sparse || (!flat && (sqrt(v) <= 8eps(Float64) || iszero(error))) ? missing : error
+  hit_error = used < length(x) && sqrt(f) <= 8eps(Float64) ? missing : sqrt(f)
+  estimate = clamp(muladd(center,scale,origin),lower,upper)
+  return (mean=estimate,occurrence=frequency,mcse=mcse,
+          occurrence_mcse=hit_error,flat=flat,sparse=sparse)
 end
 
 function _question_scale(fit::MCMC{DiseaseGraph},q)
@@ -223,23 +233,65 @@ function _question_scale(fit::MCMC{S},q) where S<:DiseaseStateSequence
   return 1.0
 end
 
-function _known_constant(problem::_CourseProblem,q,method)
-  return q.kind in (:ever,:episodes,:infectious) && q.time === nothing
+# Use observation bounds alone. A narrow window given the current
+# parents or the other dates can widen in the very next sweep.
+function _acquisition_bounds(p::_CourseProblem,i,ordinal)
+  p.starting_states[i] == State_S || return nothing
+  a, b = _onset_bounds(i,p.event_extents,p.event_observations)
+  isfinite(a) && isfinite(b) || return nothing
+  latent = p.event_extents.exposure
+  return latent === nothing ? (a,b) : (a-latent[2],b-latent[1])
+end
+
+function _acquisition_bounds(p::InferenceProblem,i,ordinal)
+  g = p.model.graph
+  # A transition ordinal only identifies an acquisition ordinal when
+  # that transition is the unique way an episode can begin.
+  count(t -> t.acquisition,g.transitions) == 1 || return nothing
+  for w in p.constraints
+    w.individual == i && w.occurrence == ordinal && transition(g,w.transition).acquisition &&
+      return (w.lower,w.upper)
+  end
+  return nothing
+end
+
+function _fixed_dates(p,q)
+  a = _acquisition_bounds(p,q.person,q.episode)
+  a === nothing && return false
+  q.kind === :date && return a[1] == a[2]
+  b = _acquisition_bounds(p,q.other,q.other_episode)
+  # The question is strictly earlier. A tie counts as false.
+  return b !== nothing && (a[2] < b[1] || a[1] >= b[2])
+end
+
+function _known_constant(p::_CourseProblem,q,method)
+  q.kind in (:date,:order) && return _fixed_dates(p,q)
+  q.kind in (:ever,:episodes,:infectious) || return false
+  q.time === nothing && return true
+  if q.kind === :infectious
+    obs, ext = p.event_observations, p.event_extents
+    if isfinite(obs.infection[q.person])
+      a,b = _onset_bounds(q.person,ext,obs)
+      a <= q.time < b && return false
+    end
+    if ext.removal !== nothing && isfinite(obs.removal[q.person])
+      a,b = _removal_report_bounds(q.person,ext,obs)
+      a <= q.time < b && return false
+    end
+    return true
+  end
+  limits = _acquisition_bounds(p,q.person,1)
+  return limits === nothing || q.time < limits[1] || q.time >= limits[2]
 end
 
 # A truly integrated one-person answer can be constant by construction.
 # Do not reward a sampled indicator merely for staying on one side.
 function _known_constant(problem::InferenceProblem,q,method)
   q.kind === :parameter && return false
-  if q.kind === :date
-    # An ordinal on a named transition need not be the same as an
-    # acquisition ordinal when several transitions can start an episode.
-    g = problem.model.graph
-    if count(t -> t.acquisition,g.transitions) == 1 &&
-       any(w -> w.individual == q.person && w.occurrence == q.episode &&
-                w.lower == w.upper && transition(g,w.transition).acquisition,problem.constraints)
-      return true
-    end
+  q.kind in (:date,:order) && _fixed_dates(problem,q) && return true
+  if q.kind === :ever
+    any(w -> w.individual == q.person && (q.time === nothing || w.upper <= q.time) &&
+             transition(problem.model.graph,w.transition).acquisition,problem.constraints) && return true
   end
   if q.kind === :source
     return method === :conditional && isempty(problem.hidden) && isempty(problem.priors) &&
@@ -295,7 +347,7 @@ function _pilot_error(fit,q,method,values,batches,seconds)
   v = _batch_errors(values,batches)
   flag = if ismissing(v.mean)
     :absent
-  elseif v.sparse
+  elseif v.sparse || ismissing(v.mcse) || ismissing(v.occurrence_mcse)
     :insufficient
   elseif v.flat
     _known_constant(fit.problem,q,method) ? :fixed : :flat
@@ -441,8 +493,11 @@ fraction whose paths receive no attempt in a chain during the measured sweeps.
 These figures exclude warmup. Inspect `result.comparisons`,
 `result.moves`, `result.timing` and `result.skipped`. A conditional mean
 requires the conditioning episode in at least two batches per chain.
-A flat chain or absent episode can prevent a ranking. In that case
-the first compatible choice is kept with a warning. Timings and short-run
+A flat chain or absent episode can prevent a ranking. Matching batch
+means for a varying answer or occurrence indicator also leave its error
+unresolved (`:insufficient`). Dates or orders fixed by observation bounds
+are constants. If no comparison is conclusive, the first compatible choice
+is kept with a warning. Timings and short-run
 errors can be noisy. Check mixing again on independent production draws.
 """
 function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
@@ -517,7 +572,7 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
   end
   best === nothing && throw(ArgumentError("No pilot could be run. Check the rate table or increase max_grid."))
   if !isfinite(best_loss)
-    push!(best.notes,"Pilot inconclusive. Check flat chains and missing episodes before trusting estimates.")
+    push!(best.notes,"Pilot inconclusive. Check for flat chains, missing episodes or identical batch means.")
   end
   if any(m -> m isa Union{ResamplePath,ConditionalPath},best.moves)
     fraction = _untouched(length(fit.problem.hidden),sweeps)

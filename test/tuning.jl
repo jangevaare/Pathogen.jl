@@ -5,7 +5,7 @@
   @test a.mean == 2.
   @test a.occurrence == .5
   @test a.mcse ≈ 1.
-  @test a.occurrence_mcse == 0.
+  @test ismissing(a.occurrence_mcse)  # half the rows in every batch
   # Complete disagreement between two otherwise flat chains.
   v = Pathogen._batch_errors([zeros(4) ones(4)],2)
   @test v.mcse == .5
@@ -107,6 +107,11 @@ end
   wide = Pathogen._batch_errors(reshape([1.e308,0.8e308,1.1e308,0.9e308],4,1),2)
   @test wide.mean ≈ .95e308
   @test wide.mcse ≈ .05e308
+  # Moving day zero on the calendar cannot remove batch variation.
+  for baseline in (-2.0^52,0.0,2.0^52)
+    dates = reshape(baseline .+ (0:7),8,1)
+    @test Pathogen._batch_errors(dates,2).mcse ≈ 2.
+  end
   # Conditional and sampled estimators can be best for different questions.
   options = [[(error=.01, seconds=1.),(error=.1,seconds=.7)],
              [(error=.01, seconds=3.),(error=.01,seconds=.6)]]
@@ -121,6 +126,13 @@ end
   rng = StableRNG(120)
   start!(rng,fit;history=History(m.graph,m.initial,m.window))
   q = InferenceQuestion(:ever,1;estimator=:draw)
+  # Equal batch counts for a changing indicator do not establish precision.
+  hits = reshape([1.,0.,0.,0.,1.,0.,0.,0.],8,1)
+  dates = reshape(Union{Missing,Float64}[1.,missing,missing,missing,3.,missing,missing,missing],8,1)
+  for (question,values) in ((q,hits),(InferenceQuestion(:date,1),dates))
+    item = Pathogen._pilot_error(fit,question,:draw,values,2,1.)
+    @test item.flag === :insufficient && isinf(item.error)
+  end
   comparison = tune_sampler(rng,fit,q;warmup=0,sweeps=8,batches=2,
                             strategies=[:conditional,:forward],max_grid=2)
   @test comparison.skipped.strategy == [:conditional]
@@ -191,6 +203,9 @@ end
   @test trial.comparisons.trace == [:fixed,:varying]
   @test trial.comparisons.estimate[1] == 0.5
 
+  @test Pathogen._known_constant(fit.problem,InferenceQuestion(:ever,1),:draw)
+  @test !Pathogen._known_constant(fit.problem,InferenceQuestion(:episodes,1),:draw)
+
   # An identity callback is invariant but cannot estimate this rate.
   keep(rng,ll,x) = x
   stuck = tune_sampler(rng,fit,rate;risk_update=keep,warmup=2,sweeps=6,batches=2)
@@ -198,4 +213,53 @@ end
   @test stuck.comparisons.trace == [:flat]
   iterate!(rng,fit,2,stuck.plan)
   @test first(fit.markov_chains).current.parameters.gamma == 0.7
+end
+
+@testset "Pilot uses report bounds without conditioning on a current parent" begin
+  pop = Population(DataFrame(id=1:2))
+  unit(p,pop,i) = 1.0
+  rf = RiskFunctions{SI}((p,pop,i) -> p[1],unit,(p,pop,i,j) -> 0.0,unit)
+  empty = UnivariateDistribution[]
+  priors = RiskPriors{SI}(UnivariateDistribution[Uniform(.75,1.25)],empty,empty,empty)
+  obs = EventObservations{SI}(ILM,[2.,4.])
+  fit = MCMC(obs,EventExtents{SI}(0.),pop,rf,priors)
+  rng = StableRNG(96)
+  start!(rng,fit;attempts=1,progress=false)
+  date = InferenceQuestion(:date,1)
+  order = InferenceQuestion(:order,1,2)
+  rate = InferenceQuestion(:parameter,:ϵ₁)
+  result = tune_sampler(rng,fit,date,order,rate;strategies=[:course],warmup=0,sweeps=32,batches=4)
+  @test result.ranked
+  @test result.comparisons.trace == [:fixed,:fixed,:varying]
+  @test result.comparisons.estimate[1:2] == [2.,1.]
+  bounded = MCMC(obs,EventExtents{SI}(1.),pop,rf,priors)
+  @test Pathogen._known_constant(bounded.problem,order,:draw)
+  @test !Pathogen._known_constant(bounded.problem,date,:draw)
+  for kind in (:ever,:episodes,:infectious)
+    @test !Pathogen._known_constant(bounded.problem,InferenceQuestion(kind,1;time=1.),:draw)
+    @test Pathogen._known_constant(bounded.problem,InferenceQuestion(kind,1;time=2.),:draw)
+  end
+  latent = RiskFunctions{SEI}((p,pop,i) -> p[1],unit,(p,pop,i,j) -> 0.0,unit,unit)
+  lp = RiskPriors{SEI}(UnivariateDistribution[Uniform(.75,1.25)],empty,empty,empty,empty)
+  sei = MCMC(EventObservations{SEI}(ILM,[2.,4.]),EventExtents{SEI}(1.,0.),pop,latent,lp)
+  @test !Pathogen._known_constant(sei.problem,date,:draw)
+  @test Pathogen._known_constant(sei.problem,InferenceQuestion(:infectious,1;time=1.),:draw)
+end
+
+@testset "Tied removal reports keep the ordinary date pilots available" begin
+  pop = Population(DataFrame(id=1:2))
+  unit(p,pop,i) = 1.0
+  rf = RiskFunctions{SIR}((p,pop,i) -> p[1],unit,(p,pop,i,j) -> 0.0,unit,unit)
+  priors = RiskPriors{SIR}(UnivariateDistribution[Uniform(.75,1.25)],
+                           (UnivariateDistribution[] for _ in 1:4)...)
+  obs = EventObservations{SIR}(ILM,[2.,2.],[4.,4.])
+  fit = MCMC(obs,EventExtents{SIR}(1.,0.),pop,rf,priors)
+  q = InferenceQuestion(:order,1,2)
+  @test_throws ArgumentError sampling_plan(fit,q;strategy=:paired)
+  rng = StableRNG(96)
+  start!(rng,fit;attempts=1,progress=false)
+  pilot = tune_sampler(rng,fit,q;warmup=0,sweeps=8,batches=2)
+  @test pilot.timing.strategy == [:course,:narrow,:wide]
+  iterate!(rng,fit,2,pilot.plan;progress=false)
+  @test all(d -> replay(fit,d) ≈ d.score, first(fit.markov_chains).draws)
 end

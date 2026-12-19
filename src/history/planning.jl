@@ -386,6 +386,19 @@ function _course_pairs(fit)
   ext.infection[1] < ext.infection[2] || return false
   all(b -> b === nothing || 0 <= b[1] <= b[2] < Inf,
       (ext.infection,ext.exposure,ext.removal)) || return false
+  # Graph moves need distinct dates. The compact course can condition
+  # on ties, including two exact removals that no date batch can separate.
+  if obs.removal !== nothing
+    fixed = Set{Float64}()
+    for i in eachindex(obs.removal)
+      isfinite(obs.removal[i]) || continue
+      a,b = _removal_report_bounds(i,ext,obs)
+      a == b || continue
+      a in fixed && return false
+      push!(fixed,a)
+    end
+  end
+  all(mc -> allunique([e.time for e in mc.current.history]),fit.markov_chains) || return false
   return count(i -> isfinite(obs.infection[i]) && fit.starting_states[i] === State_S,
                eachindex(obs.infection)) >= 2
 end
