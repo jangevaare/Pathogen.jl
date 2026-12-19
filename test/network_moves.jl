@@ -201,6 +201,19 @@ end
   end
 end
 
+# Select a specified root and parent and supply the continuous proposal
+# and acceptance draws. This tests the same rare reattachment on every RNG.
+struct SubtreeTestRNG <: AbstractRNG
+  root::Int
+  source::EpisodeID
+  draws::Vector{Float64}
+end
+Random.rand(rng::SubtreeTestRNG) = popfirst!(rng.draws)
+Random.rand(rng::SubtreeTestRNG, indices::Base.OneTo{Int}) = indices[rng.root]
+function Random.rand(rng::SubtreeTestRNG, parents::Vector{Union{Nothing,EpisodeID}})
+  return parents[findfirst(==(rng.source), parents)]
+end
+
 @testset "Genetic correction for time and subtree moves" begin
   fit, h, links, a, b, a2, e = subtree_fixture(PhyloILM)
   draw = operator_draw(fit, h, links)
@@ -208,13 +221,37 @@ end
   timed = operator_try(EventTimeGibbs(), fit, draw, 19555, 48)
   @test any(next -> next.history.events != h.events && next.score.genetic != draw.score.genetic, timed)
   @test all(next -> next.sources == links && operator_scores_match(next.score, replay(fit, next)), timed)
-  attached = operator_try(SubtreeMove(width=0.2), fit, draw, 19556, 48)
-  @test any(attached) do next
-    p = operator_parents(next.sources)
-    next.history.events != h.events && p[b] !== a && p[a2] === b && p[e] === a2 &&
-      next.score.genetic != draw.score.genetic
+  # Move B and its two descendants back 0.21875 and attach B to the
+  # fourth person, just before they clear infection. Five dates move.
+  move = SubtreeMove(width=0.4)
+  parent = EpisodeID(4,0)
+  forward(u) = SubtreeTestRNG(2, parent, [0.03125/0.65; fill(0.5,5); u])
+  backward(u) = SubtreeTestRNG(2, a, [0.25/0.43125; fill(0.5,5); u])
+  work = LikelihoodWorkspace(fit.problem.model)
+  next = apply_move(forward(0.), move, fit.problem, draw, work)
+  @test work.outcome === :accepted
+  @test operator_dates(next.history)[b.id] == 1.03125
+  p = operator_parents(next.sources)
+  @test p[b] === parent && p[a2] === b && p[e] === a2
+  @test next.score.genetic != draw.score.genetic
+  @test operator_scores_match(next.score, replay(fit, next))
+  back = apply_move(backward(0.), move, fit.problem, next, work)
+  @test back.sources == links && back.history.events == h.events
+  @test operator_scores_match(back.score, draw.score)
+
+  # Use fresh scores and the interval lengths and parent counts
+  # established above. Probe either side of the smaller acceptance
+  # probability to detect a missing or inverted correction.
+  ratio = exp(sum(replay(fit,next)) - sum(replay(fit,draw))) * (0.65/0.43125) * (4/3)
+  threshold = min(ratio,1/ratio)
+  @test 0 < threshold < 1
+  proposal, old = ratio < 1 ? (forward, draw) : (backward, next)
+  for (u, expected) in ((threshold*0.9999, :accepted), (threshold+(1-threshold)*0.0001, :rejected))
+    result = apply_move(proposal(u), move, fit.problem, old, work)
+    @test work.outcome === expected
+    @test operator_scores_match(result.score, replay(fit, result))
+    @test (result === old) == (expected === :rejected)
   end
-  @test all(next -> operator_scores_match(next.score, replay(fit, next)), attached)
 end
 
 @testset "Temporary sources change marginalized dates" begin

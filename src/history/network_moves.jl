@@ -196,17 +196,47 @@ function _translation_bounds(problem, h, selected, width)
   return lower, upper
 end
 
-function _shifted_history(h, direction, displacement)
+# A Float64 date stands for the interval of real times rounding to it.
+# At a power of two the two halves need not have the same width.
+_time_offsets(x) = ((prevfloat(x)-x)/2, (nextfloat(x)-x)/2)
+
+# TwoSum recovers the low part of the displacement before adding u.
+# Return both the rounded destination and its offset for the inverse.
+function _move_date(x, d, u)
+  s = x + d
+  b = s - x
+  low = (x - (s-b)) + (d-b)
+  r = low + u
+  y = s + r
+  return y, (s-y) + r
+end
+
+# Lift each stored date to a uniform point in its rounding interval.
+# The interval width in the probability of the stored date cancels
+# the offset density. Translation then has unit Jacobian. Requiring
+# y-d == x without the offset can favour dates of coarser precision.
+function _translated_date(rng, x, d)
+  l, r = _time_offsets(x)
+  isfinite(r-l) || return nothing
+  u = rng === nothing ? 0.0 : l + (r-l)*rand(rng)
+  l < u < r || return nothing
+  y, v = _move_date(x, d, u)
+  isfinite(y) && isapprox(y-x,d) && y != x || return nothing
+  a, b = _time_offsets(y)
+  isfinite(b-a) && a < v < b || return nothing
+  back, w = _move_date(y, -d, v)
+  back == x && l < w < r || return nothing
+  return y
+end
+
+function _shifted_history(h, direction, displacement, rng)
   dates = Dict{Int,Float64}()
   geometry = Tuple{Float64,Float64}[]
   for e in h
     sign = direction(e.id)
     sign == 0 && continue
-    t = e.time + sign * displacement
-    isfinite(t) && t != e.time || return nothing
-    # A round trip can preserve a large calendar date to relative
-    # precision and still destroy a short latent period or serial gap.
-    isapprox(t - sign*displacement, e.time; atol=eps(Float64), rtol=sqrt(eps(Float64))) || return nothing
+    t = _translated_date(rng,e.time,sign*displacement)
+    t === nothing && return nothing
     push!(geometry, (sign * e.time, sign * t))
     dates[e.id] = t
   end
@@ -223,8 +253,8 @@ function _shifted_history(h, direction, displacement)
   return _time_rewrite(h, dates)
 end
 
-function _translated_history(h, selected, shift)
-  return _shifted_history(h, id -> haskey(selected, id) ? 1 : 0, shift)
+function _translated_history(h, selected, shift, rng=nothing)
+  return _shifted_history(h, id -> haskey(selected, id) ? 1 : 0, shift, rng)
 end
 
 # The remaining feasibility checks can reject parts of this structural
@@ -246,7 +276,7 @@ end
 
 function _draw_translation(rng, problem, h, selected, width)
   bounds = path -> _translation_bounds(problem, path, selected, width)
-  return _draw_shift(rng, h, bounds, d -> _translated_history(h, selected, d))
+  return _draw_shift(rng, h, bounds, d -> _translated_history(h, selected, d, rng))
 end
 
 function apply_move(rng, move::LinkedShift, problem, draw, work)

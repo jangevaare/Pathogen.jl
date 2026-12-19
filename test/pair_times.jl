@@ -7,6 +7,10 @@ Random.rand(rng::PairTimeTestRNG) = popfirst!(rng.tape)
 Random.rand(::PairTimeTestRNG, links::Vector{Transmission}) = last(links)
 Random.rand(::PairTimeTestRNG, ids::Vector{EpisodeID}) = last(ids)
 
+# Between the common displacement and any source or acceptance draws
+# there is one independent rounding offset per moved date.
+time_tape(d, tail...; n=2) = PairTimeTestRNG([d; fill(0.5,n); Float64[tail...]])
+
 @testset "Paired time geometry and path constraints" begin
   g = DiseaseGraph(:SEIRS)
   initial, window = [:S, :S, :E], (0.0, 5.0)
@@ -28,7 +32,7 @@ Random.rand(::PairTimeTestRNG, ids::Vector{EpisodeID}) = last(ids)
   direction = Pathogen._pair_time_direction(h, pair, :gap)
   @test direction == Dict(31 => 1, 3 => 1, 21 => -1, 44 => -1)
   @test Pathogen._pair_time_bounds(problem, h, pair, direction, gap.width) == (-0.5, 1.0)
-  forward, correction = Pathogen._draw_pair_times(PairTimeTestRNG([0.75]), gap, problem, h, pair)
+  forward, correction = Pathogen._draw_pair_times(time_tape(0.75;n=4), gap, problem, h, pair)
   dates(h) = Dict(e.id => e.time for e in h)
   old, moved = dates(h), dates(forward)
   @test moved[21] < moved[31]
@@ -40,7 +44,7 @@ Random.rand(::PairTimeTestRNG, ids::Vector{EpisodeID}) = last(ids)
   @test Pathogen._pair_time_history(forward, direction, -0.625).events == h.events
   @test Pathogen._pair_time_history(h, direction, 0.5) === nothing
   @test all(moved[id] == old[id] for id in keys(old) if !haskey(direction, id))
-  shifted, correction = Pathogen._draw_pair_times(PairTimeTestRNG([0.25]), translation,
+  shifted, correction = Pathogen._draw_pair_times(time_tape(0.25;n=4), translation,
                                                   problem, h, pair)
   @test correction ≈ 0
   @test dates(shifted)[21] - dates(shifted)[31] ≈ old[21] - old[31]
@@ -104,7 +108,7 @@ end
     fit, old, (a, b, c) = pair_time_fixture(family)
     work = LikelihoodWorkspace(fit.problem.model)
     # In the TNILM only, draw the remaining parent from its conditional law.
-    tape(x,u) = PairTimeTestRNG(family === TNILM ? [x,0.25,u] : [x,u])
+    tape(x,u) = family === TNILM ? time_tape(x,0.25,u) : time_tape(x,u)
     forward = tape(0.8,0.0)
     next = apply_move(forward, move, fit.problem, old, work)
     @test work.outcome === :accepted
@@ -137,7 +141,7 @@ end
   move = PairTimeMove(:gap; linked=true, width=0.75)
   fit, draw, _ = pair_time_fixture(TNILM; reverse_weight=0.0)
   work = LikelihoodWorkspace(fit.problem.model)
-  proposed = apply_move(PairTimeTestRNG([0.8, 0.25]), move, fit.problem, draw, work)
+  proposed = apply_move(time_tape(0.8,0.25), move, fit.problem, draw, work)
   @test proposed === draw
   @test work.outcome === :infeasible
 end
@@ -158,14 +162,14 @@ end
     links = [Transmission(e,a),Transmission(a,c),Transmission(b,a)]
     start!(StableRNG(17),fit;history=h,sources=links)
     draw = first(fit.markov_chains).current
-    next = apply_move(PairTimeTestRNG([.8,0.]),move,fit.problem,draw,work)
+    next = apply_move(time_tape(.8,0.),move,fit.problem,draw,work)
     if t < 1.
       # Moving A to 1.0 leaves its child at 0.9 without its source.
       @test next === draw && work.outcome === :infeasible
     else
       @test next.sources == [Transmission(e,a),Transmission(b,c),Transmission(a,b)]
       @test next.score ≈ replay(fit,next)
-      back = apply_move(PairTimeTestRNG([1/6,0.]),move,fit.problem,next,work)
+      back = apply_move(time_tape(1/6,0.),move,fit.problem,next,work)
       @test back.sources == links && back.history.events == h.events
       @test back.score ≈ replay(fit,draw)
     end
@@ -224,9 +228,64 @@ end
   move = PairTimeMove(:translate; width=width)
   # 1.75 ulps rounds to the window endpoint. A one-ulp move is reversible.
   for (u, blocked) in ((0.9375,true), (0.75,false))
-    @test (first(Pathogen._draw_pair_times(PairTimeTestRNG([u]),move,p,h,pair)) === nothing) == blocked
-    @test (first(Pathogen._draw_translation(PairTimeTestRNG([u]),p,h,selected,width)) === nothing) == blocked
+    @test (first(Pathogen._draw_pair_times(time_tape(u),move,p,h,pair)) === nothing) == blocked
+    @test (first(Pathogen._draw_translation(time_tape(u),p,h,selected,width)) === nothing) == blocked
   end
+end
+
+@testset "Moving between different date precisions" begin
+  # The same continuous time density covers twice as much time per
+  # stored date above 2 as just below it. Translating four equally
+  # spaced points in a cell near 2.5 splits them evenly across two cells
+  # near 1.75. Each of those cells returns to the original date.
+  # At 1.75 the midpoint between two dates can be reached by a
+  # displacement smaller than 1 in magnitude from a date near 2.5.
+  x = 2.5
+  d = nextfloat(-0.75)
+  targets = Float64[]
+  for u in (-0.375,-0.125,0.125,0.375)
+    y,v = Pathogen._move_date(x,d,u*eps(x))
+    back,w = Pathogen._move_date(y,-d,v)
+    @test back == x && w == u*eps(x)
+    push!(targets,y)
+  end
+  @test targets == [1.75,1.75,nextfloat(1.75),nextfloat(1.75)]
+end
+
+@testset "An epoch offset cannot hide a missing inverse displacement" begin
+  t = 2.0^30
+  tick = eps(t)
+  g = DiseaseGraph(SI)
+  h = History(g,[:S,:S],(t-200.,t+200.),
+              [Event(1,1,:infection,nextfloat(t-100.)),Event(2,2,:infection,t)])
+  m = EpidemicModel(ILM,g,Population(DataFrame(id=1:2)),h.initial,h.window,(infection=0.5,))
+  problem = MCMC(m).problem
+  pair = (EpisodeID(1,1),EpisodeID(2,2))
+  move = PairTimeMove(:translate; width=2tick)
+  # The first date moves by 1.5 ticks and the other by one. A reverse
+  # step must exceed 1.25 ticks for one and be at most 1.25 for the other.
+  a,_ = Pathogen._draw_pair_times(time_tape(27/32),move,problem,h,pair)
+  @test a === nothing
+  # A common one-tick displacement, and its inverse, remain available.
+  b,_ = Pathogen._draw_pair_times(time_tape(0.75),move,problem,h,pair)
+  @test b !== nothing
+  c,_ = Pathogen._draw_pair_times(time_tape(0.25),move,problem,b,pair)
+  @test c.events == h.events
+
+  # With a much wider displacement the rounding error can be small
+  # compared with both the displacement and the dates. The reverse
+  # offsets restore both original times even across the change of spacing.
+  wide = PairTimeMove(:translate; width=32.)
+  d = 16 + 11tick/8
+  u = (32+d)/64
+  rng = PairTimeTestRNG([u,0.5,1/3])
+  shifted,w = Pathogen._draw_pair_times(rng,wide,problem,h,pair)
+  @test [e.time - f.time for (e,f) in zip(shifted,h)] == [16+1.5tick,16+tick]
+  @test shifted.events[2].time - d != t
+  rng = PairTimeTestRNG([1-u,0.25,0.875])
+  restored,rw = Pathogen._draw_pair_times(rng,wide,problem,shifted,pair)
+  @test restored.events == h.events
+  @test w == -rw
 end
 
 @testset "Keep the people in a comparison fixed when order changes" begin

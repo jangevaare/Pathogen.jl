@@ -16,6 +16,9 @@ the bounds imposed by each person's other events, and `±width`.
 Metropolis–Hastings uses the interval length in each direction and the
 change in the score, including observations and sequence evidence.
 An exact date in either moved part prevents the pair from moving.
+A shift accounts for floating-point rounding of each date and checks
+that the reverse shift can restore it. Use times relative to a nearby
+origin if a desired shift is tiny on the scale of the calendar.
 
 By default both acquisitions are chosen uniformly from the hidden
 paths and source assignments are redrawn where retained. With
@@ -114,14 +117,14 @@ function _pair_time_bounds(problem, h, pair, direction, width)
   return lower, upper
 end
 
-function _pair_time_history(h, direction, displacement)
-  return _shifted_history(h, id -> get(direction, id, 0), displacement)
+function _pair_time_history(h, direction, displacement, rng=nothing)
+  return _shifted_history(h, id -> get(direction, id, 0), displacement, rng)
 end
 
 function _draw_pair_times(rng, move, problem, h, pair)
   direction = _pair_time_direction(h, pair, move.mode)
   bounds = path -> _pair_time_bounds(problem, path, pair, direction, move.width)
-  return _draw_shift(rng, h, bounds, d -> _pair_time_history(h, direction, d))
+  return _draw_shift(rng, h, bounds, d -> _pair_time_history(h, direction, d, rng))
 end
 
 function _pair_link_log(m, h, p, link)

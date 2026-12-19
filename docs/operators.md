@@ -132,6 +132,18 @@ A shift that rounds onto a boundary is rejected. If a supplied date is exactly o
 a window boundary, use an individual time move to draw an interior date
 before translating the group. Exact pins stay fixed.
 
+A computer stores a date as the nearest floating-point number. Two
+dates a few hours apart can have different precision. A group shift
+draws an independent uniform offset inside each date's rounding interval,
+translates the resulting points and checks the inverse with the
+destination offsets. Under the continuous approximation, the probability
+mass of a stored date is its density times the interval width. The
+uniform offset contributes the reciprocal width. These factors cancel
+and translation preserves volume. A failed round trip or a collapsed
+gap leads to rejection. For very large calendar dates, work in time
+since a nearby origin. An individual move can also help if a rounding
+interval is too small to represent, as at time zero.
+
 These moves use the full Metropolis–Hastings target in a TNILM or
 PhyloILM. A genetic edit keeps sample collection dates and derives their
 episode associations and the sequence likelihood from the proposed paths and
