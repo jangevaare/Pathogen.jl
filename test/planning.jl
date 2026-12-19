@@ -101,6 +101,10 @@ end
     fit = MCMC(m;hidden=[2,3],priors=priors,parameters=p)
     plan = sampling_plan(fit,order,source,parameter)
     @test plan.strategy === :linked
+    localplan = sampling_plan(fit,order,source;strategy=:focused)
+    @test :focused in Pathogen._pilot_strategies(fit,(order,source),nothing)
+    @test length(localplan.moves) == length(plan.moves) + 2
+    @test any(move -> move isa ConditionalPath,localplan.moves)
     @test any(x -> x isa WithSources,plan.moves) == (family === ILM)
     @test any(x -> x isa ConditionalPath,plan.moves)
     @test count(x -> x isa RateGibbs,plan.moves) == 2
@@ -132,6 +136,11 @@ end
 
   total = EpidemicModel(ILM,g,pop,states,t,(acquire=0.5,recover=0.5))
   @test sampling_plan(MCMC(total),order).strategy === :paired
+  extras = sampling_plan(MCMC(total),order;strategy=:focused).moves[end-1:end]
+  @test all(m -> m isa PairTimeMove && !m.linked && m.pair == (2,3),extras)
+  @test_throws ArgumentError sampling_plan(MCMC(total),order,InferenceQuestion(:order,1,3);
+                                           strategy=:focused)
+  @test_throws ArgumentError sampling_plan(MCMC(total;hidden=[1,2]),order;strategy=:focused)
   for W0 in (zeros(3,3),spzeros(3,3))
     imports = EpidemicModel(TNILM,g,pop,states,t,(acquire=SourceRates(.5,W0),recover=.25))
     @test sampling_plan(MCMC(imports),order).strategy === :paired
@@ -195,6 +204,10 @@ end
   @test_throws ArgumentError sampling_plan(fit;strategy=:course,reversals=1)
   @test plan.strategy === :sir
   @test first(plan.moves).reversals == 2
+  localplan = sampling_plan(fit,InferenceQuestion(:order,2,3);strategy=:focused)
+  @test last(localplan.options.extra_moves).pair == (2,3)
+  @test localplan.options.extra_moves[4].width ≈ first(localplan.moves)/5
+  @test :focused in Pathogen._pilot_strategies(fit,localplan.questions,nothing)
   @test sampling_plan(fit;strategy=:course).options.event_batches == 1
   @test sampling_plan(fit;strategy=:wide,event_batches=3).options.event_batches == 3
   @test_throws ArgumentError sampling_plan(fit;strategy=:course,event_batches=0)

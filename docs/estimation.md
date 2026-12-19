@@ -121,6 +121,24 @@ share a calculation. The pilot counts that time once. If only one path
 is unknown and every parameter is fixed, integrating over that path gives
 the same status probabilities on every draw.
 
+### When two particular people matter
+
+If you ask whether person 22 was infected before person 83, a uniform
+choice of transmission link may rarely visit that pair in a large roster.
+For a single pair in order or source questions, `tune_sampler` also tries
+`strategy=:focused` where supported. This schedule keeps the general
+moves and adds a joint date shift and a reversal for the named people.
+A graph with only total hazards uses a paired date shift and a signed
+gap instead. In a one-pass fit the extra shift has a width of one fifth
+of the batch proposal's standard deviation. This is a starting scale for
+the comparison. It is fixed during production.
+
+After reinfection these moves choose one follow-up acquisition per person
+uniformly. A missing episode or an absent required link means a skipped
+proposal. Use `move_diagnostics` to check actual changes. Frequent switches
+can coexist with disagreement about the calendar dates or the genetic
+clock. Inspect these separately.
+
 ## Limit memory in longer runs
 
 After warmup, use `rows = question_draws!(rng, fit, 1000, pilot.plan)`

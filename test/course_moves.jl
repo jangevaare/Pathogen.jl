@@ -29,6 +29,11 @@ Pathogen.apply_move(rng, ::InterruptReportMove, problem, draw, work) = error("In
       @test (first(pair.options.extra_moves) isa WithSources) == (family === ILM)
       iterate!(rng,fit,3,pair;progress=false)
       iterate!(rng,fit,3,sampling_plan(fit;strategy=:paired);progress=false)
+      ids = findall(i -> states[i] === State_S && isfinite(obs.infection[i]),eachindex(states))
+      order = InferenceQuestion(:order,ids[1],ids[2])
+      focus = sampling_plan(fit,order;strategy=:focused)
+      @test length(focus.options.extra_moves) == 5
+      iterate!(rng,fit,3,focus;progress=false)
     end
     # Resume with ordinary batch moves and check the restored source terms.
     iterate!(rng, fit, 2, 0.1; event_batches=1, progress=false)

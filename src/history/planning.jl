@@ -191,6 +191,33 @@ function _plan_parameters(problem,notes,risk_update)
   return steps
 end
 
+# Choose the people once from the questions and fixed study inputs.
+# Choosing only among currently present or linked cases would change
+# the probability of selecting the pair after a path edit.
+function _question_pair(qs, eligible)
+  pair = nothing
+  for q in qs
+    q.kind in (:order,:source) && q.other > 0 || continue
+    eligible(q.person) && eligible(q.other) || continue
+    candidate = minmax(q.person,q.other)
+    pair === nothing || pair == candidate || return nothing
+    pair = candidate
+  end
+  return pair
+end
+
+_graph_focus(problem,qs) = _question_pair(qs,i -> i in problem.hidden)
+_course_focus(fit,qs) = _question_pair(qs,i -> fit.starting_states[i] === State_S &&
+                                              isfinite(fit.event_observations.infection[i]))
+
+function _focused_steps(pair,linked,notes; width=Inf)
+  pair === nothing && throw(ArgumentError(
+    "Use :focused for order or source questions about one pair of people with movable dates."))
+  push!(notes,"Try two additional moves for people $(pair[1]) and $(pair[2]). Keep the general moves for everyone.")
+  translation = PairTimeMove(:translate; linked=linked, pair=pair, width=width)
+  return (translation, linked ? ReverseTransmission(pair=pair) : PairTimeMove(:gap;pair=pair))
+end
+
 function _plan_paths(problem,questions,strategy,notes,max_grid)
   m = problem.model
   n = length(problem.hidden)
@@ -222,7 +249,7 @@ function _plan_paths(problem,questions,strategy,notes,max_grid)
     push!(notes,"Every history is fixed. Status estimates describe the supplied histories.")
     return strategy,()
   end
-  strategy in (:dates,:conditional,:forward,:paired,:linked) ||
+  strategy in (:dates,:conditional,:forward,:paired,:linked,:focused) ||
     throw(ArgumentError("Unknown strategy for hidden histories"))
   steps = ()
   if fixed
@@ -238,22 +265,24 @@ function _plan_paths(problem,questions,strategy,notes,max_grid)
     end
     push!(notes,"One path attempt per sweep selects one of $n hidden people uniformly.")
   else
-    strategy in (:paired,:linked,:dates) ||
+    strategy in (:paired,:linked,:focused,:dates) ||
       throw(ArgumentError("Legacy follow-up conditions on a fixed event set"))
     width = max((m.window[2]-m.window[1])/20,nextfloat(0.0))
     steps = (ShiftEventTime(width),)
     push!(notes,"Legacy follow-up keeps the event count and case roster fixed.")
   end
-  if strategy in (:paired,:linked)
+  if strategy in (:paired,:linked,:focused)
     paired || throw(ArgumentError("Pair moves need at least two hidden people and an acquisition transition"))
-    if strategy === :paired
-      steps = (steps...,PairTimeMove(:translate),PairTimeMove(:gap))
+    linked = strategy === :linked || (strategy === :focused && _linked_possible(m))
+    extra = strategy === :focused ? _focused_steps(_graph_focus(problem,questions),linked,notes) : ()
+    if !linked
+      steps = (steps...,PairTimeMove(:translate),PairTimeMove(:gap),extra...)
       push!(notes,"Move dates together and separately change which acquisition came first.")
     else
       _require_sources(m)
       augment(move) = m isa EpidemicModel{ILM} ? WithSources(move) : move
       steps = (steps...,augment(LinkedShift()),augment(PairTimeMove(:gap;linked=true)),
-               augment(ReverseTransmission()))
+               augment(ReverseTransmission()),map(augment,extra)...)
       if m isa EpidemicModel{PhyloILM}
         steps = (steps...,SubtreeMove())
       end
@@ -316,6 +345,10 @@ into shuffled batches of about ten to limit simultaneous proposals. Pass
 a positive `event_batches` to choose the number of batches. The SIR Gibbs
 updates handle individual dates and do not use batches.
 
+For a single pair of people in order or source questions, `:focused`
+keeps the broad moves and adds two attempts on that pair each sweep.
+Both people need movable paths. For recurrent disease, the extra moves
+choose an acquisition per person uniformly across follow-up episodes.
 One-pass fits with at least two follow-up acquisitions and finite bounds
 can add `:paired` or `:linked` to the random walk by selecting that
 strategy. These extra moves need distinct dates and a nonzero range of
@@ -385,7 +418,7 @@ function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
   choice = strategy === :auto ? (sir && small ? :sir : :course) : strategy
   strategy === :auto && sir && !small &&
     push!(notes,"The dense SIR rate table would exceed 64 MiB. Request :sir explicitly if memory permits.")
-  choice in (:sir,:sir_dates,:course,:narrow,:wide,:joint,:coupled,:paired,:linked) ||
+  choice in (:sir,:sir_dates,:course,:narrow,:wide,:joint,:coupled,:paired,:linked,:focused) ||
     throw(ArgumentError("Unknown one-pass strategy"))
   choice === :joint && (M !== PhyloILM || risk_update !== nothing) &&
     throw(ArgumentError("Use :joint only in a genetic fit with a joint parameter proposal"))
@@ -420,11 +453,15 @@ function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
     if M === PhyloILM
       options = merge(options,(split_parameters=choice !== :joint,DA_couple=choice === :coupled))
     end
-    if choice in (:linked,:paired)
+    if choice in (:linked,:paired,:focused)
       _course_pairs(fit) || throw(ArgumentError(
         "Use finite, nonnegative report bounds and two movable acquisitions. Exact ties need batch proposals."))
-      if choice === :linked
-        extra = (LinkedShift(),PairTimeMove(:gap;linked=true),ReverseTransmission())
+      if choice in (:linked,:focused)
+        # The general linked shifts already explore the whole interval.
+        # For this pair, try a local shift on a smaller fixed scale.
+        pair = choice === :focused ?
+          _focused_steps(_course_focus(fit,questions),true,notes; width=max(nextfloat(0.),proposal/5)) : ()
+        extra = (LinkedShift(),PairTimeMove(:gap;linked=true),ReverseTransmission(),pair...)
         M === ILM && (extra = map(WithSources,extra))
         push!(notes,"Add a linked shift, signed gap and transmission reversal after the date batches.")
         M === ILM && push!(notes,"Each linked move uses temporary parents.")

@@ -265,6 +265,7 @@ function _pilot_strategies(fit::MCMC{DiseaseGraph},qs,risk_update)
      any(t -> t.acquisition,problem.model.graph.transitions)
     push!(choices,:paired)
     _linked_possible(problem.model) && push!(choices,:linked)
+    _graph_focus(problem,qs) === nothing || push!(choices,:focused)
   end
   return choices
 end
@@ -284,6 +285,7 @@ function _pilot_strategies(fit::MCMC{S,M},qs,risk_update) where {S<:DiseaseState
     if _course_pairs(fit)
       M === ILM && push!(choices,:paired)
       push!(choices,:linked)
+      _course_focus(fit,qs) === nothing || push!(choices,:focused)
     end
   end
   return choices
