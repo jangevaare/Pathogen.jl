@@ -60,7 +60,10 @@ function _build_profile(old, m, h, p, q=nothing)
   reuse = old isa _RateProfile && old.model === m
   spec = reuse ? old.basis : _rate_basis(m)
   spec === nothing && return nothing
-  _positive_inputs(spec.variables,p) || return nothing
+  # Coefficients are independent of the formula variables. A supported
+  # initial state can put one of them exactly at zero. Evaluating the
+  # log profile itself still requires an interior parameter vector.
+  all(k -> 0.0 <= getproperty(p,k) < Inf,spec.variables) || return nothing
   fixed = _project_rate(p,spec.inputs)
   isbits(fixed) || return nothing
   _profile_fits(spec,length(h.events)) || return nothing

@@ -344,13 +344,14 @@ function _compile_rates(m, h, spec, fixed, d, origins)
   return PreparedRates(vars, fixed, powers, counts, constant, d.exposure, matrix, signs, d.backends)
 end
 
-function _rate_input(plan, p)
+function _rate_input(plan, p; allowzero=false)
   q = _project_rate(p, keys(plan.fixed))
   typeof(q) === typeof(plan.fixed) && isequal(q, plan.fixed) ||
     throw(ArgumentError("A feature parameter changed. Prepare rates again."))
   x = Float64[getproperty(p,k) for k in plan.variables]
-  all(v -> 0.0 < v < Inf, x) ||
-    throw(DomainError(x, "Prepared parameters must be finite and positive"))
+  all(v -> 0.0 < v < Inf || (allowzero && iszero(v)), x) ||
+    throw(DomainError(x, allowzero ? "Rates must be finite and nonnegative" :
+                                    "Prepared parameters must be finite and positive"))
   return x
 end
 
@@ -361,12 +362,21 @@ function _monomials(plan,x,degree=nothing)
     for j in eachindex(x)
       power = plan.powers[j,k]
       power == 0 && continue
-      _basis_value(x[j])
-      q[k] *= power == 1 ? x[j] : x[j]^power
-      _basis_value(q[k])
+      if degree === nothing
+        _basis_value(x[j])
+        q[k] *= power == 1 ? x[j] : x[j]^power
+        _basis_value(q[k])
+      else
+        # For a conditional draw these are already factored coefficients
+        # or ratios of rates. Check their actual products. A normalized
+        # ratio can span twice the exponent range of its inputs.
+        for _ in 1:power
+          q[k] = _positive_product(q[k],x[j])
+        end
+      end
     end
   end
-  all(v -> 0 < v < Inf, q) || throw(_UnstableRates())
+  degree === nothing && !all(v -> 0 < v < Inf, q) && throw(_UnstableRates())
   return q
 end
 

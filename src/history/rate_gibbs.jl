@@ -36,6 +36,8 @@ Gamma priors. Each affected log term, including a denominator, must
 scale by a single power of the factor. Exposures must be linear.
 The evidence and network requirements are those of [`RateGibbs`](@ref).
 Combine this move with updates that change the ratios of the rates.
+If a starting value in a multi-rate block is zero, the scale step
+leaves the block alone until another update moves it into the interior.
 """
 struct RateScale{T}
   block::T
@@ -92,7 +94,7 @@ function _rate_plan(work, problem, move, draw)
 end
 
 function _scale_law(plan,p,priors,block)
-  x = _rate_input(plan,p)
+  x = _rate_input(plan,p;allowzero=true)
   degree = zeros(Int,length(plan.exposure))
   a, r = 0.0, 0.0
   # In d dimensions the radial Jacobian is c^(d-1). Combined with
@@ -144,7 +146,7 @@ function _pair_law(plan,p,priors,block)
   b0, sy = Distributions.params(getproperty(priors,block[2]))
   a, b = a0+plan.counts[x], b0+plan.counts[y]
   rx, ry = inv(sx), inv(sy)
-  inputs = _rate_input(plan,p)
+  inputs = _rate_input(plan,p;allowzero=true)
   inputs[x] = inputs[y] = 1.0
   dx, dy = view(plan.powers,x,:), view(plan.powers,y,:)
   q = _monomials(plan,inputs,dx .+ dy)
@@ -391,8 +393,14 @@ function apply_move(rng, move::Union{RateGibbs,RateScale}, problem, draw, work)
   x = if move isa RateScale || length(block) == 1
     # Anchor the largest selected rate at one. A singleton then has its
     # ordinary Gamma conditional even when its current value is tiny.
-    high = maximum(k -> getproperty(p,k), block)
-    direction = map(k -> getproperty(p,k)/high, block)
+    direction = if length(block) == 1
+      (1.0,)
+    else
+      # A common multiplier has no way to leave a boundary face.
+      any(k -> iszero(getproperty(p,k)),block) && return _infeasible(work,draw)
+      high = maximum(k -> getproperty(p,k), block)
+      map(k -> getproperty(p,k)/high, block)
+    end
     unit = merge(p,NamedTuple{block}(direction))
     factor = rand(rng,_scale_law(plan,unit,problem.priors,block))
     map(x -> factor*x,direction)

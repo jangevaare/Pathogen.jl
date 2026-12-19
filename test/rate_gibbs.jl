@@ -190,3 +190,47 @@ end
   @test law.rx == law.ry == 1.5
   @test law.u == law.v == [1.]
 end
+
+@testset "Start an exact rate update at a supported boundary" begin
+  rng = StableRNG(7703)
+  g = DiseaseGraph(:SIS)
+  pop = Population(DataFrame(id=[1]))
+  h = History(g,[:S],(0.,1.))
+  x,y,z = RateFormula(:x),RateFormula(:y),RateFormula(:z)
+  prior = Gamma(1.,1.)
+  for (rate,p) in ((x,(x=1.,)),(x+y,(x=1.,y=1.)),(x+y+z,(x=1.,y=1.,z=1.)))
+    m = EpidemicModel(ILM,g,pop,[:S],(0.,1.),(acquire=rate,recover=0.))
+    priors = NamedTuple{keys(p)}(map(_ -> prior,values(p)))
+    fit = MCMC(m;hidden=Int[],parameters=p,priors=priors)
+    initial = NamedTuple{keys(p)}(map(_ -> 0.,values(p)))
+    start!(rng,fit;history=h,parameters=initial)
+    plan = sampling_plan(fit)
+    if length(p) == 3
+      @test first(plan.moves) isa RateScale
+      old = fit.markov_chains[1].current
+      work = LikelihoodWorkspace(m)
+      @test apply_move(rng,first(plan.moves),fit.problem,old,work) === old
+      @test work.outcome === :infeasible
+    else
+      @test first(plan.moves) isa RateGibbs
+    end
+    iterate!(rng,fit,2,plan)
+    state = fit.markov_chains[1].current
+    if length(p) < 3
+      @test all(>(0),values(state.parameters))
+    end
+    @test state.score ≈ replay(fit,state)
+  end
+  # A normalized direction is allowed to be smaller than either input.
+  m = EpidemicModel(ILM,g,pop,[:S],(0.,1.),(acquire=x+y+z,recover=0.))
+  p = (x=2.0^-144,y=2.0^144,z=1.)
+  fit = MCMC(m;hidden=Int[],parameters=p,priors=(x=prior,y=prior,z=prior))
+  start!(rng,fit;history=h)
+  move = first(sampling_plan(fit).moves)
+  @test move isa RateScale
+  old = fit.markov_chains[1].current
+  draw = apply_move(rng,move,fit.problem,old,LikelihoodWorkspace(m))
+  @test draw.parameters.y != p.y
+  @test draw.parameters.x/draw.parameters.y ≈ p.x/p.y
+  @test draw.score ≈ replay(fit,draw)
+end
