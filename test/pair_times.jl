@@ -210,3 +210,19 @@ end
               [Event(1,1,:infection,1.e8),Event(2,2,:infection,-1.e8+0.03)])
   @test Pathogen._pair_time_history(h,Dict(1=>1,2=>-1),1.e14) === nothing
 end
+
+@testset "A rounded shift must have reverse support" begin
+  g, initial, window = DiseaseGraph(SI), [:S, :S], (0.0, 2.0)
+  m = EpidemicModel(ILM, g, Population(DataFrame(id=1:2)), initial, window, (infection=0.5,))
+  h = History(g, initial, window, [Event(1,1,:infection,1.), Event(2,2,:infection,1.5)])
+  pair = (EpisodeID(1, 1), EpisodeID(2, 2))
+  selected = Pathogen._episode_events(h, pair)
+  width = 2eps(1.)
+  p = MCMC(m; constraints=[EventWindow(1,:infection,0.5,1.0+width)]).problem
+  move = PairTimeMove(:translate; width=width)
+  # 1.75 ulps rounds to the window endpoint. A one-ulp move is reversible.
+  for (u, blocked) in ((0.9375,true), (0.75,false))
+    @test (first(Pathogen._draw_pair_times(PairTimeTestRNG([u]),move,p,h,pair)) === nothing) == blocked
+    @test (first(Pathogen._draw_translation(PairTimeTestRNG([u]),p,h,selected,width)) === nothing) == blocked
+  end
+end

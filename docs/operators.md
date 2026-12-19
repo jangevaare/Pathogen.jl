@@ -114,8 +114,9 @@ A stable average date can conceal chains that never change order.
   shift interval lengths when dates move. An edit with zero reverse support is
   rejected.
 
-For linked shifts and timed subtree moves, both displacements must lie
-strictly inside their proposal intervals. If a supplied date is exactly on
+For paired dates, linked shifts and timed subtree moves, both starting points
+and both displacements must lie strictly inside their proposal intervals.
+A shift that rounds onto a boundary is rejected. If a supplied date is exactly on
 a window boundary, use an individual time move to draw an interior date
 before translating the group. Exact pins stay fixed.
 

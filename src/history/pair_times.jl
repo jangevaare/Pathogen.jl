@@ -105,48 +105,13 @@ function _pair_time_bounds(problem, h, pair, direction, width)
 end
 
 function _pair_time_history(h, direction, displacement)
-  dates = Dict{Int,Float64}()
-  geometry = Tuple{Float64,Float64}[]
-  for e in h
-    sign = get(direction, e.id, 0)
-    sign == 0 && continue
-    t = e.time + sign * displacement
-    isfinite(t) && t != e.time || return nothing
-    # A round trip can preserve a large calendar date to relative
-    # precision and still destroy a short latent period or serial gap.
-    isapprox(t - sign*displacement, e.time; atol=eps(Float64), rtol=sqrt(eps(Float64))) || return nothing
-    push!(geometry, (sign * e.time, sign * t))
-    dates[e.id] = t
-  end
-  # In signed coordinates both operations translate all dates along
-  # the same line. Its adjacent spacings determine every fixed gap
-  # (and for opposite signs, twice the midpoint). Compare these on
-  # their own scale, allowing ordinary floating-point roundoff.
-  sort!(geometry)
-  for i in 2:length(geometry)
-    x, y = geometry[i-1]
-    u, v = geometry[i]
-    isapprox(u-x, v-y) || return nothing
-  end
-  return _time_rewrite(h, dates)
+  return _shifted_history(h, id -> get(direction, id, 0), displacement)
 end
 
 function _draw_pair_times(rng, move, problem, h, pair)
   direction = _pair_time_direction(h, pair, move.mode)
-  lower, upper = _pair_time_bounds(problem, h, pair, direction, move.width)
-  # The inverse is required to land in the interior of its proposal interval.
-  lower < 0.0 < upper || return nothing, 0.0
-  forward_width = upper - lower
-  isfinite(forward_width) || return nothing, 0.0
-  displacement = lower + rand(rng) * forward_width
-  lower < displacement < upper || return nothing, 0.0
-  proposed = _pair_time_history(h, direction, displacement)
-  proposed === nothing && return nothing, 0.0
-  lo, hi = _pair_time_bounds(problem, proposed, pair, direction, move.width)
-  reverse_width = hi - lo
-  lo < -displacement < hi && isfinite(reverse_width) || return nothing, 0.0
-  # Each direction uses the same line in event coordinates.
-  return proposed, log(forward_width) - log(reverse_width)
+  bounds = path -> _pair_time_bounds(problem, path, pair, direction, move.width)
+  return _draw_shift(rng, h, bounds, d -> _pair_time_history(h, direction, d))
 end
 
 function _pair_link(h, pair)

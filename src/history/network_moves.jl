@@ -144,31 +144,57 @@ function _translation_bounds(problem, h, selected, width)
   return lower, upper
 end
 
-function _translated_history(h, selected, shift)
+function _shifted_history(h, direction, displacement)
   dates = Dict{Int,Float64}()
+  geometry = Tuple{Float64,Float64}[]
   for e in h
-    haskey(selected, e.id) || continue
-    t = e.time + shift
-    t == e.time && return nothing
+    sign = direction(e.id)
+    sign == 0 && continue
+    t = e.time + sign * displacement
+    isfinite(t) && t != e.time || return nothing
+    # A round trip can preserve a large calendar date to relative
+    # precision and still destroy a short latent period or serial gap.
+    isapprox(t - sign*displacement, e.time; atol=eps(Float64), rtol=sqrt(eps(Float64))) || return nothing
+    push!(geometry, (sign * e.time, sign * t))
     dates[e.id] = t
+  end
+  # In signed coordinates the operations translate all dates along
+  # the same line. Its adjacent spacings determine every fixed gap
+  # (and for opposite signs, twice the midpoint). Compare these on
+  # their own scale, allowing ordinary floating-point roundoff.
+  sort!(geometry)
+  for i in 2:length(geometry)
+    x, y = geometry[i-1]
+    u, v = geometry[i]
+    isapprox(u-x, v-y) || return nothing
   end
   return _time_rewrite(h, dates)
 end
 
+function _translated_history(h, selected, shift)
+  return _shifted_history(h, id -> haskey(selected, id) ? 1 : 0, shift)
+end
+
 # The remaining feasibility checks can reject parts of this structural
 # interval. They are applied after sampling, so its full width enters q.
-function _draw_translation(rng, problem, h, selected, width)
-  lower, upper = _translation_bounds(problem, h, selected, width)
-  # The inverse translation must land strictly inside its interval.
-  # A supplied date exactly on a bound needs an individual update first.
-  lower < 0.0 < upper || return nothing, 0.0
-  shift = lower + rand(rng) * (upper - lower)
-  lower < shift < upper || return nothing, 0.0
-  proposed = _translated_history(h, selected, shift)
+function _draw_shift(rng, h, bounds, shift)
+  lo, hi = bounds(h)
+  width = hi - lo
+  lo < 0.0 < hi && isfinite(width) || return nothing, 0.0
+  displacement = lo + rand(rng) * width
+  lo < displacement < hi || return nothing, 0.0
+  proposed = shift(displacement)
   proposed === nothing && return nothing, 0.0
-  reverse_lower, reverse_upper = _translation_bounds(problem, proposed, selected, width)
-  reverse_lower < -shift < reverse_upper || return nothing, 0.0
-  return proposed, log(upper - lower) - log(reverse_upper - reverse_lower)
+  # Rounding can put a date exactly on a bound. The reverse kernel
+  # must be able both to start there and to draw the inverse shift.
+  a, b = bounds(proposed)
+  a < 0.0 < b && a < -displacement < b && isfinite(b - a) || return nothing, 0.0
+  return proposed, log(width) - log(b - a)
+end
+
+function _draw_translation(rng, problem, h, selected, width)
+  bounds = path -> _translation_bounds(problem, path, selected, width)
+  return _draw_shift(rng, h, bounds, d -> _translated_history(h, selected, d))
 end
 
 function apply_move(rng, move::LinkedShift, problem, draw, work)
