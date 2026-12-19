@@ -284,15 +284,43 @@ function _known_constant(p::_CourseProblem,q,method)
   return limits === nothing || q.time < limits[1] || q.time >= limits[2]
 end
 
+# A perfect positive test in an episode state forces at least one
+# acquisition since entry if the person started outside any episode.
+# A path may include several acquisitions before the same positive.
+function _acquisition_required(problem, i, episode, time=nothing)
+  m = problem.model
+  g = m.graph
+  any(w -> w.individual == i && w.occurrence >= episode &&
+           (time === nothing || w.upper <= time) &&
+           transition(g,w.transition).acquisition,problem.constraints) && return true
+  episode == 1 && !(m.initial[i] in g.episode_states) || return false
+  for (law, data) in _observations(problem.law, problem.data)
+    law isa VisitSchedule && law.specificity isa Real && law.specificity == 1 &&
+      issubset(law.positive_states, g.episode_states) || continue
+    for (k, (person, visit)) in enumerate(law.visits)
+      person == i && (time === nothing || visit <= time) && data[k] === true && return true
+    end
+  end
+  return false
+end
+
+# Dates and attributions condition on an acquisition. A one-pass
+# analysis fixes the cases. In a graph fit we need evidence that each
+# required episode is present, independently of this pilot's draws.
+_known_denominator(::_CourseProblem, q) = true
+function _known_denominator(problem::InferenceProblem, q)
+  q.kind in (:date,:order,:source) || return true
+  problem.model.conditioning === :legacy && return true
+  fixed(i,n) = !(i in problem.hidden) || _acquisition_required(problem,i,n)
+  return fixed(q.person,q.episode) && (q.kind !== :order || fixed(q.other,q.other_episode))
+end
+
 # A truly integrated one-person answer can be constant by construction.
 # Do not reward a sampled indicator merely for staying on one side.
 function _known_constant(problem::InferenceProblem,q,method)
   q.kind === :parameter && return false
   q.kind in (:date,:order) && _fixed_dates(problem,q) && return true
-  if q.kind === :ever
-    any(w -> w.individual == q.person && (q.time === nothing || w.upper <= q.time) &&
-             transition(problem.model.graph,w.transition).acquisition,problem.constraints) && return true
-  end
+  q.kind === :ever && _acquisition_required(problem,q.person,1,q.time) && return true
   if q.kind === :source
     return method === :conditional && isempty(problem.hidden) && isempty(problem.priors) &&
            !(problem.model isa EpidemicModel{PhyloILM})
@@ -345,6 +373,9 @@ end
 
 function _pilot_error(fit,q,method,values,batches,seconds)
   v = _batch_errors(values,batches)
+  if v.occurrence == 1 && !_known_denominator(fit.problem,q)
+    v = merge(v, (occurrence_mcse=missing,))
+  end
   flag = if ismissing(v.mean)
     :absent
   elseif v.sparse || ismissing(v.mcse) || ismissing(v.occurrence_mcse)
@@ -495,7 +526,10 @@ These figures exclude warmup. Inspect `result.comparisons`,
 requires the conditioning episode in at least two batches per chain.
 A flat chain or absent episode can prevent a ranking. Matching batch
 means for a varying answer or occurrence indicator also leave its error
-unresolved (`:insufficient`). Dates or orders fixed by observation bounds
+unresolved (`:insufficient`). If a date, source or order is present in
+every pilot draw, its occurrence error remains unresolved unless the
+case set, event constraints or an unambiguous visit guarantee occurrence.
+Dates or orders fixed by observation bounds
 are constants. If no comparison is conclusive, the first compatible choice
 is kept with a warning. Timings and short-run
 errors can be noisy. Check mixing again on independent production draws.
@@ -572,7 +606,7 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
   end
   best === nothing && throw(ArgumentError("No pilot could be run. Check the rate table or increase max_grid."))
   if !isfinite(best_loss)
-    push!(best.notes,"Pilot inconclusive. Check for flat chains, missing episodes or identical batch means.")
+    push!(best.notes,"Pilot inconclusive. Check for flat chains, unresolved occurrence or identical batch means.")
   end
   if any(m -> m isa Union{ResamplePath,ConditionalPath},best.moves)
     fraction = _untouched(length(fit.problem.hidden),sweeps)

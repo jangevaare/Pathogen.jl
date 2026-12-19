@@ -13,6 +13,43 @@
   @test ismissing(Pathogen._batch_errors(fill(missing,4,1),2).mean)
 end
 
+@testset "An all-present pilot needs evidence for the denominator" begin
+  g = DiseaseGraph(:SIS)
+  m = EpidemicModel(ILM,g,Population(DataFrame(id=1:2)),[:S,:S],(0.,1.),
+                    (acquire=SourceRates(2.,ones(2,2)), recover=0.3))
+  day = InferenceQuestion(:date,1)
+  who = InferenceQuestion(:source,1,2)
+  order = InferenceQuestion(:order,1,2)
+  values = reshape(collect(0.1:0.1:0.8),8,1)
+  score(fit,q) = Pathogen._pilot_error(fit,q,q.kind === :source ? :conditional : :draw,
+                                         values,2,1.)
+  # No tests. The first acquisition occurs with probability less
+  # than one, even though every draw supplied to the pilot has one.
+  for q in (day,who,order)
+    a = score(MCMC(m),q)
+    @test a.flag === :insufficient && isinf(a.error)
+    @test a.v.occurrence == 1 && ismissing(a.v.occurrence_mcse)
+  end
+  fixed = MCMC(m;hidden=[2])
+  @test score(fixed,day).flag === :varying
+  @test score(fixed,order).flag === :insufficient
+  second = EventWindow(1,:acquire,0.2,0.9;occurrence=2)
+  bounded = MCMC(m;constraints=[second,EventWindow(2,:acquire,0.,1.)])
+  @test score(bounded,order).flag === :varying
+  @test score(bounded,who).v.occurrence_mcse == 0
+  for specificity in (1.,0.999)
+    fit = MCMC(m,VisitSchedule([(1,0.5)];specificity=specificity),[true])
+    @test (score(fit,day).flag === :varying) == (specificity == 1.)
+    @test score(fit,InferenceQuestion(:date,1;episode=2)).flag === :insufficient
+    @test !Pathogen._known_constant(fit.problem,InferenceQuestion(:ever,1;time=.4),:draw)
+    @test Pathogen._known_constant(fit.problem,InferenceQuestion(:ever,1;time=.5),:draw) ==
+          (specificity == 1.)
+  end
+  entry = EpidemicModel(ILM,g,m.population,[:I,:S],m.window,m.rates)
+  present = MCMC(entry,VisitSchedule([(1,0.5)]),[true])
+  @test score(present,day).flag === :insufficient
+end
+
 @testset "Warmup pilots have no access to production state" begin
   t = (0.,log(4.))
   m = EpidemicModel(ILM,DiseaseGraph(:SIS),Population(DataFrame(id=[1])),[:S],t,
@@ -242,6 +279,8 @@ end
   latent = RiskFunctions{SEI}((p,pop,i) -> p[1],unit,(p,pop,i,j) -> 0.0,unit,unit)
   lp = RiskPriors{SEI}(UnivariateDistribution[Uniform(.75,1.25)],empty,empty,empty,empty)
   sei = MCMC(EventObservations{SEI}(ILM,[2.,4.]),EventExtents{SEI}(1.,0.),pop,latent,lp)
+  @test Pathogen._question_scale(sei,date) == 1.
+  @test_throws ArgumentError sampling_plan(sei,InferenceQuestion(:date,1;episode=2))
   @test !Pathogen._known_constant(sei.problem,date,:draw)
   @test Pathogen._known_constant(sei.problem,InferenceQuestion(:infectious,1;time=1.),:draw)
 end
@@ -253,6 +292,11 @@ end
   priors = RiskPriors{SIR}(UnivariateDistribution[Uniform(.75,1.25)],
                            (UnivariateDistribution[] for _ in 1:4)...)
   obs = EventObservations{SIR}(ILM,[2.,2.],[4.,4.])
+  delayed = MCMC(obs,EventExtents{SIR}(1.,1.),pop,rf,priors)
+  for (time,known) in ((2.,true),(3.,false),(3.5,false),(4.,true))
+    status = InferenceQuestion(:infectious,1;time=time)
+    @test Pathogen._known_constant(delayed.problem,status,:draw) == known
+  end
   fit = MCMC(obs,EventExtents{SIR}(1.,0.),pop,rf,priors)
   q = InferenceQuestion(:order,1,2)
   @test_throws ArgumentError sampling_plan(fit,q;strategy=:paired)

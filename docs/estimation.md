@@ -83,6 +83,13 @@ a conditional probability for another. A constant trace may reflect a
 known value, a rare event or a stuck chain. Check `ranked` and inspect the
 traces. An unranked plan is a starting suggestion.
 
+A short run can contain an episode on every sweep even when an empty
+path has positive probability. For a date, source or order, check the
+`occurrence` and `occurrence_mcse` columns. If every draw supplies an
+answer and the model information does not establish that the required
+episodes must occur, the pilot leaves the occurrence error missing.
+Allow more sweeps and inspect the individual histories.
+
 Use `iterate!(fit, n, pilot.plan)` for a further run. The selected proposal
 covariances and schedule stay fixed. The pilot has not advanced your
 production chains. Allow separate warmup and check the estimates again
