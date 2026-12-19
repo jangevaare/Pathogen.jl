@@ -378,7 +378,7 @@ function _apply_step(rng, step, problem, old, work, interval)
 end
 
 function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, until,
-                          regularization, progress=false, channel=nothing)
+                          regularization, progress=false, channel=nothing, monitor=nothing)
   problem = _with_rate_cache(original)
   work = LikelihoodWorkspace(problem.model)
   steps = map(enumerate(moves)) do pair
@@ -398,6 +398,7 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
       isfinite(sum(score)) || error("The current history has no support under full replay")
       state = HistoryDraw(state.history, state.parameters, state.sources, score)
     end
+    monitor === nothing || monitor(state)
     return state
   end
   function adapt(refresh)
