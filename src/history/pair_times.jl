@@ -103,15 +103,27 @@ end
 
 function _pair_time_history(h, direction, displacement)
   dates = Dict{Int,Float64}()
+  geometry = Tuple{Float64,Float64}[]
   for e in h
     sign = get(direction, e.id, 0)
     sign == 0 && continue
     t = e.time + sign * displacement
-    t == e.time && return nothing
-    # Reject a displacement so large that the inverse loses the original
-    # date. Allow the small roundoff of a translation in calendar units.
-    isapprox(t - sign*displacement, e.time; rtol=sqrt(eps(Float64)), atol=eps(Float64)) || return nothing
+    isfinite(t) && t != e.time || return nothing
+    # A round trip can preserve a large calendar date to relative
+    # precision and still destroy a short latent period or serial gap.
+    isapprox(t - sign*displacement, e.time; atol=eps(Float64), rtol=sqrt(eps(Float64))) || return nothing
+    push!(geometry, (sign * e.time, sign * t))
     dates[e.id] = t
+  end
+  # In signed coordinates both operations translate all dates along
+  # the same line. Its adjacent spacings determine every fixed gap
+  # (and for opposite signs, twice the midpoint). Compare these on
+  # their own scale, allowing ordinary floating-point roundoff.
+  sort!(geometry)
+  for i in 2:length(geometry)
+    x, y = geometry[i-1]
+    u, v = geometry[i]
+    isapprox(u-x, v-y) || return nothing
   end
   return _time_rewrite(h, dates)
 end

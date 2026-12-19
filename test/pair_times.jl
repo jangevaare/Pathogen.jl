@@ -169,4 +169,12 @@ end
   @test Pathogen._pair_time_history(h,dir,1.e16) === nothing
   @test Pathogen._pair_time_history(h,dir,0.5) !== nothing
   @test Pathogen._random_acquisition_pair(StableRNG(42),h,[2]) === nothing
+  h = History(DiseaseGraph(SI),[:S,:S],(0.,2.e14),
+              [Event(1,1,:infection,1.e8),Event(2,2,:infection,1.e8+0.03)])
+  @test Pathogen._pair_time_history(h,dir,1.e14) === nothing
+  @test Pathogen._pair_time_history(h,dir,0.5) !== nothing
+  # The opposite-direction variant must preserve a small midpoint.
+  h = History(DiseaseGraph(SI),[:S,:S],(-2.e14,2.e14),
+              [Event(1,1,:infection,1.e8),Event(2,2,:infection,-1.e8+0.03)])
+  @test Pathogen._pair_time_history(h,Dict(1=>1,2=>-1),1.e14) === nothing
 end
