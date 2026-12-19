@@ -5,6 +5,7 @@ struct PairTimeTestRNG <: AbstractRNG
 end
 Random.rand(rng::PairTimeTestRNG) = popfirst!(rng.tape)
 Random.rand(::PairTimeTestRNG, links::Vector{Transmission}) = last(links)
+Random.rand(::PairTimeTestRNG, ids::Vector{EpisodeID}) = last(ids)
 
 @testset "Paired time geometry and path constraints" begin
   g = DiseaseGraph(:SEIRS)
@@ -98,8 +99,8 @@ function pair_time_weight(family, early, late, a_first, direct)
 end
 
 @testset "Marked links, reverse support and exact correction" begin
-  move = PairTimeMove(:gap; linked=true, width=0.75)
-  for family in (TNILM, PhyloILM)
+  for family in (TNILM, PhyloILM), focus in (nothing, (2,1))
+    move = PairTimeMove(:gap; linked=true, width=0.75, pair=focus)
     fit, old, (a, b, c) = pair_time_fixture(family)
     work = LikelihoodWorkspace(fit.problem.model)
     # In the TNILM only, draw the remaining parent from its conditional law.
@@ -114,8 +115,8 @@ end
     new_weight = pair_time_weight(family, 0.75, 1.0, false, true)
     @test exp(sum(old.score)) ≈ old_weight
     @test exp(sum(next.score)) ≈ new_weight
-    # One eligible mark among two acquisition links at either endpoint.
-    # The only free parent is C. The reverse displacement density is
+    # Selection has probability 1/2 in each direction, or 1 when
+    # focused on these two people. The only free parent is C. The reverse displacement density is
     # 1/1.5, whereas the forward displacement density is 1/1.25.
     acceptance = old_weight * 1.5 / (new_weight * 1.25)
     @test 0 < acceptance < 1
@@ -133,6 +134,7 @@ end
     end
   end
 
+  move = PairTimeMove(:gap; linked=true, width=0.75)
   fit, draw, _ = pair_time_fixture(TNILM; reverse_weight=0.0)
   work = LikelihoodWorkspace(fit.problem.model)
   proposed = apply_move(PairTimeTestRNG([0.8, 0.25]), move, fit.problem, draw, work)
@@ -225,4 +227,36 @@ end
     @test (first(Pathogen._draw_pair_times(PairTimeTestRNG([u]),move,p,h,pair)) === nothing) == blocked
     @test (first(Pathogen._draw_translation(PairTimeTestRNG([u]),p,h,selected,width)) === nothing) == blocked
   end
+end
+
+@testset "Keep the people in a comparison fixed when order changes" begin
+  @test_throws ArgumentError ReverseTransmission(pair=(2,2))
+  @test_throws ArgumentError PairTimeMove(:translate; pair=(0,2))
+  for family in (TNILM,PhyloILM)
+    fit, old, (a,b,c) = pair_time_fixture(family)
+    work = LikelihoodWorkspace(fit.problem.model)
+    flip = ReverseTransmission(pair=(2,1))
+    next = apply_move(PairTimeTestRNG([0.]), flip, fit.problem, old, work)
+    @test first(next.history).individual == 2
+    @test next.score ≈ replay(fit,next)
+    back = apply_move(PairTimeTestRNG([0.]), flip, fit.problem, next, work)
+    @test back.history.events == old.history.events
+    @test back.sources == old.sources
+    @test back.score ≈ old.score
+    # Two acquisitions without their own direct link must stay put.
+    unlinked = [Transmission(a,c),Transmission(b,c)]
+    h,p = old.history, old.parameters
+    alternate = HistoryDraw(h,p,unlinked,replay(fit.problem.model,h,p;sources=unlinked,
+                            law=fit.problem.law, data=fit.problem.data))
+    @test apply_move(PairTimeTestRNG(Float64[]), flip, fit.problem, alternate, work) === alternate
+    @test work.outcome === :infeasible
+  end
+  # Draw across all the acquisitions of each person before checking links.
+  h = History(DiseaseGraph(:SIS),[:S,:S,:S],(0.,4.),[
+        Event(3,1,:acquire,1.), Event(8,1,:recover,2.), Event(9,2,:acquire,2.5),
+        Event(4,1,:acquire,3.)])
+  rng = PairTimeTestRNG(Float64[])
+  @test Pathogen._person_episodes(rng,h,(1,2)) == (EpisodeID(1,4),EpisodeID(2,9))
+  @test Pathogen._person_episodes(rng,h,(2,3)) === nothing
+  @test_throws ArgumentError Pathogen._person_episodes(rng,h,(1,4))
 end

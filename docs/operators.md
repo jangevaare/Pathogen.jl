@@ -114,6 +114,16 @@ A stable average date can conceal chains that never change order.
   shift interval lengths when dates move. An edit with zero reverse support is
   rejected.
 
+When a particular comparison matters, you can add
+`ReverseTransmission(pair=(22,83))` or
+`PairTimeMove(:translate; linked=true, pair=(22,83))`.
+Select the people before fitting. Each attempt chooses one acquisition
+per person uniformly. Both counts stay the same in the reverse move,
+even for recurrent disease. A missing episode or a required link that
+is absent leaves the state unchanged. Choosing repeatedly until a link
+is found would change the proposal probability. Keep other moves for
+the rest of the outbreak and for creating or removing links.
+
 For paired dates, linked shifts and timed subtree moves, both starting points
 and both displacements must lie strictly inside their proposal intervals.
 A shift that rounds onto a boundary is rejected. If a supplied date is exactly on

@@ -29,7 +29,7 @@ end
 _move_name(m::LinkedShift) = m.descendants ? "LinkedShift(descendants=true)" : "LinkedShift"
 
 """
-    ReverseTransmission()
+    ReverseTransmission(; pair=nothing)
 
 Select a retained acquisition uniformly. Exchange its acquisition time
 with its parent's time and translate each episode path by the same
@@ -38,8 +38,56 @@ and the former parent's children acquired strictly between the two dates.
 All other links stay in place. Both episodes must have acquired infection
 during follow-up and belong to hidden people. Invalid paths, links, or
 observations reject the proposal.
+
+Set `pair=(i,j)` to focus on a question about two specific people.
+Select one follow-up acquisition uniformly for each person. If either
+is absent or the two selected episodes are not directly linked, leave
+the state unchanged. Keep a separate move for the rest of the network.
 """
-struct ReverseTransmission end
+struct ReverseTransmission
+  pair::Union{Nothing,Tuple{Int,Int}}
+  ReverseTransmission(; pair=nothing) = new(_person_pair(pair))
+end
+
+function _person_pair(pair)
+  pair === nothing && return nothing
+  pair isa Tuple{Integer,Integer} && pair[1] != pair[2] && minimum(pair) > 0 ||
+    throw(ArgumentError("Supply two different positive roster indices in pair=(i,j)"))
+  return minmax(Int(pair[1]), Int(pair[2]))
+end
+
+_move_name(move::ReverseTransmission) = move.pair === nothing ?
+  "ReverseTransmission" : "ReverseTransmission(pair=$(move.pair))"
+
+# Select from all the acquisitions for each named person, before
+# checking the direction or presence of a link. Moving dates and
+# reversing links preserve both counts, including after reinfection.
+function _person_episodes(rng, h, people)
+  last(people) <= individuals(h) || throw(ArgumentError("Pair index outside the roster"))
+  pair = map(people) do i
+    candidates = [EpisodeID(i, e.id) for e in acquisitions(h, i)]
+    isempty(candidates) && return nothing
+    return length(candidates) == 1 ? first(candidates) : rand(rng, candidates)
+  end
+  return nothing in pair ? nothing : pair
+end
+
+function _pair_link(h, pair)
+  for e in h
+    e.id == pair[1].id && return Transmission(pair[2], pair[1])
+    e.id == pair[2].id && return Transmission(pair[1], pair[2])
+  end
+  error("Missing acquisition for a selected pair")
+end
+
+function _select_link(rng, h, links, people)
+  isempty(links) && return nothing
+  people === nothing && return rand(rng, links)
+  pair = _person_episodes(rng, h, people)
+  pair === nothing && return nothing
+  link = _pair_link(h, pair)
+  return link in links ? link : nothing
+end
 
 """
     SubtreeMove(; width=0.0)
@@ -251,10 +299,10 @@ function _reverse_episodes(h, links, link, selected)
   return proposed, reassigned
 end
 
-function apply_move(rng, ::ReverseTransmission, problem, draw, work)
+function apply_move(rng, move::ReverseTransmission, problem, draw, work)
   links = _joint_links(draw)
-  isempty(links) && return _infeasible(work, draw)
-  link = rand(rng, links)
+  link = _select_link(rng, draw.history, links, move.pair)
+  link === nothing && return _infeasible(work, draw)
   parent = link.source
   (parent === nothing || parent.id == 0) && return _infeasible(work, draw)
   episodes = (parent, link.child)
@@ -265,7 +313,7 @@ function apply_move(rng, ::ReverseTransmission, problem, draw, work)
   proposed === nothing && return _infeasible(work, draw)
   # Choosing the old parent as the new child undoes the proposal. Swapping
   # the two acquisition dates in acquisition-plus-offset coordinates has
-  # unit absolute Jacobian. The uniform acquisition count cancels.
+  # unit absolute Jacobian. Both selection rules use unchanged counts.
   return _accept_edit(rng, work, problem, draw, proposed, revised, 0.0)
 end
 

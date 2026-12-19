@@ -1,5 +1,5 @@
 """
-    PairTimeMove(mode; width=Inf, linked=false)
+    PairTimeMove(mode; width=Inf, linked=false, pair=nothing)
 
 Move the beginnings of two hidden episodes. In a one-pass analysis use
 this move in `extra_moves` with finite report windows and distinct dates.
@@ -29,23 +29,31 @@ the acceptance ratio. Include a separate source update, e.g.
 [`ResampleSources`](@ref), to let the pair unlink. Use [`WithSources`](@ref)
 for link selection in a conventional ILM with decomposed rates.
 
+Set `pair=(i,j)` to pick a follow-up acquisition uniformly for each
+specified person. Both need movable episodes. For `linked=true`, the two
+chosen episodes must also be directly linked. A failed selection leaves
+the state unchanged. Include broader moves to explore other pairs.
 Use with a path move when the number of events is uncertain.
 """
 struct PairTimeMove
   mode::Symbol
   width::Float64
   linked::Bool
+  pair::Union{Nothing,Tuple{Int,Int}}
 
-  function PairTimeMove(mode::Symbol; width::Real=Inf, linked::Bool=false)
+  function PairTimeMove(mode::Symbol; width::Real=Inf, linked::Bool=false, pair=nothing)
     mode in (:translate, :gap) || throw(ArgumentError("Choose :translate or :gap"))
     w = Float64(width)
     w > 0 || throw(ArgumentError("Use a positive pair shift width"))
-    return new(mode, w, linked)
+    return new(mode, w, linked, _person_pair(pair))
   end
 end
 
-_move_name(move::PairTimeMove) =
-  move.linked ? "PairTimeMove(:$(move.mode), linked=true)" : "PairTimeMove(:$(move.mode))"
+function _move_name(move::PairTimeMove)
+  links = move.linked ? ", linked=true" : ""
+  pair = move.pair === nothing ? "" : ", pair=$(move.pair)"
+  return "PairTimeMove(:$(move.mode)$links$pair)"
+end
 
 # Sample from all acquisitions in the hidden roster, irrespective of
 # current windows or order. The same two IDs have the same probability
@@ -114,14 +122,6 @@ function _draw_pair_times(rng, move, problem, h, pair)
   return _draw_shift(rng, h, bounds, d -> _pair_time_history(h, direction, d))
 end
 
-function _pair_link(h, pair)
-  for e in h
-    e.id == pair[1].id && return Transmission(pair[2], pair[1])
-    e.id == pair[2].id && return Transmission(pair[1], pair[2])
-  end
-  error("Missing acquisition for a selected pair")
-end
-
 function _pair_link_log(m, h, p, link)
   states = copy(h.initial)
   active = zeros(Int, length(states))
@@ -158,9 +158,8 @@ function _accept_linked_pair(rng, problem, draw, work, pair, link, proposed, cor
   new === nothing && return _infeasible(work, draw)
   score = _with_source(change.score,new.term)
   isfinite(sum(score)) || return _infeasible(work, draw)
-  # Exactly one of the N acquisition links can select this pair, in
-  # either orientation. The forced link guarantees that the reverse
-  # choice is present. The free links' proposal terms cancel their
+  # Both selection rules give the same probability in either direction.
+  # The forced link guarantees that the reverse choice is present. The free links' proposal terms cancel their
   # target factors, leaving the probability of the marked link.
   ratio = change.epidemic + change.observation + correction +
           (new.retained_term - old_link)
@@ -173,13 +172,14 @@ function apply_move(rng, move::PairTimeMove, problem, draw, work)
   link = nothing
   if move.linked
     links = _joint_links(draw)
-    isempty(links) && return _infeasible(work, draw)
-    link = rand(rng, links)
+    link = _select_link(rng, h, links, move.pair)
+    link === nothing && return _infeasible(work, draw)
     source = link.source
     (source === nothing || source.id == 0) && return _infeasible(work, draw)
     pair = (link.child, source)
   else
-    pair = _random_acquisition_pair(rng, h, problem.hidden)
+    pair = move.pair === nothing ? _random_acquisition_pair(rng, h, problem.hidden) :
+                                   _person_episodes(rng, h, move.pair)
     pair === nothing && return _infeasible(work, draw)
   end
   pair[1].individual != pair[2].individual &&
