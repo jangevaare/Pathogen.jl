@@ -250,7 +250,7 @@ function _conditional_status(problem, draw, i, time, ::Type{T}) where T
   _status_normalize!(alpha)
   for k in 2:query
     lo, hi = bounds[k-1], bounds[k]
-    gap = T(hi) - T(lo)
+    gap = hi - lo
     rates, exits, other = _status_rates!(work, m, p, i, _period(m, lo), gap)
     transfer = _status_transfer(g, indices, rates, exits, other, gap, true)
     alpha = _status_message(transfer, alpha)
@@ -274,7 +274,7 @@ function _conditional_status(problem, draw, i, time, ::Type{T}) where T
     e = get(others, hi, nothing)
     e === nothing || (work.states[e.individual] = transition(g, e.transition).from)
     _status_boundary!(beta, work, m, p, i, _period(m, hi), e, observations, get(visits, hi, ()))
-    gap = T(hi) - T(lo)
+    gap = hi - lo
     rates, exits, other = _status_rates!(work, m, p, i, _period(m, lo), gap)
     transfer = _status_transfer(g, indices, rates, exits, other, gap, false)
     beta = _status_normalize!(_status_message(transpose(transfer), beta))

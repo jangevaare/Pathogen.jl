@@ -47,7 +47,7 @@ struct InferenceQuestion
     episode == 1 || kind in (:date,:order,:source) ||
       throw(ArgumentError("Status and count questions refer to all episodes through the query time"))
     other_episode == 1 || kind === :order || throw(ArgumentError("Use other_episode only for order"))
-    when = time === nothing ? nothing : time == Float64(time) ? Float64(time) : BigFloat(time)
+    when = time === nothing ? nothing : time == Float64(time) ? Float64(time) : convert(BigFloat,time)
     return new(kind,i,j,when,episode,other_episode,nothing,estimator)
   end
   function InferenceQuestion(kind::Symbol, name::Symbol)

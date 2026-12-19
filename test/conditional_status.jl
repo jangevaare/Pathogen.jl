@@ -288,3 +288,23 @@ end
   plan = sampling_plan(fit,InferenceQuestion(:ever,1;time=mid);strategy=:forward)
   @test posterior_estimates(fit,plan;burnin=0).estimate[1] ≈ -expm1(-0.5)
 end
+
+@testset "Keep query precision outside a higher-precision block" begin
+  before, after = setprecision(BigFloat,512) do
+    x = BigFloat(2)^(-300)
+    (1-x,1+x)
+  end
+  pop = Population(DataFrame(id=[1]))
+  g = DiseaseGraph(SI)
+  m = EpidemicModel(ILM,g,pop,[:S],(0.,2.),(infection=1.,))
+  fixed = MCMC(m;hidden=Int[])
+  rng = StableRNG(721)
+  start!(rng,fixed;history=History(g,m.initial,m.window,[Event(8,1,:infection,1.)]))
+  q = InferenceQuestion(:ever,1;time=before,estimator=:draw)
+  @test q.time == before < 1
+  @test posterior_estimates(fixed,sampling_plan(fixed,q);burnin=0).estimate == [0.0]
+  later = EpidemicModel(ILM,g,pop,[:S],(1.,2.),(infection=1.,))
+  fit = MCMC(later)
+  start!(rng,fit;history=History(g,later.initial,later.window))
+  @test conditional_status(fit,1,after;burnin=0).ever ≈ 2.0^-300
+end
