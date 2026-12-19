@@ -399,22 +399,29 @@ function _sequence_loglikelihood(tree, substitution, data)
 end
 
 function _genetic_score(m, h, p, links, cache=nothing)
-  if cache !== nothing
-    cache.proposed = nothing
-    cache.evaluated = true
-  end
+  _start_genetic_proposal!(cache)
   g = m.genetics
   isempty(g.samples) && throw(ArgumentError("PhyloILM requires sequence observations for scoring"))
   trees = _genealogy(h, links, g.samples, g.root)
   trees === nothing && return -Inf
   model = _substitution(g.substitution, p)
   model === nothing && return -Inf
+  return _forest_genetic_score(trees, model, g.sequences, cache)
+end
+
+function _course_genetic_score!(cache, part, model, sequences)
+  _start_genetic_proposal!(cache)
+  part === nothing && return -Inf
+  return _forest_genetic_score((part,), model, sequences, cache)
+end
+
+function _forest_genetic_score(trees, model, sequences, cache)
   if cache !== nothing && _cacheable_substitution(model)
-    return _partial_genetic_score!(cache, trees, model, g.sequences)
+    return _partial_genetic_score!(cache, trees, model, sequences)
   end
   result = 0.0
   for part in trees
-    leaves = _leaf_sequences(part, g.sequences)
+    leaves = _leaf_sequences(part, sequences)
     result += _sequence_loglikelihood(part.tree, model, leaves)
   end
   return result

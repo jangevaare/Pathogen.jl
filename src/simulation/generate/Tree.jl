@@ -47,12 +47,18 @@ function generate(::Type{Tree}, events::Events{S},
   return part.tree, leaves
 end
 
-function _sequence_data(events, observations, network)
+function _legacy_sequence_part(events, observations, network)
   # A legal date proposal under the hard bounds can still precede
   # its ancestor or put an acquisition after sample collection.
   part, samples = _legacy_genealogy(events, observations, network; strict=false)
   part === nothing && return nothing, nothing
   isempty(samples) && throw(ArgumentError("PhyloILM requires at least one sequence"))
   sequences = _alignment(samples, typeof(first(samples).sequence))
+  return part, sequences
+end
+
+function _sequence_data(events, observations, network)
+  part, sequences = _legacy_sequence_part(events, observations, network)
+  part === nothing && return nothing, nothing
   return part.tree, _leaf_sequences(part, sequences)
 end

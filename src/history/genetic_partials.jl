@@ -35,6 +35,13 @@ end
 # matrices, with separate storage for the alignment, genealogy and scratch.
 _GeneticCache(; bytes_per_frame=64 * 1024^2) = _GeneticCache(nothing, nothing, false, bytes_per_frame)
 
+_start_genetic_proposal!(::Nothing) = nothing
+function _start_genetic_proposal!(cache::_GeneticCache)
+  cache.proposed = nothing
+  cache.evaluated = true
+  return nothing
+end
+
 _finish_genetic_proposal!(::Nothing, accepted) = nothing
 function _finish_genetic_proposal!(cache::_GeneticCache, accepted)
   if accepted && cache.evaluated
