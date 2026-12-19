@@ -49,6 +49,8 @@ struct PairTimeMove
   end
 end
 
+_move_kind(::PairTimeMove, problem) = :mh
+
 function _move_name(move::PairTimeMove)
   links = move.linked ? ", linked=true" : ""
   pair = move.pair === nothing ? "" : ", pair=$(move.pair)"

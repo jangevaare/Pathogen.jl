@@ -111,6 +111,8 @@ struct SubtreeMove
   end
 end
 
+_move_kind(::Union{LinkedShift,ReverseTransmission,SubtreeMove}, problem) = :mh
+
 function _joint_links(draw)
   draw.sources === nothing &&
     throw(ArgumentError("This move requires episode links. Use a TNILM, PhyloILM or WithSources."))

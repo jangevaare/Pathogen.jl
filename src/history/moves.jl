@@ -112,7 +112,10 @@ end
 _accepted(work, state) = _outcome(work, state, :accepted)
 _rejected(work, state) = _outcome(work, state, :rejected)
 _infeasible(work, state) = _outcome(work, state, :infeasible)
-_move_kind(move, problem) = :mh
+# A user extension returns a complete state. That alone cannot tell us
+# whether it attempted a Metropolis proposal, accepted one or drew directly.
+_move_kind(move, problem) = :callback
+_move_kind(::Union{ResamplePath,ShiftEventTime}, problem) = :mh
 _move_kind(::ResampleSources, problem) = :gibbs
 _move_kind(move::WithSources, problem) = _move_kind(move.move, problem)
 _move_kind(move::UpdateParameters, problem) = move.update === nothing ? :mh : :callback
@@ -200,6 +203,8 @@ built-in moves. Treat problem and draw as read-only. Workspace contents
 may be overwritten and are never part of the accepted state. Return a
 supported state with a fresh score and, in a TN-ILM, all source links.
 Preserve fixed paths and any explicit jump bound on hidden paths.
+[`move_diagnostics`](@ref) reports extensions as callbacks, counting
+attempts and actual changes without inferring a Metropolis acceptance rate.
 """
 function apply_move(rng, ::ResamplePath, problem, draw, work)
   problem.model.conditioning === :fixed ||
@@ -345,6 +350,7 @@ sources if needed. This symmetric move can change case order while
 preserving the population's unordered event times.
 """
 struct SwapPaths end
+_move_kind(::SwapPaths, problem) = :mh
 
 function _exchange(h, i, j)
   (i == j || h.initial[i] != h.initial[j]) && return nothing
