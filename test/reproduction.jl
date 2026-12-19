@@ -157,3 +157,22 @@ end
     @test sum(cohorts.offspring) == sum(events.local_cases)
   end
 end
+
+@testset "Match EpiEstim for introductions and local cases" begin
+  # EpiEstim 2.2-5, non_parametric_si, si_distr=c(0,.6,.3,.1),
+  # t_start=4:8, t_end=6:10, mean_prior=2, std_prior=1.
+  local_cases = [0,18,25,22,21,15,12,9,7,5]
+  imports = [10,1,2,0,1,0,0,0,0,0]
+  result = estimate_Rt(local_cases,[.6,.3,.1];imported=imports,window=3,prior=Gamma(4.,.5))
+  @test result.status[1:3] == fill(:incomplete,3)
+  @test result.left[4:8] == 3:7 && result.right[4:8] == 6:10
+  # Reported by the R package, rounded to ten places.
+  expected = [0.8781869688 0.1115298566 0.6733009134 1.1098732566
+              0.7938931298 0.1100931687 0.5929173618 1.0237493340
+              0.7117437722 0.1125365715 0.5084801858 0.9486527378
+              0.7239819005 0.1279831278 0.4952030840 0.9955209390
+              0.7246376812 0.1449275362 0.4689472999 1.0350752926]
+  for (j,field) in enumerate((:Rt,:sd,:lower,:upper))
+    @test maximum(abs.(result[!,field][4:8] .- expected[:,j])) < 1.e-9
+  end
+end
