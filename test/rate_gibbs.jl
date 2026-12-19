@@ -1,3 +1,11 @@
+function share_density(d,z)
+  value = (d.a-1)*log1p(-z)+(d.b-1)*log(z)
+  for i in eachindex(d.u)
+    value += log(d.u[i]*(1-z)+d.v[i]*z)
+  end
+  return value
+end
+
 @testset "Exact updates for Gamma rates" begin
   rng = StableRNG(152)
   graph = DiseaseGraph(:SIS)
@@ -23,7 +31,7 @@
   posterior(q) = sum(replay(m,h,q;priors=priors))
   function transformed(q)
     s = d.rx*q.x+d.ry*q.y
-    return logpdf(Gamma(d.a+d.b+2,1.),s)+Pathogen._share_density(d,d.ry*q.y/s)-log(s)
+    return logpdf(Gamma(d.a+d.b+2,1.),s)+share_density(d,d.ry*q.y/s)-log(s)
   end
   for q in ((x=0.8,y=0.03,r=p.r),(x=0.3,y=1.9,r=p.r))
     @test transformed(q)-transformed(p) ≈ posterior(q)-posterior(p)
@@ -47,9 +55,11 @@
       pair = Pathogen._RatePair(2.1,3.1,2.0,3.0,rand(rng,n),rand(rng,n))
       env = Pathogen._share_envelope(pair)
       @test env !== nothing
+      cut = env.left === env.right ? env.left.at : env.left.r
       @test all(range(0.001,stop=0.999,length=301)) do z
         t = z < env.left.r ? env.left : env.right
-        Pathogen._share_density(pair,z) <= Pathogen._share_upper(t,z)+1.e-11
+        upper = share_density(pair,cut)+t.height+t.slope*(z-t.peak)
+        share_density(pair,z) <= upper + 1.e-11
       end
       @test all(>(0),Pathogen._draw_pair(rng,pair))
     end
@@ -111,6 +121,9 @@ end
     d = Pathogen._RatePair(a,b,1.,2.,fill(u,128),fill(v,128))
     mirror = Pathogen._RatePair(b,a,2.,1.,d.v,d.u)
     bounds = Pathogen._share_bounds(d)
+    smooth = Pathogen._RatePair(max(a,1.),max(b,1.),1.,2.,d.u,d.v)
+    env = Pathogen._share_envelope(smooth)
+    ref = share_density(smooth,env.left === env.right ? env.left.at : env.left.r)
     @test length(bounds) < 50
     for right in (false,true)
       parts = sort([t for t in bounds if t.right == right]; by=t->t.l)
@@ -120,11 +133,36 @@ end
       @test all(parts) do t
         all((0.001,0.15,0.5,0.85,0.999)) do fraction
           z = t.l+fraction*(t.r-t.l)
-          Pathogen._share_density(law,z) <= Pathogen._share_upper(t,z)+1.e-10
+          # Reconstruct the proposal log density using the piece mass.
+          upper = if t.power < 1
+            t.mass-t.power*log(t.r)+log(t.power)+(t.power-1)*log(z)
+          else
+            t.mass-Pathogen._time_logscale(t.slope,t.r-t.l)+t.slope*(z-t.peak)
+          end
+          gap = Pathogen._share_logaccept(d,t,z)
+          gap <= 0 && isapprox(upper+ref+gap,share_density(law,z);atol=1.e-10)
         end
       end
     end
     @test all(>(0),Pathogen._draw_pair(rng,d))
+  end
+end
+
+@testset "Stable rejection probabilities near a tangent" begin
+  # Subtracting separately rounded log densities can make the
+  # acceptance probability exceed one in both settings.
+  u = vcat(ones(5000),fill(0.02,5000))
+  for d in (Pathogen._RatePair(2.,2.,1.,1.,u,reverse(u)),
+            Pathogen._RatePair(1.e12,1.e12,1.,1.,ones(32),ones(32)))
+    t = first(Pathogen._share_bounds(d))
+    @test !t.right && t.l < t.at < t.r
+    @test Pathogen._share_logaccept(d,t,t.at) == 0
+    z = t.at + 1.e-5*(t.r-t.at)
+    logprob = Pathogen._share_logaccept(d,t,z)
+    @test -1.e-8 < logprob < 0
+    # The local gap is quadratic to second order.
+    curvature = last(Pathogen._share_slope(d,t.at))
+    @test isapprox(logprob,-curvature*(z-t.at)^2/2;rtol=1.e-5)
   end
 end
 

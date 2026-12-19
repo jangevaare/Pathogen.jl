@@ -212,13 +212,30 @@ function _component_weights(d)
   return w ./ sum(w)
 end
 
-function _share_density(d,z)
-  0 < z < 1 || return -Inf
-  value = (d.a-1)*log1p(-z)+(d.b-1)*log(z)
+# For a positive linear factor f, the tangent to log(f) exceeds
+# log(f) by q - log(1+q), where q is the fractional change in f.
+# Accumulating these nonnegative gaps avoids subtracting two large
+# log densities near a tangent or under a concentrated prior.
+@inline function _log_gap(q, before, after)
+  q < -0.5 && return q + (log(before)-log(after))
+  abs(q) < 1.e-3 && return q*q*(0.5-q*(1/3-q*(0.25-q*(0.2-q/6))))
+  return q-log1p(q)
+end
+
+function _share_gap(d,t,z,right=false)
+  # z is measured from the nearer endpoint in a reflected piece.
+  x,y = right ? (z,1-z) : (1-z,z)
+  r = 1-t
+  delta = right ? r-z : z-t
+  gap = 0.0
+  d.a > 1 && (gap += (d.a-1)*_log_gap(-delta/r,r,x))
+  d.b > 1 && (gap += (d.b-1)*_log_gap(delta/t,t,y))
   for i in eachindex(d.u)
-    value += log(d.u[i]*(1-z)+d.v[i]*z)
+    u,v = d.u[i],d.v[i]
+    base = r*u+t*v
+    gap += _log_gap((v-u)*delta/base,base,x*u+y*v)
   end
-  return value
+  return gap
 end
 function _share_slope(d,z)
   r = 1-z
@@ -231,12 +248,13 @@ function _share_slope(d,z)
   end
   return slope,precision
 end
-function _share_tangent(d,l,r,t)
+function _share_tangent(d,l,r,t,cut)
   slope = first(_share_slope(d,t))
   peak = slope > 0 ? r : l
-  height = _share_density(d,t)+slope*(peak-t)
-  mass = height+_time_logscale(slope,r-l)
-  return (l=l,r=r,slope=slope,peak=peak,height=height,mass=mass)
+  # Both pieces use the same reference height, the smooth log
+  # density at the cut. Its absolute value cancels in their weights.
+  height = _share_gap(d,t,cut)+slope*(peak-cut)
+  return (l=l,r=r,at=t,slope=slope,peak=peak,height=height)
 end
 
 # A tangent anywhere on the log-concave share density gives an upper
@@ -251,8 +269,8 @@ function _share_envelope(d)
       h = inv(sqrt(precision))
       a, b = max(0.5*z,z-h), min(0.5*(1+z),z+h)
       0 < a < z < b < 1 || break
-      left = _share_tangent(d,0.0,z,a)
-      right = _share_tangent(d,z,1.0,b)
+      left = _share_tangent(d,0.0,z,a,z)
+      right = _share_tangent(d,z,1.0,b,z)
       return (left=left,right=right)
     end
     slope > 0 ? (lo = z) : (hi = z)
@@ -265,10 +283,9 @@ function _share_envelope(d)
   end
   # A mode may be on the boundary for an exponential prior. One
   # tangent at the best available point is also valid for a flat share.
-  t = _share_tangent(d,0.0,1.0,z)
+  t = _share_tangent(d,0.0,1.0,z,z)
   return (left=t,right=t)
 end
-_share_upper(t,z) = t.height+t.slope*(z-t.peak)
 
 # A shape below one adds an integrable singularity at an endpoint.
 # Split at one half and use distance z to the nearer endpoint. On each
@@ -281,11 +298,25 @@ struct _ShareBound
   r::Float64
   slope::Float64
   power::Float64
-  height::Float64
   peak::Float64
   mass::Float64
+  at::Float64
 end
-_share_upper(t::_ShareBound,z) = t.height+t.slope*(z-t.peak)+(t.power-1)*log(z)
+
+function _share_logaccept(d,t,z)
+  gap = _share_gap(d,t.at,z,t.right)
+  near, far = t.right ? (d.a,d.b) : (d.b,d.a)
+  # The far singular factor is bounded at one half. For the near
+  # factor use a power density on the first piece and a constant
+  # upper bound at the left endpoint on subsequent pieces.
+  far < 1 && (gap += (1-far)*log1p(1-2z))
+  if t.power < 1
+    gap += t.slope*(t.peak-z)
+  elseif near < 1
+    gap += (1-near)*(log(z)-log(t.l))
+  end
+  return -gap
+end
 
 function _bound_share!(out,t,d,right)
   l = right ? 1-t.r : t.l
@@ -298,9 +329,10 @@ function _bound_share!(out,t,d,right)
   height = t.height+max(1-far,0.0)*log(2.0)
   if l == 0 && power < 1
     b = min(r,inv(1+abs(slope)))
-    h = height+slope*((slope > 0 ? b : l)-peak)
+    top = slope > 0 ? b : l
+    h = height+slope*(top-peak)
     mass = h+power*log(b)-log(power)
-    push!(out,_ShareBound(right,0.0,b,0.0,power,h,0.0,mass))
+    push!(out,_ShareBound(right,0.0,b,slope,power,top,mass,t.at))
     l = b
   end
   while l < r
@@ -309,7 +341,7 @@ function _bound_share!(out,t,d,right)
     h = height+slope*(top-peak)
     power < 1 && (h += (power-1)*log(l))
     mass = h+_time_logscale(slope,b-l)
-    push!(out,_ShareBound(right,l,b,slope,1.0,h,top,mass))
+    push!(out,_ShareBound(right,l,b,slope,1.0,top,mass,t.at))
     l = b
   end
 end
@@ -320,7 +352,7 @@ function _share_bounds(d)
   env === nothing && throw(_UnstableRates())
   bounds = _ShareBound[]
   for t in (env.left === env.right ? (env.left,) : (env.left,env.right))
-    isfinite(t.mass) && isfinite(t.slope) || throw(_UnstableRates())
+    isfinite(t.height) && isfinite(t.slope) || throw(_UnstableRates())
     _bound_share!(bounds,t,d,false)
     _bound_share!(bounds,t,d,true)
   end
@@ -336,14 +368,13 @@ function _draw_pair(rng,d)
   bounds = _share_bounds(d)
   peak = maximum(t -> t.mass,bounds)
   weights = Weights([exp(t.mass-peak) for t in bounds])
-  reverse = _RatePair(d.b,d.a,d.ry,d.rx,d.v,d.u)
   for _ in 1:2048
     t = sample(rng,bounds,weights)
     z = t.power == 1 ? _truncated_exponential_time(t.l,t.r,t.slope,rand(rng)) :
                        t.r * rand(rng)^(1/t.power)
     z === nothing && continue
     z > 0 || throw(_UnstableRates())
-    diff = _share_density(t.right ? reverse : d,z)-_share_upper(t,z)
+    diff = _share_logaccept(d,t,z)
     diff <= 1.e-9 || throw(_UnstableRates())
     if -randexp(rng) < diff
       s = rand(rng,Gamma(d.a+d.b+n,1.0))
