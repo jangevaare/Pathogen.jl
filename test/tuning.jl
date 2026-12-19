@@ -141,4 +141,42 @@ end
   @test first(fit.markov_chains).adapted_Σrp === nothing
   @test all(d -> isapprox(d.score,replay(fit,d);atol=1e-9),first(fit.markov_chains).draws)
   @test all(isfinite,posterior_estimates(fit,result.plan).estimate)
+
+  direct = sampling_plan(fit,q)
+  @test Pathogen._plan_options(fit,direct,NamedTuple()).adapt_until == 0
+  @test Pathogen._plan_options(fit,direct,(adapt_until=12,)).adapt_until == 12
+  @test 0 < Pathogen._proposal_variance(Cauchy(0.,.4)) < Inf
+  longtail = RiskPriors{SIR}(UnivariateDistribution[InverseGamma(1.5,1.)],
+                             (UnivariateDistribution[] for _ in 1:4)...)
+  other = MCMC(obs,EventExtents{SIR}(2.,2.),pop,[:I,:S,:S],rf,longtail)
+  start!(rng,other;attempts=4,progress=false)
+  trial = tune_sampler(rng,other,InferenceQuestion(:parameter,:ϵ₁);
+                       strategies=[:course],warmup=0,sweeps=6,batches=2)
+  @test isposdef(first(trial.plan.moves))
+  iterate!(rng,other,1,trial.plan;progress=false)
+  @test isfinite(sum(first(other.markov_chains).current.score))
+end
+
+@testset "A date fixed by the observation model is a known constant" begin
+  g,t = DiseaseGraph(:SIS), (0.,1.)
+  model = EpidemicModel(ILM,g,Population(DataFrame(id=[1])),[:S],t,
+                         (acquire=1.,recover=RateFormula(:gamma)))
+  fit = MCMC(model;parameters=(gamma=.7,),priors=(gamma=Gamma(2.,.5),),
+             constraints=[EventWindow(1,:acquire,.5)])
+  rng = StableRNG(4321)
+  h = History(g,model.initial,t,[Event(1,1,:acquire,.5)])
+  start!(rng,fit;history=h)
+  date, rate = InferenceQuestion(:date,1), InferenceQuestion(:parameter,:gamma)
+  trial = tune_sampler(rng,fit,date,rate;warmup=3,sweeps=10,batches=2)
+  @test trial.ranked
+  @test trial.comparisons.trace == [:fixed,:varying]
+  @test trial.comparisons.estimate[1] == 0.5
+
+  # An identity callback is invariant but cannot estimate this rate.
+  keep(rng,ll,x) = x
+  stuck = tune_sampler(rng,fit,rate;risk_update=keep,warmup=2,sweeps=6,batches=2)
+  @test !stuck.ranked
+  @test stuck.comparisons.trace == [:flat]
+  iterate!(rng,fit,2,stuck.plan)
+  @test first(fit.markov_chains).current.parameters.gamma == 0.7
 end

@@ -224,8 +224,7 @@ function _question_scale(fit::MCMC{S},q) where S<:DiseaseStateSequence
     j = findfirst(==(q.parameter),_draw_names(fit,p))
     n = length(fit.risk_priors)
     prior = j <= n ? fit.risk_priors[j] : fit.substitution_model_prior[j-n]
-    s = std(prior)
-    return 0 < s < Inf ? s : max(1.0,abs(_draw_values(fit,p)[j]))
+    return sqrt(_proposal_variance(prior))
   end
   return 1.0
 end
@@ -238,6 +237,16 @@ end
 # Do not reward a sampled indicator merely for staying on one side.
 function _known_constant(problem::InferenceProblem,q,method)
   q.kind === :parameter && return false
+  if q.kind === :date
+    # An ordinal on a named transition need not be the same as an
+    # acquisition ordinal when several transitions can start an episode.
+    g = problem.model.graph
+    if count(t -> t.acquisition,g.transitions) == 1 &&
+       any(w -> w.individual == q.person && w.occurrence == q.episode &&
+                w.lower == w.upper && transition(g,w.transition).acquisition,problem.constraints)
+      return true
+    end
+  end
   if q.kind === :source
     return method === :conditional && isempty(problem.hidden) && isempty(problem.priors) &&
            !(problem.model isa EpidemicModel{PhyloILM})
@@ -248,7 +257,7 @@ function _known_constant(problem::InferenceProblem,q,method)
   return !(q.person in problem.hidden) && !(q.other in problem.hidden)
 end
 
-function _pilot_strategies(fit::MCMC{DiseaseGraph},qs)
+function _pilot_strategies(fit::MCMC{DiseaseGraph},qs,risk_update)
   problem = fit.problem
   isempty(problem.hidden) && return [:fixed]
   choices = Symbol[:auto]
@@ -266,14 +275,14 @@ function _pilot_strategies(fit::MCMC{DiseaseGraph},qs)
   return choices
 end
 
-function _pilot_strategies(fit::MCMC{S,M},qs) where {S<:DiseaseStateSequence,M}
+function _pilot_strategies(fit::MCMC{S,M},qs,risk_update) where {S<:DiseaseStateSequence,M}
   automatic = sampling_plan(fit,qs...)
   choices = Symbol[automatic.strategy]
   if automatic.strategy === :sir
     push!(choices,:sir_dates)
   end
   push!(choices,:course,:narrow,:wide)
-  M === PhyloILM && push!(choices,:joint)
+  M === PhyloILM && risk_update === nothing && push!(choices,:joint)
   return choices
 end
 
@@ -347,20 +356,23 @@ function _compare_pilot!(results,plan,bundle,index)
   return loss,cost
 end
 
-_pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid) =
-  sampling_plan(fit,qs...;strategy=s,max_grid=max_grid)
-_pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid) =
-  sampling_plan(fit,qs...;strategy=s)
+_pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update) =
+  sampling_plan(fit,qs...;strategy=s,max_grid=max_grid,risk_update=risk_update)
+_pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid,risk_update) =
+  sampling_plan(fit,qs...;strategy=s,risk_update=risk_update)
 
 """
     tune_sampler([rng,] fit, questions...; warmup=64, sweeps=128, batches=8,
-                 strategies=nothing, max_grid=100000)
+                 strategies=nothing, max_grid=100000, risk_update=nothing)
 
 Compare compatible schedules on disposable copies of the current
 chains. Use several dispersed starts. The caller's chains, stored draws
 and adaptation stay untouched. The explicit random generator supplies
 pilot seeds. Run the chosen plan with `iterate!(rng,fit,n,result.plan)`.
-Pilot sweeps do not count as production warmup.
+Pilot sweeps do not count as production warmup. A custom `risk_update`
+is held fixed during the comparison. Use a stateless callback and
+draw randomness only from its supplied generator. The joint risk and
+substitution proposal is unavailable with this option.
 
 Each pilot adapts Gaussian proposals during `warmup`. The averaged
 covariances are frozen before timing. The comparison uses batch-mean
@@ -380,18 +392,18 @@ errors can be noisy. Check mixing again on independent production draws.
 """
 function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
                       warmup::Integer=64,sweeps::Integer=128,batches::Integer=8,
-                      strategies=nothing,max_grid::Integer=100000)
+                      strategies=nothing,max_grid::Integer=100000,risk_update=nothing)
   isempty(qs) && throw(ArgumentError("Select quantities to monitor"))
   chains = length(fit.markov_chains)
   chains > 0 || throw(ArgumentError("Start the fit before comparing samplers"))
   warmup >= 0 && 2 <= batches <= div(sweeps,2) ||
     throw(ArgumentError("Use nonnegative warmup and at least two batches of at least two sweeps"))
-  options = strategies === nothing ? _pilot_strategies(fit,qs) : strategies
+  options = strategies === nothing ? _pilot_strategies(fit,qs,risk_update) : strategies
   plans = SamplingPlan[]
   skipped = DataFrame(strategy=Symbol[],reason=String[])
   for name in options
     plan = try
-      _pilot_candidate(fit,qs,name,max_grid)
+      _pilot_candidate(fit,qs,name,max_grid,risk_update)
     catch err
       _grid_capacity_error(err) || rethrow()
       push!(skipped,(name,err.msg))
@@ -416,7 +428,9 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
     trial = try
       _benchmark_plan(fit,plan,seeds,warmup,sweeps)
     catch err
-      _grid_capacity_error(err) || rethrow()
+      unsupported_table = plan.strategy in (:sir,:sir_dates) &&
+                          err isa ArgumentError && err.msg == _SIR_RATE_ERROR
+      _grid_capacity_error(err) || unsupported_table || rethrow()
       push!(skipped,(plan.strategy,err.msg))
       continue
     end
@@ -443,7 +457,7 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
       end
     end
   end
-  best === nothing && throw(ArgumentError("Every pilot exceeded max_grid. Increase it or choose a different strategy."))
+  best === nothing && throw(ArgumentError("No pilot could be run. Check the rate table or increase max_grid."))
   if !isfinite(best_loss)
     push!(best.notes,"Pilot inconclusive. Check flat chains and missing episodes before trusting estimates.")
   end

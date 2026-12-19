@@ -1,15 +1,37 @@
+# A prior can have a well-defined scale and no finite second moment.
+# For such priors match the middle half of a Gaussian proposal to the
+# middle half of the prior. This changes only the proposal, never the prior.
+function _proposal_variance(d)
+  v = try
+    var(d)
+  catch err
+    err isa MethodError || rethrow()
+    NaN
+  end
+  0 < v < Inf && return Float64(v)
+  middle = try
+    quantile(d,0.75) - quantile(d,0.25)
+  catch err
+    err isa MethodError || rethrow()
+    NaN
+  end
+  v = (Float64(middle)/1.3489795003921634)^2
+  0 < v < Inf && return v
+  throw(ArgumentError("Specify a finite proposal covariance for this prior"))
+end
+
 function _initial_Σrp(mcmc::MCMC{S, M}) where {
                       S <: DiseaseStateSequence,
                       M <: AbstractILM}
   rp = mcmc.risk_priors
-  return Float64[i == j ? var(rp[i]) : 0.0 for i in 1:length(rp), j in 1:length(rp)]/(10 * length(rp))
+  return Float64[i == j ? _proposal_variance(rp[i]) : 0.0 for i in 1:length(rp), j in 1:length(rp)]/(10 * length(rp))
 end
 
 function _initial_Σsm(mcmc::MCMC{S, M}) where {
                       S <: DiseaseStateSequence,
                       M <: PhyloILM}
   smp = mcmc.substitution_model_prior
-  return Float64[i == j ? var(smp[i]) : 0.0 for i in 1:length(smp), j in 1:length(smp)]/(10 * length(smp))
+  return Float64[i == j ? _proposal_variance(smp[i]) : 0.0 for i in 1:length(smp), j in 1:length(smp)]/(10 * length(smp))
 end
 
 function Base.convert(::Type{Matrix{Float64}}, sm::AbstractVector{<:NucleicAcidSubstitutionModel})

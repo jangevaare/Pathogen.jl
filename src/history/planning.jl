@@ -285,7 +285,11 @@ end
 Choose a complete sweep and estimators for [`InferenceQuestion`](@ref)s.
 Inspect the returned plan before running it. A recommendation uses the
 model, evidence and questions. It makes no claim about convergence.
-You can still supply a manual tuple of moves to [`iterate!`](@ref).
+Plans keep proposal covariances fixed by default. For an untuned plan,
+set `adapt_until` to the number of warmup sweeps if desired. The one-pass
+default initializes from the prior variance or, for a heavy-tailed prior,
+its interquartile range. You can still supply a manual tuple of moves to
+[`iterate!`](@ref).
 
 For graphs, `:forward` and `:conditional` pick whole-person updates.
 `:paired` adds paired translations and gap changes. `:linked` uses parents
@@ -388,7 +392,7 @@ function _plan_options(fit,plan,kwargs)
     end
     return merge(plan.options,(adapt_cov=0,adapt_until=0),given)
   end
-  return merge(plan.options,given)
+  return merge((adapt_until=0,),plan.options,given)
 end
 
 function _run_plan!(rng,fit,n,plan,kwargs)
