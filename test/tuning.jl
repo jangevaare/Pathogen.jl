@@ -4,7 +4,7 @@
   a = Pathogen._batch_errors(values,2)
   @test a.mean == 2.
   @test a.occurrence == .5
-  @test a.mcse == 1.
+  @test a.mcse ≈ 1.
   @test a.occurrence_mcse == 0.
   # Complete disagreement between two otherwise flat chains.
   v = Pathogen._batch_errors([zeros(4) ones(4)],2)
@@ -43,6 +43,16 @@ end
   iterate!(rng,fit,4,result.plan)
   @test posterior_estimates(fit,result.plan).estimate[1] ≈ 5/17
   @test all(c -> c.iterations == 4,fit.markov_chains)
+  # A frozen plan never closes over other chains or retained draws.
+  continued = typeof(fit)(fit.problem,deepcopy(fit.markov_chains))
+  iterate!(fit,3,result.plan;distributed=false)
+  iterate!(continued,2,result.plan;distributed=true)
+  iterate!(continued,1,result.plan;distributed=false)
+  for (a,b) in zip(fit.markov_chains,continued.markov_chains)
+    @test a.saved_sweeps == b.saved_sweeps == 0:7
+    @test [d.history.events for d in a.draws] == [d.history.events for d in b.draws]
+    @test all(d -> isapprox(replay(fit,d),d.score;atol=1e-10),a.draws)
+  end
 end
 
 @testset "Pilot covariance freezes across continuation" begin
@@ -74,4 +84,61 @@ end
     @test a.tuning[1].covariance !== b.tuning[1].covariance
     @test a.saved_sweeps == 0:9
   end
+end
+
+@testset "Avoid optimistic precision from rare or missing episodes" begin
+  single = reshape(Union{Missing,Float64}[missing,missing,missing,2.0],4,1)
+  sparse = Pathogen._batch_errors(single,2)
+  @test ismissing(sparse.mcse) && sparse.sparse
+  @test sparse.occurrence == 0.25
+  same = Pathogen._batch_errors(reshape(Union{Missing,Float64}[2.,missing,missing,2.],4,1),2)
+  @test same.flat && !same.sparse
+  wide = Pathogen._batch_errors(reshape([1.e308,0.8e308,1.1e308,0.9e308],4,1),2)
+  @test wide.mean ≈ .95e308
+  @test wide.mcse ≈ .05e308
+  # Conditional and sampled estimators can be best for different questions.
+  options = [[(error=.01, seconds=1.),(error=.1,seconds=.7)],
+             [(error=.01, seconds=3.),(error=.01,seconds=.6)]]
+  @test Pathogen._best_methods(options) == [1,2]
+
+  m = EpidemicModel(ILM,DiseaseGraph(:SIS),Population(DataFrame(id=1:2)),[:S,:I],(0.,1.),
+                    (acquire=0.5,recover=0.5);changes=[0.2,0.8])
+  fit = MCMC(m)
+  rng = StableRNG(120)
+  start!(rng,fit;history=History(m.graph,m.initial,m.window))
+  q = InferenceQuestion(:ever,1;estimator=:draw)
+  comparison = tune_sampler(rng,fit,q;warmup=0,sweeps=8,batches=2,
+                            strategies=[:conditional,:forward],max_grid=2)
+  @test comparison.skipped.strategy == [:conditional]
+  @test comparison.plan.strategy === :forward
+  @test first(fit.markov_chains).iterations == 0
+  @test_throws ArgumentError tune_sampler(rng,fit,q;strategies=[:conditional],max_grid=1)
+  @test_throws ArgumentError iterate!(rng,fit,1,comparison.plan;moves=())
+end
+
+@testset "Select and freeze a one-pass schedule" begin
+  pop = Population(DataFrame(id=1:3))
+  constant = (p,pop,i) -> 1.0
+  rf = RiskFunctions{SIR}((p,pop,i) -> p[1],constant,(p,pop,i,j) -> 1.0,constant,constant)
+  priors = RiskPriors{SIR}(UnivariateDistribution[Uniform(0.1,1.)],
+                           (UnivariateDistribution[] for _ in 1:4)...)
+  obs = EventObservations{SIR}([-Inf,2.,3.],[6.,7.,8.])
+  fit = MCMC(obs,EventExtents{SIR}(2.,2.),pop,[:I,:S,:S],rf,priors)
+  rng = StableRNG(1333)
+  start!(rng,fit;attempts=6,progress=false)
+  q = InferenceQuestion(:date,2)
+  result = tune_sampler(rng,fit,q,InferenceQuestion(:parameter,:ϵ₁);
+                        warmup=8,sweeps=12,batches=3)
+  @test result.plan.frozen
+  @test first(result.plan.moves) isa Matrix
+  @test Set(result.timing.strategy) == Set([:sir,:sir_dates,:course,:narrow,:wide])
+  @test isempty(result.skipped.reason)
+  @test first(fit.markov_chains).iterations == 0
+  @test isempty(first(fit.markov_chains).stats)
+  @test_throws ArgumentError iterate!(rng,fit,4,result.plan;event_batches=0)
+  iterate!(rng,fit,3,result.plan;progress=false)
+  iterate!(rng,fit,3,result.plan;progress=false)
+  @test first(fit.markov_chains).adapted_Σrp === nothing
+  @test all(d -> isapprox(d.score,replay(fit,d);atol=1e-9),first(fit.markov_chains).draws)
+  @test all(isfinite,posterior_estimates(fit,result.plan).estimate)
 end

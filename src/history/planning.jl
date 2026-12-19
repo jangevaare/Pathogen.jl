@@ -14,6 +14,7 @@ end
 function Base.show(io::IO, plan::SamplingPlan)
   print(io, "Sampling plan (",plan.strategy,plan.frozen ? ", frozen)" : ")")
   for move in plan.moves
+    move isa AbstractMatrix && continue
     desc = move isa Union{Float64,SIRTimeGibbs} ? string(move) : _move_name(move)
     print(io, "\n  ",desc)
   end
@@ -32,6 +33,24 @@ end
 function _decomposed(m)
   return all(!edge.acquisition || r isa SourceRates
              for (edge,r) in zip(m.graph.transitions,values(m.rates)))
+end
+
+# A zero matrix and empty candidate lists can never supply a linked pair.
+# An opaque pair function may have positive support on another history.
+_has_pairs(x) = true
+_has_pairs(x::Matrix{<:Real}) = any(i != j && !iszero(x[j,i]) for i in axes(x,2) for j in axes(x,1))
+_has_pairs(x::SparseMatrixCSC) = any(rowvals(x)[k] != i && !iszero(nonzeros(x)[k])
+                                      for i in axes(x,2) for k in nzrange(x,i))
+_has_pairs(x::RateFormula) = any(!iszero(t.scale) && _has_pairs(t.coefficient) for t in x.terms)
+
+function _linked_possible(m)
+  _decomposed(m) && !isempty(m.graph.infectious) || return false
+  for (edge,r) in zip(m.graph.transitions,values(m.rates))
+    edge.acquisition && _has_pairs(r.pair) || continue
+    r.candidates === nothing && return true
+    any(c -> !isempty(c),r.candidates) && return true
+  end
+  return false
 end
 
 # Ignore a structural zero when testing whether all potential causes
@@ -188,7 +207,7 @@ function _plan_paths(problem,questions,strategy,notes,max_grid)
       strategy = :forward
       push!(notes,"The rate change dates alone would exceed max_grid for a conditional path.")
     elseif order && paired
-      strategy = _decomposed(m) ? :linked : :paired
+      strategy = _linked_possible(m) ? :linked : :paired
     elseif !fixed
       strategy = :dates
     elseif pin || problem.law !== nothing || !isempty(problem.constraints) ||
@@ -213,7 +232,7 @@ function _plan_paths(problem,questions,strategy,notes,max_grid)
       steps = (ResamplePath(),)
       push!(notes,"A forward path uses incoming exposure. Acceptance includes the observations and effects on others.")
     else
-      crowded && throw(ArgumentError("Increase max_grid beyond the number of rate changes"))
+      crowded && throw(ArgumentError(_GRID_CAPACITY))
       steps = (ConditionalPath(;max_grid=max_grid),)
       push!(notes,"A conditional path uses tests, exposure and the rest of the roster. Check the event count.")
     end
@@ -276,13 +295,19 @@ fixed window include an event-count update. `:dates` applies to the legacy
 fixed event set. With an empty hidden roster use `:fixed`. The safety limit
 `max_grid` for conditional paths includes rate changes and auxiliary points.
 It never censors a long path. Increase it if sampling stops at the limit.
+For an automatically chosen rate block the event tables have an estimated
+64 MiB budget. For a larger history a prior proposal with Metropolis
+correction replaces the rate draw. Inspect [`move_diagnostics`](@ref).
 
 One-pass fits use `:course` for the conventional date proposal or `:sir`
 for [`SIRTimeGibbs`](@ref) under its documented assumptions. These fits
 condition on the recorded cases. Override the SIR `link_rate` (default
 reciprocal of the delay width) and `reversals` (one attempt per case up to
-100 for order or source questions, zero otherwise). The graph-only [`tune_sampler`](@ref)
-can compare schedules on private pilots before sampling.
+100 for order or source questions, zero otherwise). Use `:sir_dates` for
+individual conditional dates alone. Try `:narrow` or `:wide` for half or
+twice the default random walk scale. PhyloILM fits can use `:joint` for a
+joint parameter proposal in place of the default split. [`tune_sampler`](@ref)
+compares schedules on private pilots before sampling.
 """
 function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
                        strategy::Symbol=:auto, risk_update=nothing, max_grid::Integer=100000) where M
@@ -321,9 +346,17 @@ function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
   choice = strategy === :auto ? (sir && small ? :sir : :course) : strategy
   strategy === :auto && sir && !small &&
     push!(notes,"The dense SIR rate table would exceed 64 MiB. Request :sir explicitly if memory permits.")
-  choice in (:sir,:course) || throw(ArgumentError("Use :course or :sir for a one-pass fit"))
-  if choice === :sir
+  choice in (:sir,:sir_dates,:course,:narrow,:wide,:joint) ||
+    throw(ArgumentError("Unknown one-pass strategy"))
+  choice === :joint && (M !== PhyloILM || risk_update !== nothing) &&
+    throw(ArgumentError("Use :joint only in a genetic fit with a joint parameter proposal"))
+  if choice in (:sir,:sir_dates)
     sir || throw(ArgumentError("Use SIR TNILM with finite nonnegative bounds and no network prior"))
+    if choice === :sir_dates
+      reversals === nothing && link_rate === nothing ||
+        throw(ArgumentError("Specify :sir to configure the linked shifts and reversals"))
+      reversals, link_rate = 0, Inf
+    end
     n = count(isfinite,fit.event_observations.infection)
     order = any(q -> q.kind in (:source,:order),questions)
     width = ext.infection[2]-ext.infection[1]
@@ -335,23 +368,33 @@ function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
     link_rate === nothing && reversals === nothing ||
       throw(ArgumentError("Only :sir accepts link_rate and reversals"))
     widths = Float64[b[2]-b[1] for b in bounds if 0 < b[2]-b[1] < Inf]
-    proposal = isempty(widths) ? 1.0 : max(nextfloat(0.0),median(widths)/5)
+    factor = choice === :narrow ? 0.5 : choice === :wide ? 2.0 : 1.0
+    proposal = max(nextfloat(0.0),factor*(isempty(widths) ? 1.0 : median(widths)/5))
     push!(notes,"Check the proposed date scale in your model's time units.")
   end
-  options = M === PhyloILM ? (risk_update=risk_update,split_parameters=true) : (risk_update=risk_update,)
+  options = M === PhyloILM ? (risk_update=risk_update,split_parameters=choice !== :joint) :
+                             (risk_update=risk_update,)
   return SamplingPlan(fit.problem,choice,(proposal,),options,questions,estimators,notes,false)
 end
 
-function _run_plan!(rng,fit,n,plan,kwargs)
+function _plan_options(fit,plan,kwargs)
   _check_plan(fit,plan)
+  given = (;kwargs...)
   if plan.frozen
-    for key in (:adapt_cov,:adapt_until)
-      haskey(kwargs,key) && kwargs[key] != 0 && throw(ArgumentError("Pilot settings are frozen"))
+    for k in keys(given)
+      k in (:distributed,:progress,:save_every) && continue
+      k in (:adapt_cov,:adapt_until) && given[k] == 0 && continue
+      throw(ArgumentError("Pilot settings are frozen. Use a new plan to change $k."))
     end
-    options = merge((adapt_cov=0,adapt_until=0),(;kwargs...))
-    return _iterate_history!(rng,fit,n;moves=plan.moves,options...)
+    return merge(plan.options,(adapt_cov=0,adapt_until=0),given)
   end
-  return _iterate_history!(rng,fit,n;moves=plan.moves,kwargs...)
+  return merge(plan.options,given)
+end
+
+function _run_plan!(rng,fit,n,plan,kwargs)
+  options = _plan_options(fit,plan,kwargs)
+  haskey(options,:moves) && throw(ArgumentError("Pass either a plan or a tuple of moves"))
+  return _iterate_history!(rng,fit,n;moves=plan.moves,_automatic=true,options...)
 end
 iterate!(rng::AbstractRNG,fit::MCMC{DiseaseGraph},n::Integer,plan::SamplingPlan;kwargs...) =
   _run_plan!(rng,fit,n,plan,kwargs)
@@ -359,6 +402,6 @@ iterate!(fit::MCMC{DiseaseGraph},n::Integer,plan::SamplingPlan;kwargs...) =
   _run_plan!(nothing,fit,n,plan,kwargs)
 function iterate!(rng::AbstractRNG,fit::MCMC{S},n::Integer,plan::SamplingPlan;
                   kwargs...) where S<:DiseaseStateSequence
-  _check_plan(fit,plan)
-  return iterate!(rng,fit,Int(n),first(plan.moves);plan.options...,kwargs...)
+  options = _plan_options(fit,plan,kwargs)
+  return iterate!(rng,fit,Int(n),plan.moves...;options...)
 end

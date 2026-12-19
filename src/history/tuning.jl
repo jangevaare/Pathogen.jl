@@ -5,20 +5,12 @@ mutable struct _PilotTrace{F}
   questions::Vector{InferenceQuestion}
   methods::Vector{Symbol}
   values::Array{Union{Missing,Float64},3}
-  cost::UInt64
+  cost::Vector{UInt64}
 end
 
 function _pilot_trace(fit,plan,methods,n)
   data = Array{Union{Missing,Float64}}(undef,n,length(fit.markov_chains),length(methods))
-  return _PilotTrace(fit,plan.questions,methods,data,UInt64(0))
-end
-
-function _pilot_record!(trace,draw,i,c)
-  start = time_ns()
-  for j in eachindex(trace.questions)
-    trace.values[i,c,j] = _question_value(trace.fit,draw,trace.questions[j],trace.methods[j])
-  end
-  trace.cost += time_ns()-start
+  return _PilotTrace(fit,plan.questions,methods,data,zeros(UInt64,length(methods)))
 end
 
 function _pilot_monitor(traces,c)
@@ -26,20 +18,38 @@ function _pilot_monitor(traces,c)
   return function (draw)
     i += 1
     for trace in traces
-      _pilot_record!(trace,draw,i,c)
+      for j in eachindex(trace.questions)
+        if trace !== first(traces) && trace.methods[j] === first(traces).methods[j]
+          trace.values[i,c,j] = first(traces).values[i,c,j]
+          continue
+        end
+        start = time_ns()
+        trace.values[i,c,j] = _question_value(trace.fit,draw,trace.questions[j],trace.methods[j])
+        trace.cost[j] += time_ns()-start
+      end
     end
   end
+end
+
+_reset_pilot!(tuning::_ParameterBlocks) = empty!(tuning)
+
+function _reset_pilot!(tuning::_CourseTuning)
+  tuning.Σrp = OnlineStats.CovMatrix()
+  if tuning.Σsm !== nothing
+    tuning.Σsm = OnlineStats.CovMatrix()
+  end
+  tuning.adapted_Σrp = tuning.adapted_Σsm = nothing
 end
 
 function _pilot_copy(mc)
   pilot = _checkpoint(mc)
   pilot.iterations = 0
-  empty!(pilot.tuning)
+  _reset_pilot!(pilot.tuning)
   empty!(pilot.stats)
   return pilot
 end
 
-function _freeze_steps(steps,chains)
+function _freeze_steps(problem::InferenceProblem,plan,steps,chains)
   # Every chain has its own proposal moments. Average the resulting
   # positive definite matrices once, independently of retained sampling.
   return ntuple(length(steps)) do j
@@ -56,23 +66,44 @@ function _freeze_steps(steps,chains)
   end
 end
 
-function _pilot_sweep!(rng,mc,problem,n,moves,adapt,monitor)
+_pilot_steps(problem::InferenceProblem,plan) = plan.moves
+
+function _pilot_steps(fit::MCMC,plan)
+  return (_initial_covariances(fit,plan.options.risk_update)...,first(plan.moves))
+end
+
+function _freeze_steps(fit::MCMC,plan,steps,chains)
+  initial = Base.front(steps)
+  proposals = [_proposal_covariances(mc,initial,1) for mc in chains]
+  pooled = ntuple(j -> sum(c -> c[j], proposals)/length(chains),length(initial))
+  return (pooled...,last(steps))
+end
+
+function _pilot_sweep!(rng,mc,problem::InferenceProblem,n,plan,moves,adapt,monitor)
   interval = adapt ? max(1,div(n,3)) : 0
   return _history_sweeps!(rng,mc,problem,n,moves,0,interval,adapt ? n : 0,
-                          1.e-6,false,nothing,monitor)
+                          1.e-6,false,nothing,monitor,true)
+end
+
+function _pilot_sweep!(rng,mc,fit::MCMC,n,plan,moves,adapt,monitor)
+  interval = adapt ? max(1,div(n,3)) : 0
+  return _run_chain!(rng,mc,fit,n,Base.front(moves),last(moves); save_every=0,
+                     adapt_cov=interval,adapt_until=adapt ? n : 0,progress=false,
+                     monitor=monitor,plan.options...)
 end
 
 function _benchmark_plan(fit,plan,seeds,warmup,sweeps)
-  problem = fit.problem
+  problem = _model_only(fit)
+  initial = _pilot_steps(problem,plan)
   pilots = _pilot_copy.(fit.markov_chains)
   streams = MersenneTwister.(seeds)
   warm_seconds = @elapsed begin
     for (rng,mc) in zip(streams,pilots)
-      _pilot_sweep!(rng,mc,problem,warmup,plan.moves,true,nothing)
+      _pilot_sweep!(rng,mc,problem,warmup,plan,initial,true,nothing)
       empty!(mc.stats)
     end
   end
-  moves = _freeze_steps(plan.moves,pilots)
+  moves = _freeze_steps(problem,plan,initial,pilots)
   traces = [_pilot_trace(fit,plan,plan.estimators,sweeps)]
   sampled = _plan_estimates(fit,plan.questions,String[];prefer_draw=true)
   if sampled != plan.estimators
@@ -81,16 +112,16 @@ function _benchmark_plan(fit,plan,seeds,warmup,sweeps)
   # Compile the recording path on a disposable copy. Do not advance a
   # measured stream or mix this sweep into the batch means.
   prep_seconds = @elapsed _pilot_sweep!(deepcopy(first(streams)),_checkpoint(first(pilots)),
-                                      problem,1,moves,false,_pilot_monitor(traces,1))
+                                      problem,1,plan,moves,false,_pilot_monitor(traces,1))
   for trace in traces
-    trace.cost = UInt64(0)
+    fill!(trace.cost,zero(UInt64))
   end
   elapsed = @elapsed begin
     for c in eachindex(pilots)
-      _pilot_sweep!(streams[c],pilots[c],problem,sweeps,moves,false,_pilot_monitor(traces,c))
+      _pilot_sweep!(streams[c],pilots[c],problem,sweeps,plan,moves,false,_pilot_monitor(traces,c))
     end
   end
-  seconds = max(0.0, elapsed-sum(t -> t.cost/1.e9,traces))
+  seconds = max(eps(Float64), elapsed-sum(t -> sum(t.cost)/1.e9,traces))
   stats = move_diagnostics((markov_chains=pilots,))
   return (moves=moves,stats=stats,seconds=seconds,warmup=warm_seconds,
           preparation=prep_seconds,traces=traces)
@@ -101,26 +132,38 @@ end
 # occurrence do not become spurious consecutive observed cases.
 function _batch_errors(x,batches)
   n, chains = size(x)
+  # Scale by the largest absolute value before taking differences. Dates
+  # can share a large offset, and their uncentred sums need not fit.
+  scale = 0.0
+  for y in x
+    ismissing(y) || (scale = max(scale,abs(y)))
+  end
+  iszero(scale) && (scale = 1.0)
   total, used = 0.0, 0
-  stationary = false
+  flat = false
   for c in 1:chains
+    first_value = missing
     changed = false
     for i in 1:n
       y = x[i,c]
-      changed |= !isequal(x[1,c],y)
       ismissing(y) && continue
+      ismissing(first_value) && (first_value = y)
+      changed |= y != first_value
       used += 1
-      total += y
+      total += y/scale
     end
-    stationary |= !changed
+    # An absent episode is not a second distinct observation of its date.
+    flat |= !changed
   end
-  used > 0 || return (mean=missing,occurrence=0.0,mcse=missing,occurrence_mcse=missing,flat=true)
+  used > 0 || return (mean=missing,occurrence=0.0,mcse=missing,
+                       occurrence_mcse=missing,flat=true,sparse=true)
   center = total/used
   frequency = used/length(x)
   variation, presence = 0.0, 0.0
   between, between_presence = 0.0, 0.0
+  sparse = false
   for c in 1:chains
-    chain_sum, chain_hits = 0.0, 0
+    chain_sum, chain_hits, occupied = 0.0, 0, 0
     for b in 1:batches
       lo, hi = div((b-1)*n,batches)+1, div(b*n,batches)
       len = hi-lo+1
@@ -128,14 +171,16 @@ function _batch_errors(x,batches)
       for i in lo:hi
         y = x[i,c]
         ismissing(y) && continue
-        residual += y-center
+        residual += y/scale-center
         hits += 1
       end
+      occupied += hits > 0
       variation += (residual/frequency)^2/len
       presence += (hits-len*frequency)^2/len
       chain_sum += residual
       chain_hits += hits
     end
+    sparse |= occupied < 2
     between += (chain_sum/frequency/n)^2
     between_presence += (chain_hits/n-frequency)^2
   end
@@ -145,10 +190,12 @@ function _batch_errors(x,batches)
     v = max(v,between/(chains*(chains-1)))
     f = max(f,between_presence/(chains*(chains-1)))
   end
-  return (mean=center,occurrence=frequency,mcse=sqrt(v),occurrence_mcse=sqrt(f),flat=stationary)
+  return (mean=center*scale,occurrence=frequency,mcse=sparse ? missing : sqrt(v)*scale,
+          occurrence_mcse=sqrt(f),flat=flat,sparse=sparse)
 end
 
-function _question_scale(problem,q)
+function _question_scale(fit::MCMC{DiseaseGraph},q)
+  problem = fit.problem
   q.kind === :date && return problem.model.window[2]-problem.model.window[1]
   if q.kind === :parameter
     prior = getproperty(problem.priors,q.parameter)
@@ -163,9 +210,33 @@ function _question_scale(problem,q)
   return 1.0
 end
 
+function _question_scale(fit::MCMC{S},q) where S<:DiseaseStateSequence
+  if q.kind === :date
+    bounds = fit.event_extents
+    span = bounds.infection[2]-bounds.infection[1]
+    if bounds.exposure !== nothing
+      span += bounds.exposure[2]-bounds.exposure[1]
+    end
+    return 0 < span < Inf ? span : 1.0
+  end
+  if q.kind === :parameter
+    p = first(fit.markov_chains).current.parameters
+    j = findfirst(==(q.parameter),_draw_names(fit,p))
+    n = length(fit.risk_priors)
+    prior = j <= n ? fit.risk_priors[j] : fit.substitution_model_prior[j-n]
+    s = std(prior)
+    return 0 < s < Inf ? s : max(1.0,abs(_draw_values(fit,p)[j]))
+  end
+  return 1.0
+end
+
+function _known_constant(problem::_CourseProblem,q,method)
+  return q.kind in (:ever,:episodes,:infectious) && q.time === nothing
+end
+
 # A truly integrated one-person answer can be constant by construction.
 # Do not reward a sampled indicator merely for staying on one side.
-function _known_constant(problem,q,method)
+function _known_constant(problem::InferenceProblem,q,method)
   q.kind === :parameter && return false
   if q.kind === :source
     return method === :conditional && isempty(problem.hidden) && isempty(problem.priors) &&
@@ -177,7 +248,7 @@ function _known_constant(problem,q,method)
   return !(q.person in problem.hidden) && !(q.other in problem.hidden)
 end
 
-function _pilot_strategies(fit,qs)
+function _pilot_strategies(fit::MCMC{DiseaseGraph},qs)
   problem = fit.problem
   isempty(problem.hidden) && return [:fixed]
   choices = Symbol[:auto]
@@ -190,39 +261,102 @@ function _pilot_strategies(fit,qs)
   if length(problem.hidden) > 1 && any(q -> q.kind in (:order,:source),qs) &&
      any(t -> t.acquisition,problem.model.graph.transitions)
     push!(choices,:paired)
-    _decomposed(problem.model) && push!(choices,:linked)
+    _linked_possible(problem.model) && push!(choices,:linked)
   end
   return choices
 end
 
-function _compare_pilot!(results,plan,trial,trace,index,batches)
-  cost = trial.seconds+trace.cost/1.e9
+function _pilot_strategies(fit::MCMC{S,M},qs) where {S<:DiseaseStateSequence,M}
+  automatic = sampling_plan(fit,qs...)
+  choices = Symbol[automatic.strategy]
+  if automatic.strategy === :sir
+    push!(choices,:sir_dates)
+  end
+  push!(choices,:course,:narrow,:wide)
+  M === PhyloILM && push!(choices,:joint)
+  return choices
+end
+
+function _pilot_error(fit,q,method,values,batches,seconds)
+  v = _batch_errors(values,batches)
+  flag = if ismissing(v.mean)
+    :absent
+  elseif v.sparse
+    :insufficient
+  elseif v.flat
+    _known_constant(fit.problem,q,method) ? :fixed : :flat
+  else
+    :varying
+  end
+  scale = _question_scale(fit,q)
+  err = flag in (:fixed,:varying) ? max(v.mcse/scale,v.occurrence_mcse) : Inf
+  return (method=method,v=v,flag=flag,error=err,seconds=seconds)
+end
+
+# Each possible best bundle has a largest normalized error among its
+# estimates. At that threshold choose the cheapest acceptable estimator
+# for every question. This also finds mixed choices without trying every
+# assignment of sampled and conditional estimators.
+function _best_methods(options)
+  losses = [x.error for row in options for x in row]
+  chosen, best = ones(Int,length(options)), (Inf,Inf)
+  for threshold in unique(losses)
+    isfinite(threshold) || continue
+    indices = Int[]
+    cost = 0.0
+    for row in options
+      times = [x.error <= threshold ? x.seconds : Inf for x in row]
+      seconds, index = findmin(times)
+      cost += seconds
+      push!(indices,index)
+    end
+    isfinite(cost) || continue
+    loss = (threshold^2*cost,cost)
+    if loss < best
+      chosen, best = indices, loss
+    end
+  end
+  return chosen
+end
+
+function _estimator_choices(fit,plan,trial,batches)
+  options = map(eachindex(plan.questions)) do j
+    q = plan.questions[j]
+    choices = filter(t -> t === first(trial.traces) || t.methods[j] !== first(trial.traces).methods[j],
+                     trial.traces)
+    # Split common sampling time across questions. Every candidate pays
+    # once for its schedule as well as for the methods it uses.
+    [_pilot_error(fit,q,t.methods[j],view(t.values,:,:,j),batches,
+                  trial.seconds/length(plan.questions)+t.cost[j]/1.e9) for t in choices]
+  end
+  bundles = unique([ones(Int,length(options)),length.(options),_best_methods(options)])
+  return [[options[j][idx[j]] for j in eachindex(idx)] for idx in bundles]
+end
+
+function _compare_pilot!(results,plan,bundle,index)
+  cost = sum(x -> x.seconds,bundle)
   loss = 0.0
   for j in eachindex(plan.questions)
-    q, method = plan.questions[j],trace.methods[j]
-    v = _batch_errors(view(trace.values,:,:,j),batches)
-    flag = if ismissing(v.mean)
-      :absent
-    elseif v.flat
-      _known_constant(plan.problem,q,method) ? :fixed : :flat
-    else
-      :varying
-    end
-    scale = _question_scale(plan.problem,q)
-    error = flag in (:absent,:flat) ? Inf : max(v.mcse/scale,v.occurrence_mcse)
-    item = cost*error^2
-    push!(results,(index,plan.strategy,_question_label(q),method,v.mean,v.occurrence,
-                   v.mcse,v.occurrence_mcse,cost,item,flag))
+    estimate = bundle[j]
+    v = estimate.v
+    item = cost*estimate.error^2
+    push!(results,(index,plan.strategy,_question_label(plan.questions[j]),estimate.method,
+                   v.mean,v.occurrence,v.mcse,v.occurrence_mcse,cost,item,estimate.flag))
     loss = max(item,loss)
   end
   return loss,cost
 end
 
+_pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid) =
+  sampling_plan(fit,qs...;strategy=s,max_grid=max_grid)
+_pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid) =
+  sampling_plan(fit,qs...;strategy=s)
+
 """
     tune_sampler([rng,] fit, questions...; warmup=64, sweeps=128, batches=8,
-                 strategies=nothing)
+                 strategies=nothing, max_grid=100000)
 
-Compare compatible graph schedules on disposable copies of the current
+Compare compatible schedules on disposable copies of the current
 chains. Use several dispersed starts. The caller's chains, stored draws
 and adaptation stay untouched. The explicit random generator supplies
 pilot seeds. Run the chosen plan with `iterate!(rng,fit,n,result.plan)`.
@@ -236,14 +370,17 @@ squared error times elapsed seconds, including estimation. Errors use
 probability or count units, the follow-up length for dates, and prior
 standard deviations for parameters where available.
 
-Inspect `result.comparisons`, `result.moves` and `result.timing`. A flat
-chain or absent conditioning episode can prevent a ranking. In that case
+The pilot compares sampled and conditional estimators on the same draws.
+It can choose a different method per question. Inspect `result.comparisons`,
+`result.moves`, `result.timing` and `result.skipped`. A conditional mean
+requires the conditioning episode in at least two batches per chain.
+A flat chain or absent episode can prevent a ranking. In that case
 the first compatible choice is kept with a warning. Timings and short-run
 errors can be noisy. Check mixing again on independent production draws.
 """
-function tune_sampler(rng::AbstractRNG,fit::MCMC{DiseaseGraph},qs::InferenceQuestion...;
+function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
                       warmup::Integer=64,sweeps::Integer=128,batches::Integer=8,
-                      strategies=nothing)
+                      strategies=nothing,max_grid::Integer=100000)
   isempty(qs) && throw(ArgumentError("Select quantities to monitor"))
   chains = length(fit.markov_chains)
   chains > 0 || throw(ArgumentError("Start the fit before comparing samplers"))
@@ -251,11 +388,18 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC{DiseaseGraph},qs::InferenceQues
     throw(ArgumentError("Use nonnegative warmup and at least two batches of at least two sweeps"))
   options = strategies === nothing ? _pilot_strategies(fit,qs) : strategies
   plans = SamplingPlan[]
+  skipped = DataFrame(strategy=Symbol[],reason=String[])
   for name in options
-    plan = sampling_plan(fit,qs...;strategy=name)
+    plan = try
+      _pilot_candidate(fit,qs,name,max_grid)
+    catch err
+      _grid_capacity_error(err) || rethrow()
+      push!(skipped,(name,err.msg))
+      continue
+    end
     any(p -> p.strategy === plan.strategy,plans) || push!(plans,plan)
   end
-  isempty(plans) && throw(ArgumentError("Choose at least one strategy"))
+  isempty(plans) && throw(ArgumentError("Choose a compatible pilot strategy or increase max_grid"))
   isempty(first(plans).moves) && throw(ArgumentError("No unknown paths, sources or parameters"))
   seeds = [rand(rng,UInt64) for _ in 1:chains]
   results = DataFrame(candidate=Int[],strategy=Symbol[],question=String[],estimator=Symbol[],
@@ -269,7 +413,13 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC{DiseaseGraph},qs::InferenceQues
                      sampling=Float64[],hidden_attempts_per_person=Float64[])
   best, best_loss, best_cost, index, selected = nothing, Inf, Inf, 0, 0
   for plan in plans
-    trial = _benchmark_plan(fit,plan,seeds,warmup,sweeps)
+    trial = try
+      _benchmark_plan(fit,plan,seeds,warmup,sweeps)
+    catch err
+      _grid_capacity_error(err) || rethrow()
+      push!(skipped,(plan.strategy,err.msg))
+      continue
+    end
     for row in eachrow(trial.stats)
       push!(diagnostics,(plan.strategy,row.chain,row.move,row.kind,row.attempts,
                          row.accepted,row.changed,row.infeasible,row.seconds))
@@ -277,27 +427,30 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC{DiseaseGraph},qs::InferenceQues
     haspath = any(m -> m isa Union{ResamplePath,ConditionalPath},plan.moves)
     coverage = haspath ? sweeps/length(fit.problem.hidden) : 0.0
     push!(timing,(plan.strategy,trial.warmup,trial.preparation,trial.seconds,coverage))
-    for trace in trial.traces
+    for bundle in _estimator_choices(fit,plan,trial,batches)
       index += 1
-      loss,cost = _compare_pilot!(results,plan,trial,trace,index,batches)
+      loss,cost = _compare_pilot!(results,plan,bundle,index)
       if best === nothing || loss < best_loss || (isfinite(loss) && loss == best_loss && cost < best_cost)
         selected,best_loss,best_cost = index,loss,cost
         notes = copy(plan.notes)
-        if trace.methods != plan.estimators
+        methods = Symbol[x.method for x in bundle]
+        if !any(j -> methods[j] === :conditional &&
+                     plan.questions[j].kind in (:ever,:infectious),eachindex(methods))
           filter!(s -> !startswith(s,"Status probabilities"),notes)
         end
         best = SamplingPlan(plan.problem,plan.strategy,trial.moves,plan.options,
-                            plan.questions,trace.methods,notes,true)
+                            plan.questions,methods,notes,true)
       end
     end
   end
+  best === nothing && throw(ArgumentError("Every pilot exceeded max_grid. Increase it or choose a different strategy."))
   if !isfinite(best_loss)
     push!(best.notes,"Pilot inconclusive. Check flat chains and missing episodes before trusting estimates.")
   end
   chains == 1 && push!(best.notes,"A single pilot chain cannot diagnose disagreement between starts.")
   return (plan=best,selected=selected,ranked=isfinite(best_loss),comparisons=results,
-          moves=diagnostics,timing=timing)
+          moves=diagnostics,timing=timing,skipped=skipped)
 end
 
-tune_sampler(fit::MCMC{DiseaseGraph},qs::InferenceQuestion...;kwargs...) =
+tune_sampler(fit::MCMC,qs::InferenceQuestion...;kwargs...) =
   tune_sampler(_default_rng(),fit,qs...;kwargs...)

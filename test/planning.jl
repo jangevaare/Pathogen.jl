@@ -1,3 +1,5 @@
+using SparseArrays
+
 @testset "Plan a fit from the scientific question" begin
   g = DiseaseGraph(:SIS)
   t = (0.,log(4.))
@@ -89,6 +91,10 @@ end
 
   total = EpidemicModel(ILM,g,pop,states,t,(acquire=0.5,recover=0.5))
   @test sampling_plan(MCMC(total),order).strategy === :paired
+  for W0 in (zeros(3,3),spzeros(3,3))
+    imports = EpidemicModel(TNILM,g,pop,states,t,(acquire=SourceRates(.5,W0),recover=.25))
+    @test sampling_plan(MCMC(imports),order).strategy === :paired
+  end
   @test_throws ArgumentError sampling_plan(MCMC(total),order;strategy=:linked)
   @test isempty(sampling_plan(MCMC(total;hidden=Int[]),order).moves)
   @test sampling_plan(MCMC(total;hidden=Int[]),order).strategy === :fixed
@@ -147,6 +153,15 @@ end
   @test first(plan.moves) isa RateScale
   @test last(plan.moves) isa UpdateParameters
   start!(rng,fit;history=h)
+  mc = first(fit.markov_chains)
+  step = Pathogen._prepare_move(mc,fit.problem,first(plan.moves),1)
+  limit = Pathogen._profile_capacity(Pathogen._rate_basis(m))
+  @test Pathogen._history_step(mc,fit.problem,step,1,h,limit) === step
+  large = Pathogen._history_step(mc,fit.problem,step,1,h,0)
+  @test large.move isa UpdateParameters
+  @test large.stats.kind === :mh
+  d = Pathogen._apply_step(rng,large,fit.problem,mc.current,LikelihoodWorkspace(m),0)
+  @test d.score ≈ replay(fit,d)
   iterate!(rng,fit,4,plan)
   @test all(d -> replay(fit,d) ≈ d.score,first(fit.markov_chains).draws)
   hidden = MCMC(m;parameters=(a=.2,b=.3,c=.4))

@@ -125,7 +125,8 @@ end
 function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
                      adapt_cov::Int=100, adapt_until::Int=typemax(Int),
                      regularization::Real=1e-6, progress::Bool=true,
-                     progress_channel=nothing, risk_update=nothing, save_every::Integer=1, extra_moves=(), kwargs...) where {S,M}
+                     progress_channel=nothing, risk_update=nothing, save_every::Integer=1,
+                     extra_moves=(), monitor=nothing, kwargs...) where {S,M}
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
   if σ isa SIRTimeGibbs && !(mcmc isa MCMC{SIR,<:TNILM})
     throw(ArgumentError("SIRTimeGibbs requires an SIR TN-ILM"))
@@ -146,7 +147,9 @@ function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
     proposal = _proposal_covariances(mc, initial, adapt_cov)
     state = _course_transition(rng, mc, mcmc, proposal..., σ; transmission_rate_cache=cache,
                                likelihood_workspace=work, risk_update=risk_update, kwargs...)
-    return _apply_course_moves(rng, mc, state, schedule)
+    result = _apply_course_moves(rng, mc, state, schedule)
+    monitor === nothing || monitor(first(result))
+    return result
   end
   adapt(refresh) = _adapt!(mc, initial, refresh, Float64(regularization), risk_update === nothing)
   return _sweeps!(transition, adapt, mc, n, save_every, adapt_cov, adapt_until, progress, progress_channel)

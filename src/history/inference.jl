@@ -377,16 +377,30 @@ function _apply_step(rng, step, problem, old, work, interval)
   return state
 end
 
+# Only an automatically chosen block can use this fallback. The history
+# is held fixed by both kernels. Decide from its size before any proposal,
+# never from a trial rate, parent, acceptance decision or failed computation.
+function _history_step(mc, problem, step, index, history, limit)
+  if length(history) > limit && step.move isa Union{RateGibbs,RateScale}
+    return _prepare_move(mc,problem,UpdateParameters(;block=step.move.block),index)
+  end
+  return step
+end
+
 function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, until,
-                          regularization, progress=false, channel=nothing, monitor=nothing)
+                          regularization, progress=false, channel=nothing, monitor=nothing,
+                          automatic=false)
   problem = _with_rate_cache(original)
   work = LikelihoodWorkspace(problem.model)
   steps = map(enumerate(moves)) do pair
     _prepare_move(mc, problem, last(pair), first(pair))
   end
+  limit = automatic && any(x -> x isa Union{RateGibbs,RateScale},moves) ?
+          _profile_capacity(_rate_basis(problem.model)) : typemax(Int)
   function transition()
     state = mc.current
-    for step in steps
+    for (i,proposal) in enumerate(steps)
+      step = _history_step(mc,problem,proposal,i,state.history,limit)
       state = _apply_step(rng, step, problem, state, work, interval)
     end
     # Limit rounding drift from local differences. Use the absolute sweep
@@ -451,7 +465,8 @@ end
 function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false,
                            progress::Bool=false,
                            save_every::Integer=1, adapt_cov::Int=100, adapt_until::Int=0,
-                           regularization::Real=1e-6, split_parameters::Bool=false)
+                           regularization::Real=1e-6, split_parameters::Bool=false,
+                           _automatic::Bool=false)
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
   n >= 0 || throw(ArgumentError("Negative number of sweeps"))
   adapt_cov >= 0 && adapt_until >= 0 || throw(ArgumentError("Invalid adaptation interval or cutoff"))
@@ -462,7 +477,7 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, dist
   steps = moves === nothing ? _default_moves(problem, risk_update, split_parameters) : moves
   return _advance_chains!(rng, fit, n, distributed, progress) do stream, mc, show, channel
     _history_sweeps!(stream, mc, problem, n, steps, save_every, adapt_cov, adapt_until,
-                     Float64(regularization), show, channel)
+                     Float64(regularization), show, channel, nothing, _automatic)
   end
 end
 

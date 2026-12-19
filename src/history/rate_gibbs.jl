@@ -12,7 +12,10 @@ rule out this update. Use [`UpdateParameters`](@ref) for general models.
 
 TNILM normally integrates out parents and restores them immediately.
 Set `condition_on_network=true` to hold every parent fixed. This is
-required for PhyloILM, together with a fixed substitution model.
+required for PhyloILM, together with a fixed substitution model. For a
+history too large for the automatic rate table budget, [`sampling_plan`](@ref)
+selects a prior proposal for this block. An explicit Gibbs move raises an
+error in this case.
 """
 struct RateGibbs{T}
   block::T
@@ -75,6 +78,12 @@ function _rate_plan(work, problem, move, draw)
   _rate_conditions(problem,move)
   m = problem.model
   profile = _rate_profile(work,m,draw)
+  if profile === nothing
+    spec = _rate_basis(m)
+    if spec !== nothing && !_profile_fits(spec,length(draw.history))
+      throw(ArgumentError("The history exceeds the rate table budget. Use UpdateParameters or sampling_plan."))
+    end
+  end
   profile !== nothing && all(k -> k in profile.plan.variables,move.block) ||
     throw(ArgumentError("Declare the selected positive rates with RateFormula and list all feature inputs"))
   move.condition_on_network || return profile.plan

@@ -49,10 +49,11 @@ end
 
 # Bound the extra event tables for automatic parameter updates. Allow
 # room for old and new hazards, the mixed rows and construction scratch.
-function _profile_fits(basis, nevents)
+function _profile_capacity(basis)
   bytes_per_event = 128 + 6*sizeof(Float64)*length(basis.powers)
-  return nevents <= div(64*1024^2,bytes_per_event)
+  return div(64*1024^2,bytes_per_event)
 end
+_profile_fits(basis, nevents) = nevents <= _profile_capacity(basis)
 
 function _build_profile(old, m, h, p, q=nothing)
   reuse = old isa _RateProfile && old.model === m
@@ -61,9 +62,9 @@ function _build_profile(old, m, h, p, q=nothing)
   _positive_inputs(spec.variables,p) || return nothing
   fixed = _project_rate(p,spec.inputs)
   isbits(fixed) || return nothing
+  _profile_fits(spec,length(h.events)) || return nothing
   if q !== nothing
     _same_coefficients(fixed,q) && _positive_inputs(spec.variables,q) || return nothing
-    _profile_fits(spec,length(h.events)) || return nothing
   end
   if reuse
     models, reverse = old.models, old.reverse

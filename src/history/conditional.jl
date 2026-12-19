@@ -213,9 +213,10 @@ function _uniformization(g, rates, exit, extras=0, duration=1.0)
   return omega, _PathKernel(edges, hold)
 end
 
+const _GRID_CAPACITY = "Conditional path grid exceeds max_grid. Check rates and time units, or increase max_grid."
+_grid_capacity_error(err) = err isa ArgumentError && err.msg == _GRID_CAPACITY
 function _check_grid(needed, available)
-  needed <= available || throw(ArgumentError(
-    "Conditional path grid exceeds max_grid. Check rates and time units, or increase max_grid."))
+  needed <= available || throw(ArgumentError(_GRID_CAPACITY))
 end
 
 function _path_grid!(rng, grid, start, stop, rate, extras, available)
