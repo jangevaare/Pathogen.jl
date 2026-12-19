@@ -1,0 +1,79 @@
+@testset "Only accepted paths can replace the prepared rates" begin
+  rng = StableRNG(1309)
+  graph = DiseaseGraph(:SIS)
+  initial, window = [:I,:S,:S,:S], (0.0,6.0)
+  pop = Population(DataFrame(id=1:4))
+  W = [0. 0.5 0.8 0.0; 0.4 0.0 0.0 0.9; 0.2 0.0 0. 0.6; 0. 0. 0. 0.]
+  pcalls = Ref(0)
+  function weight(p,pop,i,j,s,k)
+    pcalls[] += 1
+    p.range*W[j,i]*k
+  end
+  kernel = LocalRate(weight; parameters=:range)
+  rates = (acquire=SourceRates(RateFormula(:outside),RateFormula(:beta)*kernel),
+           recover=RateFormula(:gamma))
+  m = EpidemicModel(ILM,graph,pop,initial,window,rates;changes=[2.0,4.0])
+  p = (outside=0.4,beta=1.2,gamma=0.5,range=0.7,sensitivity=0.8)
+  q = merge(p,(beta=0.8,sensitivity=0.95))
+  law = VisitSchedule([(2,2.),(3,4.)];sensitivity=(i,t,p)->p.sensitivity,specificity=0.9)
+  fit = MCMC(m,law,[true,false];parameters=p,
+             priors=(beta=Gamma(1.,1.),range=Gamma(2.,0.4),sensitivity=Beta(8.,2.)))
+  problem = fit.problem
+  work = LikelihoodWorkspace(m)
+  events = [Event(1,2,:acquire,1.),Event(2,3,:acquire,2.1),Event(3,1,:recover,3.),
+            Event(4,2,:recover,4.2),Event(5,1,:acquire,5.)]
+  path(ev) = History(graph,initial,window,ev)
+  score(h,p) = replay(m,h,p;law=law,data=[true,false],priors=problem.priors)
+  state(h,p) = HistoryDraw(h,p,nothing,score(h,p))
+  draw = state(path(events),p)
+  @test Pathogen._parameter_score(work,problem,draw,q) ≈ score(draw.history,q)
+  old = work.profile
+  @test old.edits == 0
+  pcalls[] = 0
+  @test Pathogen._parameter_score(work,problem,draw,q) !== nothing
+  @test pcalls[] == 0
+  @test Pathogen._parameter_score(work,problem,draw,merge(p,(range=0.6,))) ≈
+        score(draw.history,merge(p,(range=0.6,)))
+  @test pcalls[] > 0
+  # Rule out a probe using the prior before it can disturb any inputs.
+  @test Pathogen._parameter_score(work,problem,draw,merge(p,(beta=-1.,))) === nothing
+  @test work.profile === old
+  first = path([Event(1,2,:acquire,2.3); events[2:end]])
+  later = path([Event(1,2,:acquire,2.3),events[2],Event(3,1,:recover,1.8),
+                Event(4,2,:recover,3.5),Event(5,1,:acquire,5.5)])
+  shorter = path([events[2],events[3],events[5]])
+  # A rejected date proposal has its own scratch score.
+  delta = Pathogen._edit_score!(work,problem,draw,first)
+  @test delta.score ≈ score(first,p)
+  @test work.profile === old
+  for (k,h) in enumerate((first,later,shorter,path(events)))
+    current = state(h,p)
+    @test Pathogen._parameter_score(work,problem,current,q) ≈ score(h,q)
+    @test work.profile.edits == k
+    fresh = Pathogen._prepare_statistics(work.profile.models,h,p)
+    @test work.profile.statistics.hazard ≈ fresh.hazard
+    @test work.profile.statistics.exposure ≈ fresh.exposure
+  end
+  @test old.history === draw.history
+  @test old.plan(p) ≈ draw.score.epidemic
+  newp = merge(p,(range=0.55,))
+  @test Pathogen._rate_profile(work,m,state(later,newp)).edits == 0
+  @test work.profile.plan(newp) ≈ score(later,newp).epidemic
+  for h in (path(Event[]),path([Event(1,2,:acquire,6.)]),path(Event[]),path(events))
+    @test Pathogen._parameter_score(work,problem,state(h,p),q) ≈ score(h,q)
+  end
+
+  # The callback returns the old point despite probing another one last.
+  function checkprobe(rng,f,current)
+    @test isfinite(f(current))
+    @test isfinite(f(0.9 .* current))
+    return current
+  end
+  start!(rng,fit;history=draw.history)
+  iterate!(rng,fit,8;moves=(ShiftEventTime(0.6),ResamplePath(),
+                            UpdateParameters(checkprobe),UpdateParameters(;block=:beta)))
+  for d in fit.markov_chains[1].draws
+    @test d.parameters.range == p.range
+    @test d.score ≈ replay(fit,d)
+  end
+end

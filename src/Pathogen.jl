@@ -94,6 +94,7 @@ module Pathogen
   include("history/replay.jl")
   include("history/preparation.jl")
   include("history/edits.jl")
+  include("history/profile.jl")
   include("history/simulation.jl")
   include("history/moves.jl")
   include("history/inference.jl")

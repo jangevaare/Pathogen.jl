@@ -392,6 +392,7 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
     # Limit rounding drift from local differences. Use the absolute sweep
     # so splitting a run never changes its numerical path.
     if (mc.iterations + 1) % 256 == 0 && _has_local_rates(problem.model)
+      work.profile = nothing
       score = replay(original.model, state.history, state.parameters; sources=state.sources,
                      law=problem.law, data=problem.data, priors=problem.priors)
       isfinite(sum(score)) || error("The current history has no support under full replay")

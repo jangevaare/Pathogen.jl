@@ -63,15 +63,17 @@ function _incident_difference(total, m, p, left, right, different, period, j, si
   return total
 end
 
-function _edited_jump!(m, p, states, event, period)
+function _edited_rate!(m, p, states, event, period)
   i = event.individual
   edge = transition(m.graph, event.transition)
-  states[i] === edge.from || return -Inf
+  states[i] === edge.from || return 0.0
   r = getproperty(m.rates, event.transition)
   rate = _hazard(r, m, p, i, states, period, nothing, nothing)
   states[i] = edge.to
-  return log(rate)
+  return rate
 end
+
+_edited_jump!(m, p, states, e, period) = log(_edited_rate!(m, p, states, e, period))
 
 function _mark_difference!(different, left, right, i)
   if left[i] === right[i]
@@ -81,12 +83,16 @@ function _mark_difference!(different, left, right, i)
   end
 end
 
-function _edit_delta(m, p, current, proposed, table, edited)
+# In coefficient mode a single monomial can have zero pressure even at
+# an observed jump. Save its raw value and return only the signed change
+# in the integral. In target mode, include the log jump ratio as usual.
+function _edit_delta(m, p, current, proposed, table, edited, record=nothing)
   old, new = current.events, proposed.events
   a = 1
   while a <= min(length(old), length(new)) && old[a] === new[a]
     a += 1
   end
+  record === nothing || copyto!(record.new, 1, record.old, 1, a-1)
   a > max(length(old), length(new)) && return 0.0
   last_old, last_new = length(old), length(new)
   while min(last_old, last_new) >= a && old[last_old] === new[last_new]
@@ -129,11 +135,17 @@ function _edit_delta(m, p, current, proposed, table, edited)
       # Local exits cancel. A shared acquisition may have different
       # incoming pressure even though the person makes the same jump.
       if !isempty(different) && getproperty(m.rates, e.transition) isa SourceRates
-        before = _edited_jump!(m, p, left, e, period)
-        after = _edited_jump!(m, p, right, e, period)
-        isfinite(after) || return -Inf
-        delta = _add_rate(delta, after - before)
+        if record === nothing
+          before = _edited_jump!(m, p, left, e, period)
+          after = _edited_jump!(m, p, right, e, period)
+          isfinite(after) || return -Inf
+          delta = _add_rate(delta, after - before)
+        else
+          left[j] = transition(m.graph, e.transition).to
+          record.new[b] = _edited_rate!(m, p, right, e, period)
+        end
       else
+        record === nothing || (record.new[b] = record.old[a])
         left[j] = right[j] = transition(m.graph, e.transition).to
       end
       if track
@@ -147,16 +159,24 @@ function _edit_delta(m, p, current, proposed, table, edited)
       if t_old == time
         event = old[a]
         push!(edited, event.individual)
-        delta = _add_rate(delta, -_edited_jump!(m, p, left, event, period))
+        if record === nothing
+          delta = _add_rate(delta, -_edited_jump!(m, p, left, event, period))
+        else
+          left[event.individual] = transition(m.graph, event.transition).to
+        end
         _mark_difference!(different, left, right, event.individual)
         a += 1
       end
       if t_new == time
         event = new[b]
         push!(edited, event.individual)
-        jump = _edited_jump!(m, p, right, event, period)
-        isfinite(jump) || return -Inf
-        delta = _add_rate(delta, jump)
+        if record === nothing
+          jump = _edited_jump!(m, p, right, event, period)
+          isfinite(jump) || return -Inf
+          delta = _add_rate(delta, jump)
+        else
+          record.new[b] = _edited_rate!(m, p, right, event, period)
+        end
         _mark_difference!(different, left, right, event.individual)
         b += 1
       end
@@ -167,6 +187,9 @@ function _edit_delta(m, p, current, proposed, table, edited)
       slope = _exit_difference(m, p, left, right, different, period, table)
       updates = 0
     end
+  end
+  if record !== nothing && b <= length(new)
+    copyto!(record.new, b, record.old, a, length(new)-b+1)
   end
   return _value(delta)
 end

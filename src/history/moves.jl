@@ -22,6 +22,9 @@ and `adapt_cov` in [`iterate!`](@ref).
 
 Alternatively, supply a callback `update(rng, logdensity, current)` that
 leaves the block conditional invariant. The vector follows block order.
+The sampler reuses exposure totals across probes of declared
+[`RateFormula`](@ref) variables. It rebuilds the affected terms after
+an accepted path edit and replays changes to other rate inputs.
 """
 struct UpdateParameters{F,B,C}
   update::F
@@ -217,7 +220,7 @@ end
 
 function _parameter_score(work, problem, draw, q)
   h = draw.history
-  score = _candidate(work, problem, h, q)
+  score = _reuse_candidate(work, problem, draw, q)
   score === nothing && return nothing
   if problem.model isa EpidemicModel{PhyloILM}
     m = problem.model
