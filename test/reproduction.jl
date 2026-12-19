@@ -1,0 +1,111 @@
+@testset "Renewal estimates use local incidence and total infectious pressure" begin
+  series = [3,2]
+  weights = [0.75,0.25]
+  x = estimate_Rt(series,weights;imported=[1,0],prehistory=[2,4],window=2,prior=Gamma(2.,1.))
+  @test x.left == [0.0] && x.right == [2.0]
+  @test x.pressure == [7.5]
+  @test x.local_cases == [5.] && x.imported == [1.]
+  @test x.mle[1] ≈ 5/7.5
+  @test x.Rt[1] ≈ 7/8.5
+  @test x.sd[1] ≈ sqrt(7)/8.5
+  @test x.lower[1] ≈ quantile(Gamma(7.,1/8.5),.025)
+  @test x.upper[1] ≈ quantile(Gamma(7.,1/8.5),.975)
+  @test estimate_Rt(series,weights;prehistory=[2,4]).pressure == [3.5,3.25]
+  absent = estimate_Rt([0,0,0],[1.0])
+  @test absent.status == [:incomplete,:prior_only,:prior_only]
+  @test ismissing(absent.Rt[1]) && ismissing(absent.mle[2])
+  @test absent.Rt[2] == 5
+  @test estimate_Rt([0],[1.0];prehistory=[1]).mle == [0.]
+  bad = estimate_Rt([2,1],[1.0];prehistory=[0],window=2)
+  @test bad.status == [:incompatible]
+  @test ismissing(first(bad.Rt))
+  @test_throws ArgumentError estimate_Rt([-1],[1.])
+  @test_throws ArgumentError estimate_Rt([typemax(Int),1],[1.])
+  @test_throws ArgumentError estimate_Rt([1],[1.];edges=[-1e308,1e308])
+  @test_throws ArgumentError estimate_Rt([1],[-.5,1.5])
+  @test_throws ArgumentError estimate_Rt([1],[.1,.5])
+  @test_throws ArgumentError estimate_Rt(series,weights;edges=[1.,2.,4.])
+  @test_throws ArgumentError estimate_Rt(series,weights;level=1.)
+  @test_throws ArgumentError estimate_Rt(series,weights;window=0)
+  @test_throws ArgumentError estimate_Rt(series,weights;prior=Normal())
+  @test_throws DimensionMismatch estimate_Rt(series,weights;imported=[1])
+end
+
+@testset "Renewal and realized offspring use different clocks" begin
+  g = DiseaseGraph(:SIS)
+  t, initial = (0.,4.), fill(:S,3)
+  h = History(g,initial,t,[Event(1,1,:acquire,.5),Event(2,2,:acquire,1.),
+                           Event(3,1,:recover,1.25),Event(4,1,:acquire,2.),
+                           Event(5,2,:recover,2.4),Event(6,3,:acquire,3.)])
+  a,b,c,d = EpisodeID(1,1),EpisodeID(2,2),EpisodeID(1,4),EpisodeID(3,6)
+  links = [Transmission(a,nothing),Transmission(b,a),Transmission(c,b),Transmission(d,c)]
+  counts = episode_incidence(h,0:4;sources=links)
+  @test counts.local_cases == [1,1,1,0]
+  @test counts.imported == [1,0,0,0]
+  @test episode_incidence(h,0:4;external=:local).local_cases == [2,1,1,0]
+  @test_throws ArgumentError episode_incidence(h,0:4)
+  @test_throws ArgumentError episode_incidence(h,0:5;sources=links)
+  @test_throws ArgumentError episode_incidence(h,0:4;sources=links[1:3])
+  @test_throws ArgumentError episode_incidence(h,0:4;sources=[links;links[1]])
+  @test_throws ArgumentError episode_incidence(h,0:4;sources=[links[1:3];Transmission(d,a)])
+
+  exact = estimate_Rt(h,0:4,Exponential(1.);sources=links)
+  # The second acquisition is local, halfway through the first
+  # source's first time unit. The discrete lag-one model cannot use it.
+  @test exact.pressure[1] ≈ 1-exp(-.5)
+  @test exact.mle[1] ≈ inv(1-exp(-.5))
+  @test exact.pressure[2] ≈ exp(-.5)-exp(-1.5)+1-exp(-1.)
+  @test all(==(:ok),exact.status)
+  @test estimate_Rt(h,0:4,[1.];sources=links,prehistory=[0]).status[1] === :incompatible
+  @test estimate_Rt(h,1:4,[1.];sources=links).pressure == [2.,1.,1.]
+  @test estimate_Rt(h,0:4,Uniform(.6,1.1);sources=links).status[1] === :incompatible
+  @test_throws ArgumentError estimate_Rt(h,0:4,Normal();sources=links)
+  offspring = cohort_reproduction(h,links,0:4)
+  @test offspring.episodes == [2,1,1,0]
+  @test offspring.offspring == [2,1,0,0]
+  @test offspring.realized_R[1:3] == [1.,1.,0.]
+  @test ismissing(offspring.realized_R[4])
+  @test offspring.active_at_cutoff == [0,1,1,0]
+  @test cohort_reproduction(h,links,0:2;cutoff=2.5).offspring == [2,0]
+  @test cohort_reproduction(h,links,0:2;cutoff=3.).offspring == [2,1]
+  @test_throws ArgumentError cohort_reproduction(h,links,0:3;cutoff=2.)
+
+  pop = Population(DataFrame(id=1:3))
+  rng = StableRNG(1484)
+  rates = (acquire=SourceRates(0.1,ones(3,3)),recover=0.5)
+  m = EpidemicModel(TNILM,g,pop,initial,t,rates)
+  fit = MCMC(m)
+  start!(rng,fit;history=h,sources=links)
+  start!(rng,fit;history=History(g,initial,t),sources=Transmission[])
+  result = estimate_Rt(fit,0:4,Exponential(1.);burnin=0)
+  @test result.Rt ≈ (exact.Rt .+ 5.0) ./ 2
+  @test result.sd[1]^2 ≈ (exact.sd[1]^2+25)/2+(5-exact.Rt[1])^2/4
+  @test result.prior_only == ones(Int,4)
+  for (q,prob) in ((result.lower[1],.025),(result.upper[1],.975))
+    @test (cdf(Gamma(1.,5.),q)+cdf(Gamma(2.,1/(0.2+1-exp(-.5))),q))/2 ≈ prob
+  end
+  per = estimate_Rt(fit,0:4,Exponential(1.);burnin=0,by_draw=true)
+  @test per.chain == [fill(1,4);fill(2,4)]
+  @test all(iszero,per.sweep)
+  aggregate = cohort_reproduction(fit,0:4;burnin=0)
+  @test aggregate.nonempty == [.5,.5,.5,0.]
+  @test aggregate.realized_R[1:3] == offspring.realized_R[1:3]
+  @test length(cohort_reproduction(fit,0:4;burnin=0,by_draw=true).sweep) == 8
+  @test estimate_Rt(fit,0:4,[1.];prehistory=[0],burnin=0).status[1] == :incompatible
+
+  unknown = MCMC(EpidemicModel(ILM,g,pop,initial,t,(acquire=0.1,recover=0.5)))
+  start!(rng,unknown;history=h)
+  @test_throws ArgumentError estimate_Rt(rng,unknown,0:4,[1.];burnin=0)
+  @test estimate_Rt(unknown,0:4,[1.];burnin=0,external=:local).local_cases == [2,1,1,0]
+end
+
+@testset "Entry is not an observed time of acquisition" begin
+  g = DiseaseGraph(:SIS)
+  h = History(g,[:I,:S],(0.,2.),[Event(1,2,:acquire,1.0)])
+  sources = [Transmission(EpisodeID(2,1),EpisodeID(1,0))]
+  @test_throws ArgumentError estimate_Rt(h,0:2,Exponential(1.);sources=sources)
+  known = estimate_Rt(h,0:2,Exponential(1.);sources=sources,prehistory=[-1.0])
+  @test known.pressure[1] ≈ exp(-1)-exp(-2)
+  @test known.local_cases == [1,0]
+  @test cohort_reproduction(h,sources,0:2).offspring == [0,0]
+end

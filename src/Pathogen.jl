@@ -112,6 +112,7 @@ module Pathogen
   include("history/questions.jl")
   include("history/planning.jl")
   include("history/tuning.jl")
+  include("history/reproduction.jl")
   include("inference/replay.jl")
 
   # Visualization
@@ -142,6 +143,7 @@ module Pathogen
     EpidemicModel, LocalRate, SourceRates, FactorizedRates, RateFormula,
     prepare_rates, rate_gradient, RateGibbs, RateScale,
     InferenceQuestion, sampling_plan, question_draws, posterior_estimates, tune_sampler,
+    episode_incidence, estimate_Rt, cohort_reproduction,
     LikelihoodWorkspace, HistoryScore, HistoryObservations, replay,
     VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,
     observation_loglikelihood, EventWindow,
