@@ -145,7 +145,11 @@ function _record_rates!(d, b, m, h, p)
     else
       exposure = _add_rate(exposure, _table_total(table) * (e.time - time))
     end
-    _table_jump!(table, m, p, states, period, i, m.graph.transitions[j])
+    # The final legacy jump and a jump at the fixed endpoint leave
+    # no scored interval on which to evaluate the next state's rates.
+    if k < length(h.events) || (m.conditioning === :fixed && e.time < stop)
+      _table_jump!(table, m, p, states, period, i, m.graph.transitions[j])
+    end
     time = e.time
   end
   if m.conditioning === :fixed
@@ -172,12 +176,20 @@ end
 
 # Source terms are separate from the reusable exposure table. Changing an
 # episode's parent can alter those terms even if every state is unchanged.
+# An unassigned acquisition needs only support. A retained parent also
+# needs a normalizer. Combine its terms on the log scale before forming
+# the coefficient row, since the individual products can overflow.
+function _add_weight(total,value,weight,assigned)
+  (value > 0 && weight > 0) || return total
+  return assigned ? _report_logadd(total,log(value)+log(weight)) : 0.0
+end
+
 function _origin_coefficients(r, m, p, states, period, i, parent)
   spark = r isa SourceRates ? r.external : r
   external = _individual_rate(spark, p, m.population, i, states, period)
   prior = m.tnprior
   chosen = parent == 0 ? external : 0.0
-  total = prior === nothing ? 0.0 : _positive_product(external, prior.external[i])
+  total = prior === nothing ? -Inf : _add_weight(-Inf,external,prior.external[i],parent >= 0)
   if r isa SourceRates
     for j in _candidates(r, i, states)
       j == parent || prior !== nothing || continue
@@ -185,7 +197,7 @@ function _origin_coefficients(r, m, p, states, period, i, parent)
       v = _pair_rate(r.pair, p, m.population, i, j, states, period)
       j == parent && (chosen = v)
       if prior !== nothing
-        total += _positive_product(v, prior.internal[j,i])
+        total = _add_weight(total,v,prior.internal[j,i],parent >= 0)
       else
         break
       end
@@ -207,7 +219,7 @@ function _source_rows(m, h, p, models, links)
   end
   n, k = length(models), length(h.events)
   selected = links === nothing ? nothing : zeros(n,k)
-  weighted = m.tnprior === nothing ? nothing : zeros(n,k)
+  weighted = links === nothing || m.tnprior === nothing ? nothing : zeros(n,k)
   states = copy(m.initial)
   active = zeros(Int,length(states))
   logweight = 0.0
@@ -216,7 +228,7 @@ function _source_rows(m, h, p, models, links)
     i = e.individual
     if edge.acquisition
       period = _period(m, e.time)
-      parent = 0
+      parent = links === nothing ? -1 : 0
       if links !== nothing
         child = EpisodeID(i, e.id)
         haskey(assigned, child) || throw(ArgumentError("Missing parent of $child"))
@@ -232,14 +244,29 @@ function _source_rows(m, h, p, models, links)
           logweight += log(w)
         end
       end
+      lo, hi = Inf, -Inf
       for b in eachindex(models)
         r = getproperty(models[b].rates, e.transition)
         value, total = _origin_coefficients(r, m, p, states, period, i, parent)
         selected === nothing || (selected[b,j] = value)
         weighted === nothing || (weighted[b,j] = total)
+        if isfinite(total)
+          lo, hi = min(lo,total),max(hi,total)
+          links === nothing && break
+        end
       end
-      if weighted !== nothing && !any(x -> x > 0, view(weighted, :, j))
+      if m.tnprior !== nothing && hi == -Inf
         throw(ArgumentError("No supported source for event $(e.id)"))
+      end
+      if weighted !== nothing
+        offset = (lo+hi)/2
+        logweight -= offset
+        for b in eachindex(models)
+          term = weighted[b,j]
+          weight = exp(term-offset)
+          isfinite(weight) && (weight > 0 || term == -Inf) || throw(_UnstableRates())
+          weighted[b,j] = weight
+        end
       end
       active[i] = e.id
     end
@@ -324,14 +351,17 @@ function _rate_input(plan, p)
   return x
 end
 
-function _monomials(plan,x)
+function _monomials(plan,x,degree=nothing)
   q = ones(length(plan.exposure))
-  @inbounds for k in eachindex(q), j in eachindex(x)
-    power = plan.powers[j,k]
-    power == 0 && continue
-    _basis_value(x[j])
-    q[k] *= power == 1 ? x[j] : x[j]^power
-    _basis_value(q[k])
+  @inbounds for k in eachindex(q)
+    degree === nothing || degree[k] > 0 || continue
+    for j in eachindex(x)
+      power = plan.powers[j,k]
+      power == 0 && continue
+      _basis_value(x[j])
+      q[k] *= power == 1 ? x[j] : x[j]^power
+      _basis_value(q[k])
+    end
   end
   all(v -> 0 < v < Inf, q) || throw(_UnstableRates())
   return q

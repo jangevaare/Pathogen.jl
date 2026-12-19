@@ -124,3 +124,28 @@ end
     @test all(>(0),Pathogen._draw_pair(rng,d))
   end
 end
+
+@testset "Independent rate blocks can have very different scales" begin
+  g,t = DiseaseGraph(:SIS), (0.,1.e8)
+  pop = Population(DataFrame(id=1:2))
+  rates = (acquire=1.e40*RateFormula(:x),recover=1.e40*RateFormula(:y))
+  m = EpidemicModel(ILM,g,pop,[:S,:I],t,rates)
+  p, prior = (x=1.,y=1.), Gamma(2.,1.)
+  fit = MCMC(m;hidden=Int[],parameters=p,priors=(x=prior,y=prior))
+  rng = StableRNG(2841)
+  start!(rng,fit;history=History(g,m.initial,t))
+  plan = sampling_plan(fit)
+  @test length(plan.moves) == 2 && all(m -> m isa RateGibbs,plan.moves)
+  iterate!(rng,fit,2,plan)
+  for draw in first(fit.markov_chains).draws[2:end]
+    @test all(v -> 0.0 < v < 2.0^-144,values(draw.parameters))
+    @test draw.score ≈ replay(fit,draw)
+  end
+  mixed = (acquire=RateFormula(:x)+RateFormula(:z),recover=RateFormula(:y))
+  model = EpidemicModel(ILM,g,pop,m.initial,t,mixed)
+  h = History(g,m.initial,t,[Event(1,1,:acquire,.5)])
+  p = (x=.2,y=1.e-60,z=.6)
+  law = Pathogen._pair_law(prepare_rates(model,h),p,(x=prior,z=prior),(:x,:z))
+  @test law.rx == law.ry == 1.5
+  @test law.u == law.v == [1.]
+end

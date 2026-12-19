@@ -75,3 +75,34 @@
     @test_throws ArgumentError prepare_rates(model(SourceRates(0.,x*W;candidates=[Int[],Int[],Int[]])),h,p)
   end
 end
+
+@testset "Use source support before normalization" begin
+  g,t = DiseaseGraph(:SIS), (0.,2.)
+  pop = Population(DataFrame(id=1:2))
+  h = History(g,[:I,:S],t,[Event(1,2,:acquire,0.5)])
+  links = [Transmission(EpisodeID(2,1),EpisodeID(1,0))]
+  # The weighted rate overflows or underflows when multiplied directly.
+  for (v,w) in ((1.e25,1.e300),(1.e-30,1.e-300))
+    prior = TNPrior(zeros(2),[0.0 w;0.0 0.0])
+    rates = (acquire=SourceRates(0.,RateFormula(:x)*[0.0 v;0.0 0.0]),recover=0.1)
+    model = EpidemicModel(TNILM,g,pop,h.initial,t,rates;tnprior=prior)
+    p = (x=1/v,)
+    exact = replay(model,h,p;sources=links)
+    @test exact.source == 0.
+    @test isapprox(prepare_rates(model,h)(p),exact.epidemic;atol=1.e-11)
+    @test isapprox(prepare_rates(model,h;sources=links)(p),sum(exact);atol=1.e-11)
+  end
+end
+
+@testset "An endpoint event has no later exposure" begin
+  g,t = DiseaseGraph(:SIS), (0.,1.)
+  hazard = LocalRate((q,pop,i,s,k)->error("unscored acquisition"); parameters=())
+  pop = Population(DataFrame(id=[1]))
+  rates = (acquire=RateFormula(:x)*hazard,recover=RateFormula(:y))
+  p = (x=2.,y=3.)
+  for (conditioning,time) in ((:fixed,1.),(:legacy,.7))
+    h = History(g,[:I],t,[Event(1,1,:recover,time)])
+    model = EpidemicModel(ILM,g,pop,h.initial,t,rates;conditioning=conditioning)
+    @test isapprox(prepare_rates(model,h;backend=:table)(p),replay(model,h,p).epidemic;atol=1.e-12)
+  end
+end

@@ -93,8 +93,7 @@ end
 
 function _scale_law(plan,p,priors,block)
   x = _rate_input(plan,p)
-  q = _monomials(plan,x)
-  degree = zeros(Int,length(q))
+  degree = zeros(Int,length(plan.exposure))
   a, r = 0.0, 0.0
   # In d dimensions the radial Jacobian is c^(d-1). Combined with
   # the priors this contributes c^(sum(shape) - 1) along a fixed ray.
@@ -105,6 +104,9 @@ function _scale_law(plan,p,priors,block)
     r += x[i]/scale
     degree .+= view(plan.powers,i,:)
   end
+  # Terms independent of the selected block cancel. A different rate
+  # may have just moved far outside the scale of this conditional.
+  q = _monomials(plan,x,degree)
   for k in eachindex(q)
     plan.exposure[k] == 0 && continue
     degree[k] <= 1 || throw(ArgumentError("The selected exposure is nonlinear"))
@@ -144,8 +146,8 @@ function _pair_law(plan,p,priors,block)
   rx, ry = inv(sx), inv(sy)
   inputs = _rate_input(plan,p)
   inputs[x] = inputs[y] = 1.0
-  q = _monomials(plan,inputs)
   dx, dy = view(plan.powers,x,:), view(plan.powers,y,:)
+  q = _monomials(plan,inputs,dx .+ dy)
   for k in eachindex(q)
     dx[k]+dy[k] <= 1 || throw(ArgumentError("The selected rates are nonlinear"))
     e = _positive_product(plan.exposure[k],q[k])
