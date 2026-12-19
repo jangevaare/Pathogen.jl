@@ -549,9 +549,16 @@ function _genetic_source_logs(m, h, p, links, child, logs, cache=nothing)
   index = findfirst(l -> l.child == child, links)
   index === nothing && throw(ArgumentError("Missing source for $child"))
   terms = similar(logs)
+  # A standalone posterior query has no sampler workspace. Keep one
+  # local reference forest for all alternatives to this parent, without
+  # changing the accepted cache of a running chain.
+  private = cache === nothing && length(logs) > 1
+  private && (cache = _GeneticCache())
   for (k, (source, weight)) in enumerate(logs)
     proposed[index] = Transmission(child, source)
-    terms[k] = _SourceLog(source, weight + _genetic_score(m, h, p, proposed, cache))
+    score = _genetic_score(m, h, p, proposed, cache)
+    terms[k] = _SourceLog(source, weight + score)
+    private && _finish_genetic_proposal!(cache,isfinite(score))
   end
   peak = maximum(last, terms)
   isfinite(peak) || throw(ArgumentError("No parent compatible with the sequences for $child"))
@@ -574,12 +581,14 @@ different rows would generally change the joint distribution.
 function source_probabilities(m::EpidemicModel{PhyloILM}, h::History, p=NamedTuple();
                               sources=nothing)
   _check_history(m, h)
+  cache = _GeneticCache()
   sources isa AbstractVector{Transmission} && isfinite(_source_score(m, h, p, sources)) &&
-    isfinite(_genetic_score(m, h, p, sources)) ||
+    isfinite(_genetic_score(m, h, p, sources, cache)) ||
     throw(ArgumentError("Supply supported episode links in sources"))
+  _finish_genetic_proposal!(cache,true)
   probabilities = Dict{EpisodeID,_SourceWeights}()
   _each_source(m, h, p) do child, logs
-    terms = _genetic_source_logs(m, h, p, sources, child, logs)
+    terms = _genetic_source_logs(m, h, p, sources, child, logs, cache)
     probabilities[child] = _SourceWeights(source => exp(value) for (source, value) in terms)
     return true
   end

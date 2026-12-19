@@ -297,5 +297,40 @@ end
     diagnostics = move_diagnostics(fit)
     @test any(diagnostics.accepted .> 0)
     @test any(diagnostics.accepted .< diagnostics.attempts)
+    if split && coupled
+      clock = first(propertynames(mc.current.parameters.substitution))
+      pilot = tune_sampler(rng, fit, InferenceQuestion(:parameter, clock),
+                           InferenceQuestion(:source, 3, 2); strategies=[:joint, :course],
+                           warmup=4, sweeps=8, batches=2)
+      @test pilot.timing.strategy == [:joint, :course]
+      @test length(pilot.plan.moves) == 3
+      @test pilot.plan.options.split_parameters == (pilot.plan.strategy === :course)
+      iterate!(rng, fit, 3, pilot.plan; progress=false)
+      @test isapprox(first(fit.markov_chains).current.score,
+                     replay(fit, first(fit.markov_chains).current); atol=1e-9)
+      @test all(isfinite, posterior_estimates(fit, pilot.plan).estimate)
+    end
   end
+end
+
+@testset "Compare conditional parent estimates with full genetic replay" begin
+  model, h, links, samples = genetic_cache_fixture(67)
+  p = (rate=.15,)
+  m = model()
+  probabilities = source_probabilities(m,h,p;sources=links)
+  original = copy(links)
+  for (k,t) in enumerate(links)
+    weights = probabilities[t.child]
+    origins = collect(keys(weights))
+    # Hold every other parent fixed. The normalized ratio includes
+    # assignment, epidemic and genetic contributions on a fresh tree.
+    logtarget = map(origins) do src
+      z = copy(links)
+      z[k] = Transmission(t.child,src)
+      sum(replay(m,h,p;sources=z))
+    end
+    exact = exp.(logtarget .- maximum(logtarget))
+    @test [weights[o] for o in origins] ≈ exact ./ sum(exact)
+  end
+  @test links == original
 end
