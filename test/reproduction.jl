@@ -176,3 +176,17 @@ end
     @test maximum(abs.(result[!,field][4:8] .- expected[:,j])) < 1.e-9
   end
 end
+
+@testset "Calendar zero and a very wide mixture" begin
+  h = History(DiseaseGraph(SI),[:S],(-1.,1.),[Event(1,1,:infection,0.)])
+  z = [Transmission(EpisodeID(1,1),nothing)]
+  bins = [-1.,-0.,1.]
+  @test episode_incidence(h,bins;external=:local).local_cases == [1,0]
+  @test cohort_reproduction(h,z,bins).episodes == [1,0]
+  @test estimate_Rt(h,bins,Exponential();sources=z).imported == [1,0]
+  # Half the posterior is effectively below the upper quantile. The
+  # other half needs 95% of its mass, well within floating-point range.
+  pair = [Gamma(1.,5.e307),Gamma(1.,1.)]
+  @test Pathogen._rt_quantile(pair,0.975) ≈ -log(0.05)*5.e307
+  @test isinf(Pathogen._rt_quantile(pair,0.99))
+end

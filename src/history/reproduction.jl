@@ -1,7 +1,7 @@
 # Post-processing operates on acquisition episodes, never on the date
 # someone becomes infectious or on the date a report arrives.
 function _bin_edges(edges; equal=false)
-  cuts = Float64[t for t in edges]
+  cuts = Float64[_time_key(Float64(t)) for t in edges]
   length(cuts) >= 2 && all(isfinite,cuts) && all(dt -> 0 < dt < Inf,diff(cuts)) ||
     throw(ArgumentError("Supply at least two strictly increasing finite bin edges"))
   if equal
@@ -271,12 +271,19 @@ function _rt_quantile(laws,p)
   # Invert the average CDF. Averaging the component quantiles would
   # miss uncertainty in the underlying incidence and classifications.
   lo,hi = 0.0,maximum(d -> quantile(d,p),laws)
+  below(x) = p <= 0.5 ? sum(d -> cdf(d,x),laws) < p*length(laws) :
+                        sum(d -> ccdf(d,x),laws) > (1-p)*length(laws)
+  # A single component can overflow before the mixture's percentile.
+  if isinf(hi)
+    hi = floatmax(Float64)
+    below(hi) && return Inf
+  end
   for _ in 1:1100
     # Component scales can be many orders of magnitude apart. Stop when
     # the bracket reaches machine precision, including close to zero.
     mid = lo+(hi-lo)/2
     (lo == mid || mid == hi) && break
-    if sum(d -> cdf(d,mid),laws) < p*length(laws)
+    if below(mid)
       lo = mid
     else
       hi = mid
