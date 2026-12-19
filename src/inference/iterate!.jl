@@ -224,7 +224,9 @@ of graph date and transmission moves after the standard one-pass transition,
 before recording the state. For instance, pass `event_batches=0` and
 `extra_moves=(EventTimeGibbs(), LinkedShift(1.0))` to use those date moves
 in a TNILM. Case status and the observation law remain fixed. For exact
-ties, including zero latency, use the original batch proposals.
+ties, including zero latency, use the original batch proposals. At zero
+latency, each linked exposure and onset counts as one date when creating
+the shuffled batches.
 
 For PhyloILMs, `split_parameters=true` updates the substitution parameters
 and then the risk parameters in separate Metropolis steps. Rejection of

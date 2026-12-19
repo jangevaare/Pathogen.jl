@@ -349,7 +349,7 @@ function _course_batches(fit::MCMC{S}) where S
   obs = fit.event_observations
   n = count(isfinite,obs.infection)
   obs.removal === nothing || (n += count(isfinite,obs.removal))
-  if State_E in S
+  if State_E in S && fit.event_extents.exposure != (0.0,0.0)
     n += count(i -> isfinite(obs.infection[i]) && fit.starting_states[i] === State_S,
                eachindex(obs.infection))
   end

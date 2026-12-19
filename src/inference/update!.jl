@@ -95,8 +95,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
     plan = _sir_plan(rng, mcmc, new_events, condition_on_network, event_batches)
     event_batches = 0
   else
-    event_indices = findall(convert(Vector{Float64}, new_events) .> -Inf)
-    aug_order = sample(rng, event_indices, length(event_indices), replace=false)
+    aug_order = _date_order(rng,new_events,mcmc.event_extents)
     event_batches = min(something(event_batches, 1), length(aug_order))
     event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
   end
@@ -236,8 +235,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
   new_sm, new_network = mc.current.parameters.substitution, getfield(mc.current, :sources)
   new_base = mc.log_base_posterior
   sequence = mc.current.score.genetic
-  event_indices = findall(convert(Vector{Float64}, new_events) .> -Inf)
-  aug_order = sample(rng, event_indices, length(event_indices), replace=false)
+  aug_order = _date_order(rng,new_events,mcmc.event_extents)
   event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
   event_batches = min(event_batches, length(aug_order))
   if split_parameters

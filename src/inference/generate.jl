@@ -166,6 +166,16 @@ function _batch_indices(indices, extents, events)
   return unique(index -> index <= n ? index + n : index, indices)
 end
 
+# Remove duplicate coordinates before shuffling. In column order an
+# exposure precedes its matching onset, so a coupled move still sees
+# the acquisition and can propose a parent for it. An entry exposure
+# has no finite date and leaves the onset in the list.
+function _date_order(rng,events,extents)
+  indices = findall(isfinite,convert(Vector{Float64},events))
+  dates = _batch_indices(indices,extents,events)
+  return sample(rng,dates,length(dates),replace=false)
+end
+
 _linked_latency(id, state, extents, events) =
   extents.exposure == (0.0, 0.0) && state in (State_E, State_I) && isfinite(events.exposure[id])
 

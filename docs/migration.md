@@ -163,7 +163,10 @@ preserved. Initial removed flags now apply to the correct person.
 
 An exact zero latency in `EventExtents{SEI}` or `EventExtents{SEIR}`
 makes exposure and onset a single date. The batch proposal shifts them
-together, unless onset is pinned or exposure happened before entry.
+together, unless onset is pinned or exposure happened before entry. The
+two dates enter the shuffle as one item. With several batches, each sweep
+now proposes this shared date once even if the original event columns
+would have fallen in separate batches. Seeded draws can therefore change.
 
 For a one-pass simulation, `simulate!(sim; tmax=10.0, nmax=50)` stops at
 time 10 or at 50 cumulative jumps. Use a larger limit to continue.
