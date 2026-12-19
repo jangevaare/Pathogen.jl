@@ -98,6 +98,7 @@ module Pathogen
   include("history/inference.jl")
   include("history/genetics.jl")
   include("history/conditional.jl")
+  include("history/conditional_status.jl")
   include("history/guided.jl")
   include("history/time_moves.jl")
   include("history/network_moves.jl")
@@ -137,7 +138,7 @@ module Pathogen
     observation_loglikelihood, EventWindow,
     SequenceSample, GeneticData, genealogy,
     EpisodeID, Transmission, source_probabilities, sample_sources,
-    HistoryDraw, history_draws, move_diagnostics, apply_move, ResamplePath, UpdateParameters,
+    HistoryDraw, history_draws, conditional_status, move_diagnostics, apply_move, ResamplePath, UpdateParameters,
     ShiftEventTime, SwapPaths, ResampleSources, WithSources,
     GuidedStart, ConditionalPath, EventTimeGibbs, LinkedShift, ReverseTransmission, SubtreeMove,
     PairTimeMove,
