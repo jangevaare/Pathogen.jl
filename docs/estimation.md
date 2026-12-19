@@ -91,6 +91,22 @@ attempts an average of one path per hidden person every `length(hidden)`
 sweeps. Compare the actual number of changes and the precision of all
 important answers. See [choosing moves](operators.md) for manual schedules.
 
+### How many dates change together?
+
+A one-pass fit conditions on a known list of cases. A random walk proposes
+new dates near the current dates. With many observations, changing them all
+at once can make a whole proposal fail because one date conflicts with a
+report, a parent or a genetic sample. A plan groups about ten dates at a
+time and shuffles the groups on each sweep. Each group needs a likelihood
+evaluation. Use `strategy=:course, event_batches=20` to request 20 groups
+or `event_batches=1` for one joint proposal. Calling `iterate!` directly
+with a numeric date scale still defaults to one group.
+
+For a one-pass PhyloILM, `strategy=:coupled` proposes source assignments
+with the affected acquisition dates. The genetic evidence still enters
+the decision. When you ask about order or sources, the automatic pilot
+includes this option alongside separate proposals.
+
 ## Limit memory in longer runs
 
 After warmup, use `rows = question_draws!(rng, fit, 1000, pilot.plan)`

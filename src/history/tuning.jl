@@ -282,7 +282,10 @@ function _pilot_strategies(fit::MCMC{S,M},qs,risk_update) where {S<:DiseaseState
     push!(choices,:sir_dates)
   end
   push!(choices,:course,:narrow,:wide)
-  M === PhyloILM && risk_update === nothing && push!(choices,:joint)
+  if M === PhyloILM
+    risk_update === nothing && push!(choices,:joint)
+    any(q -> q.kind in (:order,:source),qs) && push!(choices,:coupled)
+  end
   return choices
 end
 
@@ -356,14 +359,21 @@ function _compare_pilot!(results,plan,bundle,index)
   return loss,cost
 end
 
-_pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update) =
-  sampling_plan(fit,qs...;strategy=s,max_grid=max_grid,risk_update=risk_update)
-_pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid,risk_update) =
-  sampling_plan(fit,qs...;strategy=s,risk_update=risk_update)
+function _pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update,batches)
+  batches === nothing || throw(ArgumentError("event_batches applies to one-pass date proposals"))
+  return sampling_plan(fit,qs...;strategy=s,max_grid=max_grid,risk_update=risk_update)
+end
+function _pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid,risk_update,batches)
+  if s in (:sir,:sir_dates)
+    return sampling_plan(fit,qs...;strategy=s,risk_update=risk_update)
+  end
+  return sampling_plan(fit,qs...;strategy=s,risk_update=risk_update,event_batches=batches)
+end
 
 """
     tune_sampler([rng,] fit, questions...; warmup=64, sweeps=128, batches=8,
-                 strategies=nothing, max_grid=100000, risk_update=nothing)
+                 strategies=nothing, max_grid=100000, risk_update=nothing,
+                 event_batches=nothing)
 
 Compare compatible schedules on disposable copies of the current
 chains. Use several dispersed starts. The caller's chains, stored draws
@@ -372,7 +382,10 @@ pilot seeds. Run the chosen plan with `iterate!(rng,fit,n,result.plan)`.
 Pilot sweeps do not count as production warmup. A custom `risk_update`
 is held fixed during the comparison. Use a stateless callback and
 draw randomness only from its supplied generator. The joint risk and
-substitution proposal is unavailable with this option.
+substitution proposal is unavailable with this option. For one-pass
+random walks, `event_batches` fixes the number of shuffled date batches
+throughout the comparison and in the selected plan. It does not affect
+the SIR Gibbs candidates.
 
 Each pilot adapts Gaussian proposals during `warmup`. The averaged
 covariances are frozen before timing. The comparison uses batch-mean
@@ -392,7 +405,8 @@ errors can be noisy. Check mixing again on independent production draws.
 """
 function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
                       warmup::Integer=64,sweeps::Integer=128,batches::Integer=8,
-                      strategies=nothing,max_grid::Integer=100000,risk_update=nothing)
+                      strategies=nothing,max_grid::Integer=100000,risk_update=nothing,
+                      event_batches=nothing)
   isempty(qs) && throw(ArgumentError("Select quantities to monitor"))
   chains = length(fit.markov_chains)
   chains > 0 || throw(ArgumentError("Start the fit before comparing samplers"))
@@ -403,7 +417,7 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
   skipped = DataFrame(strategy=Symbol[],reason=String[])
   for name in options
     plan = try
-      _pilot_candidate(fit,qs,name,max_grid,risk_update)
+      _pilot_candidate(fit,qs,name,max_grid,risk_update,event_batches)
     catch err
       _grid_capacity_error(err) || rethrow()
       push!(skipped,(name,err.msg))

@@ -157,7 +157,16 @@ end
   @test_throws ArgumentError sampling_plan(fit;strategy=:course,reversals=1)
   @test plan.strategy === :sir
   @test first(plan.moves).reversals == 2
-  @test sampling_plan(fit;strategy=:course).strategy === :course
+  @test sampling_plan(fit;strategy=:course).options.event_batches == 1
+  @test sampling_plan(fit;strategy=:wide,event_batches=3).options.event_batches == 3
+  @test_throws ArgumentError sampling_plan(fit;strategy=:course,event_batches=0)
+  @test_throws ArgumentError sampling_plan(fit;strategy=:sir,event_batches=1)
+  @test_throws ArgumentError sampling_plan(fit;strategy=:coupled)
+  many = Population(DataFrame(id=1:20))
+  onsets = [-Inf;collect(2.:20.)]
+  reports = EventObservations{SIR}(onsets,collect(3.:22.))
+  large = MCMC(reports,EventExtents{SIR}(1.,2.),many,[:I;fill(:S,19)],rf,priors)
+  @test sampling_plan(large;strategy=:course).options.event_batches == 4
   rng = StableRNG(1333)
   start!(rng,fit;attempts=5,progress=false)
   iterate!(rng,fit,3,plan;progress=false)

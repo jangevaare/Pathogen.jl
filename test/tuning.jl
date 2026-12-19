@@ -158,7 +158,8 @@ end
   other = MCMC(obs,EventExtents{SIR}(2.,2.),pop,[:I,:S,:S],rf,longtail)
   start!(rng,other;attempts=4,progress=false)
   trial = tune_sampler(rng,other,InferenceQuestion(:parameter,:ϵ₁);
-                       strategies=[:course],warmup=0,sweeps=6,batches=2)
+                       strategies=[:course],warmup=0,sweeps=6,batches=2,event_batches=2)
+  @test trial.plan.options.event_batches == 2
   @test isposdef(first(trial.plan.moves))
   iterate!(rng,other,1,trial.plan;progress=false)
   @test isfinite(sum(first(other.markov_chains).current.score))

@@ -280,6 +280,8 @@ end
 """
     sampling_plan(fit, questions...; strategy=:auto, risk_update=nothing,
                   max_grid=100000)
+    sampling_plan(one_pass_fit, questions...; strategy=:auto, event_batches=nothing,
+                  link_rate=nothing, reversals=nothing, risk_update=nothing)
     iterate!([rng,] fit, n, plan; kwargs...)
 
 Choose a complete sweep and estimators for [`InferenceQuestion`](@ref)s.
@@ -309,9 +311,15 @@ condition on the recorded cases. Override the SIR `link_rate` (default
 reciprocal of the delay width) and `reversals` (one attempt per case up to
 100 for order or source questions, zero otherwise). Use `:sir_dates` for
 individual conditional dates alone. Try `:narrow` or `:wide` for half or
-twice the default random walk scale. PhyloILM fits can use `:joint` for a
-joint parameter proposal in place of the default split. [`tune_sampler`](@ref)
-compares schedules on private pilots before sampling.
+twice the default random walk scale. Random walks split the finite dates
+into shuffled batches of about ten to limit simultaneous proposals. Pass
+a positive `event_batches` to choose the number of batches. The SIR Gibbs
+updates handle individual dates and do not use batches.
+
+PhyloILM fits can use `:joint` for a joint parameter proposal in place of
+the default split. Choose `:coupled` to propose dates with their sources,
+keeping parameter updates split. [`tune_sampler`](@ref) compares schedules
+on private pilots before sampling.
 """
 function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
                        strategy::Symbol=:auto, risk_update=nothing, max_grid::Integer=100000) where M
@@ -335,9 +343,22 @@ function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
   return SamplingPlan(problem,choice,steps,NamedTuple(),questions,estimators,notes,false)
 end
 
+# Count the dates in the one-pass proposal without drawing a starting history.
+# An initially exposed person has no finite acquisition time to propose.
+function _course_batches(fit::MCMC{S}) where S
+  obs = fit.event_observations
+  n = count(isfinite,obs.infection)
+  obs.removal === nothing || (n += count(isfinite,obs.removal))
+  if State_E in S
+    n += count(i -> isfinite(obs.infection[i]) && fit.starting_states[i] === State_S,
+               eachindex(obs.infection))
+  end
+  return max(1,cld(n,10))
+end
+
 function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
                        strategy::Symbol=:auto, risk_update=nothing, reversals=nothing,
-                       link_rate=nothing) where {S<:DiseaseStateSequence,M}
+                       link_rate=nothing, event_batches=nothing) where {S<:DiseaseStateSequence,M}
   questions = InferenceQuestion[qs...]
   notes = String["A one-pass fit fixes the case roster and uses hard delay bounds."]
   estimators = _plan_estimates(fit,questions,notes)
@@ -350,11 +371,15 @@ function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
   choice = strategy === :auto ? (sir && small ? :sir : :course) : strategy
   strategy === :auto && sir && !small &&
     push!(notes,"The dense SIR rate table would exceed 64 MiB. Request :sir explicitly if memory permits.")
-  choice in (:sir,:sir_dates,:course,:narrow,:wide,:joint) ||
+  choice in (:sir,:sir_dates,:course,:narrow,:wide,:joint,:coupled) ||
     throw(ArgumentError("Unknown one-pass strategy"))
   choice === :joint && (M !== PhyloILM || risk_update !== nothing) &&
     throw(ArgumentError("Use :joint only in a genetic fit with a joint parameter proposal"))
+  choice === :coupled && M !== PhyloILM &&
+    throw(ArgumentError("Use :coupled only for dates and parents in a genetic fit"))
+  options = (risk_update=risk_update,)
   if choice in (:sir,:sir_dates)
+    event_batches === nothing || throw(ArgumentError("Use :course for date batches"))
     sir || throw(ArgumentError("Use SIR TNILM with finite nonnegative bounds and no network prior"))
     if choice === :sir_dates
       reversals === nothing && link_rate === nothing ||
@@ -374,10 +399,14 @@ function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
     widths = Float64[b[2]-b[1] for b in bounds if 0 < b[2]-b[1] < Inf]
     factor = choice === :narrow ? 0.5 : choice === :wide ? 2.0 : 1.0
     proposal = max(nextfloat(0.0),factor*(isempty(widths) ? 1.0 : median(widths)/5))
-    push!(notes,"Check the proposed date scale in your model's time units.")
+    batches = event_batches === nothing ? _course_batches(fit) : event_batches
+    batches isa Integer && batches > 0 || throw(ArgumentError("Use a positive integer for event_batches"))
+    options = merge(options,(event_batches=Int(batches),))
+    push!(notes,"Propose dates in up to $batches shuffled batches. Check the scale in your model's time units.")
+    if M === PhyloILM
+      options = merge(options,(split_parameters=choice !== :joint,DA_couple=choice === :coupled))
+    end
   end
-  options = M === PhyloILM ? (risk_update=risk_update,split_parameters=choice !== :joint) :
-                             (risk_update=risk_update,)
   return SamplingPlan(fit.problem,choice,(proposal,),options,questions,estimators,notes,false)
 end
 
