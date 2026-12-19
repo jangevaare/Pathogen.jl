@@ -25,7 +25,7 @@ end
 function _patch_statistics(profile, h, p)
   current = profile.history
   if profile.edits >= 255 || current.ties !== :reject || h.ties !== :reject ||
-     profile.model.conditioning !== :fixed
+     !_same_scoring_window(profile.model, current, h)
     return nothing
   end
   d = profile.statistics
@@ -42,6 +42,7 @@ function _patch_statistics(profile, h, p)
       return nothing
     end
     updated.exposure[b] = after
+    updated.first[b] = d.first[b]
     updated.backends[b] = :patch
   end
   return updated

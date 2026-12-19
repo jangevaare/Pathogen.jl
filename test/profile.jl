@@ -109,3 +109,27 @@ end
   @test updated.parameters.x ≈ rand(StableRNG(39),Gamma(2.,1/4))
   @test !Pathogen._profile_fits(Pathogen._rate_basis(prob.model),typemax(Int))
 end
+@testset "Interior edits preserve the conditioning on the first jump" begin
+  g, initial, window = DiseaseGraph(:SIS), [:I,:S,:S], (0., 9.)
+  pop = Population(DataFrame(id=1:3))
+  rate = RateFormula(:beta) * LocalRate((p,pop,i,s,k) -> k; parameters=(), states=false)
+  m = EpidemicModel(ILM, g, pop, initial, window, (acquire=rate, recover=0.5);
+                    conditioning=:legacy, changes=[2.5,6.])
+  p, q = (beta=0.6,), (beta=1.4,)
+  fit = MCMC(m; parameters=p)
+  h = History(g, initial, window, [Event(1,2,:acquire,1.), Event(2,1,:recover,2.),
+                                   Event(3,3,:acquire,3.), Event(4,2,:recover,5.)])
+  current = HistoryDraw(h,p,nothing,replay(m,h,p))
+  for (id,date,patched) in ((2,3.5,1), (3,1.8,1), (1,2.7,0), (4,6.5,0))
+    w = LikelihoodWorkspace(m)
+    candidate = retime(h,id,date)
+    Pathogen._rate_profile(w,m,current)
+    edited = Pathogen._edit_score!(w,fit.problem,current,candidate)
+    @test edited.score ≈ replay(m,candidate,p)
+    @test w.updates.edits == patched
+    draw = HistoryDraw(candidate,p,nothing,edited.score)
+    profile = Pathogen._rate_profile(w,m,draw)
+    @test profile.edits == patched
+    @test profile.plan(q) ≈ replay(m,candidate,q).epidemic
+  end
+end

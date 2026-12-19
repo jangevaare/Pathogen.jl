@@ -83,6 +83,15 @@ function _mark_difference!(different, left, right, i)
   end
 end
 
+# Conditioning on the first jump cancels its total hazard only if both
+# histories start scoring at the same time. The last jump ends exposure.
+function _same_scoring_window(m, old, new)
+  m.conditioning === :fixed && return true
+  return !isempty(old.events) && !isempty(new.events) &&
+         first(old.events).time == first(new.events).time &&
+         last(old.events).time == last(new.events).time
+end
+
 # In coefficient mode a single monomial can have zero pressure even at
 # an observed jump. Save its raw value and return only the signed change
 # in the integral. In target mode, include the log jump ratio as usual.
@@ -112,11 +121,12 @@ function _edit_delta(m, p, current, proposed, table, edited, record=nothing)
   delta = _RateSum()
   slope = _RateSum()
   updates = 0
-  while time < m.window[2]
+  stop = m.conditioning === :legacy ? last(old).time : m.window[2]
+  while time < stop
     t_old = a > length(old) ? Inf : old[a].time
     t_new = b > length(new) ? Inf : new[b].time
     change = _next_change(m, period)
-    boundary = min(t_old, t_new, change, m.window[2])
+    boundary = min(t_old, t_new, change, stop)
     if !isempty(different)
       delta = _exposure_difference(delta, slope.main, -slope.residual, boundary - time)
     end
@@ -183,7 +193,7 @@ function _edit_delta(m, p, current, proposed, table, edited, record=nothing)
     end
     if isempty(different)
       a > last_old && b > last_new && break
-    elseif refresh && time < m.window[2]
+    elseif refresh && time < stop
       slope = _exit_difference(m, p, left, right, different, period, table)
       updates = 0
     end
@@ -304,7 +314,7 @@ function _edit_score!(work, problem, draw, h)
   m, p = problem.model, draw.parameters
   # A very large common survival cost can obscure a change even in
   # a compensated sum. Full replay can difference these paths exactly.
-  if m.conditioning === :fixed && h.ties === :reject && draw.history.ties === :reject &&
+  if _same_scoring_window(m, draw.history, h) && h.ties === :reject && draw.history.ties === :reject &&
      !_wide_replay(draw.score.epidemic)
     table = _configure!(work.updates, m)
     if table !== nothing

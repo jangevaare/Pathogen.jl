@@ -321,6 +321,9 @@ the union of their event times. A change in one person's infectious period
 affects everyone exposed to them, even if that person caused no recorded
 infection. Between edits, a jump shared by both paths updates the difference
 in pair contributions. Changes of rate period refresh the affected hazards.
+For legacy conditioning, interior edits can reuse the initial total rate
+when the first and last times stay fixed. Changing either endpoint or
+editing a history with column-ordered ties triggers a fresh calculation.
 Source probabilities and genealogies are checked separately. A long edit
 can cost more than replaying the proposed history from the start.
 
