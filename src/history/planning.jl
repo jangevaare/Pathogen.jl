@@ -316,6 +316,10 @@ into shuffled batches of about ten to limit simultaneous proposals. Pass
 a positive `event_batches` to choose the number of batches. The SIR Gibbs
 updates handle individual dates and do not use batches.
 
+One-pass fits with at least two follow-up acquisitions and finite bounds
+can add `:paired` or `:linked` to the random walk by selecting that
+strategy. These extra moves need distinct dates and a nonzero range of
+onset delays. An exactly zero latent period needs the batch moves alone.
 PhyloILM fits can use `:joint` for a joint parameter proposal in place of
 the default split. Choose `:coupled` to propose dates with their sources,
 keeping parameter updates split. [`tune_sampler`](@ref) compares schedules
@@ -341,6 +345,16 @@ function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
   end
   isempty(steps) && push!(notes,"No quantities require sampling. Summarize initialization with burnin=0.")
   return SamplingPlan(problem,choice,steps,NamedTuple(),questions,estimators,notes,false)
+end
+
+function _course_pairs(fit)
+  obs, ext = fit.event_observations, fit.event_extents
+  ext.exposure == (0.0,0.0) && return false
+  ext.infection[1] < ext.infection[2] || return false
+  all(b -> b === nothing || 0 <= b[1] <= b[2] < Inf,
+      (ext.infection,ext.exposure,ext.removal)) || return false
+  return count(i -> isfinite(obs.infection[i]) && fit.starting_states[i] === State_S,
+               eachindex(obs.infection)) >= 2
 end
 
 # Count the dates in the one-pass proposal without drawing a starting history.
@@ -371,7 +385,7 @@ function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
   choice = strategy === :auto ? (sir && small ? :sir : :course) : strategy
   strategy === :auto && sir && !small &&
     push!(notes,"The dense SIR rate table would exceed 64 MiB. Request :sir explicitly if memory permits.")
-  choice in (:sir,:sir_dates,:course,:narrow,:wide,:joint,:coupled) ||
+  choice in (:sir,:sir_dates,:course,:narrow,:wide,:joint,:coupled,:paired,:linked) ||
     throw(ArgumentError("Unknown one-pass strategy"))
   choice === :joint && (M !== PhyloILM || risk_update !== nothing) &&
     throw(ArgumentError("Use :joint only in a genetic fit with a joint parameter proposal"))
@@ -405,6 +419,20 @@ function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
     push!(notes,"Propose dates in up to $batches shuffled batches. Check the scale in your model's time units.")
     if M === PhyloILM
       options = merge(options,(split_parameters=choice !== :joint,DA_couple=choice === :coupled))
+    end
+    if choice in (:linked,:paired)
+      _course_pairs(fit) || throw(ArgumentError(
+        "Use finite, nonnegative report bounds and two movable acquisitions. Exact ties need batch proposals."))
+      if choice === :linked
+        extra = (LinkedShift(),PairTimeMove(:gap;linked=true),ReverseTransmission())
+        M === ILM && (extra = map(WithSources,extra))
+        push!(notes,"Add a linked shift, signed gap and transmission reversal after the date batches.")
+        M === ILM && push!(notes,"Each linked move uses temporary parents.")
+      else
+        extra = (PairTimeMove(:translate),PairTimeMove(:gap))
+        push!(notes,"Move two acquisitions together, then attempt a change in order.")
+      end
+      options = merge(options,(extra_moves=extra,))
     end
   end
   return SamplingPlan(fit.problem,choice,(proposal,),options,questions,estimators,notes,false)

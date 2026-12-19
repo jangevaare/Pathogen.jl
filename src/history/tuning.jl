@@ -278,7 +278,13 @@ function _pilot_strategies(fit::MCMC{S,M},qs,risk_update) where {S<:DiseaseState
   push!(choices,:course,:narrow,:wide)
   if M === PhyloILM
     risk_update === nothing && push!(choices,:joint)
-    any(q -> q.kind in (:order,:source),qs) && push!(choices,:coupled)
+  end
+  if any(q -> q.kind in (:order,:source),qs)
+    M === PhyloILM && push!(choices,:coupled)
+    if _course_pairs(fit)
+      M === ILM && push!(choices,:paired)
+      push!(choices,:linked)
+    end
   end
   return choices
 end
@@ -390,11 +396,16 @@ function _pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update,batc
   return sampling_plan(fit,qs...;strategy=s,max_grid=max_grid,risk_update=risk_update)
 end
 function _pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid,risk_update,batches)
-  if s in (:sir,:sir_dates)
+  if s in (:sir,:sir_dates) || (s === :auto && sampling_plan(fit,qs...).strategy === :sir)
     return sampling_plan(fit,qs...;strategy=s,risk_update=risk_update)
   end
   return sampling_plan(fit,qs...;strategy=s,risk_update=risk_update,event_batches=batches)
 end
+
+# Under independent uniform selection each person misses one attempt
+# with probability 1 - 1/n. This is expected coverage of path attempts,
+# separate from acceptance and from the other moves in the schedule.
+_untouched(n,sweeps) = n == 1 ? 0.0 : exp(sweeps*log1p(-1.0/n))
 
 """
     tune_sampler([rng,] fit, questions...; warmup=64, sweeps=128, batches=8,
@@ -422,7 +433,10 @@ probability or count units, the follow-up length for dates, and prior
 standard deviations for parameters where available.
 
 The pilot compares sampled and conditional estimators on the same draws.
-It can choose a different method per question. Inspect `result.comparisons`,
+It can choose a different method per question. For random path updates,
+the timing table shows expected attempts per hidden person and the expected
+fraction whose paths receive no attempt in a chain during the measured sweeps.
+These figures exclude warmup. Inspect `result.comparisons`,
 `result.moves`, `result.timing` and `result.skipped`. A conditional mean
 requires the conditioning episode in at least two batches per chain.
 A flat chain or absent episode can prevent a ranking. In that case
@@ -462,7 +476,8 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
                           attempts=Int[],accepted=Union{Missing,Int}[],changed=Int[],
                           infeasible=Int[],seconds=Float64[])
   timing = DataFrame(strategy=Symbol[],warmup_and_setup=Float64[],preparation=Float64[],
-                     sampling=Float64[],hidden_attempts_per_person=Float64[])
+                     sampling=Float64[],hidden_attempts_per_person=Float64[],
+                     expected_unattempted_fraction=Union{Missing,Float64}[])
   best, best_loss, best_cost, index, selected = nothing, Inf, Inf, 0, 0
   for plan in plans
     trial = try
@@ -480,7 +495,8 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
     end
     haspath = any(m -> m isa Union{ResamplePath,ConditionalPath},plan.moves)
     coverage = haspath ? sweeps/length(fit.problem.hidden) : 0.0
-    push!(timing,(plan.strategy,trial.warmup,trial.preparation,trial.seconds,coverage))
+    untouched = haspath ? _untouched(length(fit.problem.hidden),sweeps) : missing
+    push!(timing,(plan.strategy,trial.warmup,trial.preparation,trial.seconds,coverage,untouched))
     for bundle in _estimator_choices(fit,plan,trial,batches)
       index += 1
       loss,cost = _compare_pilot!(results,plan,bundle,index)
@@ -500,6 +516,12 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
   best === nothing && throw(ArgumentError("No pilot could be run. Check the rate table or increase max_grid."))
   if !isfinite(best_loss)
     push!(best.notes,"Pilot inconclusive. Check flat chains and missing episodes before trusting estimates.")
+  end
+  if any(m -> m isa Union{ResamplePath,ConditionalPath},best.moves)
+    fraction = _untouched(length(fit.problem.hidden),sweeps)
+    if fraction >= 0.05
+      push!(best.notes,"Expect about $(round(Int,100*fraction))% of hidden people per chain to receive no path attempt in this pilot. Try more sweeps.")
+    end
   end
   chains == 1 && push!(best.notes,"A single pilot chain cannot diagnose disagreement between starts.")
   return (plan=best,selected=selected,ranked=isfinite(best_loss),comparisons=results,

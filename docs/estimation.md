@@ -88,8 +88,11 @@ covariances and schedule stay fixed. The pilot has not advanced your
 production chains. Allow separate warmup and check the estimates again
 on longer chains with dispersed starts. A sweep with one random path move
 attempts an average of one path per hidden person every `length(hidden)`
-sweeps. Compare the actual number of changes and the precision of all
-important answers. See [choosing moves](operators.md) for manual schedules.
+sweeps. With 1,000 unknown paths and 128 sweeps, about 88% of people
+are expected to receive no path attempt in a chain during that comparison.
+Inspect `pilot.timing.expected_unattempted_fraction`, the actual number of
+changes and the precision of all important answers. See
+[choosing moves](operators.md) for manual schedules.
 
 ### How many dates change together?
 
@@ -105,7 +108,12 @@ with a numeric date scale still defaults to one group.
 For a one-pass PhyloILM, `strategy=:coupled` proposes source assignments
 with the affected acquisition dates. The genetic evidence still enters
 the decision. When you ask about order or sources, the automatic pilot
-includes this option alongside separate proposals.
+includes this option alongside separate proposals. With two or more
+movable acquisitions and finite bounds, try `strategy=:linked` to
+propose linked dates and transmission reversals after the date batches.
+A one-pass ILM uses temporary sources. To update paired dates directly use
+`strategy=:paired`. These extra moves need distinct dates. Keep the batch
+proposal alone for zero latency.
 
 Conditional questions for the same person and time share one status
 calculation. Questions about possible parents of the same acquisition also

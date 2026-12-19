@@ -23,6 +23,13 @@ Pathogen.apply_move(rng, ::InterruptReportMove, problem, draw, work) = error("In
     @test isequal(convert(Matrix{Float64}, before), convert(Matrix{Float64}, first(chain.events)))
     @test family === ILM ? chain.network_logprobabilities === nothing :
           sum(chain.network_logprobabilities) ≈ chain.current.score.source
+    if count(isfinite,obs.infection) >= 2
+      pair = sampling_plan(fit;strategy=:linked)
+      @test length(pair.options.extra_moves) == 3
+      @test (first(pair.options.extra_moves) isa WithSources) == (family === ILM)
+      iterate!(rng,fit,3,pair;progress=false)
+      iterate!(rng,fit,3,sampling_plan(fit;strategy=:paired);progress=false)
+    end
     # Resume with ordinary batch moves and check the restored source terms.
     iterate!(rng, fit, 2, 0.1; event_batches=1, progress=false)
     for draw in chain.draws

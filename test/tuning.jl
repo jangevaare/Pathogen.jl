@@ -31,6 +31,8 @@ end
   @test all(x -> x in (:forward,:conditional),result.timing.strategy)
   @test all(==(12),result.moves.attempts)
   @test all(==(12),result.timing.hidden_attempts_per_person)
+  @test all(==(0.0),result.timing.expected_unattempted_fraction)
+  @test Pathogen._untouched(3,2) ≈ 4/9
   grouped = tune_sampler(StableRNG(10),fit,q,InferenceQuestion(:infectious,1);
                          warmup=3,sweeps=12,batches=3)
   @test grouped.ranked && grouped.plan.estimators == [:conditional,:conditional]
@@ -144,6 +146,8 @@ end
   @test result.plan.frozen
   @test first(result.plan.moves) isa Matrix
   @test Set(result.timing.strategy) == Set([:sir,:sir_dates,:course,:narrow,:wide])
+  @test all(ismissing,result.timing.expected_unattempted_fraction)
+  @test :linked in Pathogen._pilot_strategies(fit,(InferenceQuestion(:order,2,3),),nothing)
   @test isempty(result.skipped.reason)
   @test first(fit.markov_chains).iterations == 0
   @test isempty(first(fit.markov_chains).stats)
