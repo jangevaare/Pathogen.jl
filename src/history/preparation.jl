@@ -1,0 +1,413 @@
+# Separate the monomials chosen by the user from their coefficients.
+# Opaque callbacks still work with simulation and ordinary likelihoods.
+_declared_feature(x) = x isa Union{Real, AbstractMatrix, AbstractVector}
+_declared_feature(x::LocalRate{<:_DeclaredRate}) = x.f.parameters !== nothing
+_declared_feature(x::RateFormula) = all(t -> _declared_feature(t.coefficient), x.terms)
+_declared_feature(x::SourceRates) = _declared_feature(x.external) && _declared_feature(x.pair)
+_declared_feature(x::FactorizedRates) = _declared_feature(x.recipient) && _declared_feature(x.source)
+
+function _register_rate!(powers, inputs, x)
+  x isa LocalRate && union!(inputs, x.f.parameters)
+  push!(powers, ())
+end
+function _register_rate!(powers, inputs, x::RateFormula)
+  for t in x.terms
+    t.coefficient isa LocalRate && union!(inputs, t.coefficient.f.parameters)
+    push!(powers, t.powers)
+  end
+end
+function _register_rate!(powers, inputs, r::SourceRates)
+  _register_rate!(powers, inputs, r.external)
+  _register_rate!(powers, inputs, r.pair)
+end
+function _register_rate!(powers, inputs, r::FactorizedRates)
+  a, b = Tuple[], Tuple[]
+  _register_rate!(a, inputs, r.recipient)
+  _register_rate!(b, inputs, r.source)
+  for x in a, y in b
+    push!(powers, Tuple(sort!(Symbol[x..., y...])))
+  end
+end
+
+function _rate_basis(m)
+  all(_declared_feature, values(m.rates)) || return nothing
+  powers, inputs = Tuple[], Symbol[]
+  for x in values(m.rates)
+    _register_rate!(powers, inputs, x)
+  end
+  unique!(powers)
+  length(powers) <= 64 || return nothing
+  variables = sort!(unique(Symbol[k for row in powers for k in row]))
+  any(k -> k in inputs, variables) && return nothing
+  return (powers=powers, inputs=Tuple(inputs), variables=Tuple(variables))
+end
+
+# Keep a single unscaled vector or matrix in its native storage. Coefficients
+# with the same powers can be added without materializing another matrix.
+_basis_rate(r, power, pair=false) = isempty(power) ? r : nothing
+function _basis_rate(r::RateFormula, power, pair=false)
+  terms = Tuple(_RateTerm((), t.scale, t.coefficient) for t in r.terms if t.powers == power)
+  isempty(terms) && return nothing
+  if length(terms) == 1
+    t = first(terms)
+    t.coefficient isa Real && !pair && return t.scale
+    !(t.coefficient isa Real) && t.scale == 1.0 && return t.coefficient
+  end
+  return RateFormula(terms)
+end
+function _basis_rate(r::FactorizedRates, power, pair)
+  a, b = Tuple[], Tuple[]
+  _register_rate!(a, Symbol[], r.recipient)
+  _register_rate!(b, Symbol[], r.source)
+  factors = FactorizedRates[]
+  for x in unique!(a), y in unique(b)
+    Tuple(sort!(Symbol[x..., y...])) == power || continue
+    push!(factors, FactorizedRates(_basis_rate(r.recipient, x), _basis_rate(r.source, y)))
+  end
+  isempty(factors) && return nothing
+  length(factors) == 1 && return first(factors)
+  return LocalRate((p, pop, i, j, s, k) ->
+    sum(f -> _pair_rate(f, p, pop, i, j, s, k), factors))
+end
+function _basis_rate(r::SourceRates, power, pair=false)
+  spark = _basis_rate(r.external, power)
+  weights = _basis_rate(r.pair, power, true)
+  weights === nothing && return spark
+  return SourceRates(spark === nothing ? 0.0 : spark, weights, r.candidates)
+end
+function _basis_model(m, power)
+  rates = map(values(m.rates)) do x
+    r = _basis_rate(x, power)
+    r === nothing ? 0.0 : r
+  end
+  return EpidemicModel(ILM, m.graph, m.population, m.initial, m.window,
+                       NamedTuple{keys(m.rates)}(rates);
+                       conditioning=m.conditioning, changes=m.changes)
+end
+
+# Retain one row per monomial so local edits can replace the affected
+# hazards, including hazards that were zero before the change.
+struct _RateStatistics
+  exposure::Vector{Float64}
+  first::Vector{Float64}
+  hazard::Matrix{Float64}
+end
+_RateStatistics(n,k) = _RateStatistics(zeros(n), zeros(n), zeros(n,k))
+
+function _record_rates!(d, b, m, h, p)
+  work = LikelihoodWorkspace(m)
+  table = _configure!(work.updates, m)
+  states = work.states
+  period = 1
+  _fill_table!(table, m, p, work, period)
+  time, stop = m.window
+  first_jump = m.conditioning === :legacy
+  exposure = _RateSum()
+  for (k,e) in enumerate(h)
+    while _next_change(m, period) <= e.time
+      boundary = m.changes[period]
+      if !first_jump
+        exposure = _add_rate(exposure, _table_total(table) * (boundary - time))
+      end
+      time = boundary
+      period += 1
+      _fill_table!(table, m, p, work, period)
+    end
+    i, j = e.individual, m.graph.index[e.transition]
+    d.hazard[b,k] = _table_rate(table, m, p, states, period, i, j)
+    if first_jump
+      d.first[b] = _table_total(table)
+      first_jump = false
+    else
+      exposure = _add_rate(exposure, _table_total(table) * (e.time - time))
+    end
+    _table_jump!(table, m, p, states, period, i, m.graph.transitions[j])
+    time = e.time
+  end
+  if m.conditioning === :fixed
+    while time < stop
+      boundary = min(stop, _next_change(m, period))
+      exposure = _add_rate(exposure, _table_total(table) * (boundary - time))
+      time = boundary
+      period += 1
+      time < stop && _fill_table!(table, m, p, work, period)
+    end
+  end
+  d.exposure[b] = _value(exposure)
+end
+
+struct _UnstableRates <: Exception end
+Base.showerror(io::IO, ::_UnstableRates) =
+  print(io, "Unsafe rate arithmetic. Use ordinary replay for this history and parameter scale.")
+
+function _positive_product(a, b)
+  v = a * b
+  (isfinite(v) && (v > 0 || iszero(a) || iszero(b))) || throw(_UnstableRates())
+  return v
+end
+
+# Source terms are separate from the reusable exposure table. Changing an
+# episode's parent can alter those terms even if every state is unchanged.
+function _origin_coefficients(r, m, p, states, period, i, parent)
+  spark = r isa SourceRates ? r.external : r
+  external = _individual_rate(spark, p, m.population, i, states, period)
+  prior = m.tnprior
+  chosen = parent == 0 ? external : 0.0
+  total = prior === nothing ? 0.0 : _positive_product(external, prior.external[i])
+  if r isa SourceRates
+    for j in _candidates(r, i, states)
+      j == parent || prior !== nothing || continue
+      _eligible(m, states, i, j) || continue
+      v = _pair_rate(r.pair, p, m.population, i, j, states, period)
+      j == parent && (chosen = v)
+      if prior !== nothing
+        total += _positive_product(v, prior.internal[j,i])
+      else
+        break
+      end
+    end
+  end
+  return chosen, total
+end
+
+function _source_rows(m, h, p, models, links)
+  links === nothing && m.tnprior === nothing && return nothing
+  links === nothing || links isa AbstractVector{Transmission} ||
+    throw(ArgumentError("Supply one transmission per acquisition"))
+  assigned = Dict{EpisodeID,_Source}()
+  if links !== nothing
+    for link in links
+      haskey(assigned, link.child) && throw(ArgumentError("Duplicate source assignment"))
+      assigned[link.child] = link.source
+    end
+  end
+  n, k = length(models), length(h.events)
+  selected = links === nothing ? nothing : zeros(n,k)
+  weighted = m.tnprior === nothing ? nothing : zeros(n,k)
+  states = copy(m.initial)
+  active = zeros(Int,length(states))
+  logweight = 0.0
+  for (j,e) in enumerate(h)
+    edge = transition(m.graph, e.transition)
+    i = e.individual
+    if edge.acquisition
+      period = _period(m, e.time)
+      parent = 0
+      if links !== nothing
+        child = EpisodeID(i, e.id)
+        haskey(assigned, child) || throw(ArgumentError("Missing parent of $child"))
+        origin = pop!(assigned, child)
+        if origin !== nothing
+          parent = origin.individual
+          1 <= parent <= length(states) && active[parent] == origin.id &&
+            _eligible(m, states, i, parent) || throw(ArgumentError("Ineligible parent of $child"))
+        end
+        if m.tnprior !== nothing
+          w = parent == 0 ? m.tnprior.external[i] : m.tnprior.internal[parent,i]
+          w > 0 || throw(ArgumentError("The prior excludes this parent of $child"))
+          logweight += log(w)
+        end
+      end
+      for b in eachindex(models)
+        r = getproperty(models[b].rates, e.transition)
+        value, total = _origin_coefficients(r, m, p, states, period, i, parent)
+        selected === nothing || (selected[b,j] = value)
+        weighted === nothing || (weighted[b,j] = total)
+      end
+      if weighted !== nothing && !any(x -> x > 0, view(weighted, :, j))
+        throw(ArgumentError("No supported source for event $(e.id)"))
+      end
+      active[i] = e.id
+    end
+    states[i] = edge.to
+  end
+  isempty(assigned) || throw(ArgumentError("Unexpected source assignment"))
+  return links === nothing ? nothing : (selected=selected, weighted=weighted, constant=logweight)
+end
+
+# Write the log density as a constant, counts times log parameters,
+# integrated hazards and a small residual sum of logs of mixed rates.
+# Negative signs represent normalizing denominators.
+struct PreparedRates{V,F}
+  variables::V
+  fixed::F
+  powers::Matrix{Int}
+  counts::Vector{Int}
+  constant::Float64
+  exposure::Vector{Float64}
+  mixed::Matrix{Float64}
+  signs::Vector{Int}
+end
+
+function Base.show(io::IO, plan::PreparedRates)
+  print(io, "Prepared rates for ", plan.variables, " with ",
+        length(plan.signs), " mixed log terms")
+end
+
+function _compile_rates(m, h, spec, fixed, d, origins)
+  all(x -> isfinite(x) && x >= 0, d.exposure) || throw(_UnstableRates())
+  vars = spec.variables
+  powers = Int[count(y -> y == x, row) for x in vars, row in spec.powers]
+  counts = zeros(Int,length(vars))
+  constant = origins === nothing ? 0.0 : origins.constant
+  mixed = Vector{Float64}[]
+  signs = Int[]
+  function logterm(row, sign)
+    all(x -> isfinite(x) && x >= 0, row) || throw(_UnstableRates())
+    first = findfirst(x -> x > 0, row)
+    first === nothing && throw(ArgumentError("History or assignment has zero rate"))
+    if findnext(x -> x > 0, row, first+1) === nothing
+      for j in eachindex(counts)
+        counts[j] += sign * powers[j,first]
+      end
+      constant += sign * log(row[first])
+    else
+      push!(mixed,collect(row))
+      push!(signs,sign)
+    end
+  end
+  if m.conditioning === :legacy && !isempty(h.events)
+    logterm(d.first,-1)
+  end
+  for (j,e) in enumerate(h)
+    if origins === nothing || !transition(m.graph,e.transition).acquisition
+      logterm(view(d.hazard,:,j),1)
+    else
+      logterm(view(origins.selected,:,j),1)
+      # With ordinary rate fractions the marginal jump cancels. With
+      # TNPrior the weighted denominator differs from that jump rate.
+      if origins.weighted !== nothing
+        logterm(view(d.hazard,:,j),1)
+        logterm(view(origins.weighted,:,j),-1)
+      end
+    end
+  end
+  matrix = Matrix{Float64}(undef,length(spec.powers),length(mixed))
+  for j in eachindex(mixed)
+    matrix[:,j] = mixed[j]
+  end
+  return PreparedRates(vars, fixed, powers, counts, constant, d.exposure, matrix, signs)
+end
+
+function _rate_input(plan, p)
+  q = _project_rate(p, keys(plan.fixed))
+  typeof(q) === typeof(plan.fixed) && isequal(q, plan.fixed) ||
+    throw(ArgumentError("A feature parameter changed. Prepare rates again."))
+  x = Float64[getproperty(p,k) for k in plan.variables]
+  all(v -> 0.0 < v < Inf, x) ||
+    throw(DomainError(x, "Prepared parameters must be finite and positive"))
+  return x
+end
+
+function _monomials(plan,x)
+  q = ones(length(plan.exposure))
+  @inbounds for k in eachindex(q), j in eachindex(x)
+    power = plan.powers[j,k]
+    power == 0 && continue
+    q[k] *= power == 1 ? x[j] : x[j]^power
+  end
+  all(v -> 0 < v < Inf, q) || throw(_UnstableRates())
+  return q
+end
+
+function _profile_density(plan, p, gradient)
+  x = _rate_input(plan, p)
+  q = _monomials(plan,x)
+  g = gradient ? Float64.(plan.counts) : nothing
+  value = plan.constant
+  @inbounds for j in eachindex(x)
+    value += plan.counts[j]*log(x[j])
+  end
+  @inbounds for k in eachindex(q)
+    cost = _positive_product(q[k],plan.exposure[k])
+    value -= cost
+    if gradient
+      for i in eachindex(x)
+        g[i] -= plan.powers[i,k]*cost
+      end
+    end
+  end
+  @inbounds for j in eachindex(plan.signs)
+    hazard = 0.0
+    for k in eachindex(q)
+      hazard += _positive_product(q[k], plan.mixed[k,j])
+    end
+    0.0 < hazard < Inf || throw(_UnstableRates())
+    value += plan.signs[j]*log(hazard)
+    if gradient
+      for k in eachindex(q)
+        part = plan.signs[j] * (q[k] * plan.mixed[k,j] / hazard)
+        for i in eachindex(x)
+          g[i] += plan.powers[i,k]*part
+        end
+      end
+    end
+  end
+  gradient || return value
+  g ./= x
+  all(isfinite, g) || throw(_UnstableRates())
+  return (value=value, gradient=NamedTuple{plan.variables}(Tuple(g)))
+end
+
+(plan::PreparedRates)(p) = _profile_density(plan, p, false)
+
+"""
+    rate_gradient(plan, parameters)
+
+Return the log density from [`prepare_rates`](@ref) and its derivatives
+with respect to the named formula parameters, on their original scale.
+Inputs used only by local coefficients stay fixed. Observation, genetic
+and parameter-prior terms are separate.
+"""
+rate_gradient(plan::PreparedRates, p) = _profile_density(plan, p, true)
+
+function _fixed_rate_inputs(spec,p)
+  q = _project_rate(p,spec.inputs)
+  isbits(q) || throw(ArgumentError("Feature parameters must be immutable scalar values"))
+  return q
+end
+
+function _prepare_statistics(models, h, p)
+  d = _RateStatistics(length(models), length(h.events))
+  for b in eachindex(models)
+    _record_rates!(d,b,models[b],h,p)
+  end
+  return d
+end
+
+"""
+    prepare_rates(model, history, parameters=NamedTuple(); sources=nothing)
+
+Prepare the epidemic log density on one history. Evaluate the result as
+`plan(p)` at many positive values of the named [`RateFormula`](@ref)
+parameters. With `sources` include the conditional assignment probability,
+including any normalized network prior. Without links a TNILM integrates
+them out. Supply links for PhyloILM. Add any genetic, observation and
+parameter-prior terms separately. [`replay`](@ref) computes the full target.
+
+Use constants, stored vectors or matrices, factored rates or declared
+local coefficients. Parameters read by a coefficient must be distinct
+from formula parameters. Pass their values at preparation and evaluation.
+The plan is a snapshot. Rebuild after changing data, history, sources,
+the network prior or coefficient inputs. Ordinary replay also allows
+zero parameter values and general Julia callbacks.
+"""
+function prepare_rates(m::EpidemicModel{M}, h::History, p=NamedTuple();
+                       sources=nothing) where M
+  _check_history(m,h)
+  if h.ties !== :reject && m.conditioning !== :legacy &&
+     any(k -> h.events[k].time == h.events[k-1].time, 2:length(h.events))
+    throw(ArgumentError("Fixed follow-up requires distinct times"))
+  end
+  M === ILM && sources !== nothing && throw(ArgumentError("Sources require TNILM or PhyloILM"))
+  M === PhyloILM && sources === nothing && throw(ArgumentError("PhyloILM requires episode links"))
+  spec = _rate_basis(m)
+  spec === nothing && throw(ArgumentError(
+    "Use at most 64 monomials and declare feature inputs separately from formula parameters"))
+  fixed = _fixed_rate_inputs(spec,p)
+  cached = _with_rate_cache(m)
+  models = [_basis_model(cached, power) for power in spec.powers]
+  d = _prepare_statistics(models,h,p)
+  origins = _source_rows(m,h,p,models,sources)
+  return _compile_rates(m,h,spec,fixed,d,origins)
+end

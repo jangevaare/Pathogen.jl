@@ -1,0 +1,77 @@
+@testset "Prepared risks preserve the full event and assignment terms" begin
+  graph = DiseaseGraph(:SIS)
+  t = (1., 6.)
+  initial = [:I,:S,:S]
+  pop = Population(DataFrame(x=[2.,1.,0.5]))
+  W = [0. 0.7 0.0; 0.4 0.0 0.2; 0.2 0.5 0.0]
+  h = History(graph, initial, t, [
+    Event(1,2,:acquire,2.5), Event(2,1,:recover,3.), Event(3,1,:acquire,4.0)])
+  links = [Transmission(EpisodeID(2,1),EpisodeID(1,0)),
+           Transmission(EpisodeID(1,3),EpisodeID(2,1))]
+  prior = TNPrior([0.3,0.7,1.0], [0.0 0.6 0.4; 0.9 0.0 0.2; 0.2 0.2 0.0])
+  x, y = RateFormula(:x), RateFormula(:y)
+  factor = LocalRate((q,pop,i,s,k)->pop.risks.x[i] * k * q.range;
+                     parameters=(:range,), cache=10, states=false)
+  rates = (acquire=SourceRates(x*factor+x*y, y * sparse(W)),recover=0.15+0.5*x^2)
+  p = (x=0.2,y=1.15,range=0.5)
+  for convention in (:legacy,:fixed), net in (nothing,prior)
+    m = EpidemicModel(TNILM,graph,pop,initial,t,rates;changes=[2.,2.5,4.5],
+                      conditioning=convention, tnprior=net)
+    joint = prepare_rates(m,h,p;sources=links)
+    marginal = prepare_rates(m,h,p)
+    for q in (p,merge(p,(x=0.5,y=0.05)))
+      s = replay(m,h,q;sources=links)
+      @test joint(q) ≈ s.epidemic+s.source
+      @test marginal(q) ≈ s.epidemic
+      value, deriv = rate_gradient(joint,q)
+      @test value ≈ sum(s)
+      @test keys(deriv) == (:x,:y)
+      for k in keys(deriv)
+        density(d) = sum(replay(m,h,merge(q,NamedTuple{(k,)}((getproperty(q,k)+d,)));sources=links))
+        @test getproperty(deriv,k) ≈ (density(1.e-5)-density(-1.e-5))/2.e-5 rtol=1.e-7
+      end
+    end
+    @test_throws ArgumentError joint(merge(p,(range=0.8,)))
+    @test_throws DomainError joint(merge(p,(x=0.0,)))
+    @test_throws ArgumentError prepare_rates(m,h,p;sources=links[1:1])
+    @test_throws ArgumentError prepare_rates(m,h,p;sources=[links[2],links[2]])
+    @test_throws ArgumentError prepare_rates(m,h,p;sources=[
+      links[1],Transmission(EpisodeID(1,3),EpisodeID(2,0))])
+    empty = History(graph,initial,t,Event[])
+    @test prepare_rates(m,empty,p;sources=Transmission[])(p) ≈
+          replay(m,empty,p;sources=Transmission[]).epidemic
+  end
+
+  function model(r)
+    EpidemicModel(ILM,graph,pop,initial,t,(acquire=r,recover=0.3))
+  end
+  @testset "Independent hand calculation" begin
+    # The third person stays susceptible throughout.
+    m = model(x)
+    plan = prepare_rates(m,h)
+    @test plan(p) ≈ 2log(p.x)+log(0.3)-p.x*(2*1.5+0.5+2*1+2)-0.3*(1.5+2*0.5+1+4)
+    @test rate_gradient(plan,p).gradient.x ≈ 2/p.x - 7.5
+    @test isempty(plan.signs)
+  end
+
+  @testset "Factored and total-only rates" begin
+    for r in (SourceRates(0.05,FactorizedRates(x+0.2,y+x)),
+              SourceRates(0.15,FactorizedRates(x+0.2,x+0.3)),
+              SourceRates(x, y), 0.1, x^2, x*(1.0+y) + x*pop.risks.x)
+      m = model(r)
+      @test prepare_rates(m,h,p)(p) ≈ replay(m,h,p).epidemic
+    end
+    m = model(x*pop.risks.x)
+    plan = prepare_rates(m,h,p)
+    expected = replay(m,h,p).epidemic
+    pop.risks.x[3] = 0.8
+    @test plan(p) ≈ expected
+    @test !isapprox(prepare_rates(m,h,p)(p),expected)
+    @test_throws ArgumentError prepare_rates(m,h,p;sources=links)
+    @test_throws ArgumentError prepare_rates(model((p,pop,i,s,k)->0.2),h,p)
+    @test_throws ArgumentError prepare_rates(model(x*LocalRate((q,pop,i,s,k)->q.x;
+                                                               parameters=:x)),h,p)
+    @test_throws ArgumentError prepare_rates(model(0.0),h,p)
+    @test_throws ArgumentError prepare_rates(model(SourceRates(0.,x*W;candidates=[Int[],Int[],Int[]])),h,p)
+  end
+end

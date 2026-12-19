@@ -92,6 +92,7 @@ module Pathogen
   include("history/constraints.jl")
   include("history/sources.jl")
   include("history/replay.jl")
+  include("history/preparation.jl")
   include("history/edits.jl")
   include("history/simulation.jl")
   include("history/moves.jl")
@@ -133,6 +134,7 @@ module Pathogen
     acquisitions, events_for, state_at, state_counts, retime,
     State_S, State_E, State_I, State_R,
     EpidemicModel, LocalRate, SourceRates, FactorizedRates, RateFormula,
+    prepare_rates, rate_gradient,
     LikelihoodWorkspace, HistoryScore, HistoryObservations, replay,
     VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,
     observation_loglikelihood, EventWindow,
