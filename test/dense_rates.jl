@@ -73,3 +73,40 @@
     @test plan(p) ≈ replay(m2,h2,p).epidemic
   end
 end
+
+@testset "Successive departures can expose a small remaining rate" begin
+  g, t = DiseaseGraph(:SIS), (0.,2.)
+  K = zeros(5,5)
+  K[1:4,5] = [1.e15,1.e10,1.e5,0.1]
+  m = EpidemicModel(ILM,g,Population(DataFrame(id=1:5)),[:I,:I,:I,:I,:S],t,
+                    (acquire=SourceRates(0.,RateFormula(:contact)*K),recover=0.3))
+  jumps = [Event(k,k,:recover,10.0^(5*k-20)) for k in 1:3]
+  p = (contact=1.,)
+  for observed in (false,true)
+    h = History(g,m.initial,t,observed ? [jumps; Event(4,5,:acquire,1.)] : jumps)
+    for backend in (:events,:blocks)
+      plan = prepare_rates(m,h;backend=backend)
+      @test :table in plan.backends
+      @test isapprox(plan(p),replay(m,h,p).epidemic;atol=1e-11)
+    end
+  end
+end
+
+@testset "Departure restores the low bits of infectious pressure" begin
+  # A relative comparison would pass despite an error of 100 log units.
+  g, t = DiseaseGraph(:SIS), (0.,100.)
+  K = zeros(4,4)
+  K[1:3,4] = [1.e16,1.e9,1.]
+  p = (x=1.,)
+  for W in (K,sparse(K))
+    m = EpidemicModel(ILM,g,Population(DataFrame(id=1:4)),[:I,:I,:I,:S],t,
+                      (acquire=SourceRates(0.,RateFormula(:x)*W),recover=0.01))
+    h = History(g,m.initial,t,[Event(1,1,:recover,1.e-18)])
+    expected = log(0.01) - 0.01 - (1.e9+1+0.02)*100
+    @test abs(replay(m,h,p).epidemic-expected) < 1.e-4
+    @test abs(replay(m,h,p;incremental=true).epidemic-expected) < 1.e-4
+    for backend in (:auto,:table,:events,:blocks)
+      @test abs(prepare_rates(m,h;backend=backend)(p)-expected) < 1.e-4
+    end
+  end
+end

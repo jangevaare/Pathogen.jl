@@ -49,18 +49,24 @@ end
 
 # Recipients are contiguous in a column of the transposed matrix.
 # Keep zero support exact on the departure of the last active source.
-function _change_source!(pressure,counts,columns,j,sign)
+function _change_source!(pressure,counts,peaks,residuals,columns,j,sign)
   @inbounds for i in eachindex(pressure)
     i == j && continue
     w = columns[i,j]
     iszero(w) && continue
     counts[i] += sign
     old = pressure[i]
-    new = counts[i] == 0 ? 0.0 : old + sign*w
-    if counts[i] > 0 && _cancellation(old,new)
+    s = counts[i] == 0 ? _RateSum() :
+        _renormalize(_add_rate(_RateSum(old,residuals[i]), sign*w))
+    new = s.main
+    # A series of moderate decreases can leave a residual with as
+    # little precision as one dominant departure.
+    if counts[i] > 0 && _cancellation(peaks[i],new)
       return false
     end
+    peaks[i] = counts[i] == 0 ? 0.0 : max(peaks[i],new)
     pressure[i] = new
+    residuals[i] = s.residual
   end
   return true
 end
@@ -80,11 +86,13 @@ function _event_pressure!(d,b,m,h,edge,K,maxbytes)
             permutedims(K) : transpose(K)
   pressure = zeros(n)
   counts = zeros(Int,n)
+  peaks = zeros(n)
+  residuals = zeros(n)
   infectious = m.graph.infectious
   recipients = [s === edge.from for s in m.initial]
   for j in eachindex(m.initial)
     if m.initial[j] in infectious
-      _change_source!(pressure,counts,columns,j,1) || return false
+      _change_source!(pressure,counts,peaks,residuals,columns,j,1) || return false
     end
   end
   total = _receiver_sum(pressure,recipients)
@@ -101,7 +109,7 @@ function _event_pressure!(d,b,m,h,edge,K,maxbytes)
     before, after = tr.from in infectious, tr.to in infectious
     recipients[i] = tr.to === edge.from
     if before != after
-      _change_source!(pressure,counts,columns,i,after ? 1 : -1) || return false
+      _change_source!(pressure,counts,peaks,residuals,columns,i,after ? 1 : -1) || return false
     end
     if before != after || (tr.from === edge.from) != recipients[i]
       total = _receiver_sum(pressure,recipients)
@@ -129,6 +137,10 @@ function _block_states!(X,S,sources,recipients,m,h,edge,first,width)
   end
 end
 
+# BLAS only returns a rounded column. If a correction leaves a small
+# fraction, use a compensated calculation from individual contributions.
+_block_loss(peak,left) = peak > 0 && left <= peak/64
+
 function _block_pressure!(d,b,m,h,edge,K,width,maxbytes)
   # With a nonzero diagonal an indicator can include the focal person.
   # Use the self-excluding event loop instead of subtracting a large term.
@@ -153,6 +165,7 @@ function _block_pressure!(d,b,m,h,edge,K,width,maxbytes)
     for col in 1:used
       lo = first+(col-1)*width
       total = _RateSum(dot(view(F,:,col),view(S,:,col)),0.0)
+      peak = _value(total)
       if lo == 1 && m.conditioning === :legacy && !isempty(h.events)
         d.first[b] += _value(total)
       end
@@ -170,16 +183,16 @@ function _block_pressure!(d,b,m,h,edge,K,width,maxbytes)
           g += changes[3,t]*K[i,j]
           peakf, peakg = max(peakf,f), max(peakg,g)
         end
-        (_cancellation(peakf,f) || _cancellation(peakg,g)) && return false
+        (_block_loss(peakf,f) || _block_loss(peakg,g)) && return false
         tr.name === edge.name && (d.hazard[b,k] += f)
         dx = Int(tr.to in m.graph.infectious)-Int(tr.from in m.graph.infectious)
         ds = Int(tr.to === edge.from)-Int(tr.from === edge.from)
         t = k-lo+1
         changes[1,t],changes[2,t],changes[3,t] = i,dx,ds
         # The cross term dx*ds*K[i,i] is zero by construction.
-        previous = _value(total)
         total = _add_rate(_add_rate(total,ds*f),dx*g)
-        _cancellation(previous,_value(total)) && return false
+        _block_loss(peak,_value(total)) && return false
+        peak = max(peak,_value(total))
         time = e.time
       end
     end
