@@ -44,9 +44,32 @@ end
 
 # Keep a single unscaled vector or matrix in its native storage. Coefficients
 # with the same powers can be added without materializing another matrix.
-_basis_rate(r, power, pair=false) = isempty(power) ? r : nothing
+# Factoring can expose products that the original expression never
+# evaluates on their own. Reserve exponent range for two scaled factors,
+# their parameters, and the sum over the roster. Extreme cases go through
+# ordinary replay. For callbacks check only values on eligible pairs.
+function _basis_value(x)
+  y = Float64(x)
+  (iszero(y) || 2.0^-144 <= y <= 2.0^144) || throw(_UnstableRates())
+  return y
+end
+_basis_feature(x::Real) = _basis_value(x)
+_basis_feature(x::Vector) = _basis_array(x)
+_basis_feature(x::Union{Matrix,SparseMatrixCSC}) = _basis_array(x)
+function _basis_array(x)
+  for y in (x isa SparseMatrixCSC ? nonzeros(x) : x)
+    _basis_value(y)
+  end
+  return x
+end
+_basis_feature(x::LocalRate) = LocalRate((args...) -> _basis_value(x(args...)))
+_basis_feature(x::AbstractVector) = LocalRate((p,pop,i,s,k) -> _basis_value(x[i]))
+_basis_feature(x::AbstractMatrix) = LocalRate((p,pop,i,j,s,k) -> _basis_value(x[j,i]))
+
+_basis_rate(r, power, pair=false) = isempty(power) ? _basis_feature(r) : nothing
 function _basis_rate(r::RateFormula, power, pair=false)
-  terms = Tuple(_RateTerm((), t.scale, t.coefficient) for t in r.terms if t.powers == power)
+  terms = Tuple(_RateTerm((), _basis_value(t.scale), _basis_feature(t.coefficient))
+                for t in r.terms if t.powers == power)
   isempty(terms) && return nothing
   if length(terms) == 1
     t = first(terms)
@@ -304,7 +327,9 @@ function _monomials(plan,x)
   @inbounds for k in eachindex(q), j in eachindex(x)
     power = plan.powers[j,k]
     power == 0 && continue
+    _basis_value(x[j])
     q[k] *= power == 1 ? x[j] : x[j]^power
+    _basis_value(q[k])
   end
   all(v -> 0 < v < Inf, q) || throw(_UnstableRates())
   return q
@@ -388,6 +413,8 @@ parameter-prior terms separately. [`replay`](@ref) computes the full target.
 Use constants, stored vectors or matrices, factored rates or declared
 local coefficients. Parameters read by a coefficient must be distinct
 from formula parameters. Pass their values at preparation and evaluation.
+For numerical safety use ordinary replay for extreme coefficient or
+monomial scales outside `2.0^-144` to `2.0^144`. Zero coefficients are valid.
 The plan is a snapshot. Rebuild after changing data, history, sources,
 the network prior or coefficient inputs. Ordinary replay also allows
 zero parameter values and general Julia callbacks.

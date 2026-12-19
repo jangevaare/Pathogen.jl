@@ -77,3 +77,35 @@
     @test d.score ≈ replay(fit,d)
   end
 end
+@testset "Extreme scales take ordinary replay" begin
+  g = DiseaseGraph(:SIS)
+  pop = Population(DataFrame(id=1:3))
+  t = (0.,1.)
+  initial = fill(:S,3)
+  function fixture(rate,events,x)
+    m = EpidemicModel(ILM,g,pop,initial,t,(acquire=rate,recover=0.0))
+    h = History(g,initial,t,events)
+    p = (x=x,)
+    fit = MCMC(m;parameters=p,priors=(x=Gamma(2.,1.),),hidden=Int[])
+    score = replay(m,h,p;priors=fit.problem.priors)
+    return fit.problem, HistoryDraw(h,p,nothing,score), LikelihoodWorkspace(m)
+  end
+  rate = RateFormula(:x)*fill(1.e308,3)
+  prob,d,w = fixture(rate,Event[],1.e-309)
+  @test d.score.epidemic ≈ -0.3
+  q = (x=2.e-309,)
+  @test Pathogen._parameter_score(w,prob,d,q).epidemic ≈ -0.6
+  @test w.profile === nothing
+  @test_throws Pathogen._UnstableRates prepare_rates(prob.model,d.history)
+  rate = (1.e-200*RateFormula(:x))*fill(1.e200,3)
+  prob,d,w = fixture(rate,[Event(1,1,:acquire,.5)],1.)
+  q = (x=1.e-200,)
+  score = Pathogen._parameter_score(w,prob,d,q)
+  @test score ≈ replay(prob.model,d.history,q;priors=prob.priors)
+  @test score.epidemic ≈ log(q.x)
+  @test w.profile === nothing
+  prob,d,w = fixture(RateFormula(:x),Event[],1.e-320)
+  updated = apply_move(StableRNG(39),RateGibbs(:x),prob,d,w)
+  @test updated.parameters.x ≈ rand(StableRNG(39),Gamma(2.,1/4))
+  @test !Pathogen._profile_fits(Pathogen._rate_basis(prob.model),typemax(Int))
+end

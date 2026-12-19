@@ -35,7 +35,7 @@ function _patch_statistics(profile, h, p)
     before = d.exposure[b]
     _wide_replay(before) && return nothing
     record = (old=view(d.hazard,b,:), new=view(updated.hazard,b,:))
-    change = _edit_delta(profile.models[b], p, current, h, profile.reverse[b], edited, record)
+    change = _edit_delta(profile.models[b], p, current, h, profile.reverse, edited, record)
     # The edit kernel returns old exposure minus new exposure.
     after = before - change
     if !isfinite(after) || after < 0 || _cancellation(before, after)
@@ -46,22 +46,35 @@ function _patch_statistics(profile, h, p)
   return updated
 end
 
-function _build_profile(old, m, h, p)
-  if old isa _RateProfile && old.model === m
-    spec, models, reverse = old.basis, old.models, old.reverse
-  else
-    spec = _rate_basis(m)
-    spec === nothing && return nothing
-    models = [_basis_model(m,row) for row in spec.powers]
-    reverse = [(reverse=map(r -> _reverse_support(r,length(m.initial)),values(sub.rates)),)
-               for sub in models]
-  end
+# Bound the extra event tables for automatic parameter updates. Allow
+# room for old and new hazards, the mixed rows and construction scratch.
+function _profile_fits(basis, nevents)
+  bytes_per_event = 128 + 6*sizeof(Float64)*length(basis.powers)
+  return nevents <= div(64*1024^2,bytes_per_event)
+end
+
+function _build_profile(old, m, h, p, q=nothing)
+  reuse = old isa _RateProfile && old.model === m
+  spec = reuse ? old.basis : _rate_basis(m)
+  spec === nothing && return nothing
   _positive_inputs(spec.variables,p) || return nothing
   fixed = _project_rate(p,spec.inputs)
   isbits(fixed) || return nothing
+  if q !== nothing
+    _same_coefficients(fixed,q) && _positive_inputs(spec.variables,q) || return nothing
+    _profile_fits(spec,length(h.events)) || return nothing
+  end
+  if reuse
+    models, reverse = old.models, old.reverse
+  else
+    models = [_basis_model(m,row) for row in spec.powers]
+    # The original candidate support contains every monomial's support.
+    # Keep one reverse index even when many terms share the same pairs.
+    reverse = (reverse=map(r -> _reverse_support(r,length(m.initial)), values(m.rates)),)
+  end
   d = nothing
   edits = 0
-  if old isa _RateProfile && old.model === m && _same_coefficients(old.plan.fixed,p)
+  if reuse && _same_coefficients(old.plan.fixed,p)
     old.history === h && return old
     d = _patch_statistics(old,h,p)
     d === nothing || (edits = old.edits+1)
@@ -71,10 +84,10 @@ function _build_profile(old, m, h, p)
   return _RateProfile(m,spec,models,reverse,h,d,plan,edits)
 end
 
-function _rate_profile(work, m, draw)
+function _rate_profile(work, m, draw, q=nothing)
   any(_has_formula, values(m.rates)) || return nothing
-  profile = _build_profile(work.profile, m, draw.history, draw.parameters)
-  work.profile = profile
+  profile = _build_profile(work.profile, m, draw.history, draw.parameters, q)
+  profile === nothing || (work.profile = profile)
   return profile
 end
 
@@ -87,9 +100,8 @@ function _reuse_candidate(work, problem, draw, q)
   # An arbitrary proposal for a kernel parameter must not replace the
   # accepted cache. If accepted it will be recognized on the next call.
   try
-    profile = _rate_profile(work,m,draw)
-    if profile !== nothing && _same_coefficients(profile.plan.fixed,q) &&
-       _positive_inputs(profile.basis.variables,q)
+    profile = _rate_profile(work,m,draw,q)
+    if profile !== nothing
       ll = profile.plan(q)
       if isfinite(ll) && !_wide_replay(ll)
         obs = problem.law === nothing ? 0.0 :

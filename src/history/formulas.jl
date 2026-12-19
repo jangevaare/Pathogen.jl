@@ -101,18 +101,32 @@ function _sparse_pairs(r::RateFormula)
   return _sparse_pairs(first(r.terms).coefficient)
 end
 
-@inline function _term_weight(t, p)
+# Multiplication order should not discard a small weight before it
+# meets a large feature. Widen only on extreme intermediate products.
+function _wide_term(t,p,feature)
+  v = BigFloat(t.scale) * BigFloat(feature)
+  for key in t.powers
+    v *= _checked_rate(getproperty(p,key))
+  end
+  return Float64(v)
+end
+@inline function _term_value(t, p, feature)
   w = t.scale
   for key in t.powers
-    w *= _checked_rate(getproperty(p, key))
+    x = _checked_rate(getproperty(p,key))
+    product = w*x
+    if !isfinite(product) || (product < floatmin(Float64) && w > 0 && x > 0)
+      return _wide_term(t,p,feature)
+    end
+    w = product
   end
-  return w
+  return w*feature
 end
 
 function (r::RateFormula)(p, pop, i, states, period)
   value = 0.0
   for t in r.terms
-    value += _term_weight(t, p) * _individual_rate(t.coefficient, p, pop, i, states, period)
+    value += _term_value(t, p, _individual_rate(t.coefficient, p, pop, i, states, period))
   end
   return _checked_rate(value)
 end
@@ -121,7 +135,7 @@ function (r::RateFormula)(p, pop, i, j, states, period)
   for t in r.terms
     c = t.coefficient
     feature = c isa Real ? c : _pair_rate(c, p, pop, i, j, states, period)
-    value += _term_weight(t, p) * feature
+    value += _term_value(t, p, feature)
   end
   return _checked_rate(value)
 end

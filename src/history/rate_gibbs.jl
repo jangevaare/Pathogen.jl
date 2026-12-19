@@ -111,7 +111,8 @@ function _scale_law(plan,p,priors,block)
     a += plan.signs[j]*power
   end
   0 < a < Inf && 0 < r < Inf || throw(_UnstableRates())
-  return Gamma(a,inv(r))
+  isfinite(inv(r)) || throw(_UnstableRates())
+  return Gamma(Float64(a),Float64(inv(r)))
 end
 
 # With posterior rates rx,ry the total S=rx*x+ry*y is independent
@@ -277,8 +278,13 @@ function apply_move(rng, move::Union{RateGibbs,RateScale}, problem, draw, work)
   plan = _rate_plan(work,problem,move,draw)
   block, p, m = move.block, draw.parameters, problem.model
   x = if move isa RateScale || length(block) == 1
-    factor = rand(rng,_scale_law(plan,p,problem.priors,block))
-    map(k -> factor*getproperty(p,k),block)
+    # Anchor the largest selected rate at one. A singleton then has its
+    # ordinary Gamma conditional even when its current value is tiny.
+    high = maximum(k -> getproperty(p,k), block)
+    direction = map(k -> getproperty(p,k)/high, block)
+    unit = merge(p,NamedTuple{block}(direction))
+    factor = rand(rng,_scale_law(plan,unit,problem.priors,block))
+    map(x -> factor*x,direction)
   else
     _draw_pair(rng,_pair_law(plan,p,problem.priors,block))
   end
