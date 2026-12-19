@@ -52,14 +52,22 @@ end
 # sums at most one, the factorial tail for the additional edges controls
 # relative error even in entries reached by very rare paths. Allow more
 # terms in wide arithmetic before the error is amplified by squaring.
-function _status_rare_transfer(graph, indices, rates, exits, other, h::T, peak, tagged) where T
+function _status_kernel(graph, indices, rates, exits, other, h::T, peak, tagged, logs) where T
   dim = length(exits) * (tagged ? 2 : 1)
-  kernel = fill(T(-Inf), dim, dim)
+  kernel = fill(logs ? T(-Inf) : zero(T), dim, dim)
   for j in 1:dim
     s = mod1(j, length(exits))
-    kernel[j, j] = log(max(zero(T), 2 * (peak * h) - exits[s] * h - other[s] * h))
+    stay = max(zero(T), 2 * (peak * h) - exits[s] * h - other[s] * h)
+    kernel[j, j] = logs ? log(stay) : stay
   end
-  _status_edges!(kernel, graph, indices, rates, tagged, r -> log(r) + log(h), _report_logadd)
+  if logs
+    return _status_edges!(kernel, graph, indices, rates, tagged, r -> log(r) + log(h), _report_logadd)
+  end
+  return _status_edges!(kernel, graph, indices, rates, tagged, r -> r * h, +)
+end
+
+function _status_rare_transfer(kernel::Matrix{T}) where T
+  dim = size(kernel,1)
   result = copy(kernel)
   for j in 1:dim
     result[j, j] = _report_logadd(zero(T), kernel[j, j])
@@ -71,6 +79,24 @@ function _status_rare_transfer(graph, indices, rates, exits, other, h::T, peak, 
     result .= _report_logadd.(result, term)
   end
   return result
+end
+
+# A normwise accurate matrix exponential can lose most of the relative
+# accuracy of an individual entry. A later perfect test can condition
+# on just that entry. Use the same positive series in ordinary arithmetic
+# with Horner evaluation and two reusable matrices.
+function _status_dense_transfer(kernel)
+  dim = size(kernel,1)
+  result = copy(kernel)
+  temp = similar(kernel)
+  for k in (dim-1+20):-1:2
+    mul!(temp, kernel, result)
+    @. result = kernel + temp/k
+  end
+  for j in 1:dim
+    result[j,j] += 1.0
+  end
+  return log.(result)
 end
 
 # A path can accumulate a large cost that later cancels in a probability
@@ -124,27 +150,18 @@ function _status_transfer(graph, indices, rates, exits, other, gap::T, tagged) w
   logspan = log2(peak) + log2(gap)
   squares = logspan > 0 ? ceil(Int, logspan) : 0
   h = ldexp(gap, -squares)
+  # Each exit term has mass at most one. Halve the step if needed
+  # to bound the nonnegative kernel's column sums by one.
+  if peak * h > 0.5
+    h /= 2
+    squares += 1
+  end
   # Leave room for the smallest product along a simple path and its
   # factorial. Use logs if that product could approach underflow.
   floor = -600 / dim + log(dim)
   use_logs = T !== Float64 || any(r -> r > 0 && log(r) + log(h) < floor, rates)
-  if use_logs
-    # The two exit terms each have mass at most one. Halve the step
-    # if needed to bound the nonnegative kernel's column sums by one.
-    if peak * h > 0.5
-      h /= 2
-      squares += 1
-    end
-    logkernel = _status_rare_transfer(graph, indices, rates, exits, other, h, peak, tagged)
-  else
-    generator = zeros(dim, dim)
-    for j in 1:dim
-      s = mod1(j, length(exits))
-      generator[j, j] = -(exits[s] * h + other[s] * h)
-    end
-    _status_edges!(generator, graph, indices, rates, tagged, r -> r * h, +)
-    logkernel = log.(max.(exp(generator), 0.0))
-  end
+  kernel = _status_kernel(graph, indices, rates, exits, other, h, peak, tagged, use_logs)
+  logkernel = use_logs ? _status_rare_transfer(kernel) : _status_dense_transfer(kernel)
   # Repeated squaring preserves the full interval without allowing a
   # long gap or a strongly disfavored state to underflow.
   for _ in 1:squares
@@ -314,9 +331,13 @@ Supports fixed follow-up graph ILM and TNILM fits with visit observations or
 no observation law. For TNILM the calculation averages over all source links.
 The selected path must have unrestricted event counts and dates. Genetic
 evidence, transmission network priors and tied jumps among the other paths
-are unsupported. The calculation widens arithmetic for large log weights
+are unsupported. The interval calculation uses a nonnegative series to
+retain paths that need many jumps between visits, even when their probability
+is small. It widens arithmetic for large log weights
 and raises an error if the rates and follow-up exceed its supported precision.
 
+For an explicit `draw`, the other paths must support their own visits
+and the estimated parameters must have prior support in this fit.
 Omit `draw` to average these probabilities over the retained draws of all
 chains. Use `burnin` and `thin` as in [`history_draws`](@ref).
 """
@@ -325,7 +346,23 @@ function conditional_status(fit::MCMC{DiseaseGraph}, draw::HistoryDraw, i::Integ
   _check_conditional_status(fit, i, time)
   _allowed_path(fit.problem,draw.history) && _same_fixed_paths(fit,draw.history) ||
     throw(ArgumentError("The supplied history conflicts with the fit's constraints or fixed paths"))
-  return _conditional_status(fit.problem, draw, i, time)
+  # The conditional filter omits weights constant in the selected
+  # path. A draw supplied from a different analysis could make one
+  # of those weights zero, leaving no distribution to condition on.
+  problem = fit.problem
+  _check_history(problem.model, draw.history)
+  p = _fit_parameters(problem, draw)
+  isfinite(_parameter_prior(p, problem.priors)) ||
+    throw(ArgumentError("The draw's parameters lack support under this fit's priors"))
+  for component in problem.observation_index
+    for (k, (j, t)) in enumerate(component.law.visits)
+      j == i && continue
+      state = state_at(draw.history, j, t)
+      isfinite(_visit_logprob(component.law, component.data, k, state, p)) ||
+        throw(ArgumentError("The path for individual $j contradicts the visit at time $t"))
+    end
+  end
+  return _conditional_status(problem, draw, i, time)
 end
 
 function conditional_status(fit::MCMC{DiseaseGraph}, i::Integer, time::Real=last(fit.problem.model.window);

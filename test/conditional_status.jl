@@ -65,6 +65,24 @@
   @test_throws ArgumentError conditional_status(fit, d, 1, NaN)
 end
 
+@testset "Explicit status estimates check the other paths under this study" begin
+  g = DiseaseGraph(SI)
+  m = EpidemicModel(ILM, g, Population(DataFrame(id=1:2)), [:S,:S], (0.,1.),
+                    (infection=RateFormula(:x),))
+  p = (x=1.,)
+  fit = MCMC(m, VisitSchedule([(2,1.)]), [true]; parameters=p, priors=(x=Uniform(0.,2.),))
+  h = History(g, m.initial, m.window, [Event(1,2,:infection,0.4)])
+  start!(StableRNG(5), fit; history=h)
+  current = first(fit.markov_chains).current
+  @test conditional_status(fit,current,1).ever ≈ -expm1(-1.)
+  empty = History(g, m.initial, m.window)
+  other = HistoryDraw(empty, p, nothing, replay(m,empty,p))
+  @test_throws ArgumentError conditional_status(fit,other,1)
+  outside = (x=2.5,)
+  unsupported = HistoryDraw(h, outside, nothing, replay(m,h,outside))
+  @test_throws ArgumentError conditional_status(fit,unsupported,1)
+end
+
 @testset "Conditional status includes all roster-dependent hazards" begin
   g = DiseaseGraph(:SIS)
   pop = Population(DataFrame(id=1:3))
@@ -80,6 +98,30 @@ end
   A = [1.0 0.0] * exp(0.5 * [-1.0 1.0; 0.0 -2.0]) * Diagonal([1.0, 3.0])
   A *= exp(0.5 * [-1.0 1.0; 0.0 0.0])
   @test conditional_status(fit, d, 1).infectious ≈ A[2] / sum(A)
+end
+
+@testset "A perfect visit can select a rare path through many stages" begin
+  # Completing n exponential stages by time t is equivalent to at
+  # least n points of a Poisson process. Sum the small upper tail
+  # directly. Subtracting the lower tail from one would lose it.
+  pop = Population(DataFrame(id=[1]))
+  for n in (7, 12)
+    states = [Symbol("phase", j) for j in 0:n]
+    labels = Tuple(Symbol("enter", j) for j in 1:n)
+    edges = [Transition(labels[j], states[j], states[j+1]; acquisition=j==1) for j in 1:n]
+    g = DiseaseGraph(states, edges; infectious=[last(states)])
+    rates = NamedTuple{labels}(ntuple(_ -> 0.001, n))
+    m = EpidemicModel(ILM, g, pop, [first(states)], (0.,1.), rates)
+    schedule = VisitSchedule([(1,1.)]; positive_states=[last(states)])
+    fit = MCMC(m, schedule, [true])
+    events = [Event(j,1,labels[j],j/(n+1)) for j in 1:n]
+    start!(StableRNG(31), fit; history=History(g,m.initial,m.window,events))
+    result = conditional_status(fit,1,0.5; burnin=0)
+    tail(x) = exp(-x)*sum(x^k/factorial(k) for k in n:20)
+    @test result.infectious ≈ tail(0.0005)/tail(0.001) rtol=1.e-12
+    @test result.ever ≈ 1-exp(-0.0005)*tail(0.0005)/tail(0.001) rtol=1.e-12
+    @test sum(values(result.states)) ≈ 1
+  end
 end
 
 @testset "Latent, entry and recurrent states" begin
