@@ -94,6 +94,13 @@ end
   @test length(cohort_reproduction(fit,0:4;burnin=0,by_draw=true).sweep) == 8
   @test estimate_Rt(fit,0:4,[1.];prehistory=[0],burnin=0).status[1] == :incompatible
 
+  legacy = MCMC(EpidemicModel(TNILM,g,pop,initial,t,rates;conditioning=:legacy))
+  start!(rng,legacy;history=h,sources=links)
+  @test_throws ArgumentError estimate_Rt(legacy,0:4,Exponential();burnin=0)
+  @test_throws ArgumentError cohort_reproduction(legacy,0:4;burnin=0)
+  @test estimate_Rt(legacy,0:4,Exponential();burnin=0,assume_complete=true).Rt ≈ exact.Rt
+  @test cohort_reproduction(legacy,0:4;burnin=0,assume_complete=true).offspring == offspring.offspring
+
   marginal = MCMC(EpidemicModel(ILM,g,pop,initial,t,rates))
   start!(rng,marginal;history=h)
   z = sample_sources(StableRNG(87),marginal,first(marginal.markov_chains).current)
@@ -150,6 +157,9 @@ end
     @test_throws ArgumentError cohort_reproduction(sim,0:3)
     simulate!(StableRNG(26),sim)
     events = episode_incidence(StableRNG(30),sim,0:3)
+    if family === TNILM
+      @test isequal(episode_incidence(sim,0:3),events)
+    end
     rt = estimate_Rt(StableRNG(30),sim,0:3,Exponential())
     @test events.local_cases == rt.local_cases
     @test events.imported == rt.imported

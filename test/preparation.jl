@@ -52,6 +52,9 @@
     @test plan(p) ≈ 2log(p.x)+log(0.3)-p.x*(2*1.5+0.5+2*1+2)-0.3*(1.5+2*0.5+1+4)
     @test rate_gradient(plan,p).gradient.x ≈ 2/p.x - 7.5
     @test isempty(plan.signs)
+    @test occursin("(:x,)", sprint(show,plan))
+    ties = History(graph,initial,t,[Event(1,2,:acquire,2.),Event(2,3,:acquire,2.)];ties=:course)
+    @test_throws ArgumentError prepare_rates(m,ties,p)
   end
 
   @testset "Factored and total-only rates" begin
@@ -81,6 +84,12 @@ end
   pop = Population(DataFrame(id=1:2))
   h = History(g,[:I,:S],t,[Event(1,2,:acquire,0.5)])
   links = [Transmission(EpisodeID(2,1),EpisodeID(1,0))]
+  # The prior allows only external infection for person 2. All
+  # positive pressure for this acquisition comes from person 1.
+  outside = TNPrior(ones(2),zeros(2,2))
+  rates = (acquire=SourceRates(0.,RateFormula(:x)*ones(2,2)),recover=0.1)
+  m = EpidemicModel(TNILM,g,pop,h.initial,t,rates;tnprior=outside)
+  @test_throws ArgumentError prepare_rates(m,h)
   # The weighted rate overflows or underflows when multiplied directly.
   for (v,w) in ((1.e25,1.e300),(1.e-30,1.e-300))
     prior = TNPrior(zeros(2),[0.0 w;0.0 0.0])
