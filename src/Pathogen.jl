@@ -98,6 +98,7 @@ module Pathogen
   include("history/simulation.jl")
   include("history/moves.jl")
   include("history/inference.jl")
+  include("history/rate_gibbs.jl")
   include("history/genetics.jl")
   include("history/conditional.jl")
   include("history/conditional_status.jl")
@@ -135,7 +136,7 @@ module Pathogen
     acquisitions, events_for, state_at, state_counts, retime,
     State_S, State_E, State_I, State_R,
     EpidemicModel, LocalRate, SourceRates, FactorizedRates, RateFormula,
-    prepare_rates, rate_gradient,
+    prepare_rates, rate_gradient, RateGibbs, RateScale,
     LikelihoodWorkspace, HistoryScore, HistoryObservations, replay,
     VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,
     observation_loglikelihood, EventWindow,

@@ -1,0 +1,103 @@
+@testset "Exact updates for Gamma rates" begin
+  rng = StableRNG(152)
+  graph = DiseaseGraph(:SIS)
+  initial, window = [:I,:S,:S], (0.,4.)
+  pop = Population(DataFrame(id=1:3))
+  W = [0.0 2.0 1.0; 0.1 0.0 3.0; 0.6 0.5 0.0]
+  rates = (acquire=SourceRates(RateFormula(:x),RateFormula(:y)*W),
+           recover=RateFormula(:r))
+  h = History(graph,initial,window,[Event(1,2,:acquire,1.),Event(2,3,:acquire,2.),
+                                   Event(3,1,:recover,3.)])
+  p = (x=0.2,y=0.5,r=0.4)
+  priors = (x=Gamma(2.,1.),y=Gamma(1.5,0.5),r=Gamma(2.,0.25))
+  m = EpidemicModel(ILM,graph,pop,initial,window,rates)
+  plan = prepare_rates(m,h)
+  d = Pathogen._pair_law(plan,p,priors,(:x,:y))
+  # The two unassigned cases contribute (x+2y)(x+4y). At-risk time
+  # is 2+1+0+1. Weighted exposure is 3+4+0+0.7.
+  @test (d.a,d.b) == (2.,1.5)
+  @test d.rx ≈ 5.
+  @test d.ry ≈ 9.7
+  weights = [2*3/d.rx^2,6*2*1.5/(d.rx*d.ry),8*1.5*2.5/d.ry^2]
+  @test Pathogen._component_weights(d) ≈ weights ./ sum(weights)
+  posterior(q) = sum(replay(m,h,q;priors=priors))
+  function transformed(q)
+    s = d.rx*q.x+d.ry*q.y
+    return logpdf(Gamma(d.a+d.b+2,1.),s)+Pathogen._share_density(d,d.ry*q.y/s)-log(s)
+  end
+  for q in ((x=0.8,y=0.03,r=p.r),(x=0.3,y=1.9,r=p.r))
+    @test transformed(q)-transformed(p) ≈ posterior(q)-posterior(p)
+  end
+  fullscale = Pathogen._scale_law(plan,p,priors,keys(priors))
+  @test first(Pathogen.Distributions.params(fullscale)) == 2+1.5+2+3
+  for c in (0.25,1.2,3.)
+    q = (x=c*p.x,y=c*p.y,r=c*p.r)
+    @test logpdf(fullscale,c)-logpdf(fullscale,1.) ≈ posterior(q)-posterior(p)+2log(c)
+  end
+  recovered = Pathogen._scale_law(plan,p,priors,(:r,))
+  @test mean(recovered)*p.r ≈ (2+1)/(4+8)
+  @test_throws ArgumentError Pathogen._scale_law(plan,p,priors,(:x,))
+  @test_throws ArgumentError RateGibbs()
+  @test_throws ArgumentError RateGibbs(:r,:r)
+  @test_throws ArgumentError RateGibbs(:r,:x,:y)
+  @test_throws ArgumentError RateScale(:x,:x)
+
+  @testset "Envelope and fallback" begin
+    for n in (1,32,95)
+      pair = Pathogen._RatePair(2.1,3.1,2.0,3.0,rand(rng,n),rand(rng,n))
+      env = Pathogen._share_envelope(pair)
+      @test env !== nothing
+      @test all(range(0.001,stop=0.999,length=301)) do z
+        t = z < env.left.r ? env.left : env.right
+        Pathogen._share_density(pair,z) <= Pathogen._share_upper(t,z)+1.e-11
+      end
+      @test all(>(0),Pathogen._draw_pair(rng,pair))
+    end
+    pair = Pathogen._RatePair(0.5,0.7,2.,3.,ones(35),ones(35))
+    @test Pathogen._share_envelope(pair) === nothing
+    @test all(>(0),Pathogen._draw_pair(rng,pair))
+  end
+
+  for family in (ILM,TNILM)
+    model = EpidemicModel(family,graph,pop,initial,window,rates)
+    fit = MCMC(model;parameters=p,priors=priors,hidden=Int[])
+    start!(rng,fit;history=h)
+    current = fit.markov_chains[1].current
+    fixed = RateGibbs(:x,:y;condition_on_network=true)
+    work = LikelihoodWorkspace(model)
+    if family === TNILM
+      state = apply_move(rng,fixed,fit.problem,current,work)
+      @test state.sources == current.sources
+      @test state.score ≈ replay(fit,state)
+    else
+      @test_throws ArgumentError apply_move(rng,fixed,fit.problem,current,work)
+    end
+    iterate!(rng,fit,5;moves=(RateGibbs(:x,:y),RateGibbs(:r),RateScale(:x,:y,:r)))
+    for draw in fit.markov_chains[1].draws
+      @test draw.score ≈ replay(fit,draw)
+    end
+    @test all(s -> s.kind == :gibbs,values(fit.markov_chains[1].stats))
+    @test fit.markov_chains[1].current.parameters != p
+  end
+
+  @testset "No silent omission of evidence or denominators" begin
+    legacy = EpidemicModel(ILM,graph,pop,initial,window,rates;conditioning=:legacy)
+    step = RateGibbs(:x,:y)
+    pref = prepare_rates(legacy,h)
+    @test_throws ArgumentError Pathogen._pair_law(pref,p,priors,step.block)
+    @test first(Pathogen.Distributions.params(Pathogen._scale_law(pref,p,priors,keys(priors)))) ==
+          2+1.5+2+3-1
+    law = VisitSchedule([(1,2.)];sensitivity=(i,t,p)->1-exp(-p.x))
+    fit = MCMC(m,law,[true];parameters=p,priors=priors,hidden=Int[])
+    start!(rng,fit;history=h)
+    @test_throws ArgumentError apply_move(rng,step,fit.problem,fit.markov_chains[1].current,
+                                          LikelihoodWorkspace(m))
+    weighted = EpidemicModel(TNILM,graph,pop,initial,window,rates;
+                             tnprior=TNPrior(ones(3),fill(0.5,3,3)))
+    links = sample_sources(rng,weighted,h,p)
+    joint = prepare_rates(weighted,h;sources=links)
+    @test_throws ArgumentError Pathogen._pair_law(joint,p,priors,step.block)
+    @test first(Pathogen.Distributions.params(Pathogen._scale_law(joint,p,priors,keys(priors)))) ==
+          2+1.5+2+3
+  end
+end
