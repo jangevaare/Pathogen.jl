@@ -145,10 +145,10 @@ function _complete(rng, m::EpidemicModel{TNILM}, h, p, score)
   links, term = _draw_sources(rng, m, h, p)
   return HistoryDraw(h, p, links, _with_source(score, term))
 end
-function _complete(rng, m::EpidemicModel{PhyloILM}, h, p, score)
+function _complete(rng, m::EpidemicModel{PhyloILM}, h, p, score, genetics=nothing)
   links, term = _draw_sources(rng, m, h, p)
   joint = HistoryScore(score.epidemic, term, score.observation, score.prior,
-                       _genetic_score(m, h, p, links))
+                       _genetic_score(m, h, p, links, genetics))
   return HistoryDraw(h, p, links, joint)
 end
 function _complete(rng, m::EpidemicModel{ILM}, h, p, score)

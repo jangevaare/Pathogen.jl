@@ -103,6 +103,7 @@ end
 # conditional redraw of links. A Gibbs step can draw the current state.
 function _outcome(work, state, outcome)
   work.outcome = outcome
+  _finish_genetic_proposal!(work.genetics, outcome === :accepted)
   return state
 end
 _accepted(work, state) = _outcome(work, state, :accepted)
@@ -130,7 +131,8 @@ function _joint_edit(work, problem, draw, h, links)
   change = _propose_edit(work, problem, draw, h)
   change === nothing && return nothing
   p = draw.parameters
-  joint = _joint_score(problem.model, h, p, links, change.score)
+  m = problem.model
+  joint = _joint_score(m, h, p, links, change.score, _genetic_cache(work, m, draw))
   isfinite(sum(joint)) || return nothing
   ratio = (change.epidemic + change.observation) +
           (joint.source - draw.score.source) + (joint.genetic - draw.score.genetic)
@@ -168,7 +170,7 @@ function _path_accept(rng, work, problem, draw, proposed, logcorrection; conditi
   correction = logcorrection isa Real ? logcorrection : logcorrection()
   isfinite(correction) || return _infeasible(work, _restore(rng, m, draw))
   if m isa EpidemicModel{PhyloILM}
-    candidate = _complete(rng, m, proposed, p, score)
+    candidate = _complete(rng, m, proposed, p, score, _genetic_cache(work, m, draw))
     isfinite(sum(candidate.score)) || return _infeasible(work, draw)
     score = candidate.score
   end
@@ -218,7 +220,8 @@ function _parameter_score(work, problem, draw, q)
   score = _candidate(work, problem, h, q)
   score === nothing && return nothing
   if problem.model isa EpidemicModel{PhyloILM}
-    score = _joint_score(problem.model, h, q, draw.sources, score)
+    m = problem.model
+    score = _joint_score(m, h, q, draw.sources, score, _genetic_cache(work, m, draw))
     isfinite(sum(score)) || return nothing
   end
   return score
@@ -309,7 +312,11 @@ end
 function apply_move(rng, ::ResampleSources, problem, draw, work)
   draw.sources === nothing && throw(ArgumentError("ResampleSources requires TNILM or PhyloILM"))
   m = problem.model
-  state = m isa EpidemicModel{PhyloILM} ? _resample_parent(rng, m, draw) : _restore(rng, m, draw)
+  state = if m isa EpidemicModel{PhyloILM}
+    _resample_parent(rng, m, draw, _genetic_cache(work, m, draw))
+  else
+    _restore(rng, m, draw)
+  end
   return _accepted(work, state)
 end
 

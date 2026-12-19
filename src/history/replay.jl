@@ -131,12 +131,12 @@ function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
   return _joint_score(m, h, p, sources, score)
 end
 
-function _joint_score(m::EpidemicModel{M}, h, p, sources, score) where M
+function _joint_score(m::EpidemicModel{M}, h, p, sources, score, genetics=nothing) where M
   M === ILM && return score
   isfinite(score.prior) || return score
   source = _source_score(m, h, p, sources)
   if M === PhyloILM && isfinite(source) && isfinite(_marginal(score))
-    genetic = _genetic_score(m, h, p, sources)
+    genetic = _genetic_score(m, h, p, sources, genetics)
     return HistoryScore(score.epidemic, source, score.observation, score.prior, genetic)
   end
   return _with_source(score, source)

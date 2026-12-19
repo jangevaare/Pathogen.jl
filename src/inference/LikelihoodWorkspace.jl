@@ -26,11 +26,13 @@ mutable struct LikelihoodWorkspace{S,B,A,U}
   course::B
   outcome::Symbol
   updates::U
+  profile::Any
+  genetics::Union{Nothing,_GeneticCache}
 end
 
 function _workspace(::Type{S}, states, course, indices, updates=nothing) where S
   return LikelihoodWorkspace{S,typeof(course),typeof(indices),typeof(updates)}(
-    states, Int[], Int[], Float64[], indices, course, :pending, updates)
+    states, Int[], Int[], Float64[], indices, course, :pending, updates, nothing, nothing)
 end
 
 function LikelihoodWorkspace(::Type{T}, n::Integer, ::Type{M}=TNILM) where {T <: DiseaseStateSequence,M <: AbstractILM}

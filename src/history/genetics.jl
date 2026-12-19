@@ -398,19 +398,40 @@ function _sequence_loglikelihood(tree, substitution, data)
   return score
 end
 
-function _genetic_score(m, h, p, links)
+function _genetic_score(m, h, p, links, cache=nothing)
+  if cache !== nothing
+    cache.proposed = nothing
+    cache.evaluated = true
+  end
   g = m.genetics
   isempty(g.samples) && throw(ArgumentError("PhyloILM requires sequence observations for scoring"))
   trees = _genealogy(h, links, g.samples, g.root)
   trees === nothing && return -Inf
   model = _substitution(g.substitution, p)
   model === nothing && return -Inf
+  if cache !== nothing && _cacheable_substitution(model)
+    return _partial_genetic_score!(cache, trees, model, g.sequences)
+  end
   result = 0.0
   for part in trees
     leaves = _leaf_sequences(part, g.sequences)
     result += _sequence_loglikelihood(part.tree, model, leaves)
   end
   return result
+end
+
+_genetic_cache(work, m, draw) = nothing
+function _genetic_cache(work, m::EpidemicModel{PhyloILM}, draw)
+  if work.genetics === nothing
+    cache = work.genetics = _GeneticCache()
+    # Start with the accepted forest when the substitution is fixed. A
+    # callback will be evaluated at its usual proposal and replay sites.
+    if _cacheable_substitution(m.genetics.substitution)
+      _genetic_score(m, draw.history, draw.parameters, draw.sources, cache)
+      _finish_genetic_proposal!(cache, true)
+    end
+  end
+  return work.genetics
 end
 
 # PhyloModels 0.4 simulates using columns of P. Its pruning recursion uses
@@ -475,14 +496,14 @@ observe(sim::Simulation{DiseaseGraph}, samples::AbstractVector{SequenceSample}; 
 
 # At fixed dates and parameters, all other source probabilities cancel
 # between candidate parents. The genetic score need not factor by child.
-function _genetic_source_logs(m, h, p, links, child, logs)
+function _genetic_source_logs(m, h, p, links, child, logs, cache=nothing)
   proposed = copy(links)
   index = findfirst(l -> l.child == child, links)
   index === nothing && throw(ArgumentError("Missing source for $child"))
   terms = similar(logs)
   for (k, (source, weight)) in enumerate(logs)
     proposed[index] = Transmission(child, source)
-    terms[k] = _SourceLog(source, weight + _genetic_score(m, h, p, proposed))
+    terms[k] = _SourceLog(source, weight + _genetic_score(m, h, p, proposed, cache))
   end
   peak = maximum(last, terms)
   isfinite(peak) || throw(ArgumentError("No parent compatible with the sequences for $child"))
@@ -519,7 +540,7 @@ end
 
 # Random-scan Gibbs. The uniform choice of child is independent of the
 # parent assignments. Redraw a single parent and keep every other edge.
-function _resample_parent(rng, m, draw)
+function _resample_parent(rng, m, draw, cache=nothing)
   isempty(draw.sources) && return draw
   h, p = draw.history, draw.parameters
   k = rand(rng, eachindex(draw.sources))
@@ -534,14 +555,17 @@ function _resample_parent(rng, m, draw)
   links = copy(draw.sources)
   _each_source(m, h, p, request) do episode, logs
     length(logs) == 1 && return true
-    terms = _genetic_source_logs(m, h, p, links, episode, logs)
+    terms = _genetic_source_logs(m, h, p, links, episode, logs, cache)
     index = sample(rng, eachindex(terms), Weights([exp(last(term)) for term in terms]))
     links[k] = Transmission(episode, first(terms[index]))
     return true
   end
-  links[k] == draw.sources[k] && return draw
+  if links[k] == draw.sources[k]
+    _finish_genetic_proposal!(cache, false)
+    return draw
+  end
   s = draw.score
   score = HistoryScore(s.epidemic, _source_score(m, h, p, links), s.observation,
-                       s.prior, _genetic_score(m, h, p, links))
+                       s.prior, _genetic_score(m, h, p, links, cache))
   return HistoryDraw(h, p, links, score)
 end

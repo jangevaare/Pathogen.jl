@@ -1,0 +1,228 @@
+function genetic_cache_fixture(nsites; root=:independent)
+  graph = DiseaseGraph(:SIS)
+  initial = [:I, :I, :S, :S, :S, :S, :S, :S, :I]
+  window = (0.0, 7.0)
+  rates = (acquire=SourceRates(0.2, fill(0.15, 9, 9)), recover=0.25)
+  h = History(graph, initial, window, [
+    Event(13, 3, :acquire, 1.0), Event(16, 6, :acquire, 1.5), Event(14, 4, :acquire, 2.0),
+    Event(15, 5, :acquire, 3.0), Event(17, 7, :acquire, 3.5), Event(20, 3, :recover, 4.0),
+    Event(21, 3, :acquire, 4.5), Event(18, 8, :acquire, 5.25)])
+  links = [
+    Transmission(EpisodeID(3, 13), EpisodeID(1, 0)),
+    Transmission(EpisodeID(6, 16), EpisodeID(2, 0)),
+    Transmission(EpisodeID(4, 14), EpisodeID(3, 13)),
+    Transmission(EpisodeID(5, 15), EpisodeID(4, 14)),
+    Transmission(EpisodeID(7, 17), EpisodeID(3, 13)),
+    Transmission(EpisodeID(3, 21), EpisodeID(2, 0)),
+    Transmission(EpisodeID(8, 18), EpisodeID(7, 17))]
+  rng = StableRNG(71)
+  sequence() = DNASeq(String(rand(rng, ['A', 'C', 'G', 'T', 'N'], nsites)))
+  samples = [SequenceSample(id, person, time, sequence()) for (id, person, time) in
+             ((61, 6, 4.0), (46, 4, 5.1), (32, 3, 4.75), (8, 5, 6.0),
+              (11, 1, 2.0), (71, 7, 6.5), (92, 9, 6.9), (42, 4, 3.25))]
+  clock(p) = F81(p.rate, 0.35, 0.15, 0.3, 0.2)
+  function model(rows=samples, substitution=clock)
+    return EpidemicModel(PhyloILM, graph, Population(DataFrame(id=1:9)),
+                         initial, window, rates; genetics=GeneticData(substitution, rows; root=root))
+  end
+  return model, h, links, samples
+end
+
+function cached_genetic_score(cache, model, history, parameters, links)
+  cached = Pathogen._genetic_score(model, history, parameters, links, cache)
+  @test isapprox(cached, replay(model, history, parameters; sources=links).genetic; rtol=1e-13)
+  return cached
+end
+
+function reused_partial_count(old, new)
+  matrices = IdDict(node.values => true for node in old.nodes)
+  return count(node -> haskey(matrices, node.values), new.nodes)
+end
+
+@testset "Conditional likelihoods across dated forests" begin
+  for root in (:independent, -0.5)
+    model, h, links, samples = genetic_cache_fixture(512; root=root)
+    m, p, cache = model(), (rate=0.3,), Pathogen._GeneticCache()
+    base = cached_genetic_score(cache, m, h, p, links)
+    Pathogen._finish_genetic_proposal!(cache, true)
+    accepted = cache.accepted
+    affected = accepted.components[8]
+    root_values = copy(affected.nodes[1].values)
+
+    # The unsampled first episode of person 3 connects several samples.
+    # Moving it past another acquisition changes the emitted node numbers.
+    shifted = retime(h, 13, 1.75)
+    @test cached_genetic_score(cache, m, shifted, p, links) != base
+    candidate = cache.proposed.components[8]
+    @test 0 < reused_partial_count(affected, candidate) < length(candidate.nodes)
+    @test candidate.patterns === affected.patterns
+    @test candidate.nodes[1].values !== affected.nodes[1].values
+    Pathogen._finish_genetic_proposal!(cache, false)
+    @test cache.accepted === accepted
+    @test affected.nodes[1].values == root_values
+    @test cache.proposed === nothing
+
+    # Retime an unsampled leaf with no sampled descendants. All genetic
+    # dependencies are unchanged, including each component's root score.
+    @test cached_genetic_score(cache, m, retime(h, 18, 5.5), p, links) == base
+    for (id, component) in cache.proposed.components
+      @test reused_partial_count(accepted.components[id], component) == length(component.nodes)
+    end
+    Pathogen._finish_genetic_proposal!(cache, false)
+
+    # Retain membership while switching a sampled episode's parent.
+    alternate = copy(links)
+    alternate[3] = Transmission(links[3].child, EpisodeID(1, 0))
+    @test cached_genetic_score(cache, m, h, p, alternate) != base
+    @test reused_partial_count(affected, cache.proposed.components[8]) > 0
+    Pathogen._finish_genetic_proposal!(cache, true)
+    @test cache.accepted !== accepted
+
+    # Reattach a child to an independent introduction. In that mode both
+    # affected alignments regroup their site patterns.
+    alternate[3] = Transmission(links[3].child, EpisodeID(2, 0))
+    cached_genetic_score(cache, m, h, p, alternate)
+    if root === :independent
+      @test cache.proposed.components[8].patterns !== cache.accepted.components[8].patterns
+      @test cache.proposed.components[92].nodes[1].values === cache.accepted.components[92].nodes[1].values
+    end
+    Pathogen._finish_genetic_proposal!(cache, false)
+
+    moved = [s.id == 46 ? SequenceSample(s.id, s.individual, 5.4, s.sequence) : s for s in samples]
+    cached_genetic_score(cache, model(moved), h, p, links)
+    @test cache.proposed.components[8].patterns === affected.patterns
+    @test cache.proposed.components[8].nodes[1].values !== affected.nodes[1].values
+    Pathogen._finish_genetic_proposal!(cache, false)
+
+    # Move the recovery and reacquisition past an unchanged collection
+    # date so sample 32 now belongs to person 3's first episode.
+    recurrent = retime(retime(h, 21, 5.0), 20, 4.9)
+    episodes = merge([part.episodes for part in genealogy(m, recurrent, links)]...)
+    @test episodes[32] == EpisodeID(3, 13)
+    cached_genetic_score(cache, m, recurrent, p, links)
+    Pathogen._finish_genetic_proposal!(cache, false)
+    # Sampling between episodes makes the entire proposal unsupported.
+    incompatible = retime(h, 21, 5.0)
+    @test cached_genetic_score(cache, m, incompatible, p, links) == -Inf
+    @test cache.proposed === nothing
+    Pathogen._finish_genetic_proposal!(cache, false)
+
+    # The callback may change its rate, frequencies or concrete model.
+    old = cache.accepted.components[8]
+    alternate[3] = Transmission(links[3].child, EpisodeID(1, 0))
+    for (q, candidate_model) in (((rate=0.9,), m),
+                                  (p, model(samples, F81(0.3, 0.25, 0.25, 0.25, 0.25))),
+                                  (p, model(samples, JC69(0.3))))
+      cached_genetic_score(cache, candidate_model, h, q, alternate)
+      @test reused_partial_count(old, cache.proposed.components[8]) == 0
+      Pathogen._finish_genetic_proposal!(cache, false)
+    end
+
+    # GeneticData retains mutable sequence contents. Edit the original
+    # matrix and reuse the cache to check that its snapshot is independent.
+    data = m.genetics.sequences[46].data
+    data[:, 1] .= data[1, 1] ? [false, true, false, false] : [true, false, false, false]
+    changed = cached_genetic_score(cache, m, h, p, links)
+    @test changed != base
+    @test cache.proposed.components[8].patterns !== old.patterns
+    @test reused_partial_count(old, cache.proposed.components[8]) == 0
+  end
+end
+
+@testset "Cached likelihoods in the built-in moves" begin
+  model, h, links, _ = genetic_cache_fixture(128)
+  m, p = model(), (rate=0.3,)
+  fit = MCMC(m; parameters=p, priors=(rate=Uniform(0.1, 0.6),))
+  rng = StableRNG(63)
+  start!(rng, fit; history=h, sources=links)
+  mc = first(fit.markov_chains)
+  work = LikelihoodWorkspace(m)
+  independent = LikelihoodWorkspace(m)
+  draw = mc.current
+  # A fixed tape uses real edit scoring and deterministic acceptance
+  # decisions. The rejected proposal must not replace the accepted frame.
+  changed = retime(h, 13, 1.75)
+  first_edit = Pathogen._accept_edit(rng, work, fit.problem, draw, changed, links, Inf)
+  @test work.outcome === :accepted
+  @test first_edit.score.genetic ≈ replay(fit, first_edit).genetic
+  frame = work.genetics.accepted
+  @test frame !== nothing
+  @test Pathogen._accept_edit(rng, work, fit.problem, first_edit, h, links, -Inf) === first_edit
+  @test work.outcome === :rejected
+  @test work.genetics.accepted === frame
+  @test work.genetics.proposed === nothing
+  @test independent.genetics === nothing
+  @test replay(m, h, p; sources=links, workspace=independent).genetic ≈ draw.score.genetic
+  @test independent.genetics === nothing
+
+  # The parameter callback's last probe need not be the returned value.
+  function update(_, target, current)
+    @test isfinite(target([0.41]))
+    @test isfinite(target([0.51]))
+    return current
+  end
+  updated = apply_move(rng, UpdateParameters(update), fit.problem, first_edit, work)
+  @test updated.score.genetic ≈ replay(fit, updated).genetic
+  @test work.genetics.accepted.model === F81(p.rate, 0.35, 0.15, 0.3, 0.2)
+
+  iterate!(rng, fit, 12; moves=(ShiftEventTime(0.12), ResamplePath(),
+                               ResampleSources(), UpdateParameters()))
+  @test all(d -> d.score.genetic ≈ replay(fit, d).genetic, mc.draws)
+  @test any(d -> d.sources != draw.sources, mc.draws)
+  @test any(d -> d.parameters != p, mc.draws)
+end
+
+mutable struct GeneticCacheTestModel <: Pathogen.NASM
+  rate::Float64
+end
+Pathogen.PhyloModels.P(model::GeneticCacheTestModel, t::Float64) = P(JC69(model.rate), t)
+Pathogen.PhyloModels._π(model::GeneticCacheTestModel) = Pathogen.PhyloModels._π(JC69(model.rate))
+
+@testset "Full genetic fallback and legacy sample dates" begin
+  graph, initial, window = DiseaseGraph(SI), [:I, :S], (0.0, 3.0)
+  acquisition = first(graph.transitions).name
+  h = History(graph, initial, window, [Event(1, 2, acquisition, 1.0)])
+  links = [Transmission(EpisodeID(2, 1), EpisodeID(1, 0))]
+  rates = NamedTuple{(acquisition,)}((SourceRates(0.1, ones(2, 2)),))
+  model(rows, substitution, root) = EpidemicModel(PhyloILM, graph, Population(DataFrame(id=1:2)),
+    initial, window, rates; genetics=GeneticData(substitution, rows; root=root))
+
+  # Precisely tied and almost tied observations use the same numerical
+  # rules as full replay, including ambiguity and zero-length branches.
+  for (date, base) in ((1.0, "C"), (1.0 + eps(), "C"), (1.0, "N"), (1.0, "A"))
+    m = model([SequenceSample(1, 1, 1.0, RNASeq("A")), SequenceSample(2, 1, date, RNASeq(base))],
+              JC69(0.3), :legacy)
+    cached_genetic_score(Pathogen._GeneticCache(), m, h, NamedTuple(), links)
+  end
+
+  rows = [SequenceSample(1, 1, 0.0, DNASeq("ATAG")), SequenceSample(4, 2, 2.0, DNASeq("TCAN"))]
+  m = model(rows, JC69(0.3), :independent)
+  cache = Pathogen._GeneticCache(; bytes_per_frame=0)
+  cached_genetic_score(cache, m, h, NamedTuple(), links)
+  @test isempty(cache.proposed.components)
+
+  custom = GeneticCacheTestModel(0.3)
+  m = model(rows, custom, :independent)
+  cache = Pathogen._GeneticCache()
+  score = cached_genetic_score(cache, m, h, NamedTuple(), links)
+  @test cache.proposed === nothing
+  custom.rate = 0.4
+  @test cached_genetic_score(cache, m, h, NamedTuple(), links) != score
+
+  # Force tiny positive root probabilities below Float64's range by
+  # observing distinct states across many very short branches.
+  tree = Tree()
+  addnode!(tree)
+  leaves = Dict{Int,Int}()
+  sequences = NodeDNA()
+  for i in 1:160
+    Pathogen._append_tree_branch!(tree, 1, 0.01)
+    leaves[i] = i + 1
+    sequences[i] = DNASeq(("AA", "CC", "GG", "TT")[mod1(i, 4)])
+  end
+  part = (tree=tree, leaves=leaves)
+  reference = Pathogen._sequence_loglikelihood(tree, JC69(0.1), Pathogen._leaf_sequences(part, sequences))
+  @test isfinite(reference)
+  @test Pathogen._partial_genetic_score!(cache, [part], JC69(0.1), sequences) == reference
+  @test isempty(cache.proposed.components)
+end
