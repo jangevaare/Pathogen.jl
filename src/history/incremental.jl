@@ -9,7 +9,7 @@ _has_local_rates(m) = all(_local_rate, values(m.rates))
 # Recover people whose acquisition hazards can change when j enters or
 # leaves an infectious state. A missing list means all recipients.
 function _reverse_support(r, n)
-  if !(r isa SourceRates) || (r.candidates === nothing && !(r.pair isa SparseMatrixCSC))
+  if !(r isa SourceRates) || (r.candidates === nothing && _sparse_pairs(r.pair) === nothing)
     return nothing
   end
   to = [Int[] for _ in 1:n]

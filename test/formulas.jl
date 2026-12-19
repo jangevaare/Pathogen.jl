@@ -1,0 +1,46 @@
+@testset "Rate formulas use the same rates as direct callbacks" begin
+  rng = StableRNG(1021)
+  pop = Population(DataFrame(id=1:3))
+  W = [0.0 0.8 0.0; 0.0 0.0 1.0; 0.1 0.5 0.0]
+  risk = [1.0,0.2,1.0]
+  p = (beta=0.42, outside=0.2, recovery=0.65, scale=0.8)
+  x, y = RateFormula(:beta), RateFormula(:outside)
+  recovery = RateFormula(:recovery)
+  graph = DiseaseGraph(:SIS)
+  init = [:I, :S, :S]
+  window = (0.0,4.0)
+  model(rates) = EpidemicModel(ILM,graph,pop,init,window,rates;changes=[2.0])
+  r = (acquire=SourceRates(y * risk, x * sparse(W)),recover=recovery^2 + 0.1)
+  m = model(r)
+  ref = model((acquire=SourceRates(p.outside .* risk, p.beta .* W),
+               recover=p.recovery^2 + 0.1))
+  @test collect(Pathogen._candidates(r.acquire, 3, init)) == [2]
+  @test LikelihoodWorkspace(m).infectious === nothing
+  @test Pathogen._reverse_support(r.acquire, 3) == [[2],[3],[1,2]]
+  @test (x * (x + y) + 2.0y)(p,pop,1,init,1) ≈ p.beta*(p.beta+p.outside)+2p.outside
+  @test (0.2 + y)(p,pop,1,2,init,1) ≈ p.outside+0.2
+  @test (x^0)(p,pop,1,init,1) == 1.0
+  @test_throws ArgumentError x^9
+  @test_throws ArgumentError x * risk * risk
+  @test_throws DomainError x * -0.1
+  @test_throws DomainError (x+y)((beta=-0.1,outside=0.2),pop,1,init,1)
+  @test_throws DimensionMismatch model((acquire=x * W, recover=1.0))
+  @test_throws DimensionMismatch model((acquire=SourceRates(y,x * risk), recover=1.0))
+  @test_throws DimensionMismatch model((acquire=SourceRates(y,x * W[1:2,:]), recover=1.0))
+
+  h = History(graph,init,window,[Event(3,2,:acquire,1.0),Event(2,2,:recover,1.4),
+     Event(4,2,:acquire,2.0),Event(1,3,:acquire,3.0)])
+  @test replay(m,h,p) ≈ replay(ref,h)
+  @test replay(m,h,p;incremental=true) ≈ replay(ref,h)
+  @test source_probabilities(m,h,p) == source_probabilities(ref,h)
+  history = simulate!(rng,Simulation(m,p)).history
+  @test replay(m,history,p) ≈ replay(ref,history)
+
+  kernel = LocalRate((q,pop,i,j,s,k)->q.scale*k*W[j,i];
+                     parameters=(:scale,), states=false, cache=4)
+  lazy = model((acquire=SourceRates(risk*y, x * kernel),recover=0.1 + recovery^2))
+  direct = model((acquire=SourceRates(p.outside .* risk,
+         (q,pop,i,j,s,k)->q.beta*q.scale*k*W[j,i]),recover=p.recovery^2+0.1))
+  @test replay(lazy,h,p;incremental=true) ≈ replay(direct,h,p)
+  @test replay(lazy,h,p) ≈ replay(direct,h,p)
+end

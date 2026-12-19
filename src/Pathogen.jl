@@ -85,6 +85,7 @@ module Pathogen
   # Fixed-window histories and observation laws
   include("history/rates.jl")
   include("history/features.jl")
+  include("history/formulas.jl")
   include("history/incremental.jl")
   include("history/observations.jl")
   include("history/constraints.jl")
@@ -128,7 +129,7 @@ module Pathogen
     DiseaseGraph, Transition, Event, History, transition,
     acquisitions, events_for, state_at, state_counts, retime,
     State_S, State_E, State_I, State_R,
-    EpidemicModel, LocalRate, SourceRates, FactorizedRates,
+    EpidemicModel, LocalRate, SourceRates, FactorizedRates, RateFormula,
     LikelihoodWorkspace, HistoryScore, HistoryObservations, replay,
     VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,
     observation_loglikelihood, EventWindow,

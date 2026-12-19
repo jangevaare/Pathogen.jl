@@ -28,13 +28,20 @@ struct SourceRates{E,P,C}
 end
 SourceRates(external, pair; candidates=nothing) = SourceRates(external, pair, candidates)
 
+_sparse_pairs(x) = nothing
+_sparse_pairs(x::SparseMatrixCSC) = x
+
+_validate_pair(r, n) = nothing
+function _validate_pair(r::AbstractMatrix, n)
+  size(r) == (n, n) || throw(DimensionMismatch("Expected one pair rate per source and recipient"))
+end
+function _validate_pair(r::FactorizedRates, n)
+  _validate_rate(r.recipient, n)
+  _validate_rate(r.source, n)
+end
+
 function _validate_rate(r::SourceRates, n)
-  if r.pair isa AbstractMatrix
-    size(r.pair) == (n, n) || throw(DimensionMismatch("Expected one pair rate per source and recipient"))
-  elseif r.pair isa FactorizedRates
-    _validate_rate(r.pair.recipient, n)
-    _validate_rate(r.pair.source, n)
-  end
+  _validate_pair(r.pair, n)
   _validate_rate(r.external, n)
   if r.candidates !== nothing
     length(r.candidates) == n || throw(DimensionMismatch("Expected one candidate set per recipient"))
@@ -127,7 +134,7 @@ end
 
 function LikelihoodWorkspace(m::EpidemicModel)
   needs_indices(r) = r isa SourceRates && r.candidates === nothing &&
-                     !(r.pair isa Union{FactorizedRates,SparseMatrixCSC})
+                     !(r.pair isa FactorizedRates) && _sparse_pairs(r.pair) === nothing
   indices = any(needs_indices, values(m.rates)) ? Int[] : nothing
   return _workspace(DiseaseGraph, copy(m.initial), nothing, indices, _RateTable())
 end
@@ -174,8 +181,9 @@ end
 
 function _candidates(r, i, states)
   r.candidates === nothing || return r.candidates[i]
-  if r.pair isa SparseMatrixCSC
-    return view(rowvals(r.pair), nzrange(r.pair, i))
+  matrix = _sparse_pairs(r.pair)
+  if matrix !== nothing
+    return view(rowvals(matrix), nzrange(matrix, i))
   end
   return eachindex(states)
 end
@@ -209,7 +217,7 @@ function _hazard(r::SourceRates, m, p, i, states, period, mass, indices)
       return combined
     end
   end
-  if indices !== nothing && r.candidates === nothing && !(r.pair isa SparseMatrixCSC)
+  if indices !== nothing && r.candidates === nothing && _sparse_pairs(r.pair) === nothing
     for j in indices
       j == i && continue
       value += _pair_rate(r.pair, p, pop, i, j, states, period)
