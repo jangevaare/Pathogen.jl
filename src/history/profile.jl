@@ -42,6 +42,7 @@ function _patch_statistics(profile, h, p)
       return nothing
     end
     updated.exposure[b] = after
+    updated.backends[b] = :patch
   end
   return updated
 end

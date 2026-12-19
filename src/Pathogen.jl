@@ -93,6 +93,7 @@ module Pathogen
   include("history/sources.jl")
   include("history/replay.jl")
   include("history/preparation.jl")
+  include("history/dense_rates.jl")
   include("history/edits.jl")
   include("history/profile.jl")
   include("history/simulation.jl")

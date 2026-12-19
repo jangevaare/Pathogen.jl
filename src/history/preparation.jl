@@ -114,8 +114,9 @@ struct _RateStatistics
   exposure::Vector{Float64}
   first::Vector{Float64}
   hazard::Matrix{Float64}
+  backends::Vector{Symbol}
 end
-_RateStatistics(n,k) = _RateStatistics(zeros(n), zeros(n), zeros(n,k))
+_RateStatistics(n,k) = _RateStatistics(zeros(n), zeros(n), zeros(n,k), fill(:table,n))
 
 function _record_rates!(d, b, m, h, p)
   work = LikelihoodWorkspace(m)
@@ -260,6 +261,7 @@ struct PreparedRates{V,F}
   exposure::Vector{Float64}
   mixed::Matrix{Float64}
   signs::Vector{Int}
+  backends::Vector{Symbol}
 end
 
 function Base.show(io::IO, plan::PreparedRates)
@@ -309,7 +311,7 @@ function _compile_rates(m, h, spec, fixed, d, origins)
   for j in eachindex(mixed)
     matrix[:,j] = mixed[j]
   end
-  return PreparedRates(vars, fixed, powers, counts, constant, d.exposure, matrix, signs)
+  return PreparedRates(vars, fixed, powers, counts, constant, d.exposure, matrix, signs, d.backends)
 end
 
 function _rate_input(plan, p)
@@ -392,16 +394,23 @@ function _fixed_rate_inputs(spec,p)
   return q
 end
 
-function _prepare_statistics(models, h, p)
+function _prepare_statistics(models, h, p, backend=:auto, blocksize=32, maxbytes=64*1024^2)
   d = _RateStatistics(length(models), length(h.events))
   for b in eachindex(models)
+    if backend !== :table && _static_rates!(d,b,models[b],h,backend,blocksize,maxbytes)
+      continue
+    end
+    # A static pass can stop at a dominant source departure or when the
+    # requested workspace is too small. Discard all of its partial rows.
+    d.first[b] = 0.0
     _record_rates!(d,b,models[b],h,p)
   end
   return d
 end
 
 """
-    prepare_rates(model, history, parameters=NamedTuple(); sources=nothing)
+    prepare_rates(model, history, parameters=NamedTuple(); sources=nothing,
+                  backend=:auto, blocksize=32, maxbytes=64*1024^2)
 
 Prepare the epidemic log density on one history. Evaluate the result as
 `plan(p)` at many positive values of the named [`RateFormula`](@ref)
@@ -409,6 +418,15 @@ parameters. With `sources` include the conditional assignment probability,
 including any normalized network prior. Without links a TNILM integrates
 them out. Supply links for PhyloILM. Add any genetic, observation and
 parameter-prior terms separately. [`replay`](@ref) computes the full target.
+
+Use `backend=:table` for the general event table. The default `:auto`
+uses durations for static individual rates and an event loop for dense
+Float64 matrices. Request `:blocks` for matrix products followed by exact
+within-block corrections on dense, zero-diagonal matrices. A block holds
+up to `blocksize` events. No event time is rounded. `maxbytes` limits the
+additional dense layout or batch buffers. Other terms, unsafe differences
+and batches over budget fall back to the event table. Inspect
+`plan.backends` for the calculation used for each monomial.
 
 Use constants, stored vectors or matrices, factored rates or declared
 local coefficients. Parameters read by a coefficient must be distinct
@@ -420,7 +438,11 @@ the network prior or coefficient inputs. Ordinary replay also allows
 zero parameter values and general Julia callbacks.
 """
 function prepare_rates(m::EpidemicModel{M}, h::History, p=NamedTuple();
-                       sources=nothing) where M
+                       sources=nothing, backend::Symbol=:auto, blocksize::Integer=32,
+                       maxbytes::Integer=64*1024^2) where M
+  backend in (:auto,:table,:events,:blocks) ||
+    throw(ArgumentError("Use :auto, :table, :events or :blocks"))
+  blocksize > 0 && maxbytes >= 0 || throw(ArgumentError("Invalid blocksize or memory limit"))
   _check_history(m,h)
   if h.ties !== :reject && m.conditioning !== :legacy &&
      any(k -> h.events[k].time == h.events[k-1].time, 2:length(h.events))
@@ -434,7 +456,7 @@ function prepare_rates(m::EpidemicModel{M}, h::History, p=NamedTuple();
   fixed = _fixed_rate_inputs(spec,p)
   cached = _with_rate_cache(m)
   models = [_basis_model(cached, power) for power in spec.powers]
-  d = _prepare_statistics(models,h,p)
+  d = _prepare_statistics(models,h,p,backend,blocksize,maxbytes)
   origins = _source_rows(m,h,p,models,sources)
   return _compile_rates(m,h,spec,fixed,d,origins)
 end
