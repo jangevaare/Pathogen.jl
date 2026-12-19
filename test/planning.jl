@@ -1,0 +1,182 @@
+@testset "Plan a fit from the scientific question" begin
+  g = DiseaseGraph(:SIS)
+  t = (0.,log(4.))
+  m = EpidemicModel(ILM,g,Population(DataFrame(id=[1])),[:S],t,(acquire=0.5,recover=0.5))
+  visit = VisitSchedule([(1,t[2])];sensitivity=0.8,specificity=0.9)
+  fit = MCMC(m,visit,[false])
+  ever = InferenceQuestion(:ever,1)
+  infectious = InferenceQuestion(:infectious,1;time=t[2])
+  count = InferenceQuestion(:episodes,1)
+  date = InferenceQuestion(:date,1)
+  plan = sampling_plan(fit,ever,infectious,count,date)
+  @test plan.strategy === :conditional
+  @test plan.estimators == [:conditional,:conditional,:draw,:draw]
+  @test first(plan.moves) isa ConditionalPath
+  @test occursin("conditional",sprint(show,plan))
+  @test_throws ArgumentError sampling_plan(fit;strategy=:dates)
+  @test_throws ArgumentError sampling_plan(fit;strategy=:linked)
+  @test_throws ArgumentError sampling_plan(fit,InferenceQuestion(:source,1,0))
+  @test_throws ArgumentError sampling_plan(fit,InferenceQuestion(:date,1;estimator=:conditional))
+  @test_throws ArgumentError InferenceQuestion(:order,1,1)
+  @test_throws ArgumentError InferenceQuestion(:date,1;time=0.5)
+  @test_throws ArgumentError InferenceQuestion(:episodes,1;episode=2)
+  @test_throws ArgumentError InferenceQuestion(:source,1)
+  rng = StableRNG(313)
+  start!(rng,fit;history=History(g,[:S],t))
+  initial = posterior_estimates(fit,plan;burnin=0)
+  @test ismissing(initial.estimate[4])
+  @test initial.trace[4] === :absent
+  iterate!(rng,fit,25,plan)
+  draws = question_draws(fit,plan)
+  @test length(draws.value) == 100
+  @test all(ismissing(v) || isfinite(v) for v in draws.value)
+  result = posterior_estimates(fit,plan)
+  @test result.estimate[1] ≈ 5/17
+  @test result.estimate[2] ≈ 2/17
+  @test result.trace[1] === :constant
+  @test result.occurrence[4] == summary(fit).p_acquired[1]
+  if result.occurrence[4] > 0
+    @test result.estimate[4] ≈ summary(fit).mean_first_time[1]
+  end
+
+  pinned = MCMC(m;constraints=[EventWindow(1,:acquire,0.5,0.5)])
+  @test_throws ArgumentError sampling_plan(pinned,ever;strategy=:forward)
+  @test_throws ArgumentError sampling_plan(pinned,InferenceQuestion(:ever,1;estimator=:conditional))
+  @test sampling_plan(pinned,ever).estimators == [:draw]
+  @test_throws ArgumentError iterate!(rng,pinned,1,plan)
+end
+
+@testset "Plans respect model, evidence and fixed inputs" begin
+  pop = Population(DataFrame(id=1:3))
+  g, states, t = DiseaseGraph(:SIS), [:I,:S,:S], (0.,2.)
+  h = History(g,states,t,[Event(1,2,:acquire,0.25),Event(2,3,:acquire,0.75)])
+  W = ones(3,3)
+  rates = (acquire=SourceRates(RateFormula(:ext),RateFormula(:beta)*W),
+           recover=RateFormula(:recovery))
+  priors = (ext=Gamma(2.,0.1),beta=Gamma(2.,0.3),recovery=Gamma(2.,0.2))
+  p = (ext=0.2,beta=0.6,recovery=0.4)
+  order = InferenceQuestion(:order,2,3)
+  source = InferenceQuestion(:source,3,2)
+  parameter = InferenceQuestion(:parameter,:beta)
+  rng = StableRNG(402)
+  for family in (ILM,TNILM)
+    m = EpidemicModel(family,g,pop,states,t,rates)
+    fit = MCMC(m;hidden=[2,3],priors=priors,parameters=p)
+    plan = sampling_plan(fit,order,source,parameter)
+    @test plan.strategy === :linked
+    @test any(x -> x isa WithSources,plan.moves) == (family === ILM)
+    @test any(x -> x isa ConditionalPath,plan.moves)
+    @test count(x -> x isa RateGibbs,plan.moves) == 2
+    @test_throws ArgumentError sampling_plan(fit,InferenceQuestion(:parameter,:R0))
+    start!(rng,fit;history=h)
+    firstdraw = posterior_estimates(fit,plan;burnin=0)
+    @test firstdraw.estimate ≈ [1.,0.6/1.4,0.6]
+    if family === ILM
+      @test_throws ArgumentError sampling_plan(fit,InferenceQuestion(:source,3,2;estimator=:draw))
+    end
+    iterate!(rng,fit,5,plan)
+    for d in first(fit.markov_chains).draws
+      @test d.score ≈ replay(fit,d)
+    end
+    result = posterior_estimates(fit,plan)
+    sm = source_probabilities(fit,3)
+    @test result.occurrence[2] ≈ sm.occurrence
+    if !ismissing(sm.probabilities)
+      direct = sum([0.; [v for (key,v) in sm.probabilities if key !== nothing && key[1] == 2]])
+      @test result.estimate[2] ≈ direct
+    end
+  end
+
+  total = EpidemicModel(ILM,g,pop,states,t,(acquire=0.5,recover=0.5))
+  @test sampling_plan(MCMC(total),order).strategy === :paired
+  @test_throws ArgumentError sampling_plan(MCMC(total),order;strategy=:linked)
+  @test isempty(sampling_plan(MCMC(total;hidden=Int[]),order).moves)
+  @test sampling_plan(MCMC(total;hidden=Int[]),order).strategy === :fixed
+
+  m = EpidemicModel(TNILM,g,pop,states,t,rates)
+  uncertain = VisitSchedule([(2,2.)];sensitivity=(i,t,p)->1-exp(-p.beta))
+  fit = MCMC(m,uncertain,[true];parameters=p,priors=priors)
+  @test any(x -> x isa UpdateParameters,sampling_plan(fit).moves)
+  @test !any(x -> x isa RateGibbs,sampling_plan(fit).moves)
+  legacy = EpidemicModel(TNILM,g,pop,states,t,rates;conditioning=:legacy)
+  @test sampling_plan(MCMC(legacy)).strategy === :dates
+  @test_throws ArgumentError sampling_plan(MCMC(legacy);strategy=:forward)
+end
+
+@testset "Plan a one-pass SIR analysis" begin
+  pop = Population(DataFrame(id=1:3))
+  constant = (p,pop,i)->1.0
+  rf = RiskFunctions{SIR}((p,pop,i)->p[1],constant,(p,pop,i,j)->1.0,constant,constant)
+  priors = RiskPriors{SIR}(UnivariateDistribution[Uniform(0.1,1.)],
+                           (UnivariateDistribution[] for _ in 1:4)...)
+  obs = EventObservations{SIR}([-Inf,2.,3.],[6.,7.,8.])
+  fit = MCMC(obs,EventExtents{SIR}(1.,2.),pop,[:I,:S,:S],rf,priors)
+  plan = sampling_plan(fit,InferenceQuestion(:order,2,3),InferenceQuestion(:parameter,:ϵ₁))
+  manual = sampling_plan(fit;strategy=:sir,reversals=3,link_rate=1.2)
+  @test first(manual.moves).reversals == 3 && first(manual.moves).link_rate == 1.2
+  @test_throws ArgumentError sampling_plan(fit;strategy=:course,reversals=1)
+  @test plan.strategy === :sir
+  @test first(plan.moves).reversals == 2
+  @test sampling_plan(fit;strategy=:course).strategy === :course
+  rng = StableRNG(1333)
+  start!(rng,fit;attempts=5,progress=false)
+  iterate!(rng,fit,3,plan;progress=false)
+  @test posterior_estimates(fit,plan).estimate[1] == 1.0
+end
+
+@testset "Check rate assumptions before choosing a schedule" begin
+  rng = StableRNG(1002)
+  g, initial, t = DiseaseGraph(:SIS), [:I,:S], (0.,2.)
+  pop = Population(DataFrame(id=1:2))
+  h = History(g,initial,t,[Event(1,1,:recover,1.)])
+  m = EpidemicModel(ILM,g,pop,initial,t,
+        (acquire=RateFormula(:outside),recover=RateFormula(:gamma)))
+  for x in (0.,1.e-80)
+    fit = MCMC(m;parameters=(outside=x,gamma=1.),priors=(gamma=Gamma(1.,1.),),hidden=Int[])
+    p = sampling_plan(fit,InferenceQuestion(:parameter,:gamma))
+    @test first(p.moves) isa UpdateParameters
+    start!(rng,fit;history=h)
+    iterate!(rng,fit,3,p)
+    @test all(d -> replay(fit,d) ≈ d.score,first(fit.markov_chains).draws)
+  end
+  rates = (acquire=RateFormula(:a)+RateFormula(:b)+RateFormula(:c),recover=1.)
+  prior = Gamma(2.,1.)
+  m = EpidemicModel(ILM,g,pop,initial,t,rates;changes=[.2,.4,.5])
+  fit = MCMC(m;parameters=(a=.2,b=.3,c=.4),priors=(a=prior,b=prior,c=prior),hidden=Int[])
+  plan = sampling_plan(fit)
+  @test first(plan.moves) isa RateScale
+  @test last(plan.moves) isa UpdateParameters
+  start!(rng,fit;history=h)
+  iterate!(rng,fit,4,plan)
+  @test all(d -> replay(fit,d) ≈ d.score,first(fit.markov_chains).draws)
+  hidden = MCMC(m;parameters=(a=.2,b=.3,c=.4))
+  q = InferenceQuestion(:ever,1)
+  @test sampling_plan(hidden,q;max_grid=3).strategy === :forward
+  @test_throws ArgumentError sampling_plan(hidden,q;strategy=:conditional,max_grid=3)
+end
+
+@testset "Genetic plans keep parents and sequence evidence" begin
+  rng = StableRNG(88)
+  g, initial, t = DiseaseGraph(SI), [:I,:S,:S], (0.,3.)
+  pop = Population(DataFrame(id=1:3))
+  rates = (infection=SourceRates(RateFormula(:outside),RateFormula(:beta)*ones(3,3)),)
+  samples = [SequenceSample(1,2,3.,RNASeq("AC")),SequenceSample(2,3,3.,RNASeq("GC"))]
+  m = EpidemicModel(PhyloILM,g,pop,initial,t,rates;genetics=GeneticData(JC69(.15),samples))
+  h = History(g,initial,t,[Event(1,2,:infection,.5),Event(2,3,:infection,1.25)])
+  priors = (outside=Gamma(2.,.1),beta=Gamma(2.,.2))
+  fit = MCMC(m;hidden=[2,3],parameters=(outside=.15,beta=.5),priors=priors)
+  plan = sampling_plan(fit,InferenceQuestion(:source,3,2),InferenceQuestion(:infectious,3))
+  @test plan.strategy === :linked
+  @test plan.estimators == [:conditional,:draw]
+  @test any(m -> m isa RateGibbs && m.condition_on_network,plan.moves)
+  @test last(plan.moves) isa ResampleSources
+  start!(rng,fit;history=h)
+  iterate!(rng,fit,4,plan)
+  for d in first(fit.markov_chains).draws
+    @test d.score.genetic < 0
+    @test d.score ≈ replay(fit,d)
+  end
+  p = source_probabilities(fit,3)
+  reference = get(p.probabilities,(2,1),0.)
+  @test posterior_estimates(fit,plan).estimate[1] ≈ reference
+end

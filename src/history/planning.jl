@@ -1,0 +1,364 @@
+# A plan holds the problem but no chain, stream, adaptation state or
+# saved draws. Any composition below is a sequence of complete kernels.
+struct SamplingPlan{P,T,O}
+  problem::P
+  strategy::Symbol
+  moves::T
+  options::O
+  questions::Vector{InferenceQuestion}
+  estimators::Vector{Symbol}
+  notes::Vector{String}
+  frozen::Bool
+end
+
+function Base.show(io::IO, plan::SamplingPlan)
+  print(io, "Sampling plan (",plan.strategy,plan.frozen ? ", frozen)" : ")")
+  for move in plan.moves
+    desc = move isa Union{Float64,SIRTimeGibbs} ? string(move) : _move_name(move)
+    print(io, "\n  ",desc)
+  end
+  for (q,estimator) in zip(plan.questions,plan.estimators)
+    print(io, "\n  ",_question_label(q),"  ",estimator)
+  end
+  for note in plan.notes
+    print(io,"\n  ",note)
+  end
+end
+
+function _check_plan(fit,plan)
+  fit.problem === plan.problem || throw(ArgumentError("Make a plan for this fitted problem"))
+end
+
+function _decomposed(m)
+  return all(!edge.acquisition || r isa SourceRates
+             for (edge,r) in zip(m.graph.transitions,values(m.rates)))
+end
+
+# Ignore a structural zero when testing whether all potential causes
+# are linear in the block. Never infer zeros by probing the current path.
+function _possible_powers!(powers,r)
+  r isa Real && iszero(r) && return
+  if r isa SourceRates
+    _possible_powers!(powers,r.external)
+    _possible_powers!(powers,r.pair)
+  elseif r isa RateFormula
+    for t in r.terms
+      iszero(t.scale) || push!(powers,t.powers)
+    end
+  else
+    _register_rate!(powers,Symbol[],r)
+  end
+end
+
+function _linear_block(rows,block)
+  affected = false
+  for powers in rows
+    isempty(powers) && continue
+    degrees = [count(k -> k in block,row) for row in powers]
+    all(iszero,degrees) && continue
+    all(==(1),degrees) || return false
+    affected = true
+  end
+  return affected
+end
+
+# Test the public model, independently of any one simulated path. Opaque
+# or parameter-dependent features can still use manual rate updates.
+_auto_rate(x) = false
+_auto_rate(x::Real) = iszero(x) || 2.0^-144 <= x <= 2.0^144
+_auto_rate(x::Union{Matrix,Vector}) = all(_auto_rate,x)
+_auto_rate(x::SparseMatrixCSC) = all(_auto_rate,nonzeros(x))
+_auto_rate(r::RateFormula) = all(t -> _auto_rate(t.scale) && _auto_rate(t.coefficient),r.terms)
+_auto_rate(r::SourceRates) = _auto_rate(r.external) && _auto_rate(r.pair)
+_auto_rate(r::FactorizedRates) = _auto_rate(r.recipient) && _auto_rate(r.source)
+
+# Choose once from the model and the stated priors. Switching to another
+# transition according to a proposal's numerical success can change the law.
+function _direct_domain(problem,spec)
+  for k in spec.variables
+    haskey(problem.parameters,k) || return false
+    x = getproperty(problem.parameters,k)
+    x isa Real && 2.0^-144 <= x <= 2.0^144 || return false
+    if haskey(problem.priors,k)
+      d = getproperty(problem.priors,k)
+      d isa Gamma || return false
+      # Conservative screening for diffuse or singular priors. The
+      # bounds concern representability and never truncate a prior.
+      cdf(d,2.0^-144) < eps(Float64) && ccdf(d,2.0^144) < eps(Float64) || return false
+    end
+  end
+  return true
+end
+
+function _direct_blocks(problem,notes)
+  m, priors = problem.model, problem.priors
+  steps = ()
+  m.conditioning === :fixed && _fixed_evidence(problem.law) || return steps
+  genetic = m isa EpidemicModel{PhyloILM}
+  if genetic && (!(m.genetics.substitution isa NASM) || m.tnprior !== nothing)
+    return steps
+  end
+  isempty(priors) && return steps
+  any(_has_formula,values(m.rates)) && all(_auto_rate,values(m.rates)) || return steps
+  spec = _rate_basis(m)
+  spec === nothing && return steps
+  # Automatic use is deliberately narrower than the manual moves. This
+  # avoids relying on the current history to remove a mixed log term.
+  all(row -> length(row) <= 1,spec.powers) || return steps
+  if !_direct_domain(problem,spec)
+    push!(notes,"A fixed zero, prior or rate scale needs a general parameter update.")
+    return steps
+  end
+  candidates = Symbol[k for k in keys(priors)
+                      if k in spec.variables && getproperty(priors,k) isa Gamma]
+  isempty(candidates) && return steps
+  rows = map(values(m.rates)) do r
+    powers = Tuple[]
+    _possible_powers!(powers,r)
+    powers
+  end
+  for k in copy(candidates)
+    if _linear_block(rows,(k,))
+      steps = (steps...,RateGibbs(k;condition_on_network=genetic))
+      filter!(!=(k),candidates)
+    end
+  end
+  for k in copy(candidates)
+    k in candidates || continue
+    for other in candidates
+      k === other && continue
+      if _linear_block(rows,(k,other))
+        steps = (steps...,RateGibbs(k,other;condition_on_network=genetic))
+        filter!(v -> v !== k && v !== other,candidates)
+        break
+      end
+    end
+  end
+  if length(candidates) > 2 && _linear_block(rows,candidates)
+    steps = (steps...,RateScale(candidates...;condition_on_network=genetic))
+    push!(notes,"A common scale changes all rates together. Separate proposals update their ratios.")
+  end
+  isempty(steps) || push!(notes,"The selected rate blocks have linear hazards and independent Gamma priors.")
+  return steps
+end
+
+function _generic_update(priors,block)
+  finite = try
+    all(k -> 0 < var(getproperty(priors,k)) < Inf,block)
+  catch err
+    err isa MethodError || rethrow()
+    false
+  end
+  return UpdateParameters(;block=block,covariance=finite ? :prior : nothing)
+end
+
+function _plan_parameters(problem,notes,risk_update)
+  substitution = problem.substitution_parameters
+  steps = risk_update === nothing ? _direct_blocks(problem,notes) : ()
+  estimated = Symbol[]
+  for move in steps
+    move isa RateGibbs && append!(estimated,move.block)
+  end
+  keys_left = [k for k in keys(problem.priors) if !(k in estimated)]
+  sub = Tuple(k for k in keys_left if k in substitution)
+  risk = Tuple(k for k in keys_left if !(k in substitution))
+  isempty(sub) || (steps = (steps...,_generic_update(problem.priors,sub)))
+  if risk_update !== nothing
+    isempty(risk) && throw(ArgumentError("A risk update needs a nonsubstitution prior"))
+    steps = (steps...,UpdateParameters(risk_update;block=risk))
+  elseif !isempty(risk)
+    steps = (steps...,_generic_update(problem.priors,risk))
+  end
+  return steps
+end
+
+function _plan_paths(problem,questions,strategy,notes,max_grid)
+  m = problem.model
+  n = length(problem.hidden)
+  fixed = m.conditioning === :fixed
+  pin = _hidden_pins(problem)
+  order = any(q -> q.kind in (:source,:order),questions)
+  paired = n >= 2 && any(t -> t.acquisition,m.graph.transitions)
+  max_grid > 0 || throw(ArgumentError("Use a positive max_grid"))
+  crowded = length(m.changes) >= max_grid
+  if strategy === :auto
+    if n == 0
+      strategy = :fixed
+    elseif fixed && crowded && !pin
+      strategy = :forward
+      push!(notes,"The rate change dates alone would exceed max_grid for a conditional path.")
+    elseif order && paired
+      strategy = _decomposed(m) ? :linked : :paired
+    elseif !fixed
+      strategy = :dates
+    elseif pin || problem.law !== nothing || !isempty(problem.constraints) ||
+           m isa EpidemicModel{PhyloILM} || any(q -> q.kind in (:ever,:infectious),questions)
+      strategy = :conditional
+    else
+      strategy = :forward
+    end
+  end
+  if n == 0
+    strategy === :fixed || throw(ArgumentError("There are no hidden paths to move"))
+    push!(notes,"Every history is fixed. Status estimates describe the supplied histories.")
+    return strategy,()
+  end
+  strategy in (:dates,:conditional,:forward,:paired,:linked) ||
+    throw(ArgumentError("Unknown strategy for hidden histories"))
+  steps = ()
+  if fixed
+    strategy === :dates && throw(ArgumentError("Include a path move for unknown episode counts"))
+    if strategy === :forward
+      pin && throw(ArgumentError("An exact date requires a conditional path construction"))
+      steps = (ResamplePath(),)
+      push!(notes,"A forward path uses incoming exposure. Acceptance includes the observations and effects on others.")
+    else
+      crowded && throw(ArgumentError("Increase max_grid beyond the number of rate changes"))
+      steps = (ConditionalPath(;max_grid=max_grid),)
+      push!(notes,"A conditional path uses tests, exposure and the rest of the roster. Check the event count.")
+    end
+    push!(notes,"One path attempt per sweep selects one of $n hidden people uniformly.")
+  else
+    strategy in (:paired,:linked,:dates) ||
+      throw(ArgumentError("Legacy follow-up conditions on a fixed event set"))
+    width = max((m.window[2]-m.window[1])/20,nextfloat(0.0))
+    steps = (ShiftEventTime(width),)
+    push!(notes,"Legacy follow-up keeps the event count and case roster fixed.")
+  end
+  if strategy in (:paired,:linked)
+    paired || throw(ArgumentError("Pair moves need at least two hidden people and an acquisition transition"))
+    if strategy === :paired
+      steps = (steps...,PairTimeMove(:translate),PairTimeMove(:gap))
+      push!(notes,"Move dates together and separately change which acquisition came first.")
+    else
+      _require_sources(m)
+      augment(move) = m isa EpidemicModel{ILM} ? WithSources(move) : move
+      steps = (steps...,augment(LinkedShift()),augment(PairTimeMove(:gap;linked=true)),
+               augment(ReverseTransmission()))
+      if m isa EpidemicModel{PhyloILM}
+        steps = (steps...,SubtreeMove())
+      end
+      push!(notes,m isa EpidemicModel{ILM} ?
+        "Temporary parents identify related episodes and are discarded after each move." :
+        "Linked shifts preserve gaps. Reversals and paired dates can switch direction.")
+    end
+  end
+  return strategy,steps
+end
+
+function _plan_estimates(fit,questions,notes;prefer_draw=false)
+  methods = Symbol[_estimator(fit,q,prefer_draw) for q in questions]
+  if any(j -> methods[j] === :conditional && questions[j].kind in (:ever,:infectious),
+         eachindex(methods))
+    push!(notes,"Status probabilities average over the person's compatible paths using all visits.")
+  end
+  if any(q -> q.kind in (:date,:order,:source),questions)
+    push!(notes,"Check occurrence separately. Dates, order and sources condition on the requested episodes.")
+  end
+  return methods
+end
+
+"""
+    sampling_plan(fit, questions...; strategy=:auto, risk_update=nothing,
+                  max_grid=100000)
+    iterate!([rng,] fit, n, plan; kwargs...)
+
+Choose a complete sweep and estimators for [`InferenceQuestion`](@ref)s.
+Inspect the returned plan before running it. A recommendation uses the
+model, evidence and questions. It makes no claim about convergence.
+You can still supply a manual tuple of moves to [`iterate!`](@ref).
+
+For graphs, `:forward` and `:conditional` pick whole-person updates.
+`:paired` adds paired translations and gap changes. `:linked` uses parents
+to pick groups and attempt reversals. Linked ILM moves temporarily draw
+sources and require a decomposition. All schedules for hidden paths on a
+fixed window include an event-count update. `:dates` applies to the legacy
+fixed event set. With an empty hidden roster use `:fixed`. The safety limit
+`max_grid` for conditional paths includes rate changes and auxiliary points.
+It never censors a long path. Increase it if sampling stops at the limit.
+
+One-pass fits use `:course` for the conventional date proposal or `:sir`
+for [`SIRTimeGibbs`](@ref) under its documented assumptions. These fits
+condition on the recorded cases. Override the SIR `link_rate` (default
+reciprocal of the delay width) and `reversals` (one attempt per case up to
+100 for order or source questions, zero otherwise). The graph-only [`tune_sampler`](@ref)
+can compare schedules on private pilots before sampling.
+"""
+function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
+                       strategy::Symbol=:auto, risk_update=nothing, max_grid::Integer=100000) where M
+  problem = fit.problem
+  notes = String[]
+  questions = InferenceQuestion[qs...]
+  estimators = _plan_estimates(fit,questions,notes)
+  choice, paths = _plan_paths(problem,questions,strategy,notes,max_grid)
+  parameters = _plan_parameters(problem,notes,risk_update)
+  steps = (paths...,parameters...)
+  if M === PhyloILM
+    steps = (steps...,ResampleSources())
+    push!(notes,"Parent updates include the sequences. Conditional parent probabilities hold the other links fixed.")
+  elseif M === TNILM
+    # Marginal path and risk updates already draw every link before
+    # returning. Date-only fits can require an explicit source update.
+    refresh = any(x -> x isa Union{ResamplePath,ConditionalPath,UpdateParameters,RateGibbs,RateScale},steps)
+    refresh || (steps = (steps...,ResampleSources()))
+  end
+  isempty(steps) && push!(notes,"No quantities require sampling. Summarize initialization with burnin=0.")
+  return SamplingPlan(problem,choice,steps,NamedTuple(),questions,estimators,notes,false)
+end
+
+function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
+                       strategy::Symbol=:auto, risk_update=nothing, reversals=nothing,
+                       link_rate=nothing) where {S<:DiseaseStateSequence,M}
+  questions = InferenceQuestion[qs...]
+  notes = String["A one-pass fit fixes the case roster and uses hard delay bounds."]
+  estimators = _plan_estimates(fit,questions,notes)
+  ext = fit.event_extents
+  bounds = [b for b in (ext.infection,ext.exposure,ext.removal) if b !== nothing]
+  sir = S === SIR && M === TNILM && fit.transmission_network_prior === nothing &&
+        all(b -> 0 <= b[1] <= b[2] < Inf,bounds)
+  # Limit the extra dense rate table to 64 MiB for automatic selection.
+  small = length(fit.starting_states) <= isqrt(div(64*1024^2,sizeof(Float64)))
+  choice = strategy === :auto ? (sir && small ? :sir : :course) : strategy
+  strategy === :auto && sir && !small &&
+    push!(notes,"The dense SIR rate table would exceed 64 MiB. Request :sir explicitly if memory permits.")
+  choice in (:sir,:course) || throw(ArgumentError("Use :course or :sir for a one-pass fit"))
+  if choice === :sir
+    sir || throw(ArgumentError("Use SIR TNILM with finite nonnegative bounds and no network prior"))
+    n = count(isfinite,fit.event_observations.infection)
+    order = any(q -> q.kind in (:source,:order),questions)
+    width = ext.infection[2]-ext.infection[1]
+    rate = link_rate === nothing ? (width > 0 ? inv(width) : Inf) : link_rate
+    attempts = reversals === nothing ? (order ? min(n,100) : 0) : reversals
+    proposal = SIRTimeGibbs(link_rate=rate,reversals=attempts)
+    push!(notes,"Use a dense table and $attempts reversal attempts per sweep. Check all potential rates are static and finite.")
+  else
+    link_rate === nothing && reversals === nothing ||
+      throw(ArgumentError("Only :sir accepts link_rate and reversals"))
+    widths = Float64[b[2]-b[1] for b in bounds if 0 < b[2]-b[1] < Inf]
+    proposal = isempty(widths) ? 1.0 : max(nextfloat(0.0),median(widths)/5)
+    push!(notes,"Check the proposed date scale in your model's time units.")
+  end
+  options = M === PhyloILM ? (risk_update=risk_update,split_parameters=true) : (risk_update=risk_update,)
+  return SamplingPlan(fit.problem,choice,(proposal,),options,questions,estimators,notes,false)
+end
+
+function _run_plan!(rng,fit,n,plan,kwargs)
+  _check_plan(fit,plan)
+  if plan.frozen
+    for key in (:adapt_cov,:adapt_until)
+      haskey(kwargs,key) && kwargs[key] != 0 && throw(ArgumentError("Pilot settings are frozen"))
+    end
+    options = merge((adapt_cov=0,adapt_until=0),(;kwargs...))
+    return _iterate_history!(rng,fit,n;moves=plan.moves,options...)
+  end
+  return _iterate_history!(rng,fit,n;moves=plan.moves,kwargs...)
+end
+iterate!(rng::AbstractRNG,fit::MCMC{DiseaseGraph},n::Integer,plan::SamplingPlan;kwargs...) =
+  _run_plan!(rng,fit,n,plan,kwargs)
+iterate!(fit::MCMC{DiseaseGraph},n::Integer,plan::SamplingPlan;kwargs...) =
+  _run_plan!(nothing,fit,n,plan,kwargs)
+function iterate!(rng::AbstractRNG,fit::MCMC{S},n::Integer,plan::SamplingPlan;
+                  kwargs...) where S<:DiseaseStateSequence
+  _check_plan(fit,plan)
+  return iterate!(rng,fit,Int(n),first(plan.moves);plan.options...,kwargs...)
+end
