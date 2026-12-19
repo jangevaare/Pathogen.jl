@@ -31,6 +31,15 @@
   @test sum(values(status.states)) ≈ 1
   @test abs(status.infectious - alpha[2] / sum(alpha)) > 0.01
 
+  # The reverse sweep must apply the jump at the change point with the
+  # new period's rate, then use the old period for the preceding gap.
+  early = conditional_status(fit, d, 1, 0.5)
+  early_alpha = [1.0 0.0 0.0] * exp(0.5G(0.5, 3)) * Diagonal([0.9, 0.2, 0.9])
+  early_beta = exp(0.2G(0.5, 3)) * Diagonal([0.4, 1.4, 0.4]) * beta
+  early_mass = vec(early_alpha) .* early_beta
+  @test early.infectious ≈ early_mass[2] / sum(early_mass)
+  @test early.ever ≈ (early_mass[2] + early_mass[3]) / sum(early_mass)
+
   # The saved focal history contributes no dates or acquisition indicator.
   alternate = History(g, m.initial, m.window, [events; Event(3, 1, :acquire, 0.3)])
   start!(StableRNG(8), fit; history=alternate)
@@ -175,8 +184,8 @@ end
     @test !Pathogen._conditional_status_support(fit, 1)
     @test_throws ArgumentError conditional_status(fit, d, 1)
   end
-  fit = MCMC(m, IndependentObservations(VisitSchedule([(1, 0)]), VisitSchedule([(1, 1)])),
-             ([false], [true]))
+  visits = IndependentObservations(VisitSchedule([(1, 0), (1, 1)]; sensitivity=0.8), VisitSchedule([(1, 1)]))
+  fit = MCMC(m, visits, ([false, false], [true]))
   start!(StableRNG(3), fit; history=History(g, m.initial, m.window, [Event(10, 1, :acquire, 0.5)]))
   @test Pathogen._conditional_status_support(fit, 1)
   @test conditional_status(fit, first(fit.markov_chains).current, 1).infectious == 1
@@ -191,4 +200,75 @@ end
               ties=:course)
   draw = HistoryDraw(h, fit.problem.parameters, nothing, replay(m, h))
   @test_throws ArgumentError conditional_status(fit, draw, 1)
+end
+
+@testset "Wide status retains small costs after conditioning" begin
+  pop = Population(DataFrame(id=1:2))
+  g = DiseaseGraph([:S, :I, :U, :B, :D], [
+    Transition(:acquire, :S, :I; acquisition=true),
+    Transition(:escape, :S, :U),
+    Transition(:other, :B, :D)]; infectious=[:I])
+  survival(p, pop, j, states, period) = states[1] in (:S, :I) ? p.fast : 0.0
+
+  # Survival in B contributes the same large cost to every reachable
+  # focal path, even though an unused graph state has zero cost.
+  m = EpidemicModel(ILM, g, pop, [:S, :B], (0, 1),
+                    (acquire=1.0, escape=0.0, other=survival))
+  fit = MCMC(m; parameters=(fast=1e20,), hidden=[1])
+  start!(StableRNG(80), fit; history=History(g, m.initial, m.window))
+  d = first(fit.markov_chains).current
+  for t in (0.4, 1.0)
+    status = conditional_status(fit, d, 1, t)
+    @test status.ever ≈ -expm1(-t)
+    @test status.infectious ≈ status.ever
+    @test status.states[:U] == 0
+  end
+
+  # U is now reachable, but a hard visit removes all paths entering it.
+  # In the remaining path density, S has an acquisition and an escape
+  # hazard of one, while I is absorbing.
+  m = EpidemicModel(ILM, g, pop, [:S, :B], (0, 1),
+                    (acquire=1.0, escape=1.0, other=survival))
+  visit = VisitSchedule([(1, 1.0)]; positive_states=[:S, :I])
+  fit = MCMC(m, visit, [true]; parameters=(fast=1e20,), hidden=[1])
+  start!(StableRNG(81), fit; history=History(g, m.initial, m.window))
+  d = first(fit.markov_chains).current
+  for t in (0.5, 1.0)
+    status = conditional_status(fit, d, 1, t)
+    @test status.ever ≈ -expm1(-2t) / (1 + exp(-2))
+    @test status.infectious ≈ status.ever
+  end
+
+  extreme = MCMC(m, visit, [true]; parameters=(fast=1e200,), hidden=[1])
+  start!(StableRNG(82), extreme; history=History(g, m.initial, m.window))
+  @test_throws ArgumentError conditional_status(extreme, first(extreme.markov_chains).current, 1)
+end
+
+@testset "Wide status preserves relative costs on opposite sides of the query" begin
+  pop = Population(DataFrame(id=1:2))
+  g = DiseaseGraph([:X, :S, :I, :B, :D], [
+    Transition(:choose_S, :X, :S),
+    Transition(:choose_I, :X, :I; acquisition=true),
+    Transition(:other, :B, :D),
+    Transition(:extra, :B, :D)]; infectious=[:I])
+  choose_S(p, pop, j, states, period) = period == 1 ? 1.0 : 0.0
+  choose_I(p, pop, j, states, period) = period == 1 ? 3.0 : 0.0
+  other(p, pop, j, states, period) =
+    (period == 2 && states[1] === :S || period == 3 && states[1] === :I) ? 1e20 : 0.0
+  extra(p, pop, j, states, period) = period == 3 && states[1] === :I ? 2.0 : 0.0
+  m = EpidemicModel(ILM, g, pop, [:X, :B], (0, 0.75),
+                    (choose_S=choose_S, choose_I=choose_I, other=other, extra=extra);
+                    changes=[0.25, 0.5])
+  visit = VisitSchedule([(1, 0.25)]; positive_states=[:S, :I])
+  fit = MCMC(m, visit, [true]; hidden=[1])
+  h = History(g, m.initial, m.window, [Event(1, 1, :choose_S, 0.125)])
+  start!(StableRNG(83), fit; history=h)
+  d = first(fit.markov_chains).current
+  # The visit requires a choice in the first period. The large survival
+  # costs cancel between periods. The extra cost of I is 2 * 0.25.
+  odds = 3exp(-0.5)
+  status = conditional_status(fit, d, 1, 0.5)
+  @test status.infectious ≈ odds / (1 + odds)
+  @test status.ever ≈ status.infectious
+  @test status.states[:X] == 0
 end

@@ -142,7 +142,7 @@ function _focal_rates!(states, m, p, i, period, reverse)
   return rates, exit, other_exit
 end
 
-function _trajectory_rates!(work, m, p, i, period, include_others)
+function _trajectory_rates!(work, m, p, i, period, include_others; check_difference=nothing)
   if !include_others
     return _focal_rates!(work.states, m, p, i, period, nothing)
   end
@@ -166,7 +166,9 @@ function _trajectory_rates!(work, m, p, i, period, include_others)
         exits[s] = _add_exit(_RateSum(), m, p, states, period, r, j, 1.0)
       end
       for s in eachindex(totals)
-        totals[s] = _add_rate(totals[s], _log_difference(exits[s], first(exits)))
+        difference = _log_difference(exits[s], first(exits))
+        check_difference === nothing || check_difference(difference)
+        totals[s] = _add_rate(totals[s], difference)
       end
     end
   end
