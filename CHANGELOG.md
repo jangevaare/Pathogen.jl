@@ -28,6 +28,20 @@
 - Update affected rates and rescore changed intervals for local hazards.
   Check any saved draw against full replay. Keep separate score components,
   adaptation and move diagnostics, and use `save_every` to limit storage.
+- Use `InferenceQuestion` and `sampling_plan` to select compatible moves and
+  estimates. Compare schedules on separate pilot chains with `tune_sampler`.
+  Integrate over a person's possible paths with `conditional_status` when
+  the model and observation process allow it.
+- Express simple rates with `RateFormula`, cache declared local features
+  and reuse integrated hazards across edits and parameter proposals.
+  Use exact Gamma, competing-rate and common-scale updates where supported.
+  Dense calculations can group events without changing their times.
+- Move paired acquisition dates together or change their order with
+  `PairTimeMove`. Reuse unchanged genetic likelihood terms and bound the
+  memory used for large sequence alignments.
+- Count acquisitions and imports with `episode_incidence`. Estimate an
+  instantaneous reproduction number with `estimate_Rt` or count the
+  transmissions caused by each cohort with `cohort_reproduction`.
 - Summarize episode occurrence separately from state at a visit and
   attribution given occurrence. Run the examples in the shared `docs`
   environment. See [example setup](docs/examples.md).

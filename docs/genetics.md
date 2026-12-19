@@ -115,6 +115,18 @@ questions about a cluster. The fit summary averages conditional source
 probabilities over draws containing the requested acquisition and
 reports its occurrence probability separately.
 
+## Reusing parts of a tree
+
+Moving a date or changing a parent can change the genealogy. Pathogen
+reconstructs that genealogy for scoring. For supported substitution models,
+it can reuse a calculation below a branch when the samples, sequences,
+structure and child branch lengths agree. Each chain keeps its accepted
+calculation separate from a proposal. A rejected change cannot replace it.
+Large alignments are evaluated in blocks of sites. The matrix budget is
+64 MiB per cached forest, with separate space for the accepted and proposed
+forests, sequences, trees and temporary arrays. Full `replay` provides an
+independent score without the sampler's cache.
+
 ## Simulate sequences
 
 ```julia

@@ -1,5 +1,8 @@
 # Choosing MCMC moves
 
+Use [questions and pilot comparisons](estimation.md) to choose a schedule
+from the model and the estimates you need, or build one directly.
+
 A sweep runs the moves in the `moves` tuple in order. Each move must preserve
 the fitted distribution. A single `ConditionalPath()` or `ResamplePath()`
 attempts one randomly selected hidden person's trajectory. Repeat path moves
@@ -67,6 +70,15 @@ A stable average date can conceal chains that never change order.
 
 ## Coordinate dates and transmission links
 
+- `PairTimeMove(:translate)` moves the beginnings of two episodes together,
+  including any latent periods through first infectiousness. In
+  `PairTimeMove(:gap; width=0.5)` the two dates move in opposite directions
+  by up to half a time unit each. They can switch order. By default the pair
+  is selected from hidden acquisitions. With `linked=true`, select a
+  transmission and keep the two episodes linked in their new order. The
+  acceptance ratio uses both displacement intervals and the probability of
+  the selected link. Other parents are redrawn and sequence evidence is
+  rescored. Keep a separate source update to allow the pair to unlink.
 - `LinkedShift(width)` selects an acquisition and translates its episode path
   and its parent's by the same displacement. Both episodes must have
   acquisitions during follow-up and belong to hidden people. Each episode path
