@@ -289,6 +289,9 @@ function _conditional_status(problem, draw, i, time, ::Type{T}) where T
           states=Dict(s => state_mass[j] for (j, s) in enumerate(g.states)))
 end
 
+_fixed_status(problem,i) = length(problem.hidden) == 1 &&
+                           first(problem.hidden) == i && isempty(problem.priors)
+
 function _check_conditional_status(fit, i, time)
   issue = _conditional_status_issue(fit.problem, i)
   issue === nothing || throw(ArgumentError(issue))
@@ -332,6 +335,7 @@ function conditional_status(fit::MCMC{DiseaseGraph}, i::Integer, time::Real=last
   ever, infectious, count = 0.0, 0.0, 0
   for (_, _, draw) in _retained(fit, burnin, thin)
     status = _conditional_status(fit.problem, draw, i, time)
+    _fixed_status(fit.problem,i) && return status
     ever += status.ever
     infectious += status.infectious
     for (state, value) in status.states

@@ -31,6 +31,10 @@ end
   @test all(x -> x in (:forward,:conditional),result.timing.strategy)
   @test all(==(12),result.moves.attempts)
   @test all(==(12),result.timing.hidden_attempts_per_person)
+  grouped = tune_sampler(StableRNG(10),fit,q,InferenceQuestion(:infectious,1);
+                         warmup=3,sweeps=12,batches=3)
+  @test grouped.ranked && grouped.plan.estimators == [:conditional,:conditional]
+  @test grouped.comparisons.estimate[1:2] ≈ [5/17,2/17]
   for (mc,old) in zip(fit.markov_chains,snapshot.markov_chains)
     @test mc.iterations == 0
     @test length(mc.draws) == 1
@@ -105,6 +109,9 @@ end
   options = [[(error=.01, seconds=1.),(error=.1,seconds=.7)],
              [(error=.01, seconds=3.),(error=.01,seconds=.6)]]
   @test Pathogen._best_methods(options) == [1,2]
+  shared = fill([(error=.01,seconds=.1),(error=.01,seconds=.3)],2)
+  @test Pathogen._best_methods(shared,[([1,2],.25)]) == [1,1]
+  @test Pathogen._best_methods(shared,[([1,2],.45)]) == [2,2]
 
   m = EpidemicModel(ILM,DiseaseGraph(:SIS),Population(DataFrame(id=1:2)),[:S,:I],(0.,1.),
                     (acquire=0.5,recover=0.5);changes=[0.2,0.8])

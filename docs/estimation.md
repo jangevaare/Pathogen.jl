@@ -107,6 +107,12 @@ with the affected acquisition dates. The genetic evidence still enters
 the decision. When you ask about order or sources, the automatic pilot
 includes this option alongside separate proposals.
 
+Conditional questions for the same person and time share one status
+calculation. Questions about possible parents of the same acquisition also
+share a calculation. The pilot counts that time once. If only one path
+is unknown and every parameter is fixed, integrating over that path gives
+the same status probabilities on every draw.
+
 ## Limit memory in longer runs
 
 After warmup, use `rows = question_draws!(rng, fit, 1000, pilot.plan)`

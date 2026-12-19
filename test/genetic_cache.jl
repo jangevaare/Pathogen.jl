@@ -323,6 +323,9 @@ end
       clock = first(propertynames(mc.current.parameters.substitution))
       source = InferenceQuestion(:source, 3, 2)
       @test :coupled in Pathogen._pilot_strategies(fit,(source,),nothing)
+      parents = sampling_plan(fit,source,InferenceQuestion(:source,3,1))
+      choices = question_draws(fit,parents;burnin=0)
+      @test all(isapprox.(choices.value[1:2:end] .+ choices.value[2:2:end],1.0))
       pilot = tune_sampler(rng, fit, InferenceQuestion(:parameter, clock), source;
                            strategies=[:joint, :course, :coupled], event_batches=2,
                            warmup=4, sweeps=8, batches=2)

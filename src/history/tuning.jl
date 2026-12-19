@@ -15,18 +15,12 @@ end
 
 function _pilot_monitor(traces,c)
   i = 0
+  readers = [_answer_reader(t.fit,t.questions,t.methods;
+              skip=t === first(traces) ? nothing : first(traces).methods) for t in traces]
   return function (draw)
     i += 1
-    for trace in traces
-      for j in eachindex(trace.questions)
-        if trace !== first(traces) && trace.methods[j] === first(traces).methods[j]
-          trace.values[i,c,j] = first(traces).values[i,c,j]
-          continue
-        end
-        start = time_ns()
-        trace.values[i,c,j] = _question_value(trace.fit,draw,trace.questions[j],trace.methods[j])
-        trace.cost[j] += time_ns()-start
-      end
+    for (read,trace) in zip(readers,traces)
+      trace.values[i,c,:] = read(draw,trace.cost)
     end
   end
 end
@@ -252,7 +246,7 @@ function _known_constant(problem::InferenceProblem,q,method)
            !(problem.model isa EpidemicModel{PhyloILM})
   end
   if q.kind in (:ever,:infectious) && method === :conditional
-    return problem.hidden == [q.person] && isempty(problem.priors)
+    return _fixed_status(problem,q.person)
   end
   return !(q.person in problem.hidden) && !(q.other in problem.hidden)
 end
@@ -309,7 +303,7 @@ end
 # estimates. At that threshold choose the cheapest acceptable estimator
 # for every question. This also finds mixed choices without trying every
 # assignment of sampled and conditional estimators.
-function _best_methods(options)
+function _best_methods(options,shared=())
   losses = [x.error for row in options for x in row]
   chosen, best = ones(Int,length(options)), (Inf,Inf)
   for threshold in unique(losses)
@@ -323,6 +317,21 @@ function _best_methods(options)
       push!(indices,index)
     end
     isfinite(cost) || continue
+    # A conditional method is the first option. Its computation has
+    # one shared cost for the whole group and zero marginal cost.
+    # Either pay once or use sampled values for every member.
+    for (group,seconds) in shared
+      any(j -> indices[j] == 1,group) || continue
+      if all(j -> length(options[j]) == 2 && options[j][2].error <= threshold,group)
+        extra = sum(options[j][2].seconds - options[j][indices[j]].seconds for j in group)
+        if extra < seconds
+          indices[group] .= 2
+          cost += extra
+          continue
+        end
+      end
+      cost += seconds
+    end
     loss = (threshold^2*cost,cost)
     if loss < best
       chosen, best = indices, loss
@@ -332,6 +341,13 @@ function _best_methods(options)
 end
 
 function _estimator_choices(fit,plan,trial,batches)
+  primary = first(trial.traces)
+  groups = _question_groups(fit,plan.questions,primary.methods)
+  shared = [(g,primary.cost[first(g)]/1.e9) for g in groups if length(g) > 1]
+  costs = copy(primary.cost)
+  for (g,_) in shared
+    costs[first(g)] = 0
+  end
   options = map(eachindex(plan.questions)) do j
     q = plan.questions[j]
     choices = filter(t -> t === first(trial.traces) || t.methods[j] !== first(trial.traces).methods[j],
@@ -339,10 +355,20 @@ function _estimator_choices(fit,plan,trial,batches)
     # Split common sampling time across questions. Every candidate pays
     # once for its schedule as well as for the methods it uses.
     [_pilot_error(fit,q,t.methods[j],view(t.values,:,:,j),batches,
-                  trial.seconds/length(plan.questions)+t.cost[j]/1.e9) for t in choices]
+                  trial.seconds/length(plan.questions) +
+                  (t === primary ? costs[j] : t.cost[j])/1.e9) for t in choices]
   end
-  bundles = unique([ones(Int,length(options)),length.(options),_best_methods(options)])
-  return [[options[j][idx[j]] for j in eachindex(idx)] for idx in bundles]
+  bundles = unique([ones(Int,length(options)),length.(options),_best_methods(options,shared)])
+  return map(bundles) do idx
+    bundle = [options[j][idx[j]] for j in eachindex(idx)]
+    for (g,seconds) in shared
+      k = findfirst(j -> idx[j] == 1,g)
+      k === nothing && continue
+      j = g[k]
+      bundle[j] = merge(bundle[j],(seconds=bundle[j].seconds+seconds,))
+    end
+    bundle
+  end
 end
 
 function _compare_pilot!(results,plan,bundle,index)

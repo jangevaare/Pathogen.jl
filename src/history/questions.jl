@@ -80,28 +80,30 @@ function _acquired_event(h, i, episode)
   return nothing
 end
 
-function _parent_value(fit,d,h,q,e,method)
+function _sampled_parent(d,e)
   child = EpisodeID(e.individual,e.id)
-  if method === :draw
-    for link in d.sources
-      if link.child === child
-        return (link.source === nothing ? 0 : link.source.individual) == q.other ? 1.0 : 0.0
-      end
+  for link in d.sources
+    if link.child === child
+      return link.source === nothing ? 0 : link.source.individual
     end
-    throw(ArgumentError("No recorded source for this acquisition"))
   end
+  throw(ArgumentError("No recorded source for this acquisition"))
+end
+
+function _conditional_parents(fit,d,q)
+  h = d.history
+  _acquired_event(h,q.person,q.episode) === nothing && return nothing
   p = d.parameters
   m = _draw_model(fit,h,p)
   request = (person=q.person,episode=q.episode,ordinals=zeros(Int,length(h.initial)))
-  result = 0.0
+  result = Dict{Int,Float64}()
   supported = _each_source(m,h,p,request) do child,logs
     if m isa EpidemicModel{PhyloILM}
       logs = _genetic_source_logs(m,h,p,d.sources,child,logs)
     end
     for (origin,logprob) in logs
-      if (origin === nothing ? 0 : origin.individual) == q.other
-        result += exp(logprob)
-      end
+      j = origin === nothing ? 0 : origin.individual
+      result[j] = get(result,j,0.0) + exp(logprob)
     end
     return true
   end
@@ -109,18 +111,13 @@ function _parent_value(fit,d,h,q,e,method)
   return result
 end
 
-function _question_value(fit,d,q,method)
+function _sampled_answer(fit,d,q)
   if q.kind === :parameter
     j = findfirst(==(q.parameter),_draw_names(fit,d.parameters))
     return _draw_values(fit,d.parameters)[j]
   end
   if q.kind in (:infectious,:ever,:episodes)
     t = q.time === nothing ? _summary_end(fit) : q.time
-    if method === :conditional
-      # The draw came from this fit and the plan has checked support.
-      probs = _conditional_status(fit.problem,d,q.person,t)
-      return q.kind === :ever ? probs.ever : probs.infectious
-    end
     info = _person_draw(getfield(d,:history),q.person,t)
     q.kind === :episodes && return Float64(info.episodes)
     return Float64(q.kind === :ever ? info.acquired : info.infectious)
@@ -129,7 +126,7 @@ function _question_value(fit,d,q,method)
   e = _acquired_event(h,q.person,q.episode)
   e === nothing && return missing
   q.kind === :date && return e.time
-  q.kind === :source && return _parent_value(fit,d,h,q,e,method)
+  q.kind === :source && return Float64(_sampled_parent(d,e) == q.other)
   other = _acquired_event(h,q.other,q.other_episode)
   other === nothing && return missing
   return Float64(e.time < other.time)
@@ -182,9 +179,67 @@ function _estimator(fit::MCMC{S,M}, q, prefer_draw=false) where {S,M}
   return allowed ? :conditional : :draw
 end
 
-function _question_values(fit,d,questions,estimators)
-  return Union{Missing,Float64}[_question_value(fit,d,q,method)
-                                for (q,method) in zip(questions,estimators)]
+# One filter answers both status questions at a given time. Likewise,
+# conditioning on one acquisition gives the probabilities of all its
+# possible parents, including the expensive genetic corrections.
+function _question_groups(fit,questions,methods,skip=nothing)
+  index = Dict{Tuple,Int}()
+  groups = Vector{Int}[]
+  for j in eachindex(questions)
+    skip === nothing || methods[j] !== skip[j] || continue
+    if methods[j] === :draw
+      push!(groups,[j])
+      continue
+    end
+    q = questions[j]
+    key = q.kind === :source ? (:source,q.person,q.episode) :
+          (:status,q.person,q.time === nothing ? _summary_end(fit) : q.time)
+    slot = get!(index,key,length(groups)+1)
+    slot > length(groups) && push!(groups,Int[])
+    push!(groups[slot],j)
+  end
+  return groups
+end
+
+function _answer_group!(out,fit,d,questions,methods,group)
+  j = first(group)
+  q = questions[j]
+  if methods[j] === :draw
+    out[j] = _sampled_answer(fit,d,q)
+  elseif q.kind === :source
+    probabilities = _conditional_parents(fit,d,q)
+    for k in group
+      out[k] = probabilities === nothing ? missing : get(probabilities,questions[k].other,0.0)
+    end
+  else
+    t = q.time === nothing ? _summary_end(fit) : q.time
+    status = _conditional_status(fit.problem,d,q.person,t)
+    for k in group
+      out[k] = questions[k].kind === :ever ? status.ever : status.infectious
+    end
+  end
+end
+
+# Keep answers only within this traversal. Reuse a conditional answer
+# across draws only when all its conditioning inputs are fixed by the fit.
+function _answer_reader(fit,questions,methods; skip=nothing)
+  groups = _question_groups(fit,questions,methods,skip)
+  fixed = map(groups) do group
+    j = first(group)
+    methods[j] === :conditional && _known_constant(fit.problem,questions[j],methods[j])
+  end
+  out = fill!(Vector{Union{Missing,Float64}}(undef,length(questions)),missing)
+  first_draw = true
+  return function (draw,cost=nothing)
+    for (i,group) in enumerate(groups)
+      fixed[i] && !first_draw && continue
+      start = cost === nothing ? zero(UInt64) : time_ns()
+      _answer_group!(out,fit,draw,questions,methods,group)
+      cost === nothing || (cost[first(group)] += time_ns()-start)
+    end
+    first_draw = false
+    return out
+  end
 end
 
 """
@@ -200,8 +255,9 @@ function question_draws(fit::MCMC,plan;burnin::Integer=1,thin::Integer=1)
   isempty(plan.questions) && throw(ArgumentError("Select at least one question"))
   chain, sweep, index = Int[], Int[], Int[]
   results = Union{Missing,Float64}[]
+  answers = _answer_reader(fit,plan.questions,plan.estimators)
   for (c,s,d) in _retained(fit,burnin,thin)
-    v = _question_values(fit,d,plan.questions,plan.estimators)
+    v = answers(d)
     for j in eachindex(v)
       push!(chain,c)
       push!(sweep,s)
@@ -229,14 +285,13 @@ end
 
 function _run_recorded!(run,stream,mc,show,channel,record::_QuestionRecorder)
   sweeps, values = Int[], Union{Missing,Float64}[]
+  answers = _answer_reader(record.model,record.questions,record.estimators)
   function monitor(draw)
     # The transition is complete. _advance! installs it after this call.
     t = mc.iterations+1
     t % record.every == 0 || return
     push!(sweeps,t)
-    for (q,method) in zip(record.questions,record.estimators)
-      push!(values,_question_value(record.model,draw,q,method))
-    end
+    append!(values,answers(draw))
   end
   run(stream,mc,show,channel,monitor)
   return mc,(sweeps=sweeps,values=values)
@@ -300,9 +355,10 @@ function posterior_estimates(fit::MCMC,plan;burnin::Integer=1,thin::Integer=1)
   counts = zeros(Int,n)
   changed = falses(n)
   ndraws = 0
+  answers = _answer_reader(fit,plan.questions,plan.estimators)
   for (_,_,d) in _retained(fit,burnin,thin)
     ndraws += 1
-    vals = _question_values(fit,d,plan.questions,plan.estimators)
+    vals = answers(d)
     for j in 1:n
       x = vals[j]
       ismissing(x) && continue

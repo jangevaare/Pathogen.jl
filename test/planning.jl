@@ -13,6 +13,7 @@ using SparseArrays
   plan = sampling_plan(fit,ever,infectious,count,date)
   @test plan.strategy === :conditional
   @test plan.estimators == [:conditional,:conditional,:draw,:draw]
+  @test Pathogen._question_groups(fit,plan.questions,plan.estimators) == [[1,2],[3],[4]]
   @test first(plan.moves) isa ConditionalPath
   @test occursin("conditional",sprint(show,plan))
   @test_throws ArgumentError sampling_plan(fit;strategy=:dates)
@@ -107,6 +108,12 @@ end
     start!(rng,fit;history=h)
     firstdraw = posterior_estimates(fit,plan;burnin=0)
     @test firstdraw.estimate ≈ [1.,0.6/1.4,0.6]
+    origins = sampling_plan(fit,source,InferenceQuestion(:source,3,0),
+                             InferenceQuestion(:source,3,1),InferenceQuestion(:source,3,1;episode=2))
+    @test Pathogen._question_groups(fit,origins.questions,origins.estimators) == [[1,2,3],[4]]
+    answers = question_draws(fit,origins;burnin=0)
+    @test answers.value[1:3] ≈ [0.6,0.2,0.6]/1.4
+    @test ismissing(answers.value[4])
     if family === ILM
       @test_throws ArgumentError sampling_plan(fit,InferenceQuestion(:source,3,2;estimator=:draw))
     end
@@ -141,6 +148,37 @@ end
   legacy = EpidemicModel(TNILM,g,pop,states,t,rates;conditioning=:legacy)
   @test sampling_plan(MCMC(legacy)).strategy === :dates
   @test_throws ArgumentError sampling_plan(MCMC(legacy);strategy=:forward)
+end
+
+@testset "Only reuse status answers across draws with fixed inputs" begin
+  g, t = DiseaseGraph(:SIS), (0.,1.)
+  calls = Ref(0)
+  rate(p,pop,i,states,k) = (calls[] += 1; p.beta)
+  m = EpidemicModel(ILM,g,Population(DataFrame(id=[1])),[:S],t,(acquire=rate,recover=.5))
+  q = (InferenceQuestion(:ever,1),InferenceQuestion(:infectious,1))
+  h = History(g,m.initial,t)
+  rng = StableRNG(125)
+  fit = MCMC(m;parameters=(beta=.4,))
+  start!(rng,fit,2;history=h)
+  iterate!(rng,fit,3)
+  calls[] = 0
+  exact = conditional_status(fit,first(fit.markov_chains).current,1)
+  one = calls[]
+  calls[] = 0
+  out = posterior_estimates(fit,sampling_plan(fit,q...))
+  @test out.estimate ≈ [exact.ever,exact.infectious]
+  @test calls[] == one > 0
+
+  varied = MCMC(m;parameters=(beta=.4,),priors=(beta=Gamma(2.,1.),))
+  for beta in (.4,1.)
+    start!(rng,varied;history=h,parameters=(beta=beta,))
+  end
+  qs = (q...,InferenceQuestion(:ever,1;time=.25))
+  data = question_draws(varied,sampling_plan(varied,qs...);burnin=0)
+  for (chain,beta) in enumerate((.4,1.))
+    @test data.value[data.chain.==chain] ≈
+      [1-exp(-beta),beta/(beta+.5)*(1-exp(-beta-.5)),1-exp(-beta*.25)]
+  end
 end
 
 @testset "Plan a one-pass SIR analysis" begin
