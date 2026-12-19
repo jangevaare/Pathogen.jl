@@ -424,9 +424,20 @@ function _fixed_rate_inputs(spec,p)
   return q
 end
 
-function _prepare_statistics(models, h, p, backend=:auto, blocksize=32, maxbytes=64*1024^2)
+function _prepare_statistics(models, h, p, backend=:auto, blocksize=192, maxbytes=64*1024^2)
   d = _RateStatistics(length(models), length(h.events))
+  n = length(h.initial)
+  # For short paths the two initial matrix products can dominate. Try
+  # batching only when there are enough events to amortize that work.
+  batch = backend === :auto && n >= 256 && length(h.events) >= cld(n,4)
   for b in eachindex(models)
+    if batch && any(r -> r isa SourceRates,values(models[b].rates))
+      _static_rates!(d,b,models[b],h,:blocks,blocksize,maxbytes) && continue
+      # A correction can lose precision partway through a block. The
+      # single-event calculation starts with a completely clean row.
+      d.first[b] = d.exposure[b] = 0.0
+      fill!(view(d.hazard,b,:),0.0)
+    end
     if backend !== :table && _static_rates!(d,b,models[b],h,backend,blocksize,maxbytes)
       continue
     end
@@ -440,7 +451,7 @@ end
 
 """
     prepare_rates(model, history, parameters=NamedTuple(); sources=nothing,
-                  backend=:auto, blocksize=32, maxbytes=64*1024^2)
+                  backend=:auto, blocksize=192, maxbytes=64*1024^2)
 
 Prepare the epidemic log density on one history. Evaluate the result as
 `plan(p)` at many positive values of the named [`RateFormula`](@ref)
@@ -450,13 +461,15 @@ them out. Supply links for PhyloILM. Add any genetic, observation and
 parameter-prior terms separately. [`replay`](@ref) computes the full target.
 
 Use `backend=:table` for the general event table. The default `:auto`
-uses durations for static individual rates and an event loop for dense
-Float64 matrices. Request `:blocks` for matrix products followed by exact
-within-block corrections on dense, zero-diagonal matrices. A block holds
-up to `blocksize` events. No event time is rounded. `maxbytes` limits the
-additional dense layout or batch buffers. Other terms, unsafe differences
-and batches over budget fall back to the event table. Inspect
-`plan.backends` for the calculation used for each monomial.
+uses durations for static individual rates. For static dense Float64
+matrices it tries `:blocks` when there are at least 256 people and one
+event per four people. This heuristic can be overridden. A zero diagonal
+allows matrix products followed by exact corrections within blocks of up
+to `blocksize` events. No event time is rounded. Otherwise `:auto` tries
+`:events`, which updates pressure at each jump. `maxbytes` limits extra
+dense layout or batch buffers. The general event table handles unsupported
+terms or unsafe cancellation. Inspect `plan.backends` for the calculation
+used for each monomial.
 
 Use constants, stored vectors or matrices, factored rates or declared
 local coefficients. Parameters read by a coefficient must be distinct
@@ -468,7 +481,7 @@ the network prior or coefficient inputs. Ordinary replay also allows
 zero parameter values and general Julia callbacks.
 """
 function prepare_rates(m::EpidemicModel{M}, h::History, p=NamedTuple();
-                       sources=nothing, backend::Symbol=:auto, blocksize::Integer=32,
+                       sources=nothing, backend::Symbol=:auto, blocksize::Integer=192,
                        maxbytes::Integer=64*1024^2) where M
   backend in (:auto,:table,:events,:blocks) ||
     throw(ArgumentError("Use :auto, :table, :events or :blocks"))

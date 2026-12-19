@@ -110,3 +110,29 @@ end
     end
   end
 end
+
+@testset "Automatic batching and a clean retry after a partial block" begin
+  n = 256
+  g = DiseaseGraph(:SIS)
+  initial = [i <= n÷2 ? :I : :S for i in 1:n]
+  pop = Population(DataFrame(id=1:n))
+  jumps = [Event(1,129,:acquire,0.01),Event(2,1,:recover,0.02)]
+  append!(jumps,[Event(i,127+i,:acquire,0.01i) for i in 3:64])
+  h = History(g,initial,(0.,1.),jumps)
+  p = (contact=0.2,)
+  for dominant in (false,true)
+    W = fill(1/n,n,n)
+    W[diagind(W)] .= 0.
+    # Recipient 130 loses most of its pressure at the second event.
+    dominant && (W[1,130] = 100.)
+    m = EpidemicModel(ILM,g,pop,initial,(0.,1.),
+          (acquire=SourceRates(0.1,RateFormula(:contact)*W), recover=0.8);
+          conditioning=:legacy)
+    automatic = prepare_rates(m,h)
+    @test (dominant ? :events : :blocks) in automatic.backends
+    @test automatic(p) ≈ replay(m,h,p).epidemic
+    small = prepare_rates(m,h;maxbytes=0)
+    @test :events in small.backends
+    @test small(p) ≈ automatic(p)
+  end
+end
