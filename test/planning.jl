@@ -204,6 +204,14 @@ end
   @test_throws ArgumentError sampling_plan(fit;strategy=:course,reversals=1)
   @test plan.strategy === :sir
   @test first(plan.moves).reversals == 2
+  zero_risk = RiskFunctions{SIR}((p,pop,i)->0.,constant,(p,pop,i,j)->0.,constant,constant)
+  impossible = MCMC(obs,EventExtents{SIR}(1.,2.),pop,[:I,:S,:S],zero_risk,priors)
+  for n in (1,2)
+    @test_throws Pathogen.StartExhausted start!(StableRNG(1),impossible,n;
+                                               attempts=2,distributed=false,progress=false)
+    @test isempty(impossible.markov_chains)
+  end
+  @test_throws ArgumentError start!(impossible;attempts=0,progress=false)
   localplan = sampling_plan(fit,InferenceQuestion(:order,2,3);strategy=:focused)
   @test last(localplan.options.extra_moves).pair == (2,3)
   @test localplan.options.extra_moves[4].width ≈ first(localplan.moves)/5
