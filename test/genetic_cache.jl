@@ -251,6 +251,28 @@ end
     @test isapprox(streaming, reference; rtol=1e-13)
   end
 
+  # Repeated columns should still fit when each retained matrix has
+  # room for just one distinct pattern. Use ambiguity codes as well.
+  repeated = NodeRNA(2 => RNASeq("A"^128), 3 => RNASeq("N"^128), 4 => RNASeq("G"^128))
+  leaves = Dict(k => k for k in keys(repeated))
+  part = (tree=tree, leaves=leaves)
+  cache = Pathogen._GeneticCache(; bytes_per_frame=per_site)
+  single = NodeRNA(2 => RNASeq("A"), 3 => RNASeq("N"), 4 => RNASeq("G"))
+  expected = 128 * Pathogen._sequence_loglikelihood(tree, substitution, single)
+  @test Pathogen._partial_genetic_score!(cache, [part], substitution, repeated) ≈ expected
+  patterns = cache.proposed.components[2].patterns
+  @test patterns.representatives == [1]
+  @test patterns.multiplicities == [128]
+  @test Pathogen._sequence_loglikelihood(tree, substitution, repeated; matrix_bytes=0) ≈ expected
+  @test Pathogen._genetic_patterns(patterns.ids, repeated, patterns, 1) === patterns
+  @test Pathogen._genetic_patterns(patterns.ids, repeated, patterns, 0) === nothing
+  Pathogen._finish_genetic_proposal!(cache, true)
+  repeated[3] = RNASeq("N"^127 * "C")
+  fresh = Pathogen._sequence_loglikelihood(tree, substitution, repeated)
+  @test Pathogen._partial_genetic_score!(cache, [part], substitution, repeated) ≈ fresh
+  @test isempty(cache.proposed.components)
+  @test Pathogen._sequence_loglikelihood(tree, substitution, repeated; matrix_bytes=0) ≈ fresh
+
   empty_alignment = NodeRNA(id => RNASeq("") for id in keys(sequences))
   @test Pathogen._sequence_loglikelihood(tree, substitution, empty_alignment; matrix_bytes=0) == 0.0
   unequal = copy(sequences)

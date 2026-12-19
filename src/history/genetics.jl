@@ -406,20 +406,25 @@ function _sequence_loglikelihood_batched(tree, model, data::Dict{Int64,T}, nsite
     length(data[id]) == nsites || throw(DimensionMismatch("Leaf sequences must have equal lengths"))
     leaf_data[id] = data[id]
   end
-  full = nsites - rem(nsites, width)
-  result = _sequence_block_scores(tree, model, leaf_data, 1:width:full, width)
-  return full == nsites ? result :
-    result + _sequence_block_scores(tree, model, leaf_data, (full + 1,), nsites - full)
-end
-
-function _sequence_block_scores(tree, model, data::Dict{Int64,T}, starts, width) where T
-  block = Dict{Int64,T}(id => T(falses(4, width)) for id in keys(data))
-  work = PhyloModels.LikelihoodWorkspace(tree, block; compress=false)
-  result = 0.0
-  for start in starts
-    for (id, sequence) in block
-      copyto!(sequence.data, 1, data[id].data, 4 * (start - 1) + 1, 4 * width)
+  rows = BitMatrix[s.data for s in values(leaf_data)]
+  start, result = 1, 0.0
+  block = Dict{Int64,T}()
+  work = nothing
+  while start <= nsites
+    columns, counts, start = _pattern_block(rows, start, width)
+    n = length(columns)
+    if work === nothing || length(work.multiplicities) != n
+      block = Dict{Int64,T}(id => T(falses(4, n)) for id in keys(leaf_data))
+      work = PhyloModels.LikelihoodWorkspace(tree, block; compress=false)
     end
+    for (id, sequence) in block
+      source = leaf_data[id].data
+      for j in 1:n, k in 1:4
+        sequence.data[k, j] = source[k, columns[j]]
+      end
+    end
+    # Both ordinary pruning and the log-space retry use these counts.
+    copyto!(work.multiplicities, counts)
     result += _sequence_loglikelihood!(work, model, block)
   end
   return result

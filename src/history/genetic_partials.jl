@@ -60,18 +60,47 @@ _cacheable_substitution(model) =
   parentmodule(typeof(model)) === PhyloModels.SubstitutionModels &&
   isbitstype(typeof(model))
 
-function _genetic_patterns(ids, sequences, previous, maxsites)
+# Retain at most one key per distinct pattern in the current block.
+# Ambiguities and gaps are four base flags, just as in ordinary pruning.
+# A million identical columns need one column of conditional probabilities.
+function _pattern_block(rows, start, width)
+  key = falses(4 * length(rows))
+  patterns = Dict{BitVector,Int}()
+  representatives = Int[]
+  counts = Int[]
+  stop = size(first(rows), 2)
+  for site in start:stop
+    for (i, bases) in enumerate(rows), k in 1:4
+      key[4*(i-1) + k] = bases[k, site]
+    end
+    index = get(patterns, key, 0)
+    if iszero(index)
+      length(counts) < width || return representatives, counts, site
+      push!(representatives, site)
+      push!(counts, 0)
+      index = length(counts)
+      patterns[copy(key)] = index
+    end
+    counts[index] += 1
+  end
+  return representatives, counts, stop + 1
+end
+
+function _genetic_patterns(ids, sequences, previous, maxpatterns)
   nsites = length(sequences[first(ids)])
-  # Each site can have a distinct pattern. Check before grouping columns
-  # or copying their bases into a retained alignment.
-  nsites <= maxsites || return nothing
+  nsites > 0 && maxpatterns < 1 && return nothing
   rows = BitMatrix[sequences[id].data for id in ids]
   all(row -> size(row, 2) == nsites, rows) ||
     throw(DimensionMismatch("Leaf sequences must have equal lengths"))
   if previous !== nothing && previous.ids == ids && previous.bases == rows
-    return previous
+    return length(previous.representatives) <= maxpatterns ? previous : nothing
   end
-  representatives, _, multiplicities = PhyloModels._site_patterns(ids, sequences, nsites)
+  if nsites <= maxpatterns
+    representatives, _, multiplicities = PhyloModels._site_patterns(ids, sequences, nsites)
+  else
+    representatives, multiplicities, next = _pattern_block(rows, 1, maxpatterns)
+    next > nsites || return nothing
+  end
   return _GeneticPatterns(ids, copy.(rows), representatives, multiplicities)
 end
 
@@ -170,13 +199,18 @@ function _partial_genetic_score!(cache, trees, substitution, sequences)
   candidate = _GeneticFrame(substitution, Dict{Int,_GeneticComponent}())
   previous = cache.accepted
   remaining = cache.bytes_per_frame
+  alignment_bytes = _GENETIC_MATRIX_BYTES
   result = 0.0
   for part in trees
     ids = sort!(collect(keys(part.leaves)))
     old = previous === nothing ? nothing : get(previous.components, first(ids), nothing)
     bytes_per_site = 4 * sizeof(Float64) * length(part.tree.nodes)
-    patterns = _genetic_patterns(ids, sequences, old === nothing ? nothing : old.patterns,
-                                 div(remaining, bytes_per_site))
+    # A compressed alignment may have many more columns than patterns.
+    # Bound the separate base snapshots used to detect sequence edits.
+    nbytes = sum(8 * cld(length(sequences[id].data), 64) for id in ids)
+    patterns = nbytes > alignment_bytes ? nothing :
+      _genetic_patterns(ids, sequences, old === nothing ? nothing : old.patterns,
+                        div(remaining, bytes_per_site))
     component = nothing
     if patterns !== nothing
       reusable = old !== nothing && patterns === old.patterns && previous.model === substitution
@@ -189,6 +223,7 @@ function _partial_genetic_score!(cache, trees, substitution, sequences)
       result += _sequence_loglikelihood(part.tree, substitution, leaves; matrix_bytes=cache.bytes_per_frame)
     else
       remaining -= bytes_per_site * length(patterns.representatives)
+      alignment_bytes -= nbytes
       candidate.components[first(ids)] = component
       result += component.score
     end
