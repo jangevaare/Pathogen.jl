@@ -171,6 +171,18 @@ function _start_parameters(rng, problem, overrides, disperse)
   return p
 end
 
+# Revisit every event, observation, parent and sequence from the initial
+# conditions, without using any proposal workspace. For large static data
+# an event table avoids scanning the entire pair matrix after every jump.
+# Check callbacks with the unmodified, direct evaluation even if declared.
+function _fresh_history_score(problem,draw)
+  m, h = problem.model, draw.history
+  table = length(m.initial) >= 128 && length(h.events) >= 64 &&
+          all(r -> _declared_feature(r,false),values(m.rates))
+  return replay(m,h,draw.parameters; sources=draw.sources,law=problem.law,
+                data=problem.data,priors=problem.priors,incremental=table)
+end
+
 function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, history, parameters, attempts, initializer, sources) where M
   m = problem.model
   work = LikelihoodWorkspace(m)
@@ -232,8 +244,7 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
       end
     end
     # Always validate the start independently of any proposal scratch.
-    check = replay(m, draw.history, p; sources=draw.sources, law=problem.law,
-                   data=problem.data, priors=problem.priors)
+    check = _fresh_history_score(problem,draw)
     isfinite(sum(check)) || error("Initialization returned an unsupported state")
     state = HistoryDraw(draw.history, p, draw.sources, check)
     return _chain(DiseaseGraph, M, state, rng, _ParameterBlocks())
@@ -404,11 +415,11 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
       state = _apply_step(rng, step, problem, state, work, interval)
     end
     # Limit rounding drift from local differences. Use the absolute sweep
-    # so splitting a run never changes its numerical path.
-    if (mc.iterations + 1) % 256 == 0 && _has_local_rates(problem.model)
+    # so splitting a run never changes its numerical path. On a fully
+    # observed history parameter updates use absolute scores throughout.
+    if (mc.iterations + 1) % 256 == 0 && !isempty(problem.hidden) && _has_local_rates(problem.model)
       work.profile = nothing
-      score = replay(original.model, state.history, state.parameters; sources=state.sources,
-                     law=problem.law, data=problem.data, priors=problem.priors)
+      score = _fresh_history_score(original,state)
       isfinite(sum(score)) || error("The current history has no support under full replay")
       state = HistoryDraw(state.history, state.parameters, state.sources, score)
     end

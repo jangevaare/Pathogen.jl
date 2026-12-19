@@ -1,10 +1,12 @@
 # Separate the monomials chosen by the user from their coefficients.
 # Opaque callbacks still work with simulation and ordinary likelihoods.
-_declared_feature(x) = x isa Union{Real, AbstractMatrix, AbstractVector}
-_declared_feature(x::LocalRate{<:_DeclaredRate}) = x.f.parameters !== nothing
-_declared_feature(x::RateFormula) = all(t -> _declared_feature(t.coefficient), x.terms)
-_declared_feature(x::SourceRates) = _declared_feature(x.external) && _declared_feature(x.pair)
-_declared_feature(x::FactorizedRates) = _declared_feature(x.recipient) && _declared_feature(x.source)
+_declared_feature(x,callbacks=true) = x isa Union{Real, AbstractMatrix, AbstractVector}
+_declared_feature(x::LocalRate{<:_DeclaredRate},callbacks=true) = callbacks && x.f.parameters !== nothing
+_declared_feature(x::RateFormula,callbacks=true) = all(t -> _declared_feature(t.coefficient,callbacks), x.terms)
+_declared_feature(x::SourceRates,callbacks=true) =
+  _declared_feature(x.external,callbacks) && _declared_feature(x.pair,callbacks)
+_declared_feature(x::FactorizedRates,callbacks=true) =
+  _declared_feature(x.recipient,callbacks) && _declared_feature(x.source,callbacks)
 
 function _register_rate!(powers, inputs, x)
   x isa LocalRate && union!(inputs, x.f.parameters)
@@ -119,6 +121,7 @@ end
 _RateStatistics(n,k) = _RateStatistics(zeros(n), zeros(n), zeros(n,k), fill(:table,n))
 
 function _record_rates!(d, b, m, h, p)
+  m.conditioning === :legacy && isempty(h.events) && return
   work = LikelihoodWorkspace(m)
   table = _configure!(work.updates, m)
   states = work.states

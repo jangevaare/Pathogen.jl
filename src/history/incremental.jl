@@ -344,6 +344,9 @@ end
 # Incremental replay has no dependency on previously accepted path scores.
 # Build anew at each period boundary and whenever parameters change.
 function _sweep_logdensity!(work, m, h, p, table; record=nothing, score=true)
+  if h isa History && m.conditioning === :legacy && isempty(h.events)
+    return 0.0
+  end
   _reset!(work, m)
   states = work.states
   time, stop = m.window
@@ -376,6 +379,11 @@ function _sweep_logdensity!(work, m, h, p, table; record=nothing, score=true)
     end
     first_jump = false
     time = e.time
+    # The final event can leave the graph in a state whose outgoing
+    # rates have no role in this history. Keep tied predecessors intact.
+    if h isa History && (m.conditioning === :legacy || time == stop) && e.id == last(h.events).id
+      return ll
+    end
     _table_jump!(table, m, p, states, period, i, m.graph.transitions[k])
   end
   m.conditioning === :legacy && return ll
