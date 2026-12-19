@@ -380,11 +380,52 @@ function _logspace_pruning!(work, model, frequencies)
   return sum(work.multiplicities[j] * _logdot4(prior, root, j) for j in axes(root, 2))
 end
 
-_sequence_loglikelihood(::Nothing, model, ::Nothing) = -Inf
+_sequence_loglikelihood(::Nothing, model, ::Nothing; matrix_bytes=_GENETIC_MATRIX_BYTES) = -Inf
 
-function _sequence_loglikelihood(tree, substitution, data)
+function _sequence_loglikelihood(tree, substitution, data; matrix_bytes=_GENETIC_MATRIX_BYTES)
   model = _BranchModel(substitution)
+  leaf = findfirst(node -> isempty(node.out), tree.nodes)
+  if leaf !== nothing && haskey(data, leaf)
+    nsites = length(data[leaf])
+    # Include one scratch column per site for versions of PhyloModels
+    # that store it. A single site sets the minimum working size.
+    width = max(1, div(matrix_bytes, 4 * sizeof(Float64) * (length(tree.nodes) + 1)))
+    if nsites > width
+      return _sequence_loglikelihood_batched(tree, model, data, nsites, width)
+    end
+  end
   work = PhyloModels.LikelihoodWorkspace(tree, data)
+  return _sequence_loglikelihood!(work, model, data)
+end
+
+function _sequence_loglikelihood_batched(tree, model, data::Dict{Int64,T}, nsites, width) where T
+  leaf_data = Dict{Int64,T}()
+  for (id, node) in tree.nodes
+    isempty(node.out) || continue
+    haskey(data, id) || error("Some leaves are missing sequence data")
+    length(data[id]) == nsites || throw(DimensionMismatch("Leaf sequences must have equal lengths"))
+    leaf_data[id] = data[id]
+  end
+  full = nsites - rem(nsites, width)
+  result = _sequence_block_scores(tree, model, leaf_data, 1:width:full, width)
+  return full == nsites ? result :
+    result + _sequence_block_scores(tree, model, leaf_data, (full + 1,), nsites - full)
+end
+
+function _sequence_block_scores(tree, model, data::Dict{Int64,T}, starts, width) where T
+  block = Dict{Int64,T}(id => T(falses(4, width)) for id in keys(data))
+  work = PhyloModels.LikelihoodWorkspace(tree, block; compress=false)
+  result = 0.0
+  for start in starts
+    for (id, sequence) in block
+      copyto!(sequence.data, 1, data[id].data, 4 * (start - 1) + 1, 4 * width)
+    end
+    result += _sequence_loglikelihood!(work, model, block)
+  end
+  return result
+end
+
+function _sequence_loglikelihood!(work, model, data)
   score = PhyloModels.loglikelihood!(work, model, data)
   # A long alignment can have a very negative total even when every
   # individual site is represented accurately. Check pattern by pattern.

@@ -33,7 +33,8 @@ end
 
 # Two frames can coexist during a proposal. The limit covers the conditional
 # matrices, with separate storage for the alignment, genealogy and scratch.
-_GeneticCache(; bytes_per_frame=64 * 1024^2) = _GeneticCache(nothing, nothing, false, bytes_per_frame)
+const _GENETIC_MATRIX_BYTES = 64 * 1024^2
+_GeneticCache(; bytes_per_frame=_GENETIC_MATRIX_BYTES) = _GeneticCache(nothing, nothing, false, bytes_per_frame)
 
 _start_genetic_proposal!(::Nothing) = nothing
 function _start_genetic_proposal!(cache::_GeneticCache)
@@ -59,9 +60,12 @@ _cacheable_substitution(model) =
   parentmodule(typeof(model)) === PhyloModels.SubstitutionModels &&
   isbitstype(typeof(model))
 
-function _genetic_patterns(ids, sequences, previous)
+function _genetic_patterns(ids, sequences, previous, maxsites)
+  nsites = length(sequences[first(ids)])
+  # Each site can have a distinct pattern. Check before grouping columns
+  # or copying their bases into a retained alignment.
+  nsites <= maxsites || return nothing
   rows = BitMatrix[sequences[id].data for id in ids]
-  nsites = size(first(rows), 2)
   all(row -> size(row, 2) == nsites, rows) ||
     throw(DimensionMismatch("Leaf sequences must have equal lengths"))
   if previous !== nothing && previous.ids == ids && previous.bases == rows
@@ -170,20 +174,21 @@ function _partial_genetic_score!(cache, trees, substitution, sequences)
   for part in trees
     ids = sort!(collect(keys(part.leaves)))
     old = previous === nothing ? nothing : get(previous.components, first(ids), nothing)
-    patterns = _genetic_patterns(ids, sequences, old === nothing ? nothing : old.patterns)
-    n = length(part.tree.nodes)
-    npatterns = length(patterns.representatives)
+    bytes_per_site = 4 * sizeof(Float64) * length(part.tree.nodes)
+    patterns = _genetic_patterns(ids, sequences, old === nothing ? nothing : old.patterns,
+                                 div(remaining, bytes_per_site))
     component = nothing
-    if npatterns <= div(remaining, 4 * sizeof(Float64) * n)
-      remaining -= 4 * sizeof(Float64) * n * npatterns
+    if patterns !== nothing
       reusable = old !== nothing && patterns === old.patterns && previous.model === substitution
       component = _genetic_component(part, _BranchModel(substitution), patterns, reusable ? old : nothing)
     end
     if component === nothing
-      # Keep the full evaluator's log-space handling of small or zero
-      # probabilities. Oversize components also take the full route.
-      result += _sequence_loglikelihood(part.tree, substitution, _leaf_sequences(part, sequences))
+      # The full evaluator handles oversize components in site blocks
+      # and switches to log space for small or zero probabilities.
+      leaves = _leaf_sequences(part, sequences)
+      result += _sequence_loglikelihood(part.tree, substitution, leaves; matrix_bytes=cache.bytes_per_frame)
     else
+      remaining -= bytes_per_site * length(patterns.representatives)
       candidate.components[first(ids)] = component
       result += component.score
     end

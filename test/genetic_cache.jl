@@ -218,13 +218,52 @@ Pathogen.PhyloModels._Ï€(model::GeneticCacheTestModel) = Pathogen.PhyloModels._Ï
   for i in 1:160
     Pathogen._append_tree_branch!(tree, 1, 0.01)
     leaves[i] = i + 1
-    sequences[i] = DNASeq(("AA", "CC", "GG", "TT")[mod1(i, 4)])
+    sequences[i] = DNASeq(("AAAAA", "ACACC", "AGAGG", "ATATT")[mod1(i, 4)])
   end
   part = (tree=tree, leaves=leaves)
-  reference = Pathogen._sequence_loglikelihood(tree, JC69(0.1), Pathogen._leaf_sequences(part, sequences))
+  data = Pathogen._leaf_sequences(part, sequences)
+  reference = Pathogen._sequence_loglikelihood(tree, JC69(0.1), data)
   @test isfinite(reference)
-  @test Pathogen._partial_genetic_score!(cache, [part], JC69(0.1), sequences) == reference
+  budget = 2 * 4 * sizeof(Float64) * (length(tree.nodes) + 1)
+  @test isapprox(Pathogen._sequence_loglikelihood(tree, JC69(0.1), data; matrix_bytes=budget),
+                 reference; rtol=1e-13)
+  @test isapprox(Pathogen._partial_genetic_score!(cache, [part], JC69(0.1), sequences),
+                 reference; rtol=1e-13)
   @test isempty(cache.proposed.components)
+end
+
+@testset "Full pruning in bounded blocks" begin
+  tree = Tree()
+  addnode!(tree)
+  for distance in (0.2, 0.1, 0.3)
+    Pathogen._append_tree_branch!(tree, 1, distance)
+  end
+  sequences = NodeRNA(2 => RNASeq("ACGUNACGUAC"), 3 => RNASeq("AGUGAAGUGAC"),
+                      4 => RNASeq("ACNGAACNGAC"))
+  substitution = F81(0.3, 0.35, 0.15, 0.3, 0.2)
+  reference = Pathogen._sequence_loglikelihood(tree, substitution, sequences)
+  @test isfinite(reference)
+  # One-site blocks, several full blocks plus a short final block, and a
+  # single block are all independent calculations on the same alignment.
+  per_site = 4 * sizeof(Float64) * (length(tree.nodes) + 1)
+  for sites in (0, 1, 2, 3, 5, 20)
+    streaming = Pathogen._sequence_loglikelihood(tree, substitution, sequences; matrix_bytes=sites * per_site)
+    @test isapprox(streaming, reference; rtol=1e-13)
+  end
+
+  empty_alignment = NodeRNA(id => RNASeq("") for id in keys(sequences))
+  @test Pathogen._sequence_loglikelihood(tree, substitution, empty_alignment; matrix_bytes=0) == 0.0
+  unequal = copy(sequences)
+  unequal[3] = RNASeq("ACGU")
+  @test_throws DimensionMismatch Pathogen._sequence_loglikelihood(tree, substitution, unequal; matrix_bytes=0)
+
+  # An impossible site near the end of a batched alignment retains zero support.
+  tied_tree = Tree()
+  addnode!(tied_tree)
+  Pathogen._append_tree_branch!(tied_tree, 1, 0.0)
+  Pathogen._append_tree_branch!(tied_tree, 1, 0.0)
+  contradicted = NodeDNA(2 => DNASeq("CCCCA"), 3 => DNASeq("CCCCC"))
+  @test Pathogen._sequence_loglikelihood(tied_tree, JC69(0.1), contradicted; matrix_bytes=per_site) == -Inf
 end
 
 @testset "Partial likelihoods in one-pass inference" begin
