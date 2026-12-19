@@ -97,6 +97,7 @@ function _direct_domain(problem,spec)
   for k in spec.variables
     haskey(problem.parameters,k) || return false
     x = getproperty(problem.parameters,k)
+    x isa Real && iszero(x) && !haskey(problem.priors,k) && continue
     x isa Real && 2.0^-144 <= x <= 2.0^144 || return false
     if haskey(problem.priors,k)
       d = getproperty(problem.priors,k)
@@ -125,7 +126,7 @@ function _direct_blocks(problem,notes)
   # avoids relying on the current history to remove a mixed log term.
   all(row -> length(row) <= 1,spec.powers) || return steps
   if !_direct_domain(problem,spec)
-    push!(notes,"A fixed zero, prior or rate scale needs a general parameter update.")
+    push!(notes,"A prior or rate scale needs a general parameter update.")
     return steps
   end
   candidates = Symbol[k for k in keys(priors)
@@ -134,6 +135,9 @@ function _direct_blocks(problem,notes)
   rows = map(values(m.rates)) do r
     powers = Tuple[]
     _possible_powers!(powers,r)
+    # Fixed parameters cannot change between starts. A rate with a
+    # prior might leave zero on its very first update.
+    filter!(row -> !any(k -> !haskey(priors,k) && iszero(getproperty(problem.parameters,k)),row), powers)
     powers
   end
   for k in copy(candidates)

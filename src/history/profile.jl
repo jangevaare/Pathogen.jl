@@ -15,7 +15,9 @@ end
 _has_formula(r) = r isa RateFormula
 _has_formula(r::SourceRates) = _has_formula(r.external) || _has_formula(r.pair)
 _has_formula(r::FactorizedRates) = _has_formula(r.recipient) || _has_formula(r.source)
-_positive_inputs(keys,p) = all(k -> 0.0 < getproperty(p,k) < Inf, keys)
+# Fall back to ordinary replay before treating a converted, rounded
+# input as zero. Its transition might never be reached on this path.
+_positive_inputs(keys,p) = all(k -> 0.0 < Float64(getproperty(p,k)) < Inf, keys)
 
 function _same_coefficients(fixed,p)
   q = _project_rate(p,keys(fixed))

@@ -52,7 +52,7 @@ end
 # ordinary replay. For callbacks check only values on eligible pairs.
 function _basis_value(x)
   y = Float64(x)
-  (iszero(y) || 2.0^-144 <= y <= 2.0^144) || throw(_UnstableRates())
+  (iszero(x) || 2.0^-144 <= y <= 2.0^144) || throw(_UnstableRates())
   return y
 end
 _basis_feature(x::Real) = _basis_value(x)
@@ -348,7 +348,7 @@ function _rate_input(plan, p; allowzero=false)
   q = _project_rate(p, keys(plan.fixed))
   typeof(q) === typeof(plan.fixed) && isequal(q, plan.fixed) ||
     throw(ArgumentError("A feature parameter changed. Prepare rates again."))
-  x = Float64[getproperty(p,k) for k in plan.variables]
+  x = Float64[_checked_rate(getproperty(p,k)) for k in plan.variables]
   all(v -> 0.0 < v < Inf || (allowzero && iszero(v)), x) ||
     throw(DomainError(x, allowzero ? "Rates must be finite and nonnegative" :
                                     "Prepared parameters must be finite and positive"))
@@ -357,7 +357,15 @@ end
 
 function _monomials(plan,x,degree=nothing)
   q = ones(length(plan.exposure))
+  haszero = degree !== nothing && any(iszero,x)
   @inbounds for k in eachindex(q)
+    # A positive factor outside a conditional block contributes a
+    # constant. A zero multiplier removes the term altogether, even
+    # when that term would mix powers of the selected parameters.
+    if haszero && any(j -> iszero(x[j]) && plan.powers[j,k] > 0, eachindex(x))
+      q[k] = 0.0
+      continue
+    end
     degree === nothing || degree[k] > 0 || continue
     for j in eachindex(x)
       power = plan.powers[j,k]

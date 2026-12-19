@@ -96,6 +96,19 @@ end
   source = InferenceQuestion(:source,3,2)
   parameter = InferenceQuestion(:parameter,:beta)
   rng = StableRNG(402)
+  # Two equivalent descriptions of exposure must both allow linked
+  # dates and the direct pair update, even with fixed reporting delays.
+  reports = DelayedReports([:acquire],Dict(2=>[(0.,2.)]);delay=Uniform(0.,1.))
+  law = IndependentObservations(VisitSchedule([(3,2.)]),reports)
+  for contact in (sparse(W)*RateFormula(:beta), FactorizedRates(1.,RateFormula(:beta)))
+    parts = SourceRates(RateFormula(:ext),contact;candidates=[[2,3],[1,3],[1,2]])
+    model = EpidemicModel(ILM,g,pop,states,t,(acquire=parts,recover=rates.recover))
+    panel = MCMC(model,law,([true],[Report(2,0.5)]);priors=priors,parameters=p)
+    plan = sampling_plan(panel,order)
+    @test plan.strategy === :linked
+    @test count(x -> x isa RateGibbs,plan.moves) == 2
+    @test prepare_rates(model,h)(p) ≈ replay(model,h,p).epidemic
+  end
   for family in (ILM,TNILM)
     m = EpidemicModel(family,g,pop,states,t,rates)
     fit = MCMC(m;hidden=[2,3],priors=priors,parameters=p)
@@ -199,6 +212,8 @@ end
   obs = EventObservations{SIR}([-Inf,2.,3.],[6.,7.,8.])
   fit = MCMC(obs,EventExtents{SIR}(1.,2.),pop,[:I,:S,:S],rf,priors)
   plan = sampling_plan(fit,InferenceQuestion(:order,2,3),InferenceQuestion(:parameter,:ϵ₁))
+  @test_throws ArgumentError sampling_plan(fit,InferenceQuestion(:date,2;episode=2))
+  @test_throws ArgumentError estimate_Rt(fit,0:3,[1.])
   manual = sampling_plan(fit;strategy=:sir,reversals=3,link_rate=1.2)
   @test first(manual.moves).reversals == 3 && first(manual.moves).link_rate == 1.2
   @test_throws ArgumentError sampling_plan(fit;strategy=:course,reversals=1)
@@ -242,7 +257,9 @@ end
   for x in (0.,1.e-80)
     fit = MCMC(m;parameters=(outside=x,gamma=1.),priors=(gamma=Gamma(1.,1.),),hidden=Int[])
     p = sampling_plan(fit,InferenceQuestion(:parameter,:gamma))
-    @test first(p.moves) isa UpdateParameters
+    # A fixed zero removes one risk. A very small but positive rate
+    # still makes the ordinary replay the safer parameter update.
+    @test iszero(x) ? first(p.moves) isa RateGibbs : first(p.moves) isa UpdateParameters
     start!(rng,fit;history=h)
     iterate!(rng,fit,3,p)
     @test all(d -> replay(fit,d) ≈ d.score,first(fit.markov_chains).draws)
@@ -286,6 +303,10 @@ end
   @test plan.strategy === :linked
   @test plan.estimators == [:conditional,:draw]
   @test any(m -> m isa RateGibbs && m.condition_on_network,plan.moves)
+  uncertain_clock = EpidemicModel(PhyloILM,g,pop,initial,t,rates;
+                                  genetics=GeneticData(q -> JC69(q.beta),samples))
+  coupled = MCMC(uncertain_clock;hidden=[2,3],parameters=(outside=.15,beta=.5),priors=priors)
+  @test !any(move -> move isa RateGibbs,sampling_plan(coupled).moves)
   @test last(plan.moves) isa ResampleSources
   start!(rng,fit;history=h)
   iterate!(rng,fit,4,plan)

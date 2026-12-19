@@ -107,8 +107,23 @@ end
     links = sample_sources(rng,weighted,h,p)
     joint = prepare_rates(weighted,h;sources=links)
     @test_throws ArgumentError Pathogen._pair_law(joint,p,priors,step.block)
-    @test first(Pathogen.Distributions.params(Pathogen._scale_law(joint,p,priors,keys(priors)))) ==
-          2+1.5+2+3
+    scale = Pathogen._scale_law(joint,p,priors,keys(priors))
+    @test first(Pathogen.Distributions.params(scale)) == 2+1.5+2+3
+    # Conditioning on the parents introduces normalized weights.
+    # Scaling all rates preserves the conditional source probabilities.
+    c = 2.5
+    q = (x=c*p.x,y=c*p.y,r=c*p.r)
+    base = replay(weighted,h,p;priors=priors,sources=links)
+    changed = replay(weighted,h,q;priors=priors,sources=links)
+    @test changed.source ≈ base.source
+    adjusted = merge(p,(x=1.0,))
+    jointfit = replay(weighted,h,adjusted;sources=links)
+    @test joint(adjusted) ≈ jointfit.epidemic + jointfit.source
+    @test !isapprox(jointfit.source,base.source)
+    @test logpdf(scale,c)-logpdf(scale,1.) ≈ sum(changed)-sum(base)+2log(c)
+    tied = History(graph,initial,window,[Event(1,2,:acquire,1.),Event(2,3,:acquire,1.)];
+                   ties=:course)
+    @test_throws ArgumentError prepare_rates(weighted,tied;sources=links)
   end
 end
 @testset "Large competing counts use bounded rejection, including endpoint modes" begin
@@ -189,6 +204,53 @@ end
   law = Pathogen._pair_law(prepare_rates(model,h),p,(x=prior,z=prior),(:x,:z))
   @test law.rx == law.ry == 1.5
   @test law.u == law.v == [1.]
+end
+
+@testset "A fixed zero does not compete with an unknown rate" begin
+  rng = StableRNG(1927)
+  g, pop = DiseaseGraph(:SIS), Population(DataFrame(id=[1]))
+  h = History(g,[:S],(0.,1.),[Event(1,1,:acquire,.5)])
+  x,y,z = RateFormula(:x),RateFormula(:y),RateFormula(:z)
+  m = EpidemicModel(ILM,g,pop,h.initial,h.window,(acquire=x+y+z,recover=0.))
+  p = (x=.4,y=.6,z=0.)
+  priors = (x=Gamma(2.,1.),y=Gamma(2.,1.))
+  prepared = prepare_rates(m,h)
+  # One event contributes (x+y) exp(-(x+y)/2). Each rate accounts
+  # for half the probability after integrating over the rates.
+  pair = Pathogen._pair_law(prepared,p,priors,(:x,:y))
+  @test pair.a == pair.b == 2.0
+  @test pair.rx == pair.ry == 1.5
+  @test pair.u == pair.v == [1.]
+  scale = Pathogen._scale_law(prepared,p,priors,(:x,:y))
+  @test Pathogen.Distributions.params(scale) == (5.,2/3)
+  for delta in (0.7,1.6)
+    q = (x=delta*p.x,y=delta*p.y,z=0.)
+    difference = sum(replay(m,h,q;priors=priors))-sum(replay(m,h,p;priors=priors))
+    @test difference + log(delta) ≈ logpdf(scale,delta)-logpdf(scale,1.)
+  end
+  nonzero = (x=p.x,y=p.y,z=0.1)
+  @test_throws ArgumentError Pathogen._pair_law(prepared,nonzero,priors,(:x,:y))
+  @test_throws ArgumentError Pathogen._scale_law(prepared,nonzero,priors,(:x,:y))
+  tiny = (x=p.x,y=p.y,z=big"1e-500")
+  @test_throws DomainError Pathogen._pair_law(prepared,tiny,priors,(:x,:y))
+  @test_throws DomainError Pathogen._scale_law(prepared,tiny,priors,(:x,:y))
+  # Recovery is never evaluated on an empty susceptible path.
+  dormant = EpidemicModel(ILM,g,pop,h.initial,h.window,(acquire=x,recover=z))
+  fit = MCMC(dormant;hidden=Int[],parameters=tiny,priors=(x=priors.x,))
+  start!(rng,fit;history=History(g,h.initial,h.window))
+  iterate!(rng,fit,2;moves=(UpdateParameters(),))
+  @test all(d -> replay(fit,d) ≈ d.score, first(fit.markov_chains).draws)
+  fixed = MCMC(m;hidden=Int[],parameters=p,priors=priors)
+  start!(rng,fixed;history=h)
+  step = first(sampling_plan(fixed).moves)
+  @test step isa RateGibbs && step.block == (:x,:y)
+  iterate!(rng,fixed,2;moves=(step,RateScale(:x,:y)))
+  for draw in fixed.markov_chains[1].draws
+    @test draw.parameters.z == 0.0
+    @test draw.score ≈ replay(fixed,draw)
+  end
+  single = EpidemicModel(ILM,g,pop,h.initial,h.window,(acquire=x+z,recover=0.))
+  @test Pathogen.Distributions.params(Pathogen._scale_law(prepare_rates(single,h),(x=1.,z=0.),priors,(:x,))) == (3.,2/3)
 end
 
 @testset "Start an exact rate update at a supported boundary" begin

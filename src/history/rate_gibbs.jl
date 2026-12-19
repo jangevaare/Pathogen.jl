@@ -110,17 +110,18 @@ function _scale_law(plan,p,priors,block)
   # may have just moved far outside the scale of this conditional.
   q = _monomials(plan,x,degree)
   for k in eachindex(q)
-    plan.exposure[k] == 0 && continue
+    (plan.exposure[k] == 0 || q[k] == 0) && continue
     degree[k] <= 1 || throw(ArgumentError("The selected exposure is nonlinear"))
     degree[k] == 1 && (r += _positive_product(q[k],plan.exposure[k]))
   end
   for j in eachindex(plan.signs)
     power = -1
     for k in eachindex(degree)
-      plan.mixed[k,j] == 0 && continue
+      (plan.mixed[k,j] == 0 || q[k] == 0) && continue
       power < 0 && (power = degree[k])
       degree[k] == power || throw(ArgumentError("A log term mixes different powers of the scale"))
     end
+    power >= 0 || throw(_UnstableRates())
     a += plan.signs[j]*power
   end
   0 < a < Inf && 0 < r < Inf || throw(_UnstableRates())
@@ -151,6 +152,7 @@ function _pair_law(plan,p,priors,block)
   dx, dy = view(plan.powers,x,:), view(plan.powers,y,:)
   q = _monomials(plan,inputs,dx .+ dy)
   for k in eachindex(q)
+    q[k] == 0 && continue
     dx[k]+dy[k] <= 1 || throw(ArgumentError("The selected rates are nonlinear"))
     e = _positive_product(plan.exposure[k],q[k])
     rx += dx[k]*e
@@ -399,7 +401,9 @@ function apply_move(rng, move::Union{RateGibbs,RateScale}, problem, draw, work)
       # A common multiplier has no way to leave a boundary face.
       any(k -> iszero(getproperty(p,k)),block) && return _infeasible(work,draw)
       high = maximum(k -> getproperty(p,k), block)
-      map(k -> getproperty(p,k)/high, block)
+      parts = map(k -> getproperty(p,k)/high, block)
+      all(>(0),parts) || throw(_UnstableRates())
+      parts
     end
     unit = merge(p,NamedTuple{block}(direction))
     factor = rand(rng,_scale_law(plan,unit,problem.priors,block))
