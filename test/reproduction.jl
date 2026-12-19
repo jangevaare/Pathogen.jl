@@ -59,6 +59,7 @@ end
   @test estimate_Rt(h,0:4,[1.];sources=links,prehistory=[0]).status[1] === :incompatible
   @test estimate_Rt(h,1:4,[1.];sources=links).pressure == [2.,1.,1.]
   @test estimate_Rt(h,0:4,Uniform(.6,1.1);sources=links).status[1] === :incompatible
+  @test estimate_Rt(h,0:4,Uniform(.5,1.1);sources=links).status[1] === :incompatible
   @test_throws ArgumentError estimate_Rt(h,0:4,Normal();sources=links)
   offspring = cohort_reproduction(h,links,0:4)
   @test offspring.episodes == [2,1,1,0]
@@ -93,6 +94,14 @@ end
   @test length(cohort_reproduction(fit,0:4;burnin=0,by_draw=true).sweep) == 8
   @test estimate_Rt(fit,0:4,[1.];prehistory=[0],burnin=0).status[1] == :incompatible
 
+  marginal = MCMC(EpidemicModel(ILM,g,pop,initial,t,rates))
+  start!(rng,marginal;history=h)
+  z = sample_sources(StableRNG(87),marginal,first(marginal.markov_chains).current)
+  @test isequal(estimate_Rt(StableRNG(87),marginal,0:4,Exponential();burnin=0),
+                estimate_Rt(h,0:4,Exponential();sources=z))
+  @test isequal(cohort_reproduction(StableRNG(87),marginal,0:4;burnin=0),
+                cohort_reproduction(h,z,0:4))
+
   unknown = MCMC(EpidemicModel(ILM,g,pop,initial,t,(acquire=0.1,recover=0.5)))
   start!(rng,unknown;history=h)
   @test_throws ArgumentError estimate_Rt(rng,unknown,0:4,[1.];burnin=0)
@@ -108,4 +117,43 @@ end
   @test known.pressure[1] ≈ exp(-1)-exp(-2)
   @test known.local_cases == [1,0]
   @test cohort_reproduction(h,sources,0:2).offspring == [0,0]
+end
+
+@testset "Reproduction windows respect dates and numerical limits" begin
+  g = DiseaseGraph(SI)
+  a = History(g,fill(:S,3),(0.,.5),[Event(1,1,:infection,.1),Event(2,2,:infection,.2),
+                                   Event(3,3,:infection,.29)])
+  # Only earlier, inferred bin boundaries receive a rounding allowance.
+  for (lag,count) in enumerate([1.,1.,1.])
+    w = [Float64(i==lag) for i in 1:3]
+    r = estimate_Rt(a,.3:.1:.5,w;external=:local)
+    @test r.pressure[1] == count
+  end
+  h = History(g,[:I,:S],(0.,1001.),[Event(1,2,:infection,1000.)])
+  z = [Transmission(EpisodeID(2,1),EpisodeID(1,0))]
+  expired = estimate_Rt(h,[1.,2.,4.],Uniform(0.,1.);sources=z)
+  @test expired.status == [:prior_only,:prior_only]
+  tiny = estimate_Rt(h,[999.,1000.],Exponential(1.);sources=z,prehistory=[0.])
+  @test tiny.status == [:underflow]
+  @test ismissing(tiny.Rt[1])
+  x = estimate_Rt([0],[1.];prehistory=[0],prior=Gamma(1.,1.e155))
+  @test x.sd[1] ≈ 1.e155
+  latent = DiseaseGraph(:SEIRS)
+  h = History(latent,[:S],(0.,3.),[Event(1,1,:acquire,.6),Event(2,1,:progress,1.8)])
+  @test episode_incidence(h,0:3;external=:local).local_cases == [1,0,0]
+  for family in (ILM,TNILM)
+    p = Population(DataFrame(id=1:3))
+    m = EpidemicModel(family,g,p,fill(:S,3),(0.,3.),
+                      (infection=SourceRates(1.,ones(3,3)),))
+    sim = Simulation(m)
+    @test_throws ArgumentError estimate_Rt(sim,0:3,Exponential())
+    @test_throws ArgumentError cohort_reproduction(sim,0:3)
+    simulate!(StableRNG(26),sim)
+    events = episode_incidence(StableRNG(30),sim,0:3)
+    rt = estimate_Rt(StableRNG(30),sim,0:3,Exponential())
+    @test events.local_cases == rt.local_cases
+    @test events.imported == rt.imported
+    cohorts = cohort_reproduction(StableRNG(30),sim,0:3)
+    @test sum(cohorts.offspring) == sum(events.local_cases)
+  end
 end

@@ -73,13 +73,15 @@ end
 """
     episode_incidence(history, edges; sources=nothing, external=:imported,
                       assume_complete=false)
+    episode_incidence([rng,] simulation, edges; ...)
 
 Count follow-up acquisitions, including repeat episodes, in `(left,right]`
 bins. Entry infections have no dated acquisition. By default external
 parents are counted separately as imports. This requires episode links.
 Use `external=:local` only when all acquisitions should count as local.
 For one-pass histories explicitly confirm coverage of the requested
-interval with `assume_complete=true`.
+interval with `assume_complete=true`. A conventional simulation with a
+decomposition draws compatible sources when imports are requested.
 """
 function episode_incidence(h::History,edges;sources=nothing,external=:imported,assume_complete=false)
   cuts = _bin_edges(edges)
@@ -88,6 +90,20 @@ function episode_incidence(h::History,edges;sources=nothing,external=:imported,a
                    imported=counts.imports)
 end
 
+function _reproduction_history(rng,sim::Simulation{S,M},needlinks) where {S,M}
+  h = sim.history
+  h === nothing && throw(ArgumentError("Simulate a history first"))
+  links = needlinks && M === ILM ? sample_sources(rng,sim.model,h,sim.parameters) : sim.sources
+  return h,links
+end
+
+function episode_incidence(rng::AbstractRNG,sim::Simulation,edges;external=:imported,kwargs...)
+  h,links = _reproduction_history(rng,sim,external === :imported)
+  return episode_incidence(h,edges;sources=links,external=external,kwargs...)
+end
+episode_incidence(sim::Simulation,edges;kwargs...) =
+  episode_incidence(_default_rng(),sim,edges;kwargs...)
+
 struct _RenewalWindow
   cases::Int
   imports::Int
@@ -95,7 +111,7 @@ struct _RenewalWindow
   status::Symbol
 end
 
-function _renewal_windows(cases,imports,pressure,impossible,width)
+function _renewal_windows(cases,imports,pressure,impossible,width,underflow=nothing)
   1 <= width <= length(cases) || throw(ArgumentError("Use a window length in bins within the series"))
   out = _RenewalWindow[]
   for t in width:length(cases)
@@ -103,10 +119,12 @@ function _renewal_windows(cases,imports,pressure,impossible,width)
     exposure = sum(view(pressure,interval))
     # A single local infection at zero modeled intensity gives the
     # entire window zero likelihood, even if other bins have pressure.
+    infections = sum(view(cases,interval))
+    tiny = underflow !== nothing && any(view(underflow,interval))
     status = any(view(impossible,interval)) ? :incompatible :
-             isnan(exposure) ? :incomplete : exposure == 0 ? :prior_only : :ok
-    push!(out,_RenewalWindow(sum(view(cases,interval)),sum(view(imports,interval)),
-                             exposure,status))
+             isnan(exposure) ? :incomplete : exposure > 0 ? :ok :
+             tiny ? :underflow : infections > 0 ? :incompatible : :prior_only
+    push!(out,_RenewalWindow(infections,sum(view(imports,interval)),exposure,status))
   end
   return out
 end
@@ -151,9 +169,12 @@ function _renewal_history(h,cuts,weights::AbstractVector,counts,prehistory,width
   if prehistory === nothing
     # Use only fully covered earlier bins. Never add the entry prevalence
     # to the incident cases or impute zero incidence before observation.
-    dt = cuts[2]-cuts[1]
+    dt = (last(cuts)-first(cuts))/(length(cuts)-1)
+    # Reconstructing decimal dates by subtraction can miss an entire
+    # earlier bin. Allow a few ulps only at inferred boundaries.
+    tol(j) = min(dt/8,8*eps(max(abs(first(cuts)),j*dt)))
     n = 0
-    while n < length(weights) && first(cuts)-(n+1)*dt >= h.window[1]
+    while n < length(weights) && first(cuts)-(n+1)*dt >= h.window[1]-tol(n+1)
       n += 1
     end
     earlier = [first(cuts)-j*dt for j in n:-1:0]
@@ -161,6 +182,7 @@ function _renewal_history(h,cuts,weights::AbstractVector,counts,prehistory,width
     for u in counts.times
       u > first(cuts) && break
       k = searchsortedfirst(earlier,u)-1
+      k > 0 && u-earlier[k] <= tol(n+1-k) && (k -= 1)
       k > 0 && (prehistory[k] += 1)
     end
   end
@@ -174,7 +196,8 @@ function _renewal_history(h,cuts,g::ContinuousUnivariateDistribution,counts,preh
   minimum(g) >= 0 || throw(ArgumentError("Generation intervals must be nonnegative"))
   entry = count(x -> x in h.graph.episode_states,h.initial)
   before = prehistory === nothing ? Float64[] : Float64[t for t in prehistory]
-  length(before) >= entry ||
+  last_lag = maximum(g)
+  first(cuts)-h.window[1] >= last_lag || length(before) >= entry ||
     throw(ArgumentError("Supply acquisition dates at or before entry for the initial episodes"))
   all(t -> isfinite(t) && t <= h.window[1],before) ||
     throw(ArgumentError("Prehistory dates must be finite and no later than entry"))
@@ -183,14 +206,26 @@ function _renewal_history(h,cuts,g::ContinuousUnivariateDistribution,counts,preh
   n = length(cuts)-1
   pressure = zeros(n)
   impossible = falses(n)
+  underflow = falses(n)
   for t in 1:n
     lo, hi = cuts[t], cuts[t+1]
-    for u in times
+    # Finite support bounds how many early acquisitions matter.
+    start = isfinite(last_lag) ? searchsortedfirst(times,lo-last_lag) : 1
+    logtail = -Inf
+    for j in start:length(times)
+      u = times[j]
       u >= hi && break
-      mass = exp(_report_interval_logmass(g,max(0.0,lo-u),hi-u))
-      isfinite(mass) && 0 <= mass <= 1 || throw(DomainError(mass,"Invalid generation interval mass"))
-      pressure[t] += mass
+      logmass = _report_interval_logmass(g,max(0.0,lo-u),hi-u)
+      mass = exp(logmass)
+      0 <= mass <= 1 || throw(DomainError(mass,"Invalid generation interval mass"))
+      if iszero(mass) && isfinite(logmass)
+        logtail = _report_logadd(logtail,logmass)
+      else
+        pressure[t] += mass
+      end
     end
+    pressure[t] += exp(logtail)
+    underflow[t] = iszero(pressure[t]) && isfinite(logtail)
   end
   for k in eachindex(counts.times)
     counts.imported[k] && continue
@@ -200,7 +235,10 @@ function _renewal_history(h,cuts,g::ContinuousUnivariateDistribution,counts,preh
     supported = false
     for j in (length(before)+k-1):-1:1
       lag = u-times[j]
-      lag > maximum(g) && break
+      lag > last_lag && break
+      # A single endpoint of a continuous density carries no mass.
+      # Use the left limit when a lag equals the start of support.
+      lag <= minimum(g) && continue
       lp = logpdf(g,lag)
       (isnan(lp) || lp == Inf) && throw(ArgumentError("Use a finite generation density at observed lags"))
       if isfinite(lp)
@@ -210,7 +248,7 @@ function _renewal_history(h,cuts,g::ContinuousUnivariateDistribution,counts,preh
     end
     supported || (impossible[bin] = true)
   end
-  return _renewal_windows(counts.cases,counts.imports,pressure,impossible,width)
+  return _renewal_windows(counts.cases,counts.imports,pressure,impossible,width,underflow)
 end
 
 function _credible_tail(level)
@@ -264,18 +302,24 @@ function _rt_row(left,right,windows,a,b,tail)
   bad = count(w -> w.status === :incompatible,windows)
   prior_only = count(w -> w.status === :prior_only,windows)
   early = any(w -> w.status === :incomplete,windows)
-  status = bad > 0 ? :incompatible : early ? :incomplete : prior_only == n ? :prior_only : :ok
+  tiny = any(w -> w.status === :underflow,windows)
+  status = bad > 0 ? :incompatible : early ? :incomplete : tiny ? :underflow :
+           prior_only == n ? :prior_only : :ok
   cases = sum(w -> Float64(w.cases),windows)/n
   imports = sum(w -> Float64(w.imports),windows)/n
   pressure = sum(w -> w.pressure,windows)/n
-  if bad > 0 || early
-    return (left,right,cases,imports,isnan(pressure) ? missing : pressure,
+  if bad > 0 || early || tiny
+    return (left,right,cases,imports,(tiny || isnan(pressure)) ? missing : pressure,
             missing,missing,missing,missing,missing,status,n,bad,prior_only)
   end
   mle = prior_only > 0 ? missing : sum(w -> w.cases/w.pressure,windows)/n
   laws = [Gamma(a+w.cases,inv(b+w.pressure)) for w in windows]
-  center = sum(mean,laws)/n
-  sd = sqrt(sum(d -> var(d)+(mean(d)-center)^2,laws)/n)
+  center = sum(d -> mean(d)/n,laws)
+  sd = 0.0
+  for d in laws
+    shape, scale = Distributions.params(d)
+    sd = hypot(hypot(sd,sqrt(shape/n)*scale),(mean(d)-center)/sqrt(n))
+  end
   return (left,right,cases,imports,pressure,mle,center,sd,_rt_quantile(laws,tail),
           _rt_quantile(laws,1-tail),status,n,bad,prior_only)
 end
@@ -294,6 +338,7 @@ end
     estimate_Rt(cases, weights; imported=zeros(Int,length(cases)), edges=0:length(cases),
                 prehistory=Int[], window=1, prior=Gamma(1,5), level=0.95)
     estimate_Rt(history, edges, generation; sources=nothing, external=:imported, ...)
+    estimate_Rt([rng,] simulation, edges, generation; ...)
     estimate_Rt([rng,] fit, edges, generation; burnin=1, thin=1, by_draw=false, ...)
 
 Estimate the instantaneous reproduction number in successive windows
@@ -308,20 +353,29 @@ Use a vector of nonnegative lag probabilities summing to one, starting
 at lag **one**. Each lag is one bin wide. `prehistory` gives total counts
 before the first bin in chronological order. Incomplete windows have
 missing estimates. A local event at zero pressure is incompatible. With
-no pressure and no cases, the posterior equals the prior.
+no pressure and no cases, the posterior equals the prior. A continuous
+exposure too small to represent yields `:underflow` and missing estimates.
 
 On a dated history, give either these lag weights or a nonnegative
 continuous generation interval distribution. The latter uses exact
 acquisition times, including transmission within a bin. Its `prehistory`
 is a vector of acquisition **times** before or at entry, required for
-prevalent infections. Specify the same time units as the history.
+prevalent infections while their kernel could still contribute. Unlisted
+pre-entry acquisitions are assumed absent. Specify the same time units as
+the history. A lag exactly at the start of continuous support contributes
+zero event intensity. Use counts if acquisition dates are rounded.
 
-External acquisitions are counted as imports by default. A decomposable
+External acquisitions are counted as imports by default. This assumes
+the external pressure represents introductions from outside the target
+population. It can also represent unrecorded local sources, in which
+case a different classification may be appropriate. A decomposable
 ILM draws parents separately for each retained history. A total-only ILM
 requires `external=:local` and a scientific reason to treat all cases as
 local. Legacy fits require explicit `assume_complete=true` for the case
 series. With a fit, the result is a two-stage mixture over histories and
-parents. Use `by_draw=true` for per-chain estimates. An incompatible
+parents. The column `mle` averages the per-draw maximum likelihood
+estimates and is missing when any are unidentified. Use `by_draw=true`
+for one row per window and retained draw. An incompatible
 component leaves the combined estimate undefined. This calculation does
 not update the underlying fit. See also [`cohort_reproduction`](@ref).
 """
@@ -345,10 +399,12 @@ function estimate_Rt(h::History,edges,generation::_GenerationInterval;
   return _rt_table(windows,cuts,window,prior,level)
 end
 
-function estimate_Rt(sim::Simulation{DiseaseGraph},edges,generation;kwargs...)
-  sim.history === nothing && throw(ArgumentError("Simulate a history first"))
-  return estimate_Rt(sim.history,edges,generation;sources=sim.sources,kwargs...)
+function estimate_Rt(rng::AbstractRNG,sim::Simulation,edges,generation;external=:imported,kwargs...)
+  h,links = _reproduction_history(rng,sim,external === :imported)
+  return estimate_Rt(h,edges,generation;sources=links,external=external,kwargs...)
 end
+estimate_Rt(sim::Simulation,edges,generation;kwargs...) =
+  estimate_Rt(_default_rng(),sim,edges,generation;kwargs...)
 
 function _reproduction_draws(visit,rng,fit::MCMC{S,M},needlinks,complete,burnin,thin) where {S,M}
   if !complete && (S !== DiseaseGraph || fit.problem.model.conditioning === :legacy)
@@ -461,6 +517,7 @@ end
 
 """
     cohort_reproduction(history, links, edges; cutoff=last(history.window))
+    cohort_reproduction([rng,] simulation, edges; ...)
     cohort_reproduction([rng,] fit, edges; burnin=1, thin=1, by_draw=false, ...)
 
 Mean number of direct child acquisitions per episode acquired in each
@@ -487,10 +544,12 @@ function cohort_reproduction(h::History,links,edges;cutoff=last(h.window),
   return result
 end
 
-function cohort_reproduction(sim::Simulation{DiseaseGraph},edges;kwargs...)
-  sim.history === nothing && throw(ArgumentError("Simulate a history first"))
-  return cohort_reproduction(sim.history,sim.sources,edges;kwargs...)
+function cohort_reproduction(rng::AbstractRNG,sim::Simulation,edges;kwargs...)
+  h,links = _reproduction_history(rng,sim,true)
+  return cohort_reproduction(h,links,edges;kwargs...)
 end
+cohort_reproduction(sim::Simulation,edges;kwargs...) =
+  cohort_reproduction(_default_rng(),sim,edges;kwargs...)
 
 function cohort_reproduction(rng::AbstractRNG,fit::MCMC,edges;cutoff=_summary_end(fit),
                              assume_complete=false,level=0.95,burnin::Integer=1,
