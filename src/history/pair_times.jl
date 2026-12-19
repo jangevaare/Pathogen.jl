@@ -1,7 +1,8 @@
 """
     PairTimeMove(mode; width=Inf, linked=false)
 
-Move the beginnings of two hidden episodes in a graph-history fit.
+Move the beginnings of two hidden episodes. In a one-pass analysis use
+this move in `extra_moves` with finite report windows and distinct dates.
 Each moved part starts at an acquisition and extends through the first
 jump into an infectious state, if reached before the episode ends.
 The selected episodes must belong to different people.
@@ -19,11 +20,13 @@ An exact date in either moved part prevents the pair from moving.
 By default both acquisitions are chosen uniformly from the hidden
 paths and source assignments are redrawn where retained. With
 `linked=true`, choose among all retained links. Only links connecting
-two follow-up episodes of hidden people can move. The proposal keeps
-the pair linked, with its direction determined by the new dates, and
-draws the remaining parents. The acceptance probability accounts for
-the probability of the forced link. Include [`ResampleSources`](@ref)
-to let the selected pair become unlinked. Use [`WithSources`](@ref)
+two follow-up episodes of hidden people can move. Keep the pair linked,
+with its direction determined by the new dates. A TNILM redraws the
+remaining parents and corrects for the probability of the forced link.
+With genetic evidence the earlier episode inherits the incoming source
+and outside links stay fixed. The complete joint density then enters
+the acceptance ratio. Include a separate source update, e.g.
+[`ResampleSources`](@ref), to let the pair unlink. Use [`WithSources`](@ref)
 for link selection in a conventional ILM with decomposed rates.
 
 Use with a path move when the number of events is uncertain.
@@ -172,26 +175,30 @@ function _pair_link_log(m, h, p, link)
 end
 
 function _accept_linked_pair(rng, problem, draw, work, pair, link, proposed, correction)
+  forced = _pair_link(proposed, pair)
+  if problem.model isa EpidemicModel{PhyloILM}
+    # Redrawing unrelated parents can break strong genetic matches.
+    # Flip only this pair when the dates cross. The inverse selects
+    # the same marked edge among the same number of acquisitions.
+    # No source terms cancel. Reject any newly unsupported outside link.
+    links = forced === link ? draw.sources : _reverse_incoming(draw.sources,link)
+    return _accept_edit(rng,work,problem,draw,proposed,links,correction)
+  end
   change = _propose_edit(work, problem, draw, proposed)
   change === nothing && return _infeasible(work, draw)
   m, p = problem.model, draw.parameters
   old_link = _pair_link_log(m, draw.history, p, link)
   isfinite(old_link) || return _infeasible(work, draw)
-  forced = _pair_link(proposed, pair)
   new = _try_draw_sources(rng, m, proposed, p, (forced,))
   new === nothing && return _infeasible(work, draw)
-  genetic = m isa EpidemicModel{PhyloILM} ?
-    _genetic_score(m, proposed, p, new.links, _genetic_cache(work,m,draw)) : 0.0
-  isfinite(genetic) || return _infeasible(work, draw)
-  score = HistoryScore(change.score.epidemic, new.term, change.score.observation,
-                       change.score.prior, genetic)
+  score = _with_source(change.score,new.term)
   isfinite(sum(score)) || return _infeasible(work, draw)
   # Exactly one of the N acquisition links can select this pair, in
   # either orientation. The forced link guarantees that the reverse
   # choice is present. The free links' proposal terms cancel their
   # target factors, leaving the probability of the marked link.
   ratio = change.epidemic + change.observation + correction +
-          (new.retained_term - old_link) + (genetic - draw.score.genetic)
+          (new.retained_term - old_link)
   log(rand(rng)) < ratio || return _rejected(work, draw)
   return _accepted(work, HistoryDraw(proposed, p, new.links, score))
 end

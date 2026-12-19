@@ -188,6 +188,18 @@ function apply_move(rng, move::LinkedShift, problem, draw, work)
   return _accept_edit(rng, work, problem, draw, proposed, links, correction)
 end
 
+# Replace G → A → B by G → B → A. G may be an external introduction.
+# Exchanging the same two slots again restores the incoming links.
+function _reverse_incoming(links, link)
+  parent = link.source
+  i = findfirst(other -> other.child === parent, links)
+  j = findfirst(other -> other.child === link.child, links)
+  revised = copy(links)
+  revised[i] = Transmission(link.child, links[i].source)
+  revised[j] = Transmission(parent, link.child)
+  return revised
+end
+
 function _reverse_episodes(h, links, link, selected)
   daughter, parent = link.child, link.source
   times = Dict(e.id => e.time for e in acquisitions(h))
@@ -204,18 +216,11 @@ function _reverse_episodes(h, links, link, selected)
   end
   proposed = _time_rewrite(h, dates)
   proposed === nothing && return nothing, links
-  ancestor = links[findfirst(other -> other.child === parent, links)].source
-  reassigned = Transmission[]
-  for other in links
-    child, source = other.child, other.source
-    if child === parent
-      source = daughter
-    elseif child === daughter
-      source = ancestor
-    elseif source === parent && early < times[child.id] < late
-      source = daughter
+  reassigned = _reverse_incoming(links, link)
+  for (k,other) in enumerate(links)
+    if other.source === parent && early < times[other.child.id] < late
+      reassigned[k] = Transmission(other.child, daughter)
     end
-    push!(reassigned, Transmission(child, source))
   end
   return proposed, reassigned
 end

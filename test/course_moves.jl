@@ -12,7 +12,8 @@ Pathogen.apply_move(rng, ::InterruptReportMove, problem, draw, work) = error("In
     start!(StableRNG(215), fit; attempts=25)
     chain = first(fit.markov_chains)
     before = copy(first(chain.events))
-    linked = (LinkedShift(0.15), ReverseTransmission(), SubtreeMove(width=0.1))
+    linked = (LinkedShift(0.15), PairTimeMove(:gap;linked=true),
+              ReverseTransmission(), SubtreeMove(width=0.1))
     moves = family === ILM ? (EventTimeGibbs(), map(WithSources, linked)...) :
             (EventTimeGibbs(), linked..., ResampleSources())
     options = family === PhyloILM ? (split_parameters=true,) : NamedTuple()
@@ -29,7 +30,7 @@ Pathogen.apply_move(rng, ::InterruptReportMove, problem, draw, work) = error("In
       @test isfinite(sum(ref)) && isapprox(draw.score, ref; atol=1e-9)
     end
     wrong = family === ILM ? LinkedShift() : WithSources(LinkedShift())
-    for move in (ResamplePath(), wrong, SIRTimeGibbs())
+    for move in (ResamplePath(), wrong, SIRTimeGibbs(), RateGibbs(:beta), RateScale(:beta))
       @test_throws ArgumentError iterate!(rng, fit, 1, 0.1; extra_moves=(move,), progress=false)
     end
     if family === TNILM

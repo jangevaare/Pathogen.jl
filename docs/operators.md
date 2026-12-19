@@ -76,9 +76,15 @@ A stable average date can conceal chains that never change order.
   by up to half a time unit each. They can switch order. By default the pair
   is selected from hidden acquisitions. With `linked=true`, select a
   transmission and keep the two episodes linked in their new order. The
-  acceptance ratio uses both displacement intervals and the probability of
-  the selected link. Other parents are redrawn and sequence evidence is
-  rescored. Keep a separate source update to allow the pair to unlink.
+  acceptance ratio uses both displacement intervals. A TNILM redraws
+  other parents and corrects for the probability of the selected link.
+  In a PhyloILM, changing unrelated parents could break many genetic
+  matches. When the dates cross, G → A → B becomes G → B → A. All
+  outside links stay fixed, including any children of A. Choosing the
+  new link B → A undoes the change with the same selection probability.
+  The full source and genetic scores enter the ratio. A child infected
+  before its proposed parent became infectious makes the proposal fail.
+  Keep a separate source update to allow the pair to unlink.
 - `LinkedShift(width)` selects an acquisition and translates its episode path
   and its parent's by the same displacement. Both episodes must have
   acquisitions during follow-up and belong to hidden people. Each episode path
@@ -113,7 +119,7 @@ strictly inside their proposal intervals. If a supplied date is exactly on
 a window boundary, use an individual time move to draw an interior date
 before translating the group. Exact pins stay fixed.
 
-These three moves use the full Metropolis–Hastings target in a TNILM or
+These moves use the full Metropolis–Hastings target in a TNILM or
 PhyloILM. A genetic edit keeps sample collection dates and derives their
 episode associations and the sequence likelihood from the proposed paths and
 links. A subtree of transmission episodes can span several branches of the

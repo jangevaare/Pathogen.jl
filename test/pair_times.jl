@@ -102,7 +102,9 @@ end
   for family in (TNILM, PhyloILM)
     fit, old, (a, b, c) = pair_time_fixture(family)
     work = LikelihoodWorkspace(fit.problem.model)
-    forward = PairTimeTestRNG([0.8, 0.25, 0.0])
+    # In the TNILM only, draw the remaining parent from its conditional law.
+    tape(x,u) = PairTimeTestRNG(family === TNILM ? [x,0.25,u] : [x,u])
+    forward = tape(0.8,0.0)
     next = apply_move(forward, move, fit.problem, old, work)
     @test work.outcome === :accepted
     @test [e.time for e in next.history] == [0.75, 1.0]
@@ -118,7 +120,7 @@ end
     acceptance = old_weight * 1.5 / (new_weight * 1.25)
     @test 0 < acceptance < 1
     for (u, outcome) in ((acceptance - 1e-4, :accepted), (acceptance + 1e-4, :rejected))
-      reverse_rng = PairTimeTestRNG([1 / 6, 0.25, u])
+      reverse_rng = tape(1 / 6,u)
       back = apply_move(reverse_rng, move, fit.problem, next, work)
       @test work.outcome === outcome
       if outcome === :accepted
@@ -136,6 +138,36 @@ end
   proposed = apply_move(PairTimeTestRNG([0.8, 0.25]), move, fit.problem, draw, work)
   @test proposed === draw
   @test work.outcome === :infeasible
+end
+
+@testset "Genetic pairs keep outside evidence and reverse both links" begin
+  g = DiseaseGraph(SI)
+  initial = [:S,:S,:I,:I,:S]
+  samples = [SequenceSample(i,i,2.,RNASeq(i == 1 ? "A" : "C")) for i in (1,2,5)]
+  m = EpidemicModel(PhyloILM,g,Population(DataFrame(id=1:5)),initial,(0.,2.),
+        (infection=SourceRates(.2,fill(.3,5,5)),);genetics=GeneticData(JC69(.37),samples))
+  a,b,c,e = EpisodeID(1,1), EpisodeID(2,2), EpisodeID(3,0), EpisodeID(5,5)
+  move = PairTimeMove(:gap;linked=true,width=.75)
+  work = LikelihoodWorkspace(m)
+  for t in (.9,1.75)
+    h = History(g,initial,m.window,[Event(1,1,:infection,.5),Event(2,2,:infection,1.25),
+                                    Event(5,5,:infection,t)])
+    fit = MCMC(m)
+    links = [Transmission(e,a),Transmission(a,c),Transmission(b,a)]
+    start!(StableRNG(17),fit;history=h,sources=links)
+    draw = first(fit.markov_chains).current
+    next = apply_move(PairTimeTestRNG([.8,0.]),move,fit.problem,draw,work)
+    if t < 1.
+      # Moving A to 1.0 leaves its child at 0.9 without its source.
+      @test next === draw && work.outcome === :infeasible
+    else
+      @test next.sources == [Transmission(e,a),Transmission(b,c),Transmission(a,b)]
+      @test next.score ≈ replay(fit,next)
+      back = apply_move(PairTimeTestRNG([1/6,0.]),move,fit.problem,next,work)
+      @test back.sources == links && back.history.events == h.events
+      @test back.score ≈ replay(fit,draw)
+    end
+  end
 end
 
 @testset "Pair selection with temporary sources" begin
