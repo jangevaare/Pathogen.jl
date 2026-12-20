@@ -283,6 +283,88 @@ These timings come from [the development comparison](https://github.com/jangevaa
 on Julia 1.13.5 at commit `7b7a79e`, with seed 801. They cover one
 household pattern. Repeat the comparison on your own study.
 
+## When the dates agree and the order does not
+
+In the [transmission network notebook](../examples/sir/sir.ipynb), case 83
+was reported before case 22. Could case 22 have acquired infection first?
+Reporting delays allow either order. The answer matters if we want to
+assess whether 22 infected 83.
+
+Read across each row. The four percentages describe the same question
+in four chains from different starting histories. They should be close
+when sampling has worked well. Here *mean date* averages the infection
+dates of the 99 cases with a finite infection report in each draw.
+We use a separate R̂ for the order of the two cases.
+
+| Method for the dates | Percentage of draws with 22 first by chain | Mean date R̂ | Order R̂ |
+|:--|:--|--:|--:|
+| Conditional dates with linked shifts | 25%, 71%, 34%, 17% | 1.0014 | 1.3097 |
+| Add 100 reversal attempts per sweep | 41%, 42%, 41%, 41% | 1.0005 | 1.0000 |
+
+The linked shifts can move an entire group earlier or later while keeping
+its internal order. A [reversal](operators.md) can change the order and
+the source together. With reversals the two possible transmission
+directions each had R̂ close to 1.00, compared with 1.31 and 1.30 before.
+This checks agreement about the two links. **Going first does not imply
+causing the second infection.** In some histories neither infected
+the other.
+
+### Can it go the other way?
+
+In the [sequence notebook](../examples/phylo/phylo.ipynb) we chose a
+nearby pair whose reports differed by less than two days. With 15
+batches of dates, three chains **always** put 35 first and one **always**
+put 82 first. Adding linked moves and extra attempts for this pair
+(`strategy=:focused`) gave 5,853 changes in order across four chains.
+That sounds encouraging. Look at the other questions.
+
+- The four chains put case 35 first in 72%, 78%, 85% and 70% of draws.
+  Order R̂ was 1.020.
+- The infection dates of 35 and 82 each had R̂ above 1.34. The molecular
+  clock had R̂ of 1.056. It governs how quickly sequences change along
+  each branch of the [genealogy](genetics.md). A shorter branch in days
+  can give the same expected number of changes with a faster clock.
+
+What about a longer run? With four fresh starts, 6,000 warmup sweeps
+and 24,000 further sweeps per chain, the order changed 42,786 times.
+The four chains put case 35 first in 76%, 80%, 77% and 75% of draws.
+R̂ fell to 1.012 for order. It was still 1.087 for each of the two
+dates and 1.051 for the clock. The distance exponent had R̂ of 1.005.
+We would still withhold pooled estimates for the dates and clock.
+**Extra work on one pair did not resolve the timing of the outbreak.**
+
+These are fresh comparisons on two simulated populations of 100.
+For the short comparisons, we measured how long it took to sample and
+extract the answers. We used the average time per draw to select the
+first part of each run at a common cost. The budgets per method across
+all four chains were about 130 seconds without sequences and 263 with
+sequences. Both exclude setup and warmup.
+The [full results](https://github.com/jangevaare/Pathogen.jl/pull/63)
+specify the lengths, seeds and versions. The saved notebook plots use
+different runs.
+
+### Check your own chains
+
+After running the network notebook, use its `order_plan`. In the
+sequence notebook use `pair_plan` instead. Both put the order question
+first. This code reads the histories you have saved. To change **how**
+you sample new histories, pass your plan to `iterate!` when fitting.
+
+```julia
+using Statistics
+answers = question_draws(mcmc, order_plan; burnin=warmup+1)
+order_rows = sort(answers[answers.index .== 1, :], [:chain, :sweep])
+@assert !any(ismissing, order_rows.value)
+combine(groupby(order_rows, :chain),
+        :value => mean => :probability_first,
+        :value => (x -> count(!iszero, diff(x))) => :changes)
+```
+
+Here both people have an episode in every draw. With uncertain case
+status, first check [how often both episodes occurred](estimation.md).
+An absent episode makes the order undefined. Treating a missing value
+as a zero would count it as evidence for the opposite order.
+
 ## Compare fits
 
 Choose several starting histories that disagree about important events.
@@ -304,8 +386,10 @@ initialization and `b` warmup sweeps. Each chain's first retained value
 then has row index `b+2`. When recording less often, check the actual
 saved sweep numbers.
 
-For example, return to the [first outbreak](start.md). The following
-code uses that example's `fit` and 100 warmup sweeps. It pairs each
+For example, return to the [first outbreak](start.md). Use the
+[documentation project](examples.md) to make the diagnostics package
+available. The following code uses that example's `fit` and 100 warmup
+sweeps. It pairs each
 draw with its original chain and sweep number. Check that the chains
 have the same saved sweeps before making a matrix.
 
