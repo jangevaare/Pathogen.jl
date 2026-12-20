@@ -375,6 +375,10 @@ function _monomials(plan,x,degree=nothing)
       continue
     end
     degree === nothing || degree[k] > 0 || continue
+    # Pure log terms already contribute their powers through counts.
+    # With no exposure and no mixed rate, the product is never used.
+    # Computing it can overflow even for a term multiplied by zero.
+    iszero(plan.exposure[k]) && all(iszero, view(plan.mixed,k,:)) && continue
     for j in eachindex(x)
       power = plan.powers[j,k]
       power == 0 && continue

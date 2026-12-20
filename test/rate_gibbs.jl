@@ -181,6 +181,30 @@ end
   end
 end
 
+@testset "An inactive term cannot overflow a rate draw" begin
+  x, z = RateFormula(:x), RateFormula(:z)
+  pop = Population(DataFrame(id=[1]))
+  g, window = DiseaseGraph(SI), (0.,1.)
+  p, priors = (x=1., z=1.e40), (x=Gamma(2.,1.),)
+  h = History(g,[:S],window)
+  # z^8 by itself overflows, but the second term is identically zero.
+  m = EpidemicModel(ILM,g,pop,h.initial,window,(infection=x + 0.0*x*z^8,))
+  rates = prepare_rates(m,h)
+  @test rates(p) == replay(m,h,p).epidemic == -1.
+  @test rate_gradient(rates,p).gradient == (x=-1., z=0.)
+  law = Pathogen._scale_law(rates,p,priors,(:x,))
+  @test Pathogen.Distributions.params(law) == (2.,0.5)
+  rng = StableRNG(38)
+  fit = MCMC(m;parameters=p,priors=priors,hidden=Int[])
+  start!(rng,fit;history=h)
+  plan = sampling_plan(fit,InferenceQuestion(:parameter,:x))
+  @test first(plan.moves) isa RateGibbs
+  iterate!(rng,fit,1,plan)
+  d = first(fit.markov_chains).current
+  @test d.parameters.z == p.z
+  @test d.score ≈ replay(fit,d)
+end
+
 @testset "Independent rate blocks can have very different scales" begin
   g,t = DiseaseGraph(:SIS), (0.,1.e8)
   pop = Population(DataFrame(id=1:2))
