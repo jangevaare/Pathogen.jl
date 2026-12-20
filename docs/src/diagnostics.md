@@ -155,6 +155,85 @@ precision may require many more draws.
   household clustering with the records. Repeating only the observation
   step on a fitted history checks a narrower part of the model.
 
+## Would it help to focus on one pair?
+
+A tracing team wants to know whether A or B became infected first.
+A sampler that picks a random transmission can spend most of its time
+on other people. What happens if we keep the usual updates and spend
+extra time on this pair?
+
+Consider five separate groups of three.
+In each group C starts infectious. A and B start susceptible and test
+positive at the only visit, 1.6 days later. These tests are perfect.
+There are no recoveries or introductions. This fixes **how many** events
+occurred, so a sampler for dates and sources is sufficient. The two
+dates can vary freely, unlike the two known dates in the teaching
+example above.
+
+C contributes a rate of 1 per day to each person. Once infected, A or B
+adds 99 per day to the other. The new total rate is 100 per day,
+equivalent to a mean wait of just 14.4 minutes if exposure continues.
+This is a deliberately extreme example. By symmetry the probability of
+A coming first is exactly 50%.
+
+In every sweep we updated one randomly selected date and redrew all
+parents. We added the following moves between those two steps. Each row
+used four differently initialized chains and about 22 seconds of sampling
+and extraction in total.
+
+| Extra updates | R̂ for A’s date | R̂ for order | Chance A came first | MCSE for that chance |
+|:--|--:|--:|--:|--:|
+| None | 2.2976 | 1.0238 | 50.2% | 4.84 percentage points |
+| Shift two linked dates together | 1.0016 | 1.0469 | 47.8% | 6.00 points |
+| Shift and allow changes to the gap | 1.0018 | 1.0045 | 49.1% | 1.22 points |
+| Shift and try reversing a transmission | 1.0007 | 1.0005 | 50.2% | 0.47 points |
+| Shift and reverse, plus extra attempts for A and B | 1.0001 | 1.0000 | 49.9% | 0.075 points |
+
+Look at the second row. The chains agreed on A’s date yet struggled
+to agree on order. Shifting both dates together preserves which
+person came first. A reversal can change both the order and the direction
+of transmission. The last row concentrated extra work on the tracing
+team’s question. For a second pair the MCSE for order rose slightly,
+from 0.47 to 0.50 percentage points.
+
+In the full run for the last row, A and B switched order on about 89%
+of consecutive sweeps. An A-first sweep was often followed by a B-first
+sweep. This **negative correlation** can make the average more precise
+than an average of equally many independent draws. Effective sample
+size can then exceed the draw count. Inspect other quantities too. An
+almost regular alternation need not explore much else.
+
+### What if A and B have less contact with one another?
+
+We reduced the extra rate from 99 to 2 per day. C could now plausibly
+have infected both people, and the dates could fall further apart.
+With only the individual date and source updates, R̂ was 1.0014 for A’s
+date and 1.0003 for order. With about 12 seconds per schedule, the MCSE
+for order was 0.91 percentage points with those updates, 0.53 with
+shifts and reversals, and 0.14 with extra attempts on this pair.
+The benefit depends on the strength of the link and the pair of interest.
+
+!!! note "What changed in each sweep"
+    We used a TNILM with an SI course. C, A and B in the first group
+    have indices 1, 2 and 3. The last row used these moves in order.
+
+    ```julia
+    moves = (EventTimeGibbs(), LinkedShift(), ReverseTransmission(),
+             PairTimeMove(:translate; linked=true, pair=(2,3)),
+             ReverseTransmission(pair=(2,3)), ResampleSources())
+    ```
+
+    The third row used `LinkedShift()` and
+    `PairTimeMove(:gap; linked=true, width=3/(1+r))` between the
+    individual date and source updates, where `r` is the extra rate.
+    All rows discarded 1,800 warmup sweeps per chain. We used the
+    measured time per draw to choose comparable prefixes within each
+    scenario. A larger R̂ makes MCSE itself less reliable. See the
+    [run settings and seeds](https://github.com/jangevaare/Pathogen.jl/pull/63).
+    When infection status is uncertain, include an update that can
+    change the number of infections as well. The [planner](choosing.md)
+    does this for hidden histories with fixed follow-up.
+
 ## Can fewer effective draws give a more precise answer?
 
 Return to the [paired swabs](panels.md). Person 60 tested negative
