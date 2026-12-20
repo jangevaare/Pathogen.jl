@@ -118,7 +118,7 @@ struct _RenewalWindow
   status::Symbol
 end
 
-function _renewal_windows(cases,imports,pressure,impossible,width,underflow=nothing)
+function _renewal_windows(cases,imports,pressure,impossible,width,logtails=nothing)
   1 <= width <= length(cases) || throw(ArgumentError("Use a window length in bins within the series"))
   out = _RenewalWindow[]
   for t in width:length(cases)
@@ -127,7 +127,16 @@ function _renewal_windows(cases,imports,pressure,impossible,width,underflow=noth
     # A single local infection at zero modeled intensity gives the
     # entire window zero likelihood, even if other bins have pressure.
     infections = sum(view(cases,interval))
-    tiny = underflow !== nothing && any(view(underflow,interval))
+    # The sum of several subnormal masses can be representable even
+    # if each bin would round to zero separately.
+    extra = -Inf
+    if logtails !== nothing
+      for j in interval
+        logtails[j] == -Inf || (extra = _report_logadd(extra,logtails[j]))
+      end
+      exposure += exp(extra)
+    end
+    tiny = isfinite(extra)
     status = any(view(impossible,interval)) ? :incompatible :
              isnan(exposure) ? :incomplete : exposure > 0 ? :ok :
              tiny ? :underflow : infections > 0 ? :incompatible : :prior_only
@@ -180,6 +189,10 @@ function _lag_windows(cases,imports,weights,previous,width)
   return _renewal_windows(cases,imports,pressure,impossible,width)
 end
 
+# An empty one-pass history has no observed time origin. Once the
+# caller confirms coverage, use the first requested edge as entry.
+_renewal_entry(h,cuts) = h.ties === :course && isempty(h.events) ? first(cuts) : h.window[1]
+
 function _renewal_history(h,cuts,weights::AbstractVector,counts,prehistory,width)
   if prehistory === nothing
     # Use only fully covered earlier bins. Never add the entry prevalence
@@ -190,7 +203,8 @@ function _renewal_history(h,cuts,weights::AbstractVector,counts,prehistory,width
     dt = step(range(first(cuts);stop=last(cuts),length=length(cuts)))
     previous = range(first(cuts);step=-dt,length=length(weights)+1)
     n = 0
-    while n < length(weights) && previous[n+2] >= h.window[1]
+    entry = _renewal_entry(h,cuts)
+    while n < length(weights) && previous[n+2] >= entry
       previous[n+2] < previous[n+1] ||
         throw(ArgumentError("Earlier bin boundaries are indistinguishable. Supply prehistory."))
       n += 1
@@ -209,40 +223,55 @@ end
 # Continuous renewal intensity at t is R times sum(g(t-u), u<t).
 # Integrating each kernel over the requested interval keeps exact dates
 # and includes sources that acquired within that same interval.
+function _renewal_logmass(g,lower,upper,u)
+  left, right = lower-u, upper-u
+  (left >= maximum(g) || right <= minimum(g)) && return -Inf
+  right > left ||
+    throw(ArgumentError("The calendar cannot distinguish these generation lags. Use wider bins."))
+  return _report_interval_logmass(g,left,right)
+end
+
+function _renewal_logmass(g::Exponential,lower,upper,u)
+  # Subtract the dates before translating to lags. Otherwise the
+  # endpoints of a short interval can round to the very same lag.
+  scale = mean(g)
+  span = (upper-lower)/scale
+  logmass = span == 0 ? log(upper-lower)-log(scale) : log(-expm1(-span))
+  return logmass - (lower-u)/scale
+end
+
 function _renewal_history(h,cuts,g::ContinuousUnivariateDistribution,counts,prehistory,width)
   minimum(g) >= 0 || throw(ArgumentError("Generation intervals must be nonnegative"))
   entry = count(x -> x in h.graph.episode_states,h.initial)
   before = prehistory === nothing ? Float64[] : Float64[t for t in prehistory]
   last_lag = maximum(g)
-  first(cuts)-h.window[1] >= last_lag || length(before) >= entry ||
+  origin = _renewal_entry(h,cuts)
+  first(cuts)-origin >= last_lag || length(before) >= entry ||
     throw(ArgumentError("Supply acquisition dates at or before entry for the initial episodes"))
-  all(t -> isfinite(t) && t <= h.window[1],before) ||
+  all(t -> isfinite(t) && t <= min(origin,first(cuts)),before) ||
     throw(ArgumentError("Prehistory dates must be finite and no later than entry"))
   allunique(counts.times) || throw(ArgumentError("Use binned lags for tied acquisition times"))
   times = [sort!(before);counts.times]
   n = length(cuts)-1
   pressure = zeros(n)
   impossible = falses(n)
-  underflow = falses(n)
+  logtails = fill(-Inf,n)
   for t in 1:n
     lo, hi = cuts[t], cuts[t+1]
     # Finite support bounds how many early acquisitions matter.
     start = isfinite(last_lag) ? searchsortedfirst(times,lo-last_lag) : 1
-    logtail = -Inf
     for j in start:length(times)
       u = times[j]
       u >= hi && break
-      logmass = _report_interval_logmass(g,max(0.0,lo-u),hi-u)
+      logmass = _renewal_logmass(g,max(u,lo),hi,u)
       mass = exp(logmass)
       0 <= mass <= 1 || throw(DomainError(mass,"Invalid generation interval mass"))
-      if iszero(mass) && isfinite(logmass)
-        logtail = _report_logadd(logtail,logmass)
+      if mass < floatmin(Float64) && isfinite(logmass)
+        logtails[t] = _report_logadd(logtails[t],logmass)
       else
         pressure[t] += mass
       end
     end
-    pressure[t] += exp(logtail)
-    underflow[t] = iszero(pressure[t]) && isfinite(logtail)
   end
   for k in eachindex(counts.times)
     counts.imported[k] && continue
@@ -265,7 +294,7 @@ function _renewal_history(h,cuts,g::ContinuousUnivariateDistribution,counts,preh
     end
     supported || (impossible[bin] = true)
   end
-  return _renewal_windows(counts.cases,counts.imports,pressure,impossible,width,underflow)
+  return _renewal_windows(counts.cases,counts.imports,pressure,impossible,width,logtails)
 end
 
 function _credible_tail(level)
@@ -278,9 +307,9 @@ end
 function _renewal_prior(prior)
   prior isa Gamma || throw(ArgumentError("Use a Gamma prior in shape and scale form"))
   a,b = Distributions.params(prior)
-  0 < Float64(a) < Inf && 0 < inv(Float64(b)) < Inf ||
-    throw(ArgumentError("Use a finite positive Gamma shape and rate"))
-  return Float64(a), inv(Float64(b))
+  0 < Float64(a) < Inf && 0 < Float64(b) < Inf ||
+    throw(ArgumentError("Use a finite positive Gamma shape and scale"))
+  return Float64(a), Float64(b)
 end
 
 function _rt_quantile(laws,p)
@@ -321,6 +350,27 @@ function _rt_frame(by_draw)
   return data
 end
 
+function _renewal_law(a,b,w)
+  # Preserve the prior scale when the data supply no information.
+  # Use the rate form when exposure times scale would overflow.
+  scale = b*w.pressure <= 1 ? b/(1+b*w.pressure) : inv(inv(b)+w.pressure)
+  return Gamma(a+w.cases,scale)
+end
+
+function _rt_moments(laws,::Type{T}=Float64) where T
+  n = length(laws)
+  mu(d) = T(first(Distributions.params(d))) * last(Distributions.params(d))
+  center = sum(d -> mu(d)/n,laws)
+  # A component mean can overflow even with a representable SD.
+  !isfinite(center) && T === Float64 && return _rt_moments(laws,BigFloat)
+  sd = zero(T)
+  for d in laws
+    shape, scale = Distributions.params(d)
+    sd = hypot(hypot(sd,sqrt(T(shape)/n)*scale),(mu(d)-center)/sqrt(T(n)))
+  end
+  return Float64(center),Float64(sd)
+end
+
 function _rt_row(left,right,windows,a,b,tail)
   n = length(windows)
   bad = count(w -> w.status === :incompatible,windows)
@@ -337,13 +387,8 @@ function _rt_row(left,right,windows,a,b,tail)
             missing,missing,missing,missing,missing,status,n,bad,prior_only)
   end
   mle = prior_only > 0 ? missing : sum(w -> w.cases/w.pressure,windows)/n
-  laws = [Gamma(a+w.cases,inv(b+w.pressure)) for w in windows]
-  center = sum(d -> mean(d)/n,laws)
-  sd = 0.0
-  for d in laws
-    shape, scale = Distributions.params(d)
-    sd = hypot(hypot(sd,sqrt(shape/n)*scale),(mean(d)-center)/sqrt(n))
-  end
+  laws = [_renewal_law(a,b,w) for w in windows]
+  center,sd = _rt_moments(laws)
   return (left,right,cases,imports,pressure,mle,center,sd,_rt_quantile(laws,tail),
           _rt_quantile(laws,1-tail),status,n,bad,prior_only)
 end
@@ -385,10 +430,13 @@ On a dated history, give either these lag weights or a nonnegative
 continuous generation interval distribution. The latter uses exact
 acquisition times, including transmission within a bin. Its `prehistory`
 is a vector of acquisition **times** before or at entry, required for
-prevalent infections while their kernel could still contribute. Unlisted
+prevalent infections while their kernel could still contribute. For a
+one-pass history with no jumps, the first requested edge is entry. Unlisted
 pre-entry acquisitions are assumed absent. Specify the same time units as
 the history. A lag exactly at the start of continuous support contributes
-zero event intensity. Use counts if acquisition dates are rounded.
+zero event intensity. Elsewhere the support check uses the density
+at the observed lag, including at interior discontinuities. Use counts
+if acquisition dates are rounded.
 
 External acquisitions are counted as imports by default. This assumes
 the external pressure represents introductions from outside the target

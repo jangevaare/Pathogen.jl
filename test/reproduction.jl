@@ -214,9 +214,41 @@ end
   @test episode_incidence(h,bins;external=:local).local_cases == [1,0]
   @test cohort_reproduction(h,z,bins).episodes == [1,0]
   @test estimate_Rt(h,bins,Exponential();sources=z).imported == [1,0]
+  for (shape,scale) in ((1.,floatmax(Float64)),(4.,6.e307))
+    r = estimate_Rt([0],[1.];prehistory=[0],prior=Gamma(shape,scale))
+    @test r.status == [:prior_only]
+    @test r.Rt[1] == shape*scale
+    @test r.sd[1] ≈ sqrt(shape)*scale
+  end
   # Half the posterior is effectively below the upper quantile. The
   # other half needs 95% of its mass, well within floating-point range.
   pair = [Gamma(1.,5.e307),Gamma(1.,1.)]
   @test Pathogen._rt_quantile(pair,0.975) ≈ -log(0.05)*5.e307
   @test isinf(Pathogen._rt_quantile(pair,0.99))
+end
+
+@testset "Renewal pressure on short windows and in the tail" begin
+  g = DiseaseGraph(SI)
+  endtime = nextfloat(1.)
+  h = History(g,[:I,:S],(0.,2.),[Event(1,2,:infection,endtime)])
+  link = [Transmission(EpisodeID(2,1),EpisodeID(1,0))]
+  bins = [1.,endtime]
+  r = estimate_Rt(h,bins,Exponential();sources=link,prehistory=[-1.])
+  @test r.status == [:ok]
+  @test r.pressure[1] ≈ exp(-2)*eps(1.)
+  @test_throws ArgumentError estimate_Rt(h,bins,Gamma(2.,1.);sources=link,prehistory=[-1.])
+  entry = History(g,[:I],(0.,800.))
+  tail = estimate_Rt(entry,[744.6,744.6+log(2.),784.6],Exponential();
+                     window=2,sources=Transmission[],prehistory=[0.])
+  @test tail.status == [:ok]
+  @test tail.pressure[1] == nextfloat(0.)
+  # No recorded jump means a compact course supplies no calendar.
+  legacy = History(Events{SI}([-Inf]))
+  @test_throws ArgumentError estimate_Rt(legacy,0:1,Exponential();
+      sources=Transmission[],prehistory=[0.])
+  cases = estimate_Rt(legacy,0:1,Exponential();assume_complete=true,
+                      sources=Transmission[],prehistory=[0.])
+  @test cases.pressure[1] ≈ 1-exp(-1.)
+  missinglag = estimate_Rt(legacy,5:6,[1.];assume_complete=true,sources=Transmission[])
+  @test missinglag.status == [:incomplete]
 end
