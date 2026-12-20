@@ -438,9 +438,7 @@ gave them 34% and 29%, with more support for other possibilities.
 Remember that all three sequences were identical.
 
 For these four probabilities, the estimated [Monte Carlo standard
-errors](diagnostics.md) were about half a percentage point each. More
-simulation would give more decimal places. It cannot make the identical
-sequences distinguish these people.
+errors](diagnostics.md) were about half a percentage point each.
 
 !!! note "Precision of the average over local cases"
     We used four chains per analysis. Julia used `seed=484`,
@@ -458,6 +456,35 @@ sequences distinguish these people.
     averages. Individual dates still need their own checks. In R the
     dates of cases 12 and 18 had R̂ values of 1.012 and 1.0101,
     slightly above the 1.01 warning level.
+
+### Does a longer run fix the surprising link?
+
+Repeat the R fit with fresh seeds. Keep the same screened introductions
+and the same observations. This changes how long we sample and how
+often we save draws.
+
+```r
+fresh <- compare(imports, moves=moves, seed=40405L,
+                 burn=9000L, n=45000L, every=15L)
+prop.table(table(fresh$parent[fresh$id == 7]))
+```
+
+The longer run kept 2,400 trees from each of four chains. Average
+support for the true local parent was **89.33%**, compared with 89.37%
+above. The probability assigned to the true infection day was 54.82%,
+compared with 54.80%. For case 7 the fit still favoured the wrong person,
+with 86.5% for case 18 and 13.5% for case 10.
+
+For average support for the true local parent, the Monte Carlo
+standard error was about 0.08 percentage points. All 57 quantities
+with an estimable R̂ were below 1.01, including the two individual
+dates flagged earlier. The screen fixes the introduction labels, so
+they have no variation to check.
+
+Longer runs can narrow the error in a calculated probability. They
+cannot supply information missing from a study. Here the three
+sequences are identical and the model assumes a particular distribution
+of times from one infection to the next along a transmission link.
 
 ## Does the assumed common ancestor matter?
 
