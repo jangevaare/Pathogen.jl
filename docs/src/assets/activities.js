@@ -1577,8 +1577,97 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     animateCursor(root,draw,1450)
   }
 
+  function traces(root){
+    root.innerHTML=title("Four chains · One known answer","Did the chains explore both orders?")+
+      `<div class="pg-form">${select("Date and source updates","rule",[
+          ["parts","One part at a time"],["both","Allow reversals"]
+        ])}${select("Starting orders","start",[
+          ["split","Two of each"],["a","All A first"],["b","All B first"]
+        ])}</div>`+
+      wrap("plot","pg-figure")+
+      scrub(root,1,200,50,"Sweeps per chain")+
+      `<div class="pg-actions">${button("again","New draws")}${button("original","Reset example")}</div>`+
+      wrap("values","pg-stats")+wrap("reason","pg-stage")+
+      details("records","Read the counts for each chain")
+    let replicate=0
+    function draw(){
+      const n=+val(root,"cursor"), joint=val(root,"rule")==="both", start=val(root,"start")
+      const q=joint ? .5 : .005
+      set(root,"readout",n+(n===1?" sweep":" sweeps"))
+      el(root,"cursor").setAttribute("aria-valuetext",n+" sweeps per chain")
+      // Draw from the two-state order chain after averaging over the parent.
+      // Reserve a stream of 200 uniforms for each row so scrubbing replays it.
+      let seed=613017+104729*replicate
+      const traces=range(1,4).map(c=>{
+        const first=start==="a"||(start==="split"&&c%2===1)
+        const states=[first]
+        let flips=0, hits=0
+        for(let i=1;i<=200;i++){
+          seed=(48271*seed)%2147483647
+          if(i>n)continue
+          const change=seed/2147483647<q
+          states.push(change ? !states[i-1] : states[i-1])
+          if(change)flips++
+          if(states[i])hits++
+        }
+        return {c,first,states,flips,hits}
+      })
+      const stable=traces.filter(t=>!t.flips).length
+      const pool=traces.reduce((a,t)=>a+t.hits,0)/(4*n)
+      const W=wChart(root), left=Math.max(0,n-50), X=i=>48+(W-120)*(i-left)/50
+      let ink=text(2,16,"Chain","start","label")+text(W-3,16,"A first","end","label")+
+        text(X(left+25),16,"Up A · Down B","middle","note")
+      for(const i of range(left,left+50,10)){
+        ink+=line(X(i),30,X(i),234,"rule",1.1)+text(X(i),252,i,"middle","note")
+      }
+      const rows=[]
+      for(const t of traces){
+        const yc=53+(t.c-1)*51, Y=a=>yc+(a?-13:13)
+        const path=[[X(left),Y(t.states[left])]]
+        for(let i=left+1;i<=n;i++){
+          path.push([X(i),Y(t.states[i-1])])
+          if(t.states[i]!==t.states[i-1])path.push([X(i),Y(t.states[i])])
+        }
+        ink+=text(9,yc+4,t.c,"start","label")+
+          text(39,Y(true)+4,"A","end","note")+text(39,Y(false)+4,"B","end","note")+
+          text(W-3,yc+4,frac(t.hits/n),"end","label")
+        for(const h of [true,false]) ink+=line(X(left),Y(h),X(left+50),Y(h),"rule",1.2)
+        ink+=curve(path,"blue",2)+dot(X(n),Y(t.states[n]),4,"ink")
+        rows.push([t.c,t.first?"A":"B",t.flips,t.hits,n-t.hits])
+      }
+      ink+=text(X(left+25),274,"Sweep","middle","note")
+      const alt=traces.map(t=>"Chain "+t.c+" starts with "+(t.first?"A":"B")+", changes order "+t.flips+" times and puts A first on "+t.hits+" of "+n+" draws.").join(" ")
+      set(root,"plot",svg(W,282,alt,ink))
+      const none=(1-q)**(4*n)
+      set(root,"values",stats([
+        ["A first",frac(pool),"Across "+(4*n)+" draws"],
+        ["Never switched",stable+" of 4","Chains through sweep "+n,"rust"],
+        ["Chance all four stay put",none<.001?"Below 0.1%":frac(none),frac(q)+" switch chance per step","teal"]
+      ]))
+      const message=stable===4?
+        (start==="split"?"The average is exactly right because of the starting orders. Every chain stayed put.":"All four chains copied the same starting order. Agreement here is misleading."):
+        (stable>0?"At least one chain stayed in its starting order. Check the chains separately before combining them.":
+          "Each chain has tried both orders. Compare the fraction of draws with A first in each row. The longer the runs in one order, the less information each sweep adds.")
+      set(root,"reason",message+" The lines show up to the last 50 sweeps. Percentages use all draws since the start and exclude sweep zero. Example "+(replicate+1)+".")
+      set(root,"records",table("Counts across "+n+" sweeps per chain",["Chain","First at start","Switches","A first","B first"],rows))
+    }
+    function refresh(){
+      root.dispatchEvent(new Event("pg-pause"))
+      draw()
+    }
+    el(root,"again").onclick=()=>{replicate=(replicate+1)%1000; refresh()}
+    el(root,"original").onclick=()=>{
+      replicate=0
+      el(root,"rule").value="parts"
+      el(root,"start").value="split"
+      el(root,"cursor").value=50
+      refresh()
+    }
+    animateCursor(root,draw,94)
+  }
+
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")

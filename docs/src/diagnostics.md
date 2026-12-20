@@ -34,6 +34,27 @@ In a fitted model a [reversal](operators.md) can fail because a child
 would lose a possible source, the dates conflict with reports or the
 genetic evidence changes.
 
+### A correct answer from four stuck chains
+
+A **trace** shows the value of an answer at each sweep. Here the line
+is high when A came first and low when B did. The four rows represent
+separate chains. We fix the rate from the earlier case at 99.
+
+```@raw html
+<div class="pg-lab" data-activity="traces"></div>
+```
+
+Try starting all four chains with A first. Then switch on reversals.
+Scrubbing through the sweeps replays the same draws. **New draws**
+changes the random numbers.
+
+With separate updates, the chance of switching the order is only
+0.005 each sweep. At least one switch **somewhere** in four chains
+of 50 sweeps may seem a low bar. Even so, the chance that all four
+stay put is ``0.995^{200}``, about 37%. The first display illustrates
+this outcome. Two chains start with each order. Their pooled answer
+stays at 50% because of the starting choices alone.
+
 ### How much information is in 20,000 draws?
 
 Let ``p=99/100`` be the chance of a direct transmission. For the first

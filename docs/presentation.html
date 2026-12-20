@@ -72,7 +72,7 @@
   <p><strong>Try this.</strong> A <strong>sweep</strong> is one pass through the chosen updates. Here we redraw the later case’s parent, then try to change the order. Compare a strong and a weak connection between A and B. How close to 50% is each line after 200 sweeps?</p>
   <div class="pg-lab" data-activity="order"></div>
   <details><summary>What transfers to a real analysis?</summary>
-    <p>Updating a date can be easy while changing the order of two cases is hard. Monitor both dates, their order and both transmission directions. Try a reversal with a linked shift if a plausible pair is tightly connected. A latent period, other recipients or genetic data can lower the acceptance probability. A sequence sample is evidence about ancestry. By itself it seldom determines the source.</p>
+    <p>Updating a date can be easy while changing the order of two cases is hard. Monitor both dates, their order and both transmission directions. <a href="#traces">Compare four chains</a> on this example. Try a reversal with a linked shift if a plausible pair is tightly connected. A latent period, other recipients or genetic data can lower the acceptance probability. A sequence sample is evidence about ancestry. By itself it seldom determines the source.</p>
   </details>
 </section>
 
@@ -224,6 +224,16 @@
     <p>Imagine shuffling the death and discharge labels among the exits, keeping the recorded stay lengths and the total number of deaths fixed. The number of deaths among the first several exits follows the hypergeometric distribution, the law for drawing labelled objects without replacement. Its middle 95% gives the blue range at each cutoff. The ranges apply to each cutoff separately. We chose the cutoffs after looking at the records.</p>
     <p>We count the admission day as the first day. A recorded stay of zero whole days ends during this day. We lack the actual admission hours. The results describe people admitted to two hospitals during the outbreaks. They cannot tell us the chance of death among all people with infection.</p>
     <p><a href="https://github.com/matthew-phelps/CholeraDataDK">CholeraDataDK admissions and discharges</a> · CC0</p>
+  </details>
+</section>
+<section data-lesson="traces" hidden>
+  <h2 tabindex="-1">A correct average from four stuck chains</h2>
+  <p>Return to <a href="#order">two unordered dates</a>. A and B are equally likely to have acquired infection first. We know the answer is 50%. A <strong>trace</strong> shows the answer in one chain after each sweep. A high line means A first. A low line means B first.</p>
+  <p><strong>Try this.</strong> Look at the pooled estimate and then the four rows. Start every chain with A first. Does the estimate still look right? Allow reversals, replay the same sweeps, then ask for new draws.</p>
+  <div class="pg-lab" data-activity="traces"></div>
+  <details><summary>Where the chances come from</summary>
+    <p>The earlier case contributes rate 99 to the later case. C contributes rate 1. The only way to switch the order with the parents held fixed is to have C infect both, which happens 1% of the time after redrawing the later case’s parent. We then change order on a fair coin toss. This gives a 0.5% chance of switching per sweep. At 50 sweeps per chain, there is a 0.995<sup>200</sup> or 36.7% chance all four chains stay in their starting order.</p>
+    <p>When we also toss a fair coin to reverse a direct transmission with the dates, the chance of switching is 50% per sweep in this particular example. We simulate the order using these two probabilities. We chose the first illustration to show how agreement can be misleading. In an analysis of actual data, vary the starting histories and check both dates and sources.</p>
   </details>
 </section>
 <footer>
