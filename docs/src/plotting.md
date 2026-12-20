@@ -101,6 +101,60 @@ One of these has already had an infection. A map of current state alone
 cannot distinguish them. The coordinates `x` and `y` in `Population`
 only affect risk if the rate function uses them.
 
+## Show reproduction through time
+
+An [instantaneous estimate](reproduction.md) describes current conditions
+for transmission. A **cohort** groups episodes that began in the same
+interval. Following a cohort tells us how many recipients those episodes
+directly infected by the end of observation. Use different axes for the
+two questions.
+
+The [plotting example](../examples/reproduction/curves.jl) accepts the
+summary tables returned by `estimate_Rt` and `cohort_reproduction`.
+The [simulation](../examples/reproduction/change.jl) starts with eight
+infections and reduces contacts on day 15. The dashed horizontal line
+marks one secondary infection per primary case on average. Read both
+panels as they would have appeared with follow-up through day 20.
+
+```@example plots
+include("docs/examples/reproduction/change.jl")
+include("docs/examples/reproduction/curves.jl")
+sim, entry = ChangingContacts.outbreak()
+rt = estimate_Rt(sim, 0:20, Exponential(5.0);
+                 window=7, prehistory=entry, prior=Gamma(2,0.5))
+groups = cohort_reproduction(sim, 0:5:20; cutoff=20)
+windows = ReproductionFigures.instantaneous(rt; xlabel="Window end (day)")
+observed = ReproductionFigures.cohorts(groups; xlabel="Cohort end (day)")
+plot(windows, observed; layout=(2,1), size=(740,540))
+manual_figure("reproduction", "The first estimates of instantaneous reproduction are above one. The cohort for days 16 to 20 has one recorded child across 18 episodes. Nine are still active on day 20.") # hide
+```
+
+Each point sits at the **end** of its interval. Vertical bars show
+the lower and upper limits returned by the calculation. A single
+simulated transmission network has fixed offspring counts. The
+second panel therefore has points without visible intervals. With
+fitted networks, the bars describe uncertainty among draws that
+contain the cohort.
+
+The diamond at day 20 represents one direct recipient across 18
+episodes, or **0.056 per episode**. Nine of the 18 are still infectious.
+Change only `cutoff=20` to `cutoff=45` to give the same episodes another
+25 days of follow-up. The point rises to **0.56** and becomes a circle.
+
+Before sharing either figure, read the underlying table.
+
+- Missing estimates, windows supported only by the prior and empty
+  cohorts leave gaps. Explain the gaps and use `rt.status` to check why
+  numbers are missing. A window with only introductions can still
+  provide evidence if earlier infections could have led to local cases.
+- In the first panel a diamond means that only some retained histories
+  provided information beyond the prior. In the second panel a diamond
+  means at least one episode was still active at the cutoff in at least
+  one history. More follow-up may reveal additional children.
+- For a fit, show `groups.nonempty` next to the figure when the presence
+  of a cohort is uncertain. Short follow-up and uncertain dates affect
+  how the results should be interpreted. See [reproduction over time](reproduction.md).
+
 ## Adapt the display for your readers
 
 State curves have both colours and line patterns. Maps also use distinct

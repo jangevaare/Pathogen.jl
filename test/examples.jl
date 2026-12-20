@@ -15,6 +15,7 @@ include("../docs/examples/plans/panels.jl")
 include("../docs/examples/households/pairs.jl")
 include("../docs/examples/contacts/weights.jl")
 include("../docs/examples/reproduction/uncertain.jl")
+include("../docs/examples/reproduction/curves.jl")
 
 function check_examples()
     sis = sis_visits(; data_rng=StableRNG(618), sweeps=100, warmup=25)
@@ -104,6 +105,10 @@ function check_examples()
     rt, cohorts = UncertainDates.summaries(UncertainDates.fit_dates(; sweeps=3))
     @assert rt.local_cases[2] ≈ cohorts.realized_R[1]
     @assert cohorts.nonempty[2] + cohorts.nonempty[3] ≈ 1
+    # Draw one point per estimable window or nonempty cohort.
+    points(p) = sort([v for s in p.series_list if s[:seriestype] == :scatter for v in s[:x]])
+    @assert points(ReproductionFigures.instantaneous(rt)) == rt.right[rt.status .== :ok]
+    @assert points(ReproductionFigures.cohorts(cohorts)) == cohorts.right[cohorts.nonempty .> 0]
     println("Short example checks passed")
 end
 

@@ -158,6 +158,18 @@ for the distinction. The **basic reproduction number** ``R_0`` asks about
 introduction into a fully susceptible population under specified baseline
 conditions. Neither chart directly estimates that quantity.
 
+To draw both series in Julia, use the [example plotting functions](../examples/reproduction/curves.jl).
+They leave a gap when a window has no estimate. The [worked figure](plotting.md)
+shows how to interpret the markers.
+
+```julia
+using Plots
+include("docs/examples/reproduction/curves.jl")
+a = ReproductionFigures.instantaneous(instant; xlabel="Window end (day)")
+b = ReproductionFigures.cohorts(cohorts; xlabel="Cohort end (day)")
+plot(a, b; layout=(2,1), size=(740,540))
+```
+
 [Download the Julia example](../examples/reproduction/change.jl)
 
 ## If all you have are counts
@@ -376,7 +388,11 @@ inspect separate rows for each chain and saved sweep. This two-stage
 summary applies a new renewal model to the histories. It does not change
 the original fit or automatically correct for observation bias. For
 `cohort_reproduction`, `nonempty` gives the probability the cohort occurs
-and `realized_R` is conditional on a nonempty cohort.
+and `realized_R` is conditional on a nonempty cohort. Its interval
+uses the retained offspring ratios, trimming up to 2.5% from each end
+at the default 95% level. If only two draws contain an episode and
+their ratios are 0 and 2, the interval is 0 to 2. Check how many
+draws actually informed it.
 
 ### Checks before interpreting a curve
 
@@ -389,6 +405,7 @@ and `realized_R` is conditional on a nonempty cohort.
 - **Coverage.** A one-pass case series needs `assume_complete=true` for
   the requested dates. A list of notifications rarely establishes complete
   coverage by itself. Reports can lag infections, especially near the end.
+  A fixed history always limits the bins and cutoff to its own follow-up.
 - **History.** For the lag calculation `prehistory` supplies earlier total
   counts in chronological order. If you omit those counts in a dated
   history, Pathogen uses any complete earlier bins inside its follow-up.
