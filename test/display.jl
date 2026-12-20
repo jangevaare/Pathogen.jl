@@ -171,6 +171,9 @@ end
   @test length(unique(styles)) == length(names)
   @test length(unique([x.shape for x in styles])) == length(names)
   @test_throws ArgumentError Pathogen._style_index(names, :absent)
+  @test_throws ArgumentError Pathogen._style_index(names, :S)
+  @test Pathogen._style_index(names, :susceptible) == 1
+  @test Pathogen._style_index(names, :ward) == 4
   @test_throws ArgumentError recipe(Dict{Symbol, Any}(), h, :absent)
   curve = first(recipe(Dict{Symbol,Any}(:seriescolor => :gray, :linestyle => :solid), h, :S))
   @test curve.plotattributes[:linecolor] === :gray

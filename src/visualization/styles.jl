@@ -9,18 +9,20 @@ const _plot_shapes = (:circle, :utriangle, :rect, :diamond, :cross, :dtriangle,
 const _plot_names = (State_S, State_I, State_R, State_E)
 
 function _style_index(names, state)
-  state in names || throw(ArgumentError("Unknown state $state"))
   slot = findfirst(==(state), _plot_names)
-  slot === nothing || return slot
-  # Give additional states the unused colours before cycling the palette.
-  i = 0
-  for name in names
-    name in _plot_names && continue
-    i += 1
-    while i <= length(_plot_names) && _plot_names[i] in names
+  if slot !== nothing
+    state in names && return slot
+  else
+    # Give additional states the unused colours before cycling the palette.
+    i = 0
+    for name in names
+      name in _plot_names && continue
       i += 1
+      while i <= length(_plot_names) && _plot_names[i] in names
+        i += 1
+      end
+      name == state && return i
     end
-    name == state && return i
   end
   throw(ArgumentError("Unknown state $state"))
 end
