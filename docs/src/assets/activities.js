@@ -1833,9 +1833,89 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     }
   }
 
+  function lineage(root){
+    root.innerHTML=title("Reinfection","Can three samples date A’s second infection?")+
+      '<div class="pg-form">'+select("Clock parameter λ per day","clock",
+        [[0.03,"0.03"],[0.1,"0.1"],[0.3,"0.3",true],[1,"1.0"]])+'</div>'+
+      wrap("plot","pg-figure")+
+      legend([["━","blue","Infectious"],["┄","teal","Latent"],["●","purple","Sample"],["↓","rust","Transmission"]])+
+      scrub(root,25,45,40,"Day B infects A, in tenths of a day")+
+      wrap("numbers","pg-stats")+
+      '<div class="pg-stage" data-part="explain" aria-live="polite" aria-atomic="true"></div>'+
+      '<div class="pg-actions">'+button("reset","Restore day 4 and λ = 0.3")+'</div>'+
+      details("table","Follow the three samples and check the scores")
+    function draw(){
+      const u=+val(root,"cursor")/10, rate=+val(root,"clock")
+      const w=wChart(root), x=d=>36+(w-50)*d/7
+      const sample=(d,y)=>dot(x(d),y,6,"purple",'stroke="var(--panel)" stroke-width="1.8"')
+      const transmit=(d,y1,y2)=>{
+        const X=x(d), tip=y2-9
+        return line(X,y1+8,X,tip,"rust",2.5)+
+          curve([[X-5,tip-7],[X,tip],[X+5,tip-7]],"rust",2.5)
+      }
+      const period=(a,b,c,y)=>{
+        let bar=a<b?line(x(a),y,x(b),y,"teal",5,'stroke-dasharray="6 3"'):""
+        return bar+line(x(b),y,x(c),y,"blue",6)
+      }
+      let body=text(2,18,"1   Who was infected when?")
+      for(const d of range(0,7)){
+        body+=line(x(d),30,x(d),202,"rule",1,'stroke-dasharray="3 5"')
+        body+=text(x(d),221,d,"middle")
+      }
+      body+=text(1,221,"Day")
+      for(const [id,y] of [["A₁",61],["B",113],["A₂",165]]) body+=text(4,y+5,id)
+      body+=period(0,0,2,61)+period(1,1.5,7,113)+period(u,5,7,165)
+      body+=transmit(1,61,113)+transmit(u,113,165)
+      body+=text(x(u)+9,141,"Day "+show(u,1))
+      for(const [d,y,id] of [[1,61,11],[4.5,165,80],[6,165,81]]){
+        body+=sample(d,y)+text(x(d),y===61?46:y+25,id,"middle")
+      }
+      // The lineage changes host at u without branching into two sampled
+      // lineages. It spans 3.5 days between samples 11 and 80 for every u.
+      body+=text(2,257,"2   One line of ancestry")
+      const y=301
+      body+=line(x(1),y,x(6),y,"ink",4)+line(x(u),y+8,x(u),y+19,"rust",2)
+      body+=text(x(u),y+35,"B → A","middle")
+      for(const [d,id] of [[1,11],[4.5,80],[6,81]])
+        body+=sample(d,y)+text(x(d),y-14,id,"middle")
+      const label="A infects B on day 1. B infects A on day "+show(u,1)+". The three numbered samples stay at days 1, 4.5 and 6 on one line of ancestry."
+      set(root,"plot",svg(w,349,label,body))
+      set(root,"readout","Day "+show(u,1))
+      el(root,"cursor").setAttribute("aria-valuetext","Day "+show(u,1))
+      function logBranch(t){
+        const difference=-Math.expm1(-rate*t)/4
+        return 3*Math.log1p(-3*difference)+Math.log(difference)
+      }
+      const genetic=-4*Math.log(4)+logBranch(3.5)+logBranch(1.5)
+      const survival=1.7+1.5*.5+.5+1.7*(u-2)+1.5*(5-u)+2
+      const epidemic=2*Math.log(1.2)+Math.log(.5)-survival
+      const source=-2*Math.log(1.2)
+      const relative=Math.exp(-.2*(u-2.5))
+      set(root,"numbers",stats([
+        ["Samples 11 to 80","3.5 days",show(u-1,1)+" in B and "+show(4.5-u,1)+" in A","teal"],
+        ["Genetic log likelihood",show(genetic,3),"At λ = "+show(rate,2)+" per day","purple"],
+        ["Relative support",frac(relative),"Compared with day 2.5","rust"]
+      ]))
+      const detail=u===4.5?"Reinfection and sample 80 coincide. The new episode has already started. ":
+        "The lineage returns to A "+show(4.5-u,1)+(4.5-u===1?" day":" days")+" before sample 80. "
+      set(root,"explain",detail+"The total time between samples stays fixed. At this clock rate the sequences give equal support to all these dates. Waiting longer for reinfection is less likely under the epidemic model.")
+      set(root,"table",table("One host and two episodes",["Sample","Day","Episode","Sequence"],
+        [["11","1","First","AACG"],["80","4.5","Second","ACCG"],["81","6","Second","ACCU"]])+
+        table("Log scores at the selected date",["Contribution","Value"],[
+          ["Epidemic",show(epidemic,6)],["Sources",show(source,6)],["Genetic",show(genetic,6)],
+          ["Sum",show(epidemic+source+genetic,6)]]))
+    }
+    animateCursor(root,draw,480)
+    el(root,"reset").onclick=()=>{
+      root.dispatchEvent(new Event("pg-pause"))
+      el(root,"clock").value=0.3
+      el(root,"cursor").value=40
+      draw()
+    }
+  }
 
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, origins}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, origins, lineage}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")

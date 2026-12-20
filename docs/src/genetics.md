@@ -92,6 +92,80 @@ may share a date. A zero-length branch has the identity substitution
 matrix, so contradictory bases there have zero support. With Plots installed,
 `plot(part.tree)` shows branch lengths on the collection time scale.
 
+### Check the same tree in R
+
+All three samples came from A. Sample 11 represents the first
+episode. Samples 80 and 81 represent the second. Label the tips by
+sample ID so that these separate observations remain distinguishable.
+
+Keep A’s first recovery on day 2 and second onset of infectiousness
+on day 5. Try moving the second acquisition from day 2.5 to day 4.5.
+The later date coincides with sample 80. Under the model that sample
+belongs to the new episode.
+
+```@raw html
+<div class="pg-lab" data-activity="lineage"></div>
+```
+
+The day of reinfection changes the time spent waiting for each event.
+While A is susceptible, the acquisition rate is 1.2 per day. Once A
+is infected the onset rate is 1.0 per day. B’s recovery rate stays
+fixed. Delaying the second acquisition by one day therefore multiplies
+the epidemic likelihood by ``\exp(-0.2)``, about 0.82. The source stays
+the same and so does its conditional probability. The genetic score
+stays the same because there is a single line of ancestry between
+samples 11 and 80 with one constant clock.
+
+For this check you can draw the tree as three branches meeting at
+sample 80. Under JC69, the base frequencies are constant and changing
+the direction in which you read a branch leaves its joint probability
+unchanged. This lets us place the root at this meeting point when
+calculating the sequence likelihood. Transmission still has a direction.
+
+| Sample | Day | Time from the meeting point | Sequence |
+|:--|--:|--:|:--|
+| 11 | 1.0 | 3.5 days, tracing back through B | AACG |
+| 80 | 4.5 | 0 days | ACCG |
+| 81 | 6.0 | 1.5 days | ACCU |
+
+[phangorn](https://cran.r-project.org/web/packages/phangorn/refman/phangorn.html#pml)
+uses branch lengths in expected substitutions per site. Multiply each
+duration by ``3λ/4``. In the R example replace the RNA symbol U with its
+DNA counterpart T. `pml` evaluates these fixed lengths. Optimizing them
+would answer a different question.
+
+```r
+library(phangorn)
+tree <- ape::read.tree(text="(s11:3.5,s80:0,s81:1.5);")
+dna <- rbind(s11=c("A","A","C","G"),
+             s80=c("A","C","C","G"),
+             s81=c("A","C","C","T"))
+data <- phyDat(dna, type="DNA")
+fixed <- function(lambda) {
+    scaled <- tree
+    scaled$edge.length <- tree$edge.length * (3 * lambda / 4)
+    as.numeric(logLik(pml(scaled, data, model="JC")))
+}
+sapply(c(0.03, 0.1, 0.3, 1), fixed)
+```
+
+```@example sequences
+[replay(model, h, (λ=rate,); sources=links).genetic
+ for rate in (0.03, 0.1, 0.3, 1.0)]
+```
+
+For `λ=0.3`, the log likelihood of the sequences is about **−12.721**.
+At each site the base at sample 80 has probability 1/4. Each of the
+two other samples matches it at three sites and differs at one.
+Multiply the four probabilities of 1/4 by the eight branch probabilities
+from the [two-source calculation](reconstruction.md). We checked all
+four rates with this calculation, Julia and phangorn 2.8.1. The log
+likelihoods agreed to within ``10^{-10}``.
+
+This checks the genetic part of the score, conditional on this tree,
+the alignment and the clock. Epidemic rates, parent probabilities and
+observations enter separately.
+
 ### What connects separate introductions?
 
 By default every entry episode and external introduction starts an

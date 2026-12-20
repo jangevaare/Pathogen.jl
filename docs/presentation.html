@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reconstruct an outbreak | Pathogen.jl</title>
 <style>/*FIELD_GUIDE*/</style>
+<noscript>
+  <style>
+    .pg-reader .pg-nav, .pg-reader .pg-lab, .pg-reader [data-part="position"] { display:none }
+    .pg-reader section + section { border-top:1px solid currentColor; margin-top:2rem }
+  </style>
+</noscript>
 </head>
 <body class="pg-reader">
 <main>
@@ -16,7 +22,7 @@
     <summary>Choose a starting point by study question</summary>
     <ul>
       <li><strong>We tested people intermittently.</strong> Compare <a href="#tests">one test</a>, <a href="#neighbours">another person’s infection</a> and <a href="#duration">the time between tests</a>.</li>
-      <li><strong>We are tracing a cluster.</strong> Try a <a href="#histories">different transmission</a>. See what <a href="#contacts">contact records</a> or <a href="#genetics">sequence data</a> add.</li>
+      <li><strong>We are tracing a cluster.</strong> Try a <a href="#histories">different transmission</a>. See what <a href="#contacts">contact records</a> or <a href="#genetics">sequence data</a> add. Trace <a href="#lineage">three samples from one person</a>.</li>
       <li><strong>We have counts and dates.</strong> Check <a href="#households">household totals</a>, <a href="#notifications">introductions</a>, <a href="#reproduction">reproduction over time</a> and <a href="#voyages">reporting thresholds</a>.</li>
       <li><strong>We need to choose a sampler.</strong> Use the <a href="#plans">planner</a>, compare <a href="#panels">different studies</a> and read <a href="#traces">four chain traces</a>.</li>
     </ul>
@@ -28,9 +34,9 @@
   <button type="button" data-part="following" class="pg-primary">Next →</button>
 </nav>
 <p class="pg-upper" aria-live="polite" data-part="position"></p>
-<noscript>Enable JavaScript for the interactive figures. All calculations and illustrations are in this file.</noscript>
+<noscript><p>You can read all the lessons and follow the links on this page. Enable JavaScript to change the examples, see the figures and step through the animations.</p></noscript>
 
-<section data-lesson="tests" data-topic="Tests at visits">
+<section data-lesson="tests" id="tests" data-topic="Tests at visits">
   <h2 tabindex="-1">What can a negative test miss?</h2>
   <p>One person starts susceptible. In this susceptible–infectious–susceptible (SIS) model, infection immediately makes them infectious. Recovery makes them susceptible again. Each transition has a rate of 0.5 per day. Follow-up lasts <i>T</i> = log(4) days, about 33 hours.</p>
   <p><strong>Try this.</strong> Change the last test to a missed visit. Then increase sensitivity to 100% for a negative result. Could this person still have had an earlier infection?</p>
@@ -44,7 +50,7 @@
   </details>
 </section>
 
-<section data-lesson="exposure" data-topic="Time at risk" hidden>
+<section data-lesson="exposure" id="exposure" data-topic="Time at risk">
   <h2 tabindex="-1">Count the people with no events</h2>
   <p>Four people are followed for six days. Recovery now brings lasting protection. The susceptible–infectious–removed model is called SIR. The <strong>likelihood</strong> measures how well a set of rates explains the observed events and the time spent waiting for them.</p>
   <p><strong>Try this.</strong> Step through the outbreak. Count each possible source and susceptible recipient together for each day they are both eligible. One such pair exposed for one day contributes one <strong>pair-day</strong>.</p>
@@ -55,7 +61,7 @@
   </details>
 </section>
 
-<section data-lesson="neighbours" data-topic="Evidence from contacts" hidden>
+<section data-lesson="neighbours" id="neighbours" data-topic="Evidence from contacts">
   <h2 tabindex="-1">Use evidence from a neighbour</h2>
   <p>Return to SIS. A and B start susceptible. B acquires infection on day 0.676 and remains infectious. A tests negative twice. Test errors are independent given A’s infection history. Each can infect the other. If A was infectious earlier, it becomes harder to explain why B stayed susceptible for so long. It also becomes easier to explain B’s infection when it happens.</p>
   <p><strong>Try this.</strong> Add the evidence in stages. Then set the rate from an infectious partner to zero. The last two calculations should now leave the answer unchanged.</p>
@@ -69,7 +75,7 @@
   </details>
 </section>
 
-<section data-lesson="histories" data-topic="Infection histories" hidden>
+<section data-lesson="histories" id="histories" data-topic="Infection histories">
   <h2 tabindex="-1">Change a possible history</h2>
   <p>An individual-level model (ILM) describes how each person can change state. A <strong>sampler</strong> aims to visit possible explanations in proportion to their probability under the fitted model. The resulting distribution given the observations and prior information is the <strong>posterior</strong>.</p>
   <p><strong>Try this.</strong> Reverse B and C, then condition a whole path for D. Finish with “Try an impossible link”. Open the tables to check which dates, parents and scores changed.</p>
@@ -84,7 +90,7 @@
   </details>
 </section>
 
-<section data-lesson="order" data-topic="Source and order" hidden>
+<section data-lesson="order" id="order" data-topic="Source and order">
   <h2 tabindex="-1">When order gets stuck</h2>
   <p>C is infectious from the start. A and B have indistinguishable evidence. We know two different acquisition dates but do not know which date belongs to whom. Each time, C contributes rate 1. After the first acquisition the new case can also infect the other person. The rate from A to B equals that from B to A. Neither recovers, and there is no outside source.</p>
   <p><strong>Try this.</strong> A <strong>sweep</strong> is one pass through the chosen updates. Here we redraw the later case’s parent, then try to change the order. Compare a strong and a weak connection between A and B. How close to 50% is each line after 200 sweeps?</p>
@@ -97,7 +103,7 @@
   </details>
 </section>
 
-<section data-lesson="rates" data-topic="Rate estimation" hidden>
+<section data-lesson="rates" id="rates" data-topic="Rate estimation">
   <h2 tabindex="-1">Learn a recovery rate</h2>
   <p>Suppose we observed three recoveries in ten infectious person-days. A <strong>prior</strong> describes what we assume about the recovery rate before these data. Use a Gamma prior with shape 2 and scale 0.5. Given this history the rate has a Gamma distribution with shape 5 and scale 1/12.</p>
   <p><strong>Try this.</strong> Step through the random walk. Try a larger step size and see why the old value can be kept. Now switch to slice sampling or a direct draw.</p>
@@ -111,7 +117,7 @@
   </details>
 </section>
 
-<section data-lesson="reproduction" data-topic="Reproduction over time" hidden>
+<section data-lesson="reproduction" id="reproduction" data-topic="Reproduction over time">
   <h2 tabindex="-1">Is transmission slowing?</h2>
   <p>Eight of 480 people have infection on day zero. On day 15 the contact rate falls for everyone. The <strong>generation interval</strong> runs from a source's infection to a recipient's infection. <strong>Instantaneous R</strong> asks how many infections one case would generate if current conditions persisted. The <strong>cohort mean</strong> counts direct recipients by the end of follow-up per episode acquired in the same period. It includes those with no recipients.</p>
   <p><strong>Try this.</strong> Change the estimation window and the assumed mean generation interval. The simulated epidemic stays the same. Show <strong>Simulated conditions</strong> to compare with the contact rate and number still susceptible. Why does the estimate take time to catch up to the drop on day 15? End follow-up on day 20. Look for rings around cohorts with ongoing infections, then extend follow-up to day 45.</p>
@@ -122,7 +128,7 @@
     <p>Pathogen calculates the two series with <code>estimate_Rt</code> and <code>cohort_reproduction</code>. They answer different questions. An unfinished cohort may produce further infections after follow-up.</p>
   </details>
 </section>
-<section data-lesson="reports" data-topic="Incomplete observation" hidden>
+<section data-lesson="reports" id="reports" data-topic="Incomplete observation">
   <h2 tabindex="-1">What can a reporting gap hide?</h2>
   <p>A person develops symptoms at day zero and recovers on day two. Six in ten would attempt to report. Ordinarily, each delay between zero and four days is equally likely.</p>
   <p><strong>Try this.</strong> Suppress reports after recovery. Next require all attempts to use earlier delays. What happens to the chance of seeing no report? Close the clinic between day one and day two and try again.</p>
@@ -132,7 +138,7 @@
     <p>With one onset, no suppression and full coverage through day <i>d</i>, the probability of silence is 1 − <i>p F(d)</i>. Here <i>p</i> is the probability of trying to report and <i>F(d)</i> is the probability that the delay is at most <i>d</i>. A reporting gap removes the probability mass of delays in that interval.</p>
   </details>
 </section>
-<section data-lesson="coverage" data-topic="Work per person" hidden>
+<section data-lesson="coverage" id="coverage" data-topic="Work per person">
   <h2 tabindex="-1">How much work is one sweep?</h2>
   <p>Suppose 100 people have unknown disease histories. One sweep means one pass through the chosen schedule of updates. Here a path update picks one person at random from the full list on each attempt. It can pick someone twice.</p>
   <p><strong>Try this.</strong> Increase the number of unknown histories to 500. How many people have yet to be selected after 20 sweeps? What else would you need to check before using these draws?</p>
@@ -142,7 +148,7 @@
     <p>Compare the probability of an episode in each chain, the number of episodes, the order of key infections and their possible sources. Check whether observations are compatible with more than one history. Use actual changes and uncertainty per second to compare approaches.</p>
   </details>
 </section>
-<section data-lesson="path" data-topic="Path sampling" hidden>
+<section data-lesson="path" id="path" data-topic="Path sampling">
   <h2 tabindex="-1">How can an update change the number of infections?</h2>
   <p>A starts susceptible, acquires from outside at rate 0.5 per day and recovers at rate 0.5. B is susceptible until an acquisition on day four. A can raise B’s background rate of 0.5. At the end we test A.</p>
   <p>Suppose A’s current path has an infection at day 0.5 and recovery at day 3. One randomly generated extra time falls at day 1.2. Treat all three dates as opportunities to change state. Step through the weights, then vary the percentile to see another path.</p>
@@ -155,7 +161,7 @@
     <p><a href="https://doi.org/10.1080/03461238.1953.10419459">Jensen (1953)</a> described adding candidate times at which the state can stay the same. <a href="https://doi.org/10.1093/biostatistics/kxr019">Choi and Rempala (2012)</a> used this device for epidemics described by counts. <a href="https://doi.org/10.1089/cmb.2014.0062">Irvahn and Minin (2014)</a> used it to sample changes along branches of a genealogy in <a href="https://github.com/vnminin/phylomap">phylomap</a>. <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC6275108/">Fintzi and colleagues (2017)</a> explored a different way to replace one person’s history between observations in <a href="https://github.com/fintzij/BDAepimodel">BDAepimodel</a>.</p>
   </details>
 </section>
-<section data-lesson="plans" data-topic="Choosing updates" hidden>
+<section data-lesson="plans" id="plans" data-topic="Choosing updates">
   <h2 tabindex="-1">Which moves fit the question?</h2>
   <p>Use the four-person SIS example again. Everyone starts susceptible and we have 12 days of follow-up. Keep the recovery rate at 0.24 per day. Estimate two rates with independent Gamma priors of shape 2. The mean for outside risk is 0.06 per day and for one infectious contact it is 0.12 per day. The <strong>hazard</strong> is the instantaneous rate of acquiring infection while susceptible.</p>
   <p><strong>Try this.</strong> Ask whether B infected C. Switch to total hazard alone. Then switch to dated sequences. What new evidence might change the answer?</p>
@@ -168,7 +174,7 @@
     <p><a href="https://wrap.warwick.ac.uk/id/eprint/16601/1/WRAP_Jewell_Bayesian_analysis_emerging.pdf#page=18">Jewell and colleagues (2009)</a> adjusted epidemic parameter proposals using earlier draws. <a href="https://doi.org/10.1093/bioinformatics/btx088">Baele and colleagues (2017)</a> implemented a related strategy for phylogenetic parameters. <a href="https://www.beast2.org/xml/beast.base.evolution.operator.AdaptableOperatorSampler.html">BEAST 2</a> can choose among several updates. <a href="https://r-nimble.org/manual/cha-mcmc.html">NIMBLE</a> can try groups of parameters to change together. Pathogen compares schedules using your chosen questions, then keeps the chosen settings for production.</p>
   </details>
 </section>
-<section data-lesson="duration" data-topic="Observation timing" hidden>
+<section data-lesson="duration" id="duration" data-topic="Observation timing">
   <h2 tabindex="-1">How many episodes escape detection?</h2>
   <p>Imagine testing every three days. An infection can begin at any point between two scheduled visits, with equal probability. An infectious period lasts four days on average. Time to recovery follows an exponential distribution, so the recovery rate stays constant. Visits continue indefinitely. Attendance and test errors are independent given the infectious state.</p>
   <p><strong>Try this.</strong> Set sensitivity and attendance to 100%. Look at the gap between the chance of catching an infection and 100%. Now vary the interval between tests.</p>
@@ -178,7 +184,7 @@
     <p>Write <i>x</i> for the time between visits divided by the mean infectious duration. The chance of remaining infectious at the first scheduled visit is (1 − exp(−<i>x</i>))/<i>x</i>. Each opportunity succeeds with probability <i>q</i> equal to attendance times sensitivity. After a failure there is probability exp(−<i>x</i>) of remaining infectious until the next visit. Sum the resulting geometric series to calculate the chance of ever being detected. A fixed surveillance cutoff can reduce it.</p>
   </details>
 </section>
-<section data-lesson="households" data-topic="Household outbreaks" hidden>
+<section data-lesson="households" id="households" data-topic="Household outbreaks">
   <h2 tabindex="-1">What do final household counts tell us?</h2>
   <p>In a Dutch household study, 18 households had two children, two adults and one person classified as the primary case. Four primary cases were children and 14 were adults. The records tell us how many other people had infection by the end. They leave the individual links uncertain.</p>
   <p><strong>Try this.</strong> Make the infectious period more variable by reducing the number of stages. Look at how often no one else becomes infected. Compare the two groups and the uncertainty in the observed fractions.</p>
@@ -188,7 +194,7 @@
     <p>Grouped and adapted from van Boven et al. (2024), <a href="https://doi.org/10.1371/journal.pcbi.1011832">CoKids study</a> · <a href="https://doi.org/10.5281/zenodo.10534386">Data v1.0</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. We use the released counts and Figure 4 for the denominators. The published prose reports a conflicting adult count.</p>
   </details>
 </section>
-<section data-lesson="genetics" data-topic="Genetic evidence" hidden>
+<section data-lesson="genetics" id="genetics" data-topic="Genetic evidence">
   <h2 tabindex="-1">Can identical sequences settle a transmission link?</h2>
   <p>G infects A on day 6.5. Either G or A infects B. G has no sample. A is sampled on day 9 and B on day 10. Each tree traces their two samples back to a common ancestor. One day on one branch is one branch-day.</p>
   <p><strong>Try this.</strong> Start with identical sequences. Change the number of differences to six. Then move B’s infection later, keeping both sample dates fixed.</p>
@@ -201,7 +207,7 @@
     <p><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC3813836/">Ypma and colleagues (2013)</a> sampled transmission histories with compatible genealogies. <a href="https://github.com/xavierdidelot/TransPhylo">TransPhylo</a> instead starts from a dated genealogy. <a href="https://cran.r-project.org/web/packages/outbreaker2/refman/outbreaker2.html">outbreaker2</a> can allow unsampled generations between recorded cases. In a Pathogen genetic fit you specify the study roster, sample records and a model for sequence changes. Changing a source can change the genealogy as well.</p>
   </details>
 </section>
-<section data-lesson="sources" data-topic="Attribution" hidden>
+<section data-lesson="sources" id="sources" data-topic="Attribution">
   <h2 tabindex="-1">How do prevalence and household structure affect attribution?</h2>
   <p>One susceptible person in a household of four acquires infection now. Prevalence is the proportion infectious just before this event. We know who is infectious and use only their contributions to risk. Some contacts are reserved for housemates. The rest go to anyone else on the roster, including housemates.</p>
   <p><strong>Try this.</strong> Increase the number infectious in other homes. Remove the preference for household contacts. Then switch to 500 people. What happens to the probability for a single potential source?</p>
@@ -214,7 +220,7 @@
     <p><a href="https://arxiv.org/html/0706.2024#S5.SS1">Kenah, Lipsitch and Robins (2008)</a> showed how to compare source contributions including infection from outside. <a href="https://doi.org/10.1093/aje/kwh255">Wallinga and Teunis (2004)</a> used the time between symptom onsets to weight possible infectors, an approach available in <a href="https://cran.r-project.org/web/packages/EpiEstim/refman/EpiEstim.html#wallinga_teunis">EpiEstim</a>. A short time between reports and a high rate of contact can point to different people.</p>
   </details>
 </section>
-<section data-lesson="notifications" data-topic="Introductions" hidden>
+<section data-lesson="notifications" id="notifications" data-topic="Introductions">
   <h2 tabindex="-1">Which cases count towards local transmission?</h2>
   <p>New South Wales recorded 962 COVID-19 notifications in the week ending 25 March 2020. Of these, 257 were classified as locally acquired. Call the interstate and overseas cases imports. What happens when we count their potential to expose others, combine them with local cases or leave them out?</p>
   <div class="pg-lab" data-activity="notifications"></div>
@@ -224,7 +230,7 @@
     <p>Notifications can be delayed. Arrival, isolation, local contact opportunities and changes in testing are unknown. The example uses the same illustrative weights in all scenarios. No curve establishes the actual date of a change in transmission.</p>
   </details>
 </section>
-<section data-lesson="contacts" data-topic="Contact records" hidden>
+<section data-lesson="contacts" id="contacts" data-topic="Contact records">
   <h2 tabindex="-1">What counts as close contact?</h2>
   <p>Six people wore proximity sensors for three days. Now imagine an outbreak in which E and F are infectious when A acquires infection. The contacts are real. All illnesses and dates are invented.</p>
   <p><strong>Try this.</strong> Compare duration alone with encounter counts alone. Move the slider until the two possible sources are equally plausible. Did any of the contact data change?</p>
@@ -236,7 +242,7 @@
     <p>Grouped from household L in the <a href="https://sociopatterns.org/datasets/kenyan-households-contact-network/">SocioPatterns Kenyan household data</a>, <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>. Please credit <a href="https://doi.org/10.1140/epjds/s13688-016-0084-2">Kiti and colleagues (2016)</a>.</p>
   </details>
 </section>
-<section data-lesson="panels" data-topic="Comparing methods" hidden>
+<section data-lesson="panels" id="panels" data-topic="Comparing methods">
   <h2 tabindex="-1">Can the wrong model look easier to fit?</h2>
   <p>In a simulated study of 24 people, a scheduled test has a 10% chance of being missed. Every seventh person has no tests at all. We know what happened in the simulation. When fitting the model we see only the starting states and test records.</p>
   <p>Each sweep attempts six path updates, choosing a person at random each time, and then updates the rates. A <strong>forward</strong> proposal uses the person’s exposure. A <strong>conditional</strong> proposal also uses tests and the effects on others when drawing a path. Both account for all this evidence in the fit.</p>
@@ -249,7 +255,7 @@
     <p>Unless specified, visits were three days apart for 18 days and sensitivity was 94%. A person infectious for four days on average made 2.4 potentially infectious contacts on average. Recovery restored susceptibility. Columns use outbreak seeds 815301, 915301, 1015301 and 1115301. <a href="https://github.com/jangevaare/Pathogen.jl/pull/63">Study design and limitations</a>.</p>
   </details>
 </section>
-<section data-lesson="wards" data-topic="Model checks" hidden>
+<section data-lesson="wards" id="wards" data-topic="Model checks">
   <h2 tabindex="-1">Can a sampler work well when the model misses a pattern?</h2>
   <p>Danish hospital records from 1853 list the days when patients left hospital and whether they died or went home. Of 251 completed stays, 153 ended in death. Two further records lack outcomes.</p>
   <p>Suppose the rates of discharge and death stay constant throughout a stay. Even if the sampler estimates both rates very precisely, that assumption has a consequence we can check. Every exit, early or late, has the same chance of being a death.</p>
@@ -262,7 +268,7 @@
     <p><a href="https://github.com/matthew-phelps/CholeraDataDK">CholeraDataDK admissions and discharges</a> · CC0</p>
   </details>
 </section>
-<section data-lesson="traces" data-topic="Checking convergence" hidden>
+<section data-lesson="traces" id="traces" data-topic="Checking convergence">
   <h2 tabindex="-1">A correct average from four stuck chains</h2>
   <p>Return to <a href="#order">two unordered dates</a>. A and B are equally likely to have acquired infection first. We know the answer is 50%. A <strong>trace</strong> shows the answer in one chain after each sweep. A high line means A first. A low line means B first.</p>
   <p><strong>Try this.</strong> Look at the pooled estimate and then the four rows. Start every chain with A first. Does the estimate still look right? Allow reversals, replay the same sweeps, then ask for new draws.</p>
@@ -272,7 +278,7 @@
     <p>When we also toss a fair coin to reverse a direct transmission with the dates, the chance of switching is 50% per sweep in this particular example. We simulate the order using these two probabilities. We chose the first illustration to show how agreement can be misleading. In an analysis of actual data, vary the starting histories and check both dates and sources.</p>
   </details>
 </section>
-<section data-lesson="voyages" data-topic="Selection bias" hidden>
+<section data-lesson="voyages" id="voyages" data-topic="Selection bias">
   <h2 tabindex="-1">Which outbreaks enter the table?</h2>
   <p>72 of 2,264 passengers and 6 of 943 crew reported illness during one voyage. The passenger proportion was higher. Suppose everyone reports independently with equal probability. Keep the total of 78 reports fixed. How often do passengers have a higher proportion?</p>
   <p><strong>Try this.</strong> List a voyage only if one or both groups reach a threshold. Move from 2% to 3%. Then try passenger odds 1.5 times crew odds. Odds are the chance of reporting divided by the chance of no report.</p>
@@ -283,7 +289,7 @@
     <p>This example isolates the threshold. The actual <a href="https://www.cdc.gov/vessel-sanitation/cruise-ship-outbreaks/index.html">posting criteria</a> include jurisdiction and possible exceptions. The reports describe gastrointestinal illness. They cannot reveal all infections, who transmitted to whom or the risk over all voyages.</p>
   </details>
 </section>
-<section data-lesson="origins" data-topic="Joint proposals" hidden>
+<section data-lesson="origins" id="origins" data-topic="Joint proposals">
   <h2 tabindex="-1">Change two sources and a clock together</h2>
   <p>A, B and C acquire infection on days 0.5, 1.5 and 2.5. A remains infectious. B and C might both have acquired infection from A, or each from outside the study. Their samples on days 3 and 3.5 match at one site and differ at another.</p>
   <p>One <strong>proposal</strong> switches between those two explanations. When switching to A it multiplies the genetic clock, the speed of sequence change, by a fixed number. Going back, it divides by the same number. The other four possible trees need other updates.</p>
@@ -297,6 +303,20 @@
   </details>
   <details><summary>What if two changes compensate for each other?</summary>
     <p>In 1998, <a href="https://doi.org/10.1093/oxfordjournals.molbev.a025892">Thorne, Kishino and Painter</a> changed evolutionary rates and node times in opposite directions. <a href="https://revbayes.github.io/documentation/mvUpDownScale.html">RevBayes</a> offers a related proposal. A similar idea appears in the epidemic model of <a href="https://staff.math.su.se/tom.britton/papers/J14.pdf#page=7">Britton and O’Neill (2002)</a>, where several dates and rates change together. Here we change two parent assignments and the clock. The illustrated move is specific to this example.</p>
+  </details>
+</section>
+<section data-lesson="lineage" id="lineage" data-topic="Sample dates">
+  <h2 tabindex="-1">Can a transmission move without changing the genealogy?</h2>
+  <p>A infects B on day 1, recovers on day 2 and later acquires infection from B. B was never sampled. All three samples come from A. A₁ and A₂ denote A’s first and second episodes.</p>
+  <p><strong>Try this.</strong> Move the second infection to day 2.5. Then play the animation. Compare the time the lineage spends in B with the total time between samples. Which score changes?</p>
+  <div class="pg-lab" data-activity="lineage"></div>
+  <details><summary>Why can the two scores tell different stories?</summary>
+    <p>The genetic model uses a constant rate of change per day in both people. Only one line of ancestry leads to the three samples. The lineage spends 3.5 days getting from sample 11 to sample 80, whoever carries it. A sample from B or different rates in A and B could change this result.</p>
+    <p>On the epidemic side, the risk of A acquiring infection is 1.2 per day before reinfection. After that, the rate of leaving the latent stage is 1 per day. Latent means infected but not yet infectious. A becomes infectious on day 5 in all these histories. B’s recovery rate stays the same. Each extra day A spends waiting for reinfection multiplies the relative support by exp(−0.2), about 0.82.</p>
+    <p>We compare the probability densities of histories with the same sources, clock and other dates. The percentage is relative to day 2.5. A continuous time has zero probability of landing exactly on any one date.</p>
+  </details>
+  <details><summary>How can I check the clock in other software?</summary>
+    <p>The four bases have equal frequencies in the JC69 model. Each of three possible changes from a given base has rate λ/4. Multiply branch times by 3λ/4 to convert days into expected substitutions per site for <a href="https://cran.r-project.org/web/packages/phangorn/refman/phangorn.html#pml">phangorn in R</a>. The full guide works through the calculation with both programs.</p>
   </details>
 </section>
 <footer>
