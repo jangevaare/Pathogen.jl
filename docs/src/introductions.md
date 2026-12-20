@@ -144,3 +144,128 @@ iterate!(fit, 20; moves=schedule)
 @assert all(x -> x.score ≈ replay(fit, x), only(fit.markov_chains).draws)
 move_diagnostics(fit)[:, [:move, :attempts, :changed]]
 ```
+
+## Return to the 30 cases
+
+The [screen in the R analysis](reconstruction.md) identified cases
+6, 19 and 23 as possible introductions. In the Julia sensitivity
+analysis with a common ancestor on day −4, two chains kept both 6 and
+23 as introductions. In the other two, case 19 infected both. Those
+choices also led to different clock estimates.
+
+We used that disagreement to design a step for a **new run**. We fixed
+the three labels and a clock multiplier of 1.3 before running it.
+The multiplier approximates the ratio of clock estimates in the two
+groups of chains. This is an exploratory choice. The step changes only
+the proposed sources of 6 and 23 and the clock. The source of case 19
+can vary through the regular updates. All the dates and links must still
+be possible, and we score the full tree each time.
+
+### What could one step do?
+
+We used the same seed and the same first 15,000 sweeps as in the
+sensitivity analysis. Each chain then tried this step once. We gave
+it 1,499 further warmup sweeps before recording every fifteenth sweep.
+You can repeat the comparison from the repository root.
+
+```julia
+using Pathogen
+include("docs/examples/dates-and-parents/reconstruct.jl")
+include("docs/examples/dates-and-parents/origins.jl")
+fit = DatesAndParents.build(; root=-4.0, seed=1607)
+ordinary = DatesAndParents.moves()
+joint = OriginChoices.SwitchIntroductions(19, (6,23), 1.3)
+
+iterate!(fit, 15_000; moves=ordinary, save_every=0)
+entries(f) = [count(link -> isnothing(link.source), c.current.sources)
+              for c in f.markov_chains]
+before = entries(fit)
+iterate!(fit, 1; moves=(joint,), save_every=0)
+@show before entries(fit)
+iterate!(fit, 1_499; moves=ordinary, save_every=0)
+iterate!(fit, 60_000; moves=ordinary, save_every=15)
+draws = DatesAndParents.records(fit)
+```
+
+Before the joint step the four chains had 1, 3, 3 and 1 introductions,
+respectively. Both chains with one introduction changed to three.
+The other two kept their introductions. The log acceptance ratios
+at **these four specific histories** were 33.7, −56.5, −116.1 and 32.8, in chain order. A positive log ratio
+means certain acceptance. For a negative value we exponentiate it to
+get the probability of accepting the change.
+
+All 16,000 saved trees then had three introductions. The average
+[JC69 clock parameter](genetics.md) was 0.000112 per day. This is
+about 0.000084 expected substitutions per site per day.
+The four chains agreed on the clock (R̂ 1.0004). We cannot calculate
+a useful R̂ for the count of introductions because it never varied
+among saved trees.
+
+### How often would we use it?
+
+For a separate comparison we tried the joint step after every ordinary
+sweep from the start. We chose shorter chains based on a timing run.
+Keep the setup above, including `joint` and `ordinary`. The counters
+in `move_diagnostics` are cumulative. Subtract the warmup readings
+to see what happened during sampling.
+
+```julia
+fit = DatesAndParents.build(; root=-4.0, seed=3392)
+expanded = (ordinary..., joint)
+iterate!(fit, 5_400; moves=expanded, save_every=0)
+function totals(fit)
+    table = move_diagnostics(fit)
+    rows = filter(x -> endswith(x.move, "SwitchIntroductions"), table)
+    return (attempts=sum(rows.attempts), changes=sum(rows.changed),
+            seconds=sum(rows.seconds))
+end
+warmup = totals(fit)
+seconds = @elapsed iterate!(fit, 21_600; moves=expanded, save_every=6)
+final = totals(fit)
+@show warmup.changes
+@show final.changes - warmup.changes
+@show final.attempts - warmup.attempts
+@show (final.seconds - warmup.seconds) / seconds
+draws = DatesAndParents.records(fit)
+```
+
+The joint step changed the links and clock twice during warmup.
+During sampling it made **zero changes in 86,400 attempts**. Some
+attempts returned immediately because the two cases had other parents.
+All 14,400 saved trees had three introductions. The cost was substantial.
+
+| What changed in the schedule? | One try in warmup | A try every sweep |
+|:--|--:|--:|
+| Production sweeps per chain | 60,000 | 21,600 |
+| Sampling time across four chains | 663 s | 710 s |
+| Time spent on this step during sampling | 0 s | 455 s |
+| Clock R̂ | 1.0004 | 1.0013 |
+| Effective draws of the clock per second | 10.6 | 4.9 |
+| Individual infection dates with R̂ above 1.01 | 0 of 30 | 5 of 30 |
+
+Times exclude warmup and use one Julia thread. [Effective draws](diagnostics.md)
+refer to the main body of the distribution. The two comparisons used
+different seeds and saved draws at different intervals. The actual cost
+of the extra step was about 64% of the second run. The difference in
+precision between runs can have other causes too.
+
+### What can we conclude?
+
+We learned that a coordinated change can move between these
+explanations when changing one parent at a time had failed to do so.
+**We did not learn their posterior odds.** We saw no return to a single
+introduction among the saved trees. A small R̂ for the clock within
+one explanation cannot establish how much probability lies elsewhere.
+
+For this study, try the joint move during warmup and retain occasional
+attempts in production when the alternative is important. Keep the
+frequency fixed after warmup. Check changes in both directions and
+start independent chains under both explanations. If the choice remains
+unresolved, report results under each assumption separately.
+
+For a new outbreak, look at the competing explanations in each chain,
+including disagreements about introductions and how quickly sequences
+change. If you can name a change that would take one explanation to
+another, check its reverse as well. Keep all the ordinary updates.
+A move that helps one particular pair of explanations may do little
+for others.
