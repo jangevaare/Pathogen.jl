@@ -14,10 +14,23 @@ and history.
 | Repeated tests, with dates of visits | `VisitSchedule` and a result for each scheduled visit | Whole paths between observations, including a missed infection |
 | Symptom reports or admission dates | `DelayedReports` with a detection probability, delay distribution and coverage | Illness times and, where supported, the number of episodes |
 | Both visits and reports | `IndependentObservations` if they are conditionally independent, or `CallbackObservation` | Paths given the combined evidence |
-| Reliable event dates or intervals | `EventWindow` for the corresponding transition and occurrence | A window requires that event to occur inside it. Exact dates stay fixed. Other events can change. |
+| Reliable event times or intervals | `EventWindow` for the corresponding transition and occurrence | A window requires that event to occur inside it. Exact times stay fixed. Other events can change. |
 | A complete history for one person | Supply it in the starting history and omit this person from `hidden` | Everyone else's unknown paths can change |
 | A fixed set of cases, with bounds on delays | The one-pass `EventObservations` and `EventExtents` interface | The recorded case set stays fixed. Dates and sources can change. |
-| Only daily totals | [`estimate_Rt`](reproduction.md) for local and imported incidence | A reproduction number for each window under a renewal model |
+| Counts of new cases by day | [`estimate_Rt`](reproduction.md) with separate local and imported counts, or explicit assumptions about introductions | A reproduction number for each window, given a distribution for the time from one infection to the next |
+
+A **calendar date** rarely gives an exact time. If Tuesday runs from
+day 1 to day 2 and person 2 first acquired infection sometime on Tuesday,
+use `EventWindow(2, :acquire, 1.0, 2.0)`. Use `EventWindow(2, :acquire, 1.25)`
+only if that acquisition was known to occur exactly at day 1.25. Two
+events in the fixed-window graph cannot share an exact time. If Tuesday
+was the *report* date, allow for the delay from infection to reporting.
+
+For daily counts, match the interval assumption to the dates you have.
+A change in testing or reporting delays can shift the curve even with
+unchanged transmission. The [notification example](reproduction.md)
+shows what can happen if the analyst also groups introductions with
+infections acquired locally.
 
 A visit is **conditionally independent** of a report when, given the
 history and parameters, learning the report does not change the chance
@@ -81,11 +94,14 @@ characteristics used to explain differences in risk.
 | `TNILM` | The same information and a parent or outside origin for each acquisition | Ask about whole transmission chains, or use evidence on links |
 | `PhyloILM` | Episode links, history and parameters, scored with dated sequences | [Use an alignment](genetics.md) and a substitution model to inform ancestry |
 
-When rates decompose and nothing else informs the links, an origin's
-probability given the history is its rate divided by the total just
-before acquisition. Introductory cases and network priors have their
-own rules. Genetic evidence can make one person's parent depend on
-other links. Keep those links together within each draw.
+For a particular history **and rate parameters**, divide a possible
+source's contribution by the total rate just before acquisition. This
+works when no further evidence or prior weights affect the links.
+For uncertain dates or rates, average the probabilities over matching
+draws in which the episode occurred. Report the chance of the episode
+itself separately. Network priors can restrict the possible parents.
+Genetic evidence can make one person's parent depend on other links.
+Keep those links together within each draw.
 
 ### Four different kinds of connection
 

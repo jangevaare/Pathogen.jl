@@ -44,8 +44,11 @@ See [states and histories](histories.md) and [reproduction over time](reproducti
 | Coverage | The people and times for which the study could have detected or recorded something. |
 | Genealogy | A dated tree connecting genetic samples through shared ancestry. A transmission tree connects infection episodes. |
 | Ignorable absence | Under the stated model, knowing a visit was missed gives no extra information about the disease path given the model inputs. |
-| Individual-level model (ILM) | A model with a state and risk for each person. In Julia, `ILM` fits histories and rates using total risk. If individual contributions are supplied, it sums over possible sources. |
+| Imported case | Someone classified as having acquired infection outside the area or population of interest. This classification depends on the study definition and the evidence available. |
+| Individual-level model (ILM) | A model with a state and risk for each person. In Julia, `ILM` fits histories and rates using total risk. When contributions are known and no extra evidence depends on the links, it can sum over the sources. |
 | Transmission network individual-level model (TNILM) | Retains one source or outside origin for each acquisition in a draw. |
+| Outside source or spark | A contribution to the acquisition rate from beyond the modelled roster. A missing contact within the study area can look like a spark. Calling it an import requires an additional assumption. |
+| Pin | An event required to occur at an exact time. A wider window allows the time to vary. |
 | Parent | The infection episode that caused a particular acquisition. A possible influence need not be a realized parent. |
 | PhyloILM | A model that retains transmission links and uses dated genetic samples as evidence about ancestry. |
 | Renewal model | A model in which earlier infections contribute to current incidence according to how long ago they occurred. |

@@ -188,3 +188,17 @@ body.pg-reader {margin:0; background:var(--paper)}
   white-space:pre-wrap;
   overflow-wrap:anywhere;
 }
+
+/* Keep links legible without colour and let keyboard users see which
+   result they can scroll. Leave navigation and heading links alone. */
+#documenter-page :is(p,li,td,dd,blockquote) a[href] {
+  text-decoration:underline; text-underline-offset:.16em;
+}
+#documenter-page :is(a,summary,[data-pg-scroll]):focus-visible {
+  outline:2px solid currentColor; outline-offset:2px;
+}
+#documenter-page .admonition-header {color:inherit}
+html:is(:not([class*="theme--"]), .theme--documenter-light) #documenter-page .hljs-literal {
+  color:#336335;
+}
+html.theme--documenter-dark #documenter-page .hljs-literal {color:#95d39b}

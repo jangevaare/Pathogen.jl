@@ -98,7 +98,7 @@ run from local data. R and its packages are optional and run separately.
 | [Household pairs](panels.md) | [households/pairs.jl](../examples/households/pairs.jl) | Interacting paths against a small transition matrix |
 | [Recorded hospital outcomes](endpoints.md) | [admissions/outcomes.jl](../examples/admissions/outcomes.jl) | Daily observation windows and competing exits |
 | [Household outbreak size](cokids.md) | [cokids/households.jl](../examples/cokids/households.jl) | How the duration of infectiousness affects final counts |
-| [Constructed household covariates](endpoints.md) | [flu-watch/synthetic.jl](../examples/flu-watch/synthetic.jl) | Which people share a household when only counts are observed |
+| [Constructed household covariates](endpoints.md) | [flu-watch/synthetic.jl](../examples/flu-watch/synthetic.jl) | How two invented household assignments can fit the same totals and reverse a group comparison |
 | [Introductions in a daily series](reproduction.md) | [notifications/counts.jl](../examples/notifications/counts.jl) | What changes if we pool or exclude imported cases |
 | [Changing contact rates](reproduction.md) | [reproduction/change.jl](../examples/reproduction/change.jl) | Daily and continuous-time reproduction estimates |
 | [Two possible sources](reconstruction.md) | [dates-and-parents/two_sources.jl](../examples/dates-and-parents/two_sources.jl) | Tree likelihoods against a two-sample calculation |

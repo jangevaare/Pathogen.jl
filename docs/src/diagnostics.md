@@ -37,8 +37,9 @@ genetic evidence changes.
 ### How much information is in 20,000 draws?
 
 Let ``p=99/100`` be the chance of a direct transmission. For the first
-rule, the probability of still having A first after ``n`` sweeps is
-``(1+p^n)/2``. Starting with draws already distributed according to
+rule, the probability of having A first at sweep ``n`` is
+``(1+p^n)/2``. That includes runs which switched away from this order
+and came back. Starting with draws already distributed according to
 the target, the correlation of the order indicator with its value
 ``k`` steps later is ``p^k``. Accounting for all these correlations gives
 a long-run variance multiplier of ``(1+p)/(1-p)=199``. For this question
@@ -152,8 +153,27 @@ In the [notebooks](examples.md), plots use a subset of sweeps. Diagnostics
 use all retained draws. On a fit saved every sweep, `burnin=b+1` skips
 initialization and `b` warmup sweeps. Each chain's first retained value
 then has row index `b+2`. When recording less often, check the actual
-saved sweep numbers. To add another diagnostic to a notebook, use
-`by_draw` to extract one column per chain and add it to `series`.
+saved sweep numbers.
+
+For example, return to the [first outbreak](start.md). The following
+code uses that example's `fit` and 100 warmup sweeps. It pairs each
+draw with its original chain and sweep number. Check that the chains
+have the same saved sweeps before making a matrix.
+
+```julia
+import MCMCDiagnosticTools as Diagnostics
+samples = history_draws(fit, 1; burnin=101)
+rows = groupby(sort(samples, [:chain, :sweep]), :chain)
+sweeps = first(rows).sweep
+@assert all(r -> r.sweep == sweeps, rows)
+ever = hcat([Float64.(r.acquired) for r in rows]...)
+Diagnostics.ess_rhat(ever; kind=:bulk)
+```
+
+In several notebooks, the local helper `by_draw` builds a similar
+matrix. Add a named matrix to the notebook's `series` to include a new
+quantity in the table. For a date that can be absent, keep track of
+occurrence on the original sweeps.
 
 The notebooks time setup and sampling across four serial chains.
 Sampling includes warmup. Compilation can affect both timers. Use

@@ -24,11 +24,16 @@ Depth = 2
 ## Ask the planner
 
 Try this smaller example first. Four people start susceptible. Infection
-makes them infectious and recovery makes them susceptible again. A has
-one negative test and D has two. B and C have no visits. We estimate an
-outside rate and the extra rate from each infectious contact. We assume
-a known recovery rate of 0.24 per day. The sequence option adds four
-artificial samples, including two from A.
+makes them infectious and recovery makes them susceptible again. In
+the first set of records, A has one negative test and D has two. B and C
+have no visits. We estimate an outside rate and the extra rate from each
+infectious contact. We assume a known recovery rate of 0.24 per day.
+
+Change the records to see what happens when nobody has a test, when
+B's first acquisition time is known exactly, or when everyone’s history
+is fixed. The last option replaces the test records with a history that
+has two episodes for A. Choosing dated sequences adds four illustrative
+samples, including one from each of A’s episodes in that history.
 
 ```@raw html
 <div class="pg-lab" data-activity="planner"></div>
@@ -36,7 +41,11 @@ artificial samples, including two from A.
 
 These schedules come from [calls to the Julia planner](../examples/plans/questions.jl)
 made when the manual is built. Change the question, then read the printed
-plan. `sampling_plan` knows which evidence and rates you supplied. It
+plan and try the Julia code. When all histories are known, the call to
+`start!` supplies them using `Plans.recorded()`. In other cases
+`GuidedStart` uses the available evidence to find possible paths.
+
+The function `sampling_plan` knows which evidence and rates you supplied. It
 cannot tell whether an outbreak was fast or slow from the disease graph
 alone. Use the following checks to decide which eligible plans to compare.
 
@@ -57,7 +66,7 @@ else's path fixed.
 | What you see in the field | First comparison to try | What could still go wrong? |
 |:--|:--|:--|
 | Few tests and many possible unrecorded cases | Compare `ResamplePath` with `ConditionalPath`. Both can change the number of infections. | A forward proposal uses the risk of becoming infected. It may struggle to explain infections in other people. Conditioning can be costly when there is little evidence to use. |
-| Frequent tests or some exact dates | Start with `ConditionalPath`. Supply known dates as `EventWindow` constraints. | Simulating a continuous date cannot hit an exact pin by chance. A negative test can miss an infection. |
+| Frequent tests or precise time information | Try `ConditionalPath`. Use an [event window](decisions.md) for a day and an exact constraint for a known instant. | An unconstrained simulation has probability zero of hitting an exact time. A negative test can miss an infection. |
 | Few current cases and one likely source for each new infection | Include linked shifts and a reversal when asking who infected whom. | Moving the source alone can leave a recipient with no plausible exposure. Check alternative introductions. |
 | Many people infectious at once | Compare averaging over sources with a network fit if both answer your question. | Many possible parents can each have low probability. For groups of related cases, reconstruct whole networks on each draw. |
 | Precise delays, a latent stage or differences between mild and severe illness | Keep a whole-path update alongside individual date moves. Try shifting connected episodes together. | Moving acquisition alone can put a later transmission inside the new parent's latent period. Differences in detection can resemble differences in infectiousness. |
@@ -121,11 +130,12 @@ The **basic reproduction number** ``R_0`` describes onward spread early
 in a susceptible population under specified contact and disease assumptions.
 It differs from [reproduction through time](reproduction.md).
 
-Under homogeneous random mixing in a large population, a person making
-potentially infectious contacts at rate ``\beta`` throughout a mean
-infectious duration ``1/\gamma`` makes ``\beta/\gamma`` attempts on
-average. In the simplest setting this gives ``R_0``. In a household,
-repeated contacts can reach the same person. A household model needs a
+Let ``\beta`` be the rate of contacts that would transmit infection if
+the recipient were susceptible. A person infectious for ``1/\gamma`` days
+on average makes ``\beta/\gamma`` such contacts on average. In a large,
+initially susceptible population with uniform random mixing and very few
+repeat contacts this approximates ``R_0``. In a household, repeated
+contacts often reach the same person. A household model needs a
 definition that reflects its structure, as discussed by
 [Pellis and colleagues](https://pmc.ncbi.nlm.nih.gov/articles/PMC3693038/).
 
@@ -184,9 +194,10 @@ prob = source_probabilities(m,h)[EpisodeID(1,1)]
  imported=prob[nothing])
 ```
 
-These probabilities condition on the **whole history** and assume no
-other evidence about the source. When the dates are uncertain, average
-again over [histories from the fit](estimation.md).
+These probabilities condition on the **whole history and the rates**.
+Nothing else informs the source in this example. If dates or rates
+are uncertain, average over [matched draws from the fit](estimation.md)
+where this acquisition occurred. Also report how often it occurred.
 
 - With **many plausible sources**, averaging their contributions can
   save work. An `ILM` can still answer source questions later if the
@@ -288,6 +299,50 @@ These settings can change the outbreak itself. To compare two fitted
 assumptions with identical data, hold the seed and the simulation
 settings fixed and change only an `assumed_` argument. The analysis
 treats the contact weights, recovery rate and test accuracy as known.
+
+### A comparison where the question changed the choice
+
+Consider two decisions using the same panel. A contact-tracing team wants
+to know whether person 7 could have had an infection. A transmission
+study needs the contact rate for the whole population. Person 7 had **no
+visits** in these simulations. Redrawing their history from exposure can
+work well even when most other histories must explain several tests.
+
+We repeated the exercise above with six randomly selected path updates
+per rate draw. We used four chains per schedule and timed the work.
+Across 50 combinations of setting and outbreak seed, the table counts
+how often each schedule cleared an initial [diagnostic check](diagnostics.md).
+Here both schedules count sampled histories. The word **conditional**
+describes how a history was updated.
+An **effective draw** is a way to measure the information in correlated
+samples in terms of independent ones. For this check we required the
+chain agreement measure R̂ to be at most 1.01, with at least 400 effective
+draws in the bulk and tails. Bulk refers to the main body of the
+distribution and tails to its extremes.
+For the yes-or-no outcome we checked R̂ and bulk effective draws.
+
+| Quantity estimated from the draws | Forward | Conditional | Both |
+|:--|--:|--:|--:|
+| Did person 7 ever acquire infection? | 46 | 44 | 41 |
+| Outside rate | 41 | 49 | 41 |
+| Contact rate | 5 | 17 | 5 |
+| Fraction infectious at the end | 4 | 29 | 3 |
+| Number of new infection episodes | 1 | 8 | 1 |
+
+In all 41 comparisons where both schedules cleared the check for
+person 7, the forward schedule gave more effective draws per second
+for that indicator. The median ratio was 1.63. For the contact rate,
+the conditional schedule cleared the check more often. Even so, in
+the two 96-person simulations **neither** cleared it for this rate.
+A decision about total episodes needed much more work in most settings.
+Investigate why important quantities disagree before extending a run.
+
+These are repeated comparisons with shared records, including some
+deliberately incorrect assumptions about testing or household exposure.
+Time budgets varied. The checks describe numerical exploration and
+cannot tell us whether the fitted model is appropriate. See the
+[study settings and limitations](https://github.com/jangevaare/Pathogen.jl/pull/63)
+for seeds, run lengths and the extended runs.
 
 ## What to check before reporting an answer
 

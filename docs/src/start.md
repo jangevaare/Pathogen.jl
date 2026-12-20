@@ -6,20 +6,31 @@ first result.
 
 ## Set up Julia
 
-Use Julia 1.13 or later for the complete guide. Download or clone the
-[Pathogen.jl source](https://github.com/jangevaare/Pathogen.jl) for
-version 0.6. Open a terminal in the folder containing `Project.toml`,
-`src/` and `docs/`. This is the repository root. Run the following commands.
+Use Julia 1.13 or later for the complete guide. During review the
+0.6 interface is on the [guide branch](https://github.com/jangevaare/Pathogen.jl/tree/epidemiology-guide-v0.6).
+If you have Git, run these commands in a terminal.
 
 ```sh
-julia --project=docs -e 'using Pkg; Pkg.instantiate()'
-julia --project=docs
+git clone --branch epidemiology-guide-v0.6 https://github.com/jangevaare/Pathogen.jl.git
+cd Pathogen.jl
 ```
 
-The first command installs the packages needed by the examples. The
-second starts a Julia session. The documentation environment loads the
-local copy of Pathogen. See [how to run the examples](examples.md) for
-notebooks and a lighter setup for the core package.
+You can also download the ZIP from the green **Code** button on that
+branch, extract it and open a terminal in the folder containing
+`Project.toml`, `src/` and `docs/`. This is the repository root.
+
+For just this page, the core package and Julia’s built-in random number
+generator are enough. Install the dependencies once, then open Julia.
+
+```sh
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+julia --project=.
+```
+
+For the plots, notebooks and comparisons across Julia versions, use
+[the documentation project](examples.md). The two fractions we will
+calculate stay the same across versions. Individual random draws can
+differ. Use `StableRNGs` and save the input data when comparing runs.
 
 ## Could a negative result hide an earlier infection?
 
@@ -76,7 +87,7 @@ follow-up interval. In a conventional individual-level model (`ILM`),
 we can supply the total rate without assigning a transmission source.
 
 ```@example firstfit
-using Pathogen, StableRNGs
+using Pathogen, Random
 T = log(4.0)
 people = Population(DataFrame(name=["A"]))
 graph = DiseaseGraph(:SIS)
@@ -103,7 +114,7 @@ average over one person's possible paths when the model allows it.
 asks about the state at the end.
 
 ```@example firstfit
-rng = StableRNG(314)
+rng = MersenneTwister(314)
 start!(rng, fit, 4; initializer=GuidedStart())
 plan = sampling_plan(fit, InferenceQuestion(:ever, 1),
                      InferenceQuestion(:infectious, 1))
@@ -130,13 +141,25 @@ empty and nonempty histories.
 
 ```@example firstfit
 samples = history_draws(fit, 1; burnin=101)
-@assert any(samples.acquired) && !all(samples.acquired)
-(count(samples.acquired), count(samples.infectious), nrow(samples))
+checks = DataFrame(chain=Int[], draws=Int[], ever=Int[], final=Int[], switches=Int[])
+for rows in groupby(samples, :chain)
+    status = rows.acquired
+    changes = count(status[2:end] .!= status[1:end-1])
+    push!(checks, (first(rows.chain), nrow(rows), count(status),
+                   count(rows.infectious), changes))
+end
+@assert all(checks.switches .> 0)
+checks
 ```
 
-The three numbers count draws with an acquisition, draws infectious at
-the last visit, and all retained draws. Ratios based on these counts
-have simulation error. The short run is a teaching check.
+Read one chain per row. Divide `ever` or `final` by `draws` to estimate
+the chance of any infection or the chance of being infectious at the
+visit. These fractions vary because we sampled histories. `switches`
+counts changes between draws with an infection and draws without one.
+If two chains always said yes and two always said no, the pooled answer
+would be 50% with **zero** switches in every chain. Here each chain
+should switch many times. This short check cannot tell us how well a
+more complex analysis will work.
 
 ## Simulate new observations
 
@@ -145,7 +168,7 @@ the random seed changes the realization. Use the simulated history only
 to check the fit afterwards.
 
 ```@example firstfit
-data_rng = StableRNG(618)
+data_rng = MersenneTwister(618)
 simulation = simulate!(data_rng, Simulation(model))
 observed = observe(data_rng, simulation, visit)
 new_fit = MCMC(observed)

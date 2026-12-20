@@ -41,10 +41,12 @@ long-run acceptance. Do not compare the absolute log scores of
 different model families.
 
 A **Gibbs update** draws one quantity conditional on everything held
-fixed. A **Metropolis–Hastings update** proposes a change, accounts for
-how likely it would be to propose the reverse change and can reject
-it. On rejection the old value is recorded again. A smaller log score
-can still be accepted. See the [assumptions for each move](operators.md).
+fixed. A **Metropolis–Hastings update** compares the model scores before
+and after a proposal. It also accounts for the chance of proposing that
+change in each direction. It can accept a smaller log score. If a path
+proposal is rejected, the path stays as it was. An update that averaged
+over possible parents can still redraw them after the decision.
+See the [assumptions for each move](operators.md).
 
 ## Change a rate
 

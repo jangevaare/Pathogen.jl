@@ -33,6 +33,17 @@ function fit(family, evidence)
     MCMC(model, schedule, fill(false,3); constraints=inputs, options...)
 end
 
+# One fully recorded outbreak. A has two episodes, each containing
+# one of the sequence samples in the phylodynamic version.
+function recorded()
+    History(DiseaseGraph(:SIS), fill(:S,4), (0,12), [
+        Event(1,1,:acquire,1.0),   Event(2,2,:acquire,2.0),
+        Event(3,3,:acquire,3.25),  Event(4,1,:recover,4.0),
+        Event(5,1,:acquire,6.25),  Event(6,3,:recover,8.5),
+        Event(7,2,:recover,10.25),
+    ])
+end
+
 function choices()
     entries = Dict{String,Any}()
     questions = (ever=InferenceQuestion(:ever,4),

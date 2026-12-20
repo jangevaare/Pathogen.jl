@@ -766,7 +766,7 @@
         ["B first","B","C",frac(p/2,3)],["B first","C","C",frac((1-p)/2,3)]
       ])+
         `<div class="pg-info">C contributes rate 1 to each person. A and B are interchangeable. First redraw the parent of the later case. A direct link has probability <i>p</i> = ${b}/${1+b}.
-        If both parents are C, choose the order with a fair coin. Otherwise keep it. The probability of still having A first after <i>n</i> sweeps is (1 + <i>p</i><sup><i>n</i></sup>)/2.</div>
+        If both parents are C, choose the order with a fair coin. Otherwise keep it. The probability of having A first at sweep <i>n</i> is (1 + <i>p</i><sup><i>n</i></sup>)/2.</div>
         <div class="pg-info">The second rule also flips a fair coin to reverse a direct link together with its dates. Each pair of reversed histories has the same probability. One sweep erases the initial order in this symmetric example. This is an exact calculation for these two teaching rules. Pathogen's general moves must also check other dates, observations and links.</div>`)
     }
     function jump(key,value){
@@ -966,7 +966,7 @@
         ["ever","Was D ever infected?"],["order","Was B infected before C?"],
         ["source","Did B infect C?"],["outside","How much outside risk?"]])+
       '</div><div aria-live="polite" data-part="decision"></div>'+
-      '<details data-part="explanation"><summary>Show the Julia call and printed plan</summary><pre class="pg-print" data-part="code"></pre></details>'
+      '<details data-part="explanation"><summary>Show the Julia call and printed plan</summary><p>Run from the repository root in the documentation project.</p><pre class="pg-print" data-part="code"></pre><p>Printed plan</p><pre class="pg-print" data-part="printed"></pre><p>To start four chains with these inputs</p><pre class="pg-print" data-part="init"></pre></details>'
     function draw(){
       const f=val(root,"family"), e=val(root,"records"), q=val(root,"question")
       const id=f+"-"+e+"-"+q, p=plans[id]
@@ -976,7 +976,7 @@
       el(root,"explanation").hidden=!p
       if(!p){
         set(root,"decision",'<div class="pg-stage"><strong>No source probabilities from this interface.</strong> An acquisition rate tells us how often someone becomes infected. To attribute it to B, choose rates by source. Then check how often C had the episode in question.</div>')
-        el(root,"code").textContent=""
+        for (const field of ["code","init","printed"]) el(root,field).textContent=""
         return
       }
       const family={
@@ -998,7 +998,7 @@
         paired:"Try dates together and also change their order. The schedule can replace a whole path too.",
         linked:"Try shifting related episodes, changing their order and reversing a link. Keep whole-path updates." +
           (f==="marginal"?" Temporary links help choose joint changes, then disappear.":""),
-        fixed:"The supplied event history stays fixed. Only unknown parameters and any retained links need sampling."
+        fixed:"Supply the recorded paths when starting the fit. They stay fixed. Only unknown parameters and any retained links need sampling."
       }[p.strategy]
       const checks=isFixed ?
          "Treat infection status, order and dates as given. Check that the fixed histories agree with the observations." :
@@ -1009,18 +1009,22 @@
          "Measure how often both cases occur, how often their order changes and whether all chains agree."
       const when=e==="pin"?" B’s first acquisition stays on day 2.":e==="none"&&!illness?" Without observations or known histories this is a prior exercise.":""
       const update=p.steps.includes("RateGibbs") ?
-         "Independent Gamma priors and a formula for each contribution allow a direct draw of the two competing rates." :
+         "Independent Gamma priors and a formula for each contribution allow a direct draw of the two competing rates."+
+          (illness?" This draw conditions on the current parents. A separate step updates them using the sequences.":"") :
          "This model supplies a function for total risk. Use the general parameter step to update the two rates."
       set(root,"decision",`<div class="pg-stage"><strong>${name} · ${p.strategy} schedule</strong><br>${family}${when}</div>
         <ol class="pg-choice"><li>${path}</li>
         <li>${update}</li>
         <li>${estimator}</li></ol>
         <p class="pg-small">${checks}</p>`)
-      el(root,"code").textContent=`include("docs/examples/plans/questions.jl")
+      el(root,"code").textContent=`using Pathogen
+include("docs/examples/plans/questions.jl")
 fit = Plans.fit(:${f}, :${e})
-display(sampling_plan(fit, ${keys[q]}))
-
-${p.printed}`
+plan = sampling_plan(fit, ${keys[q]})
+display(plan)`
+      el(root,"printed").textContent=p.printed
+      el(root,"init").textContent=`using StableRNGs
+start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer=GuidedStart()"})`
     }
     root.addEventListener("change",draw)
     draw()
@@ -1389,6 +1393,28 @@ ${p.printed}`
       })
       render()
     } else areas.forEach(mount)
+    // Keep wide Julia output and tables reachable from the keyboard.
+    const article=one(document,"#documenter-page")
+    if(article){
+      function updateScrollTargets(){
+        for(const x of all(article,"pre, pre code, table, .katex-display")){
+          if(x.hasAttribute("tabindex")&&!x.hasAttribute("data-pg-scroll")) continue
+          if(x.clientWidth && x.scrollWidth>x.clientWidth+1 &&
+             /^(auto|scroll)$/.test(getComputedStyle(x).overflowX)){
+            x.dataset.pgScroll=""
+            x.tabIndex=0
+          } else if(x.hasAttribute("data-pg-scroll")){
+            x.removeAttribute("tabindex")
+            x.removeAttribute("data-pg-scroll")
+          }
+        }
+      }
+      window.addEventListener("load",updateScrollTargets)
+      window.addEventListener("resize",updateScrollTargets)
+      article.addEventListener("toggle",updateScrollTargets,true)
+      if(document.fonts) document.fonts.ready.then(updateScrollTargets)
+      updateScrollTargets()
+    }
     const gifs=all(document,"button.pg-gif")
     for(const b of gifs) {
       const img=one(b.parentNode,"img")
