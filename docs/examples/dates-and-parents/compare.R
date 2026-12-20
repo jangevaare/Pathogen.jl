@@ -1,6 +1,16 @@
 # Run with outbreaker2 1.1.4. The dates are sample days.
 library(outbreaker2)
 source("inputs.R")
+
+# Check that both analyses see the same collection dates and columns.
+# The Julia file stores repeated alignment columns as pattern counts.
+dates <- read.csv("sample.csv")
+sites <- read.csv("patterns.csv", stringsAsFactors=FALSE)
+patterns <- table(apply(toupper(as.character(dna)), 2, paste0, collapse=""))
+stopifnot(identical(dates$id, ids), identical(dates$sample, observed_days),
+          !anyDuplicated(sites$pattern), setequal(names(patterns), sites$pattern),
+          identical(as.integer(patterns[sites$pattern]), sites$n))
+
 inputs <- outbreaker_data(dna=dna, dates=observed_days,
                           w_dens=x$w, f_dens=rep(1/3,3))
 stopifnot(all(inputs$dates == observed_days))
@@ -63,13 +73,15 @@ compare <- function(imports=screen_imports(), ...) {
   stopifnot(!anyDuplicated(draws[c("chain","sweep","id")]))
   # The simulation truth enters only now.
   validation <- answers()
+  stopifnot(isTRUE(all.equal(read.csv("validation.csv"), validation, check.attributes=FALSE)))
   scores <- do.call(rbind, lapply(seq_len(nrow(validation)), function(i) {
     subset <- draws[draws$id == i, ]
     p <- validation$parent[i]
     data.frame(id=i, introduction=is.na(p),
                support=mean(subset$parent == ifelse(is.na(p), 0L, p)),
+               day_support=mean(subset$day == validation$first_day[i]),
                error_days=abs(mean(subset$day)-validation$first_day[i]))
   }))
-  print(aggregate(cbind(support, error_days) ~ introduction, scores, mean))
+  print(aggregate(cbind(support, day_support, error_days) ~ introduction, scores, mean))
   invisible(draws)
 }

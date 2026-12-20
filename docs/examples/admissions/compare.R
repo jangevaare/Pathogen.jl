@@ -23,5 +23,12 @@ print(aggregate(days ~ outcome, d, mean))
 # Count each calendar day in each town including days with no admissions.
 counts <- incidence2::incidence(case_records, date_index="date_admission",
                                  groups="location", complete_dates=TRUE)
-stopifnot(nrow(counts) == 118L, sum(counts$count == 0) == 36L)
+days <- seq(min(ours$admission_day), max(ours$admission_day))
+reference <- table(day=factor(ours$admission_day, levels=days), town=ours$town)
+expected <- as.data.frame(reference, responseName="count")
+source_key <- paste(expected$day, expected$town)
+output_key <- paste(as.integer(counts$date_index - as.Date("1853-07-08")), counts$location)
+stopifnot(nrow(counts) == 118L, sum(counts$count == 0) == 36L,
+          !anyDuplicated(output_key), setequal(source_key, output_key),
+          identical(as.integer(counts$count[match(source_key, output_key)]), expected$count))
 print(counts)

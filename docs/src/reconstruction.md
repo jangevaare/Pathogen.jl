@@ -95,6 +95,15 @@ sequences and the hidden links. It stores 55 distinct patterns across
 10,000 alignment columns, preserving their frequencies. Of the 10,000
 sites, 9,921 are constant across all samples. They help estimate the clock.
 
+Pay attention to **when the sequences represent each case**. The
+[original simulator](https://github.com/cran/outbreaker/blob/1.1-8/R/simOutbreak.R#L354-L388)
+assigned a sequence when infection occurred. The
+[collection dates](https://github.com/cran/outbreaker/blob/1.1-8/man/simulated-outbreak-dataset.Rd#L16-L24)
+came later. The Julia fit treats each sequence as an observation at
+collection and allows the lineage to change up to that time. This
+difference can affect support for a parent and the fitted rate of change.
+The exercise compares reconstructions under different assumptions.
+
 ```@example parents
 include("docs/examples/dates-and-parents/reconstruct.jl")
 samples = DatesAndParents.observed()
@@ -176,7 +185,9 @@ can give an impossible combination.
 
 Install `outbreaker2` 1.1.4 and `ape`. Run these commands in R from
 `docs/examples/dates-and-parents`. The [input script](../examples/dates-and-parents/inputs.R)
-applies the same permutation using seed 805828.
+applies the same permutation using seed 805828. Before fitting, the R
+script verifies that the observation days and every alignment pattern
+count agree with the files read by Julia.
 
 ```r
 source("compare.R")
@@ -216,7 +227,10 @@ Read a row's `support` as the fraction of draws that assign the
 simulated parent. For `day_support`, round the continuous Julia dates
 to the nearest day **only for this comparison**. The column `error_days`
 is the absolute difference between the mean estimated date and the
-simulated acquisition day.
+simulated acquisition day. The R analysis already has integer dates.
+Its screening step fixes the introduction decisions. The corresponding
+Julia probabilities are estimated from the draws. Compare local links
+separately from those decisions.
 
 With no information beyond an equally likely one-, two- or three-day
 delay, predict collection day minus two. That gives a mean absolute

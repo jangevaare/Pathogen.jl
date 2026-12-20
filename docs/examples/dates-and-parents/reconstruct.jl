@@ -120,5 +120,6 @@ if abspath(PROGRAM_FILE) == @__FILE__
   fit = DatesAndParents.run_fit()
   display(move_diagnostics(fit))
   check = DatesAndParents.check_reconstruction(DatesAndParents.records(fit))
-  display(combine(groupby(check, :introduction), nrow, :support => mean, :error_days => mean))
+  display(combine(groupby(check, :introduction), nrow, :support => mean,
+                  :day_support => mean, :error_days => mean))
 end
