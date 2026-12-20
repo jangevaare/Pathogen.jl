@@ -236,6 +236,46 @@ function _path_attempts(problem,requested)
   return Int(requested)
 end
 
+# Bound the grid before sampling. The same time can be a visit, a change
+# in exposure and an boundary of an event window. Count it only once, and
+# only for the person being updated. Events on the current paths and random
+# opportunities are still checked by _path_steps at every update.
+function _fixed_grid_exceeds(problem, limit)
+  m = problem.model
+  # The right endpoint always occupies one place.
+  length(m.changes) >= limit && return true
+  available = limit - length(m.changes) - 1
+  laws = _observations(problem.law,problem.data)
+  g = m.genetics
+  use_samples = g !== nothing && g.root !== :legacy
+  possible = 2 * length(problem.constraints) + (use_samples ? length(g.samples) : 0)
+  for (law, _) in laws
+    law isa VisitSchedule && (possible += length(law.visits))
+  end
+  possible <= available && return false
+
+  a, b = m.window
+  hidden = Set(problem.hidden)
+  changes = Set(_time_key(t) for t in m.changes)
+  dates = Dict{Int,Set{Float64}}()
+  function over(i,t)
+    a < t < b && i in hidden || return false
+    time = _time_key(t)
+    time in changes && return false
+    individual = get!(Set{Float64},dates,i)
+    push!(individual,time)
+    return length(individual) > available
+  end
+  for (law, _) in laws
+    law isa VisitSchedule || continue
+    any(v -> over(v[1],v[2]),law.visits) && return true
+  end
+  for w in problem.constraints
+    (over(w.individual,w.lower) || over(w.individual,w.upper)) && return true
+  end
+  return use_samples && any(s -> over(s.individual,s.time),g.samples)
+end
+
 function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
   m = problem.model
   n = length(problem.hidden)
@@ -244,13 +284,13 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
   order = any(q -> q.kind in (:source,:order),questions)
   paired = n >= 2 && any(t -> t.acquisition,m.graph.transitions)
   max_grid > 0 || throw(ArgumentError("Use a positive max_grid"))
-  crowded = length(m.changes) >= max_grid
+  crowded = fixed && n > 0 && strategy !== :forward && _fixed_grid_exceeds(problem,max_grid)
   if strategy === :auto
     if n == 0
       strategy = :fixed
     elseif fixed && crowded && !pin
       strategy = :forward
-      push!(notes,"The rate change dates alone would exceed max_grid for a conditional path.")
+      push!(notes,"The fixed dates alone would exceed max_grid for a conditional path.")
     elseif order && paired
       strategy = _linked_possible(m) ? :linked : :paired
     elseif !fixed
@@ -356,8 +396,10 @@ to pick groups and attempt reversals. Linked ILM moves temporarily draw
 sources and require a decomposition. All schedules for hidden paths on a
 fixed window include an event-count update. `:dates` applies to the legacy
 fixed event set. With an empty hidden roster use `:fixed`. The safety limit
-`max_grid` for conditional paths includes rate changes and auxiliary points.
-It never censors a long path. Increase it if sampling stops at the limit.
+`max_grid` counts fixed boundaries, path events and auxiliary points. The
+planner checks rate changes, the end of follow-up, visits, sample dates and
+event windows. Current paths and random opportunities can still exceed the
+limit during sampling. Increase it if this happens. No long path is censored.
 For an automatically chosen rate block the event tables have an estimated
 64 MiB budget. For a larger history a prior proposal with Metropolis
 correction replaces the rate draw. Inspect [`move_diagnostics`](@ref).

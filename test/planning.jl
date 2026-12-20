@@ -311,6 +311,35 @@ end
   @test_throws ArgumentError sampling_plan(hidden,q;strategy=:conditional,max_grid=3)
 end
 
+@testset "Plan for the fixed dates in a conditional path" begin
+  g = DiseaseGraph(SI)
+  pop = Population(DataFrame(id=1:2))
+  m = EpidemicModel(ILM,g,pop,[:S,:S],(0.,1.),(infection=.5,);changes=[.25])
+  q = InferenceQuestion(:ever,1)
+  visits = VisitSchedule([(1,0.),(1,.25),(1,.5),(1,1.),(2,.6)];sensitivity=.8,specificity=.9)
+  data = falses(5)
+  fit = MCMC(m,visits,data)
+  # Each person has three fixed boundaries. The first visit is at entry
+  # and the second coincides with a rate change.
+  plan = sampling_plan(fit,q;max_grid=2)
+  @test plan.strategy === :forward
+  @test_throws ArgumentError sampling_plan(fit,q;strategy=:conditional,max_grid=2)
+  @test sampling_plan(fit,q;max_grid=3).strategy === :conditional
+  rng = StableRNG(802)
+  start!(rng,fit;history=History(g,m.initial,m.window))
+  iterate!(rng,fit,2,plan)
+  @test all(d -> replay(fit,d) ≈ d.score,first(fit.markov_chains).draws)
+
+  bound = MCMC(m,visits,data;constraints=[EventWindow(1,:infection,.25,.9)])
+  @test sampling_plan(bound,q;max_grid=3).strategy === :forward
+  @test sampling_plan(bound,q;max_grid=4).strategy === :conditional
+  pin = MCMC(m,visits,data;constraints=[EventWindow(1,:infection,.9)])
+  @test_throws ArgumentError sampling_plan(pin,q;max_grid=3)
+  # Visits of fixed people do not split a hidden person's trajectory.
+  known = MCMC(m,VisitSchedule([(2,.2),(2,.4)]),falses(2);hidden=[1])
+  @test sampling_plan(known,q;max_grid=2).strategy === :conditional
+end
+
 @testset "Genetic plans keep parents and sequence evidence" begin
   rng = StableRNG(88)
   g, initial, t = DiseaseGraph(SI), [:I,:S,:S], (0.,3.)
@@ -325,6 +354,11 @@ end
   @test plan.strategy === :linked
   @test plan.estimators == [:conditional,:draw]
   @test any(m -> m isa RateGibbs && m.condition_on_network,plan.moves)
+  dated = GeneticData(JC69(.15),[SequenceSample(1,2,2.,RNASeq("AC"))])
+  early = EpidemicModel(PhyloILM,g,pop,initial,t,rates;genetics=dated)
+  sampled = MCMC(early;hidden=[2,3],parameters=(outside=.15,beta=.5))
+  @test sampling_plan(sampled;max_grid=1).strategy === :forward
+  @test sampling_plan(sampled;max_grid=2).strategy === :conditional
   uncertain_clock = EpidemicModel(PhyloILM,g,pop,initial,t,rates;
                                   genetics=GeneticData(q -> JC69(q.beta),samples))
   coupled = MCMC(uncertain_clock;hidden=[2,3],parameters=(outside=.15,beta=.5),priors=priors)
