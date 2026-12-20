@@ -12,6 +12,7 @@ explicit convention.
 | Could a positive period occur between two negative tests? | Gaps between visits to the same animal | [Bighorn sheep](panels.md) |
 | Do the other person's results change the estimate? | Two swabs for each member of a household | [Paired household observations](panels.md) |
 | What affects the number of secondary cases? | Four-person households with a single primary case | [Dutch CoKids study](cokids.md) |
+| Does contact frequency tell the same story as duration? | Encounter counts and total seconds for 15 pairs | [Kenyan proximity sensors](contacts.md) |
 | Do different outcomes occur at different times? | Days since a recorded admission | [Danish registers](endpoints.md) |
 | What can a published total tell us about individual covariates? | Two fictional contact lists with the same totals | [Flu Watch exercise](endpoints.md) |
 | Can we recover who infected whom? | Simulated sample dates and sequences, with hidden validation labels | [A reconstruction with outbreaker2](reconstruction.md) |
@@ -87,6 +88,28 @@ The two analyses have different inclusion criteria. In ten households,
 the outbreak begins on the last day at risk with no such flag. We keep
 the authors' primary classifications from the final-size table and
 make no inference here about the risk of introduction.
+
+### Kenyan household contacts
+
+Moses C. Kiti and colleagues (2016), [wearable sensors in rural Kenya](https://doi.org/10.1140/epjds/s13688-016-0084-2).
+[SocioPatterns release](https://sociopatterns.org/datasets/kenyan-households-contact-network/)
+under [CC0](https://creativecommons.org/publicdomain/zero/1.0/) ·
+[Source archive](https://sociopatterns.org/assets/data/scc2034_household_contact_dataset.zip) ·
+[Definitions](https://sociopatterns.org/assets/data/scc2034_variables_dictionary.txt) ·
+[Pair totals](../examples/contacts/pairs.csv) ·
+[Source notice](../examples/contacts/NOTICE.txt).
+
+Use the within-household file and keep household L, the smallest of
+five. Count all 1,365 records from 25–27 April 2012. Group by unordered
+pair and sum duration in seconds. More than one contact can have the
+same hour and duration. Removing identical rows would change the counts.
+The extract contains 15 pairs and 63,360 seconds summed over pairs.
+Different pairs can be in contact at the same time.
+
+The records cover 6 am to 8 pm on each of three days. We use both
+measures as fixed covariates. The illustration makes no claim about
+nighttime contacts or infection in these households. The source archive
+also contains between-household contacts which we leave out.
 
 ### Danish admissions
 

@@ -6,11 +6,19 @@ include("examples/reproduction/change.jl")
 include("examples/notifications/counts.jl")
 include("examples/plans/questions.jl")
 include("examples/cokids/households.jl")
+include("examples/contacts/weights.jl")
 
 function growth()
   sim, entry = ChangingContacts.outbreak()
   daily = episode_incidence(sim, 0:45)
-  cohorts = cohort_reproduction(sim, 0:5:45)
+  cohorts = Dict{String,Any}()
+  for cutoff in (20, 30, 45)
+    table = cohort_reproduction(sim, 0:5:cutoff; cutoff)
+    cohorts[string(cutoff)] = [
+      (left=r.left, right=r.right, r=r.realized_R, cases=r.episodes,
+       children=r.offspring, active=r.active_at_cutoff) for r in eachrow(table)
+    ]
+  end
   windows = Dict{String,Any}()
   for days in (3, 7, 14), mean in (3.0, 5.0, 7.0)
     rt = ChangingContacts.instantaneous(sim, entry; days, generation_mean=mean)
@@ -19,9 +27,12 @@ function growth()
       (endday=r.right, rt=r.Rt, lower=r.lower, upper=r.upper) for r in eachrow(rt)
     ]
   end
+  reference = ChangingContacts.conditions(sim)
+  @assert reference.potential[1] ≈ 5 * 0.42 * 472/479
+  @assert reference.susceptible[end] + sum(daily.local_cases) + sum(daily.imported) == 472
   return (cases=daily.local_cases, imports=daily.imported, windows=windows,
-          cohorts=[(left=r.left, right=r.right, r=r.realized_R, cases=r.episodes,
-                    children=r.offspring, active=r.active_at_cutoff) for r in eachrow(cohorts)])
+          potential=reference.potential, susceptible=reference.susceptible,
+          cohorts=cohorts)
 end
 
 # Four fictional people. A returns to susceptibility, then acquires
@@ -170,9 +181,24 @@ function notifications()
           imports=counts.overseas .+ counts.interstate, curves=curves)
 end
 
+function contact_pairs()
+  c,d = ContactMeasures.weights()
+  names = collect('A':'F')
+  data = ContactMeasures.observed()
+  rows = map(eachrow(data)) do r
+    i,j = r.first_id, r.second_id
+    (pair=string(names[i],names[j]), count=r.encounters, seconds=r.seconds,
+     c=c[i,j], d=d[i,j])
+  end
+  @assert length(rows)==15
+  reference = ContactMeasures.compare()
+  @assert reference.from_E ≈ [4840/11600, 0.4799930472291789, 152/284]
+  return rows
+end
+
 function write_data(file)
   data = (growth=growth(), paths=examples(), plans=Plans.choices(),
-          households=household_sizes(), notifications=notifications())
+          households=household_sizes(), notifications=notifications(), contacts=contact_pairs())
   open(file, "w") do io
     print(io, "window.PathogenFigures = ", JSON.json(data), ";\n")
   end

@@ -195,7 +195,8 @@ prob = source_probabilities(m,h)[EpisodeID(1,1)]
 ```
 
 These probabilities condition on the **whole history and the rates**.
-Nothing else informs the source in this example. If dates or rates
+For an example using two competing covariates, compare [encounter
+counts with total contact time](contacts.md). If dates or rates
 are uncertain, average over [matched draws from the fit](estimation.md)
 where this acquisition occurred. Also report how often it occurred.
 

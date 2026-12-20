@@ -89,11 +89,12 @@
 
 <section data-lesson="reproduction" hidden>
   <h2 tabindex="-1">Is transmission slowing?</h2>
-  <p>Eight of 480 people have infection on day zero. On day 15 the contact rate falls for everyone. The <strong>generation interval</strong> runs from a source's infection to a recipient's infection. <strong>Instantaneous R</strong> asks how many infections one case would generate if current conditions persisted. The <strong>cohort mean</strong> counts direct recipients by day 45 per episode acquired in the same period. It includes those with no recipients.</p>
-  <p><strong>Try this.</strong> Change the estimation window and the assumed mean generation interval. The simulated epidemic stays the same. Look at the cohorts near the end before interpreting any apparent decline.</p>
+  <p>Eight of 480 people have infection on day zero. On day 15 the contact rate falls for everyone. The <strong>generation interval</strong> runs from a source's infection to a recipient's infection. <strong>Instantaneous R</strong> asks how many infections one case would generate if current conditions persisted. The <strong>cohort mean</strong> counts direct recipients by the end of follow-up per episode acquired in the same period. It includes those with no recipients.</p>
+  <p><strong>Try this.</strong> Change the estimation window and the assumed mean generation interval. The simulated epidemic stays the same. Show <strong>Simulated conditions</strong> to compare with the contact rate and number still susceptible. Why does the estimate take time to catch up to the drop on day 15? End follow-up on day 20. Look for rings around cohorts with ongoing infections, then extend follow-up to day 45.</p>
   <div class="pg-lab" data-activity="renewal"></div>
   <details><summary>Read the intervals</summary>
     <p>At each instant, the model gives a local infection rate equal to R times the pressure from earlier infections. The example uses exact infection times and an exponential generation interval. Introductions contribute pressure for future infections. We estimate one R for each window. Overlapping windows reuse observations. Eight day-zero infections contribute to pressure. The Gamma prior has shape 2 and scale 0.5. The 95% interval covers the central 95% of the posterior for that window, given the local and imported labels, prior, window and interval distribution. It does not include uncertainty about unreported infections.</p>
+    <p>The dashed curve uses information we know only because we simulated the outbreak. It holds conditions at their current values for a mean five days of infectiousness. Multiply five by the contact rate per day and by the fraction of the other 479 people still susceptible. On day 15 the rate falls from 0.42 to 0.16. The estimate for a window ending at that instant still uses the preceding days.</p>
     <p>Pathogen calculates the two series with <code>estimate_Rt</code> and <code>cohort_reproduction</code>. They answer different questions. An unfinished cohort may produce further infections after follow-up.</p>
   </details>
 </section>
@@ -185,6 +186,18 @@
     <summary>Which assumptions change?</summary>
     <p>Each window uses seven days. The pressure on any day is a weighted sum of earlier cases, with weights proportional to 1, 2, 3, 4, 5, 4, 3, 2 and 1 at lags of one to nine days. With a Gamma prior of shape 4 and scale 0.5, the posterior mean of R is the week's local count plus 4 divided by the week's pressure plus 2. The prior describes the assumed variation in R before seeing the week's data.</p>
     <p>Notifications can be delayed. Arrival, isolation, local contact opportunities and changes in testing are unknown. The example uses the same illustrative weights in all scenarios. No curve establishes the actual date of a change in transmission.</p>
+  </details>
+</section>
+<section data-lesson="contacts" hidden>
+  <h2 tabindex="-1">What counts as close contact?</h2>
+  <p>Six people wore proximity sensors for three days. Now imagine an outbreak in which E and F are infectious when A acquires infection. The contacts are real. All illnesses and dates are invented.</p>
+  <p><strong>Try this.</strong> Compare duration alone with encounter counts alone. Move the slider until the two possible sources are equally plausible. Did any of the contact data change?</p>
+  <div class="pg-lab" data-activity="contacts"></div>
+  <details>
+    <summary>How does proximity enter the model?</summary>
+    <p>Divide each pair's encounter count by the average across all 15 pairs. Repeat for total seconds. The slider controls how much weight to put on the first measure. For example, halfway along the slider, use the mean of the two standardized values. Divide each possible source's weight by the sum for the two sources.</p>
+    <p>The sensors provide a covariate, a measured quantity we use to describe differences in risk. They cannot establish which measure is more informative about infection. In the manual, the two rates have priors and we compare a direct sampling update with a calculation by hand.</p>
+    <p>Grouped from household L in the <a href="https://sociopatterns.org/datasets/kenyan-households-contact-network/">SocioPatterns Kenyan household data</a>, <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>. Please credit <a href="https://doi.org/10.1140/epjds/s13688-016-0084-2">Kiti and colleagues (2016)</a>.</p>
   </details>
 </section>
 <footer>

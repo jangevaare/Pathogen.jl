@@ -25,6 +25,7 @@ recorded.
 | Did someone ever acquire infection? Are they infectious today? | [Repeat infections and missed visits](../examples/sis/sis.ipynb) |
 | Does silence mean there was no illness? | [Severity, delays and surveillance gaps](../examples/progression/progression.ipynb) |
 | Who could have infected a particular person? | [Four possible networks with two dates](../examples/attribution/attribution.ipynb) |
+| Do many short encounters matter more than a few long ones? | [Household contact sensors](contacts.md) |
 | How do household, classroom and distance effects differ? | [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) |
 | What changes if observations come from periodic inspections? | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) |
 | Can samples from one person share ancestry through someone unsampled? | [Sequence data and recurrent infection](../examples/phylo/phylo.ipynb) |

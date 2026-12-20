@@ -12,10 +12,22 @@ Start by deciding which of two questions you want to answer.
 **Incidence** here means the number of new infection episodes in a period.
 A person who reacquires infection contributes again. The **generation
 interval** is the time from one person's acquisition to their recipient's
-acquisition. A **serial interval** uses symptom onsets instead. They
-can differ substantially. Use a distribution appropriate for the dates
-you have. [Gostic and colleagues](https://doi.org/10.1371/journal.pcbi.1008409)
-discuss the consequences of choosing the wrong intervals.
+acquisition. A **serial interval** runs from the source's symptom onset
+to the recipient's. It can be negative if the recipient develops
+symptoms first.
+
+For `estimate_Rt`, supply a distribution over positive lags that
+describes how infectiousness varies with time since acquisition. Recorded
+transmission pairs can give a distorted picture of this timing. For
+example, a study that ends early misses long intervals, and isolation
+can prevent later transmissions. Report dates also include observation
+delays. See [Gostic and colleagues](https://doi.org/10.1371/journal.pcbi.1008409)
+for how these choices affect estimates.
+
+```@contents
+Pages = ["reproduction.md"]
+Depth = 2
+```
 
 ## Change conditions on day 15
 
@@ -25,6 +37,11 @@ On day 15, the contact rate drops from 0.42 to 0.16 per day. Allow occasional
 introductions from outside. The contact rate and change point describe
 the simulation. The estimator sees only the resulting infections, their
 classification as local or imported, and the generation interval we choose.
+
+The vertical dashed line marks the change we programmed. Even before
+day 15, transmission can slow because fewer people remain susceptible.
+Turn on **Simulated conditions** to compare the estimate with the
+transmission potential in the model.
 
 ```@raw html
 <div class="pg-lab" data-activity="renewal"></div>
@@ -36,6 +53,39 @@ All curves use the **same outbreak**. The first chart uses windows ending
 on the indicated day. The cohort chart groups people by when they acquired
 infection. An episode can contribute children several days later.
 
+Now end follow-up on day 20. A ring marks a cohort with people who
+are still infectious then. Move the slider to day 20 and extend
+follow-up to day 45 without moving the slider. The instantaneous estimate
+for day 20 stays the same. The number of observed recipients from the
+cohort can grow.
+
+### Why can transmission slow before day 15?
+
+Let ``S(t)`` be the number still susceptible at time ``t``. An infectious
+person makes potentially infectious contacts at rate ``\beta(t)`` per
+day. Contacts are equally likely to reach any of the other 479 people.
+The fraction still susceptible is ``S(t)/479``. If those conditions held
+over the mean five days of infectiousness, the expected number of
+potentially infectious contacts with susceptible people would be
+
+```math
+R_{\mathrm{conditions}}(t) = 5 \, \beta(t) \frac{S(t)}{479}.
+```
+
+At entry this gives ``5 \times 0.42 \times 472/479 \approx 2.07``.
+The purple line uses the susceptible count and contact rate at the end
+of each day. At day 15 it switches to the new rate. The blue point at
+day 15 still summarizes the preceding window. Wider windows can prolong
+this difference. The cohort average depends on actual future contacts,
+including any later changes.
+
+This reference line holds the fraction susceptible fixed. It describes
+the opportunity for onward spread. It can differ from the expected
+number of **distinct people** a particular case infects. For example,
+after the case infects a household member, another contact with that
+person cannot cause another infection in SIR. The [household
+calculation](choosing.md) shows how large this difference can be.
+
 ### Reproduce the plot
 
 ```@example growth
@@ -44,6 +94,11 @@ include("docs/examples/reproduction/change.jl")
 sim, entry = ChangingContacts.outbreak()
 counts = episode_incidence(sim, 0:45)
 (sum(counts.local_cases), sum(counts.imported))
+```
+
+```@example growth
+conditions = ChangingContacts.conditions(sim)
+conditions[[1,15,16,17], :]
 ```
 
 ```@example growth
@@ -80,6 +135,22 @@ A missing `realized_R` means the cohort was empty. Check `active_at_cutoff`.
 Recent cohorts often have less opportunity to transmit before follow-up
 ends. This is **right censoring** of future offspring, which this summary
 leaves unadjusted.
+
+```@example growth
+early = cohort_reproduction(sim, 0:5:20; cutoff=20)
+later = cohort_reproduction(sim, 0:5:20; cutoff=45)
+[early[end, :offspring], later[end, :offspring]]
+```
+
+For the simulated records used here, **18 people** acquired infection
+after day 15 through day 20. By day 20 we could count **one** person
+they infected. Nine of the 18 were still infectious. By day 45 we
+could count **ten** recipients. The mean went from 1/18 to 10/18
+because we allowed longer to observe transmissions.
+
+For your own study, check the numbers of episodes and people still
+infectious alongside each cohort average. With uncertain histories,
+repeat that check across the fitted draws.
 
 The cohort measure and the instantaneous estimate can turn at different
 dates. See [Fraser (2007)](https://doi.org/10.1371/journal.pone.0000758)
@@ -216,6 +287,73 @@ when those times matter and records can inform them.
 [Counts and credit](datasets.md) · [Source notice](../examples/notifications/NOTICE.txt)
 
 ## If dates and parents are uncertain
+
+### A date and a source we can check by hand
+
+A acquired infection from outside on day 1 and stayed infectious through
+day 3. B has a perfect positive test on day 3. In this SIR example, B
+first comes into contact with A and the outside community on day 1.
+From then on each contributes a rate of 0.5 per day. Recovery occurs at
+rate 1 per day.
+
+What do we know about B? Exactly one acquisition occurred after day 1.
+B cannot have recovered before the test. If the acquisition time was
+``u``, the probability of avoiding infection until then is
+``\exp[-(u-1)]``. The total infection rate there is 1. The probability
+of remaining infectious until the test is ``\exp[-(3-u)]``. Multiply
+these terms to get ``\exp(-2)`` for every allowed date. B's acquisition
+time is **uniform between days 1 and 3** and each source has probability
+one half.
+
+```@example uncertain
+using Pathogen
+include("docs/examples/reproduction/uncertain.jl")
+fit = UncertainDates.fit_dates()
+rt, cohorts = UncertainDates.summaries(fit)
+cohorts[:, [:left, :right, :nonempty, :realized_R]]
+```
+
+The [script](../examples/reproduction/uncertain.jl) starts four chains
+with different dates. A's path stays fixed. `EventTimeGibbs()` draws B's
+date and `ResampleSources()` draws the parent. We can use these two
+moves alone because the test and the disease course fix the number of
+events. With an imperfect test we would need an update that can also
+change the event count.
+
+- A is always in the first cohort and has one direct recipient in
+  about half of the draws. Expect `realized_R` near 0.5.
+- B is in either the second or the third cohort. Each is nonempty
+  about half the time. B cannot infect anyone else in this roster.
+  The mean number of direct recipients is exactly zero whenever B's
+  cohort is present.
+
+```@example uncertain
+rt[2:2, [:left, :right, :local_cases, :imported, :Rt, :lower, :upper]]
+```
+
+For the two-day window ending on day 3, the renewal estimate is near
+**0.623**. This answers a different question. Each fitted history gives
+a possible amount of transmission pressure and a classification of B
+as local or imported. We then use an exponential generation interval
+with mean one day and a Gamma prior with shape and scale both equal to one.
+
+!!! tip "Integrate over the two sources and all possible dates"
+    With this generation interval, the pressure between days 1 and 3 is
+    ``(1-e^{-2})+(1-e^{-(3-u)})``. A contributes the first term.
+    B contributes the second, regardless of who infected B.
+
+    Let ``z`` be 1 when A infected B and 0 otherwise. The posterior
+    mean given the date and source is
+    ``(1+z)/(3-e^{-2}-e^{-(3-u)})``. Average the numerator over the
+    two possible sources to get 1.5. Then integrate the resulting ratio
+    over the uniform date. Writing ``b=3-e^{-2}``, we obtain
+    ``(0.75/b)\log[(b e^2-1)/(b-1)]``. This is the value returned by
+    `UncertainDates.exact_mean()`. The date belongs inside the ratio.
+
+This is an arithmetic check in a tiny roster. The wide interval reflects
+how little one uncertain event tells us about population transmission.
+
+### Apply the same calculation to your own fit
 
 Use a fitted model to carry that uncertainty forward. With a retained
 transmission network, each draw already includes its own links. A

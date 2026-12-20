@@ -37,6 +37,7 @@ const pages = [
         "Compare with R" => "software.md",
         "Tests at visits" => "panels.md",
         "Household outbreak size" => "cokids.md",
+        "Contact measurements" => "contacts.md",
         "Recorded outcomes" => "endpoints.md",
         "Sequence reconstruction" => "reconstruction.md",
         "Sources and licences" => "datasets.md",

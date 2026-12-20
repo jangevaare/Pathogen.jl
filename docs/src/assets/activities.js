@@ -259,22 +259,31 @@
     const options=(values,selected)=>values.map(a=>[a,a+" days",a===selected])
     root.innerHTML=title("Day 15 · Contact rate falls","Two ways to follow reproduction")+
       `<div class="pg-form">${select("Estimation window","days",options([3,7,14],7))}
-        ${select("Mean generation interval","mean",options([3,5,7],5))}</div>`+
+        ${select("Mean generation interval","mean",options([3,5,7],5))}
+        ${select("Simulated conditions","reference",[["off","Hide"],["on","Show"]])}
+        ${select("End of follow-up","cutoff",options([20,30,45],45))}</div>`+
       wrap("plot","pg-figure") + scrub(root,7,45,22,"Final day of estimation window") +
       wrap("values","pg-stats")+wrap("notes","pg-stage")+
-      legend([["■","muted","Local"],["━","blue","Instantaneous estimate"],["▰","blue","95% interval"],["■","rust","Imported"],["◆","teal","Realized cohort mean"]])+
+      wrap("key")+
       details("table","Inspect estimates and cohort counts")+
       `<div class="pg-small pg-line">Eight infections at entry contribute to pressure from day zero. New episode counts and the cohort averages start after entry. Each window estimates one constant R.</div>`
-    const yMax=Math.ceil(Math.max(2,...Object.values(data.windows).flat().map(v=>v.upper),...data.cohorts.map(v=>v.r||0)))
+    const yMax=Math.ceil(Math.max(2,...Object.values(data.windows).flat().map(v=>v.upper),...Object.values(data.cohorts).flat().map(v=>v.r||0)))
     const nMax=Math.max(...data.cases.map((v,i)=>v+data.imports[i]),1)
     function draw(){
       const width=+val(root,"days"), mean=+val(root,"mean")
-      const series=data.windows[width+"-"+mean]
+      const end=+val(root,"cutoff")
+      const series=data.windows[width+"-"+mean].filter(row=>row.endday<=end)
+      const cohorts=data.cohorts[end]
+      const compare=val(root,"reference")==="on"
+      const key=[["■","muted","Local"],["━","blue","Instantaneous estimate"],["▰","blue","95% interval"],["■","rust","Imported"],["◆","teal","Realized cohort mean"]]
+      if(compare)key.push(["┄","purple","Transmission potential under simulated conditions"])
+      set(root,"key",legend(key))
       const input=el(root,"cursor")
       input.min=width
+      input.max=end
       const day=+input.value
       const current=series[day-width]
-      const cohort=data.cohorts.find(r=>r.left<day&&r.right>=day)
+      const cohort=cohorts.find(r=>r.left<day&&r.right>=day)
       set(root,"readout","Day "+day)
       input.setAttribute("aria-valuetext","Day "+day)
       const W=wChart(root), X=t=>37+(W-55)*t/45, left=X(0), right=X(45)
@@ -291,20 +300,35 @@
           ink+=text(left-7,f(level)+4,level,"end","note")
         }
       }
-      data.cases.forEach((n,i)=>{
+      if(end<45) {
+        const tag=right-X(end)>109 ? "No later data" : "End"
+        for(const [lo,hi] of [[35,104],[150,294],[341,433]]){
+          ink+=rect(X(end),lo,right-X(end),hi-lo,"paper")
+          ink+=line(X(end),lo,X(end),hi,"muted",1.2)
+          ink+=text((X(end)+right)/2,(lo+hi)/2+4,tag,"middle","note")
+        }
+      }
+      data.cases.slice(0,end).forEach((n,i)=>{
         const u=62/nMax, x=X(i)+.45, bar=X(1)-left-.9
         ink+=rect(x,104-n*u,bar,n*u,"muted")+rect(x,104-(n+data.imports[i])*u,bar,data.imports[i]*u,"rust")
       })
       const points=key=>series.map(r=>[X(r.endday),Y(r[key])])
       ink+=`<polygon fill="var(--blue)" opacity=".16" points="${points("upper").concat(points("lower").reverse()).map(v=>v.join(",")).join(" ")}"/>`
       ink+=curve(points("rt"))
-      ink+=line(left,104,right,104)
+      ink+=line(left,104,X(end),104)
       for (const [lo,hi] of [[35,104],[150,294],[341,433]]) {
         ink+=line(X(15),lo,X(15),hi,"rust",1.6,'stroke-dasharray="5 4"')
       }
+      if(compare) {
+        const profile=data.potential.slice(0,end+1).map((r,d)=>[X(d),Y(r)])
+        // Show both sides of the programmed change at the same date.
+        profile.splice(15,0,[X(15),Y(data.potential[0]*data.susceptible[15]/data.susceptible[0])])
+        ink+=curve(profile,"purple",2.3,'stroke-dasharray="8 4"')
+        ink+=rect(X(day)-3,Y(data.potential[day])-3,6,6,"purple")
+      }
       ink+=line(X(day),34,X(day),105,"ink",1.5)+line(X(day),150,X(day),294,"ink",1.5)+
         line(X(day),Y(current.lower),X(day),Y(current.upper),"blue",1.6)+dot(X(day),Y(current.rt),5)
-      for(const v of data.cohorts){
+      for(const v of cohorts){
         if(v.r==null) {
           ink+=text(X(v.left+2.5),C(0)-7,"—","middle","note")
           continue
@@ -316,26 +340,33 @@
       }
       for(const i of range(0,45,W<450? 15:5)) ink+=text(X(i),455,i,"middle","note")
       ink+=text((left+right)/2,478,"Day of follow-up","middle","note")
-      set(root,"plot",svg(W,481,`Incidence and reproduction. Estimated R for day ${day} is ${show(current.rt)}. The dashed orange line falls on day 15.`,ink))
-      set(root,"values",stats([
+      set(root,"plot",svg(W,481,`Incidence and reproduction. Estimated R for day ${day} is ${show(current.rt)}. The dashed orange line falls on day 15. Follow-up ends on day ${end}.`,ink))
+      const currentValues=[
         ["R over days "+(day-width+1)+"–"+day,show(current.rt),"95% interval "+show(current.lower)+" to "+show(current.upper)],
-        ["Cohort days "+(cohort.left+1)+"–"+cohort.right,show(cohort.r),cohort.children+" children from "+cohort.cases+" episodes","teal"]]))
-      const span = day<=15 ? "The estimation window ends before contacts decrease." :
+        ["Cohort days "+(cohort.left+1)+"–"+cohort.right,show(cohort.r),cohort.children+" direct "+(cohort.children===1?"recipient":"recipients")+" from "+cohort.cases+(cohort.cases===1?" episode":" episodes"),"teal"]]
+      if(compare)currentValues.push(["At day "+day,show(data.potential[day]),data.susceptible[day]+" people susceptible","purple"])
+      set(root,"values",stats(currentValues))
+      const span = day<15 ? "The estimation window ends before contacts decrease." :
+        day===15 ? "The window ends exactly as contacts decrease. The estimate uses the preceding days." :
         day-width<15 ? "This window spans both contact rates." :
         "The entire estimation window follows the drop in contacts."
       const late = cohort.cases===0 ? "The cohort is empty." : (cohort.active===0 ?
-        "All infections in this cohort have ended by day 45." :
-        `${cohort.active} of ${cohort.cases} episodes in this cohort are still active on day 45. Their future recipients are unknown.`)
-      set(root,"notes",span+" "+late+" A ring marks a cohort with unfinished follow-up.")
+        `All infectious periods in this cohort have ended by day ${end}.` :
+        `On day ${end}, ${cohort.active} of the ${cohort.cases} episodes in this cohort ${cohort.active===1?"is":"are"} still active. Later transmissions are unknown.`)
+      const reference=compare ? " The dashed curve uses the contact rate and susceptible count at each date, with five days of infectiousness on average." : ""
+      set(root,"notes",span+reference+" "+late+(cohorts.some(r=>r.active>0) ?
+        " A ring around a diamond marks unfinished follow-up." : ""))
       set(root,"table",table("Instantaneous estimates by window end",["End day","Mean R","Lower","Upper"],
         series.map(r=>[r.endday,show(r.rt),show(r.lower),show(r.upper)]),day-width)+
-        table("Offspring by acquisition cohort through day 45",["Days","Episodes","Children","Active","Mean"],
-          data.cohorts.map(r=>[(r.left+1)+"–"+r.right,r.cases,r.children,r.active,show(r.r)]),data.cohorts.indexOf(cohort)))
+        (compare ? table("Simulated conditions at each date",["Day","Susceptible","Transmission potential"],
+          data.potential.slice(0,end+1).map((r,i)=>[i,data.susceptible[i],show(r)]),day) : "")+
+        table("Offspring by acquisition cohort through day "+end,["Days","Episodes","Recipients","Active","Mean"],
+          cohorts.map(r=>[(r.left+1)+"–"+r.right,r.cases,r.children,r.active,show(r.r)]),cohorts.indexOf(cohort)))
     }
     el(root,"plot").onclick=e=>{
       const rect=el(root,"plot").getBoundingClientRect()
       const pos=Math.round(((e.clientX-rect.left)-37)/(rect.width-55)*45)
-      el(root,"cursor").value=Math.min(45,Math.max(+val(root,"days"),pos))
+      el(root,"cursor").value=Math.min(+val(root,"cutoff"),Math.max(+val(root,"days"),pos))
       el(root,"cursor").dispatchEvent(new Event("input",{bubbles:true}))
     }
     animateCursor(root,draw,470)
@@ -715,7 +746,7 @@
     root.innerHTML=title("Three people · Two unordered dates","How long will the chain remember who came first?")+
       `<div class="pg-form">${slider("Rate from the earlier case","tie",1,199,99)}</div>`+
       wrap("network","pg-figure")+
-      wrap("plot","pg-figure")+legend([["━","blue","Redraw one part at a time"],["┅","teal","Also allow reversals"],["··","axis","Target of 50%"]])+
+      wrap("plot","pg-figure")+legend([["━","blue","Redraw one part at a time"],["┅","teal","Also allow reversals"],["··","muted","Target of 50%"]])+
       scrub(root,0,200,20,"Number of sweeps")+
       wrap("values","pg-stats")+wrap("notice","pg-stage")+
       `<div class="pg-actions">${button("initial","Start with A first") }${button("advance","One more sweep") }${button("preset","Set rate to 99")}</div>`+
@@ -1336,8 +1367,65 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     animateCursor(root,draw,580)
   }
 
+  function contacts(root){
+    const records=figures.contacts
+    const e=records.find(v=>v.pair==="AE"), f=records.find(v=>v.pair==="AF")
+    root.innerHTML=title("Measured proximity · Fictional infections","Which source looks more likely?")+
+      '<div class="pg-small">Each point is a pair from one household. A spent more time with F, but met E more often.</div>'+
+      wrap("plot","pg-figure")+
+      legend([["●","blue","A and E"],["◆","rust","A and F"],["■","muted","Other pairs"]])+
+      '<div class="pg-small pg-line">Weight on encounter count. The rest goes to duration.</div>'+
+      scrub(root,0,100,0,"Percentage weight on encounter count")+
+      '<div class="pg-actions">'+button("time","Duration only")+button("equal","Equal weights")+button("number","Count only")+'</div>'+
+      wrap("values","pg-stats")+wrap("note","pg-stage")+
+      details("table","Read all 15 pairs and their weights")
+    const cursor=el(root,"cursor")
+    for(const [key,v] of [["time",0],["equal",50],["number",100]]){
+      el(root,key).onclick=()=>{
+        cursor.value=v
+        cursor.dispatchEvent(new Event("input",{bubbles:true}))
+      }
+    }
+    function draw(){
+      const q=(+cursor.value)/100
+      const risk=r=>q*r.c+(1-q)*r.d
+      const p=risk(e)/(risk(e)+risk(f))
+      set(root,"readout",frac(q,0))
+      cursor.setAttribute("aria-valuetext",frac(q,0)+" count, "+frac(1-q,0)+" duration")
+      const w=wChart(root), X=t=>41+(w-60)*t/350, Y=m=>234-196*m/300
+      let ink=text(5,17,"Total minutes","start","label")
+      for(let level of [0,100,200,300]){
+        ink+=line(X(0),Y(level),X(350),Y(level))+text(X(0)-8,Y(level)+4,level,"end","note")
+        ink+=text(X(level),254,level,"middle","note")
+      }
+      ink+=text((w+22)/2,275,"Number of encounters","middle","note")
+      for(const r of records){
+        const x=X(r.count), y=Y(r.seconds/60)
+        if(r===e)ink+=dot(x,y,5.5,"blue")+text(x+6,y+17,"A–E","start","label")
+        else if(r===f)ink+=rect(x-5,y-5,10,10,"rust",'transform="rotate(45 '+x+' '+y+')"')+text(x-7,y-9,"A–F","end","label")
+        else ink+=rect(x-2.5,y-2.5,5,5,"muted")
+      }
+      ink+=text(4,307,"Probability of infecting A","start","label")
+      const span=w-15, start=7, divider=start+span*p
+      ink+=rect(start,322,span*p,15,"blue")+rect(divider,322,span*(1-p),15,"rust")
+      ink+=line(start+span/2,315,start+span/2,344,"ink",1.7)+line(divider,321,divider,338,"panel",2)
+      ink+=text(start,360,"E   "+frac(p),"start","label")+text(w-8,360,frac(1-p)+"   F","end","label")
+      set(root,"plot",svg(w,368,"Fifteen observed pairs, with A–E and A–F highlighted. In the hypothetical outbreak the probability that E infected A is "+frac(p)+".",ink))
+      set(root,"values",stats([
+        ["A and E",show(risk(e))+" ×",e.count+" encounters, "+show(e.seconds/60,1)+" min"],
+        ["A and F",show(risk(f))+" ×",f.count+" encounters, "+show(f.seconds/60,1)+" min","rust"]
+      ]))
+      const tie=Math.abs(p-.5)<.005
+      const intro=tie?"The two sources are nearly tied.":(p>.5?"E":"F")+" has the greater weight."
+      set(root,"note",intro+" A weight of 1 × means the pair has the average contact rate. Only E and F are infectious at this date, and we have assumed no outside source.")
+      set(root,"table",table("Contacts over three study days",["Pair","Encounters","Seconds","Weight"],
+        records.map(r=>[r.pair,r.count,r.seconds,show(risk(r),3)])))
+    }
+    animateCursor(root,draw,120)
+  }
+
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")
@@ -1346,7 +1434,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
       if(root.dataset.ready) return
       const build=activities[root.dataset.activity]
       if(!build) return
-      if(!figures&&["moves","renewal","planner","household","notifications"].includes(root.dataset.activity)){
+      if(!figures&&["moves","renewal","planner","household","notifications","contacts"].includes(root.dataset.activity)){
         root.textContent="The example data are unavailable. Rebuild the manual or use the self-contained presentation."
         return
       }
@@ -1396,6 +1484,22 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     // Keep wide Julia output and tables reachable from the keyboard.
     const article=one(document,"#documenter-page")
     if(article){
+      // Documenter places a self-link inside each disclosure control.
+      // Keep the heading as one keyboard target and the link as another.
+      for(const link of all(article,"details.docstring > summary[id] > a.docstring-binding")){
+        const heading=link.parentElement
+        const section=one(heading.parentElement,"section")
+        if(!section || link.getAttribute("href")!=="#"+heading.id) continue
+        const name=link.textContent
+        const label=document.createElement("span")
+        label.className="docstring-binding"
+        label.append(...link.childNodes)
+        link.replaceWith(label)
+        link.className="pg-definition-link"
+        link.textContent="Permalink"
+        link.setAttribute("aria-label","Permalink to "+name)
+        section.append(link)
+      }
       function updateScrollTargets(){
         for(const x of all(article,"pre, pre code, table, .katex-display")){
           if(x.hasAttribute("tabindex")&&!x.hasAttribute("data-pg-scroll")) continue
