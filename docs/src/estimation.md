@@ -202,6 +202,14 @@ the delay bounds when available. It scales parameter errors by the
 prior standard deviation where available. The comparison uses the
 largest squared scaled error across questions times the measured seconds.
 
+The flag `pilot.ranked` means a comparison was possible. Check
+`pilot.plan.notes` before using the result. If one estimate differs from
+another by more than three times the sum of their estimated Monte Carlo
+standard errors, the plan names the two candidates. This check includes
+the chance of the episode occurring. It is a warning about sampling
+noise, with no formal significance level. All candidates could miss the
+same plausible set of histories.
+
 Use `iterate!(fit, n, pilot.plan)` for a further run. The selected proposal
 covariances and schedule stay fixed. The pilot has not advanced your
 production chains. Allow separate warmup and check the estimates again
@@ -243,6 +251,33 @@ A new attempt can pick the same person. For ``n`` unknown paths and
 ``(1-1/n)^a`` of receiving no attempt. Coverage is about the opportunity
 to move. [Check actual changes](diagnostics.md) and the precision of
 answers on the resulting chains.
+
+### When a precise pilot gives the wrong impression
+
+We repeated a pilot four times on the same [simulated SIS outbreak](choosing.md).
+Of 24 people, 21 had a test scheduled every three days over 18 days.
+Each comparison began with the same four chains. We tried forward and
+conditional updates, with one or six attempts per sweep. We asked about
+the rate of infectious contact, measured per infectious person per day.
+
+Twice, the pilot preferred one forward attempt. In one of those runs,
+the estimated rate was 0.384 with a Monte Carlo standard error of 0.006.
+Six conditional attempts gave 0.452 with an error of 0.009. The estimates
+were far enough apart to trigger the warning. It appeared in both runs
+that chose one forward attempt.
+
+With fresh random streams and about 23 seconds per schedule, the two
+estimates were 0.441 and 0.447. Even then the forward chains disagreed
+about the rate. Their [chain agreement statistic R̂](diagnostics.md)
+was 1.053, above the usual 1.01 warning level. The conditional chains
+had a value of 1.005. Both fell short of 400 effective draws for the
+centre of the distribution.
+
+Each pilot used 256 warmup sweeps and 512 measured sweeps per chain.
+The longer comparison used the same records and counted sampling and
+extraction time after warmup. The numbers illustrate how a chain can
+look precise while exploring too little. They give no rule for how
+many sweeps will suffice in another outbreak.
 
 ### How many dates change together?
 
