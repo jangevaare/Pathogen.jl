@@ -134,6 +134,55 @@ precision may require many more draws.
   household clustering with the records. Repeating only the observation
   step on a fitted history checks a narrower part of the model.
 
+## Can fewer effective draws give a more precise answer?
+
+Return to the [paired swabs](panels.md). Person 60 tested negative
+twice, eight days apart. Their partner tested positive at the first
+swab and negative at the second. Did person 60 go through a positive
+period between swabs? There are two ways to use saved draws.
+
+1. Count how often the person's sampled path includes a positive period.
+   Each draw gives a zero or a one.
+2. Hold the partner's history and the rates fixed. Calculate the
+   probability of a positive period over all compatible paths for this
+   person. Average those probabilities. This is the `:conditional`
+   estimator.
+
+The reference probability for **this person** is **5.49%** under the
+prior with mean 0.02 per day. The records from all 39 households help
+estimate the common rate. The two schedules each
+try eight randomly chosen path updates per rate draw. The forward
+update proposes a path from exposure and uses the second swab and
+the effects on the partner when deciding whether to keep it. The
+conditional update also uses this evidence to construct the path.
+Both target the same distribution. Either can use either estimator.
+
+| Path update | What we averaged | Estimate | MCSE in percentage points | Bulk ESS per second |
+|:--|:--|--:|--:|--:|
+| Forward | Zeros and ones | 5.71% | 0.45 | 83 |
+| Forward | Conditional probabilities | 5.52% | 0.12 | 58 |
+| Conditional | Zeros and ones | 5.18% | 0.34 | 129 |
+| Conditional | Conditional probabilities | 5.41% | 0.08 | 55 |
+
+The last row has the fewest effective draws per second and the
+smallest Monte Carlo error. Each probability varies much less than a
+zero or a one. **Compare MCSE at similar cost when the estimator changes.**
+The data and model uncertainty stay the same. Changing the prior in
+this example moved the answer far more than the estimated sampling errors.
+
+We used four chains from dispersed rates. The comparison uses about
+32.6 seconds of sampling and extraction on one CPU, excluding compilation,
+setup and warmup. The time for a prefix of a run is estimated from
+the time per draw over the full run. For the sampled indicators we
+timed one pass over every sweep to extract the rate, occurrence of a
+positive period, day-four status and partner link together. For the
+conditional estimates we timed both probabilities together every
+eighth sweep. R̂ ranged from 1.0008 to 1.0024 across the four rows.
+
+These timings come from [the development comparison](https://github.com/jangevaare/Pathogen.jl/pull/63)
+on Julia 1.13.5 at commit `7b7a79e`, with seed 801. They cover one
+household pattern. Repeat the comparison on your own study.
+
 ## Compare fits
 
 Choose several starting histories that disagree about important events.
