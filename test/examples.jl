@@ -16,6 +16,7 @@ include("../docs/examples/households/pairs.jl")
 include("../docs/examples/contacts/weights.jl")
 include("../docs/examples/reproduction/uncertain.jl")
 include("../docs/examples/reproduction/curves.jl")
+include("../docs/examples/admissions/outcomes.jl")
 
 function check_examples()
     sis = sis_visits(; data_rng=StableRNG(618), sweeps=100, warmup=25)
@@ -109,6 +110,18 @@ function check_examples()
     points(p) = sort([v for s in p.series_list if s[:seriestype] == :scatter for v in s[:x]])
     @assert points(ReproductionFigures.instantaneous(rt)) == rt.right[rt.status .== :ok]
     @assert points(ReproductionFigures.cohorts(cohorts)) == cohorts.right[cohorts.nonempty .> 0]
+    # Keep the patients still admitted at the change point in the first exposure.
+    split = WardOutcomes.exact_means(; change=2)
+    @assert split.share ≈ 92/101 && split.later_share ≈ 63/154
+    @assert split.total ≈ 0.238480370451 && split.later_total ≈ 0.210002482970
+    early = WardOutcomes.timing_check(2)
+    @assert (early.observed,early.lower,early.upper) == (91,53,68)
+    for change in (nothing,2)
+        ward = WardOutcomes.build(; change, chains=1)
+        iterate!(ward, 2; moves=WardOutcomes.moves(change))
+        d = only(ward.markov_chains).current
+        @assert d.score ≈ replay(ward, d)
+    end
     println("Short example checks passed")
 end
 

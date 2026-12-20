@@ -1415,12 +1415,12 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
         else if(r===f)ink+=rect(x-5,y-5,10,10,"rust",'transform="rotate(45 '+x+' '+y+')"')+text(x-7,y-9,"A–F","end","label")
         else ink+=rect(x-2.5,y-2.5,5,5,"muted")
       }
-      ink+=text(4,307,"Probability of infecting A","start","label")
+      ink+=text(4,307,"Who was the source for A?","start","label")
       const span=w-15, start=7, divider=start+span*p
       ink+=rect(start,322,span*p,15,"blue")+rect(divider,322,span*(1-p),15,"rust")
       ink+=line(start+span/2,315,start+span/2,344,"ink",1.7)+line(divider,321,divider,338,"panel",2)
       ink+=text(start,360,"E   "+frac(p),"start","label")+text(w-8,360,frac(1-p)+"   F","end","label")
-      set(root,"plot",svg(w,368,"Fifteen observed pairs, with A–E and A–F highlighted. In the hypothetical outbreak the probability that E infected A is "+frac(p)+".",ink))
+      set(root,"plot",svg(w,368,"Fifteen observed pairs, with A–E and A–F highlighted. Given that A acquired infection in this example, the chance E was the source is "+frac(p)+".",ink))
       set(root,"values",stats([
         ["A and E",show(risk(e))+" ×",e.count+" encounters, "+show(e.seconds/60,1)+" min"],
         ["A and F",show(risk(f))+" ×",f.count+" encounters, "+show(f.seconds/60,1)+" min","rust"]
@@ -1513,9 +1513,72 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     el(root,"question").onchange=draw
     draw()
   }
+  function ward(root){
+    const groups=figures.wards
+    root.innerHTML=title("Danish hospital records · 1853","Did early and late exits have similar outcomes?")+
+      '<div class="pg-form">'+select("Records to compare","admitted",[
+        ["all","All 251 completed stays"],["later","152 still in hospital after two days"]
+      ])+'</div>'+
+      wrap("description","pg-small")+wrap("plot","pg-figure")+
+      legend([["●","rust","Observed deaths"],["┄","blue","Expected deaths"],["↕","blue","Central 95% at each time"]])+
+      '<div class="pg-line pg-small">Count exits up to the end of the chosen stay length.</div>'+
+      scrub(root,1,14,2,"Days since admission")+
+      wrap("values","pg-stats")+wrap("note","pg-stage")+
+      details("table","Read counts and ranges")
+    const cursor=el(root,"cursor")
+    el(root,"admitted").addEventListener("input",()=>{
+      const late=val(root,"admitted")==="later"
+      cursor.min=late ? 3 : 1
+      cursor.value=late ? 5 : 2
+    })
+    function draw(){
+      const rows=groups[val(root,"admitted")], day=+cursor.value
+      const index=rows.findIndex(r=>r.stop===day), r=rows[index]
+      const start=rows[0].stop-1
+      const interval=start===0 ? "since admission" : "since the end of day 2"
+      set(root,"readout","Day "+day)
+      cursor.setAttribute("aria-valuetext",day+" days since admission")
+      set(root,"description","If deaths were equally likely at every exit, where would the "+
+        r.deaths+" death labels fall among these "+r.n+" exits?")
+      const w=wChart(root), high=start ? 70 : 160, step=start ? 20 : 40
+      const X=t=>38+(w-55)*(t-start)/(14-start), Y=y=>224-191*y/high
+      let ink=text(3,18,"Deaths "+interval,"start","label")
+      for(const y of range(0,high,step)){
+        ink+=line(X(start),Y(y),X(14),Y(y))+text(X(start)-7,Y(y)+4,y,"end","note")
+      }
+      const by=w<360?4:2
+      for(const t of range(start,14,by))ink+=text(X(t),244,t,"middle","note")
+      if((14-start)%by)ink+=text(X(14),244,14,"middle","note")
+      ink+=text((w+19)/2,268,"Days since admission","middle","note")
+      ink+=line(X(day),Y(high),X(day),Y(0),"muted",1.3,'stroke-dasharray="2 3"')
+      for(const p of rows){
+        const x=X(p.stop), y=Y(p.upper), z=Y(p.lower), dx=p===r ? 5 : 3
+        ink+=line(x,y,x,z,"blue",p===r ? 2.7 : 1.5)+line(x-dx,y,x+dx,y,"blue",1.5)+line(x-dx,z,x+dx,z,"blue",1.5)
+      }
+      const series=k=>[[X(start),Y(0)],...rows.map(p=>[X(p.stop),Y(p[k])])]
+      ink+=curve(series("expected"),"blue",2,'stroke-dasharray="5 4"')
+      ink+=curve(series("observed"),"rust",2.4)
+      for(const p of rows)ink+=dot(X(p.stop),Y(p.observed),p===r ? 5.4 : 2.5,"rust")
+      set(root,"plot",svg(w,278,"By day "+day+", "+r.observed+" deaths "+interval+
+        " compared with "+show(r.expected,1)+" expected under equal odds.",ink))
+      set(root,"values",stats([
+        ["Observed deaths",r.observed,"among "+r.exits+" exits "+interval,"rust"],
+        ["Expected deaths",show(r.expected,1),"central 95% from "+r.lower+" to "+r.upper]
+      ]))
+      const outside=r.observed>r.upper || r.observed<r.lower
+      const where=outside ? (r.observed>r.upper ? "above" : "below") : "within"
+      set(root,"note","The observed count lies "+where+" the range at day "+day+
+        ". The range assumes the same chance of death at each exit in this group. "+
+        (outside ? "Look at how risk may vary with length of stay." :
+          "One total can hide a pattern earlier in the stay. Try moving the cutoff."))
+      set(root,"table",table("Deaths among exits "+interval,["By day","Exits","Deaths","Expected","Central 95%"],
+        rows.map(p=>[p.stop,p.exits,p.observed,show(p.expected,1),p.lower+"–"+p.upper]),index))
+    }
+    animateCursor(root,draw,1450)
+  }
 
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")
@@ -1524,7 +1587,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
       if(root.dataset.ready) return
       const build=activities[root.dataset.activity]
       if(!build) return
-      if(!figures&&["moves","renewal","planner","household","notifications","contacts"].includes(root.dataset.activity)){
+      if(!figures&&["moves","renewal","planner","household","notifications","contacts","ward"].includes(root.dataset.activity)){
         root.textContent="The example data are unavailable. Rebuild the manual or use the self-contained presentation."
         return
       }

@@ -11,7 +11,9 @@ Use the [Julia reference](api.md) for function arguments.
 | Bystander | Someone at risk whose time without infection still informs the rates. |
 | Case | A person or episode that meets the study's case definition. A reported case and a true infection can differ. |
 | Cohort | A group defined by a shared criterion, such as acquiring infection in a particular week. |
+| Competing risks | Several events can end a period at risk. For instance, a discharge ends the chance of dying during that hospital stay. |
 | Covariate | A measured feature used to explain variation, such as a shared household or distance between individuals. |
+| Cumulative incidence | Probability that a particular event has happened by a specified time among those at risk at the start. [Other exits can prevent it](endpoints.md). |
 | Entry episode | An infection already present at the start of follow-up. It has no acquisition date inside the study. |
 | Event | A transition that actually happened, with a person, time and identity. |
 | Exposure | Contact with a possible source. In an SEIR graph the change S → E denotes acquisition. Exposure to a source alone need not produce infection. |
@@ -74,6 +76,7 @@ See [surveillance](surveillance.md) and [genes and ancestry](genetics.md).
 | Effective sample size (ESS) | Roughly the number of independent draws with comparable precision for a particular calculation. |
 | Estimator | How you turn the sampled information into an answer. You could count sampled links or average their conditional probabilities. |
 | Gibbs update | A draw from the conditional distribution of a variable given the variables held fixed. |
+| Hypergeometric distribution | Probabilities for how many labels of a given kind appear when drawing a fixed number without replacement. See the [admissions example](endpoints.md). |
 | Identifiability | Whether the observable data can distinguish different underlying parameter values or explanations. |
 | Likelihood | Probability or density of data for a proposed set of unknowns, viewed as a function of those unknowns. |
 | Marginalize | Sum or integrate over an unknown quantity, weighting the possibilities according to the model. |
@@ -87,6 +90,7 @@ See [surveillance](surveillance.md) and [genes and ancestry](genetics.md).
 | Proposal | A candidate change to the current draw. A rejected proposal can cause the previous value to be recorded again. |
 | R̂ | A diagnostic comparing variation within and between chains. It is unrelated to an epidemic reproduction number. |
 | Schedule | The chosen set of sampling moves in order. A sweep applies this schedule once. |
+| Stationarity | If the current draw has a particular distribution, applying the update leaves the next draw with that same distribution. See the [two-case check](reconstruction.md). |
 | Support | The set of possible values under the model, data and constraints. |
 | Target | The distribution the sampler is meant to preserve. |
 | Warmup | Initial sampling used to move away from starting values and possibly tune proposals. |

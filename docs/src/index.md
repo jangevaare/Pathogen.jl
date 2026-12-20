@@ -30,6 +30,8 @@ recorded.
 | What changes if observations come from periodic inspections? | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) |
 | Can samples from one person share ancestry through someone unsampled? | [Sequence data and recurrent infection](../examples/phylo/phylo.ipynb) |
 | How does the duration of infectiousness affect household outbreaks? | [Final counts from Dutch households](cokids.md) |
+| Did the model miss an early concentration of deaths? | [Check the outcomes in an admission register](endpoints.md) |
+| Which infection dates and links can matching sequences resolve? | [Compare two reconstructions of 30 cases](reconstruction.md) |
 | Has transmission fallen below replacement? | [Instantaneous and cohort reproduction](reproduction.md) |
 | Which sampler is appropriate for my study? | [Choose updates](choosing.md) and [check the answers](diagnostics.md) |
 

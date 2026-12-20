@@ -213,6 +213,19 @@
     <p>Unless specified, visits were three days apart for 18 days and sensitivity was 94%. A person infectious for four days on average made 2.4 potentially infectious contacts on average. Recovery restored susceptibility. Columns use outbreak seeds 815301, 915301, 1015301 and 1115301. <a href="https://github.com/jangevaare/Pathogen.jl/pull/63">Study design and limitations</a>.</p>
   </details>
 </section>
+<section data-lesson="wards" hidden>
+  <h2 tabindex="-1">Can a sampler work well when the model misses a pattern?</h2>
+  <p>Danish hospital records from 1853 list the days when patients left hospital and whether they died or went home. Of 251 completed stays, 153 ended in death. Two further records lack outcomes.</p>
+  <p>Suppose the rates of discharge and death stay constant throughout a stay. Even if the sampler estimates both rates very precisely, that assumption has a consequence we can check. Every exit, early or late, has the same chance of being a death.</p>
+  <p><strong>Try this.</strong> Count deaths by the end of the second day. Then select just the patients still in hospital after that point. Does the same pattern recur?</p>
+  <div class="pg-lab" data-activity="ward"></div>
+  <details>
+    <summary>How the comparison works</summary>
+    <p>Imagine shuffling the death and discharge labels among the exits, keeping the recorded stay lengths and the total number of deaths fixed. The number of deaths among the first several exits follows the hypergeometric distribution, the law for drawing labelled objects without replacement. Its middle 95% gives the blue range at each cutoff. The ranges apply to each cutoff separately. We chose the cutoffs after looking at the records.</p>
+    <p>We count the admission day as the first day. A recorded stay of zero whole days ends during this day. We lack the actual admission hours. The results describe people admitted to two hospitals during the outbreaks. They cannot tell us the chance of death among all people with infection.</p>
+    <p><a href="https://github.com/matthew-phelps/CholeraDataDK">CholeraDataDK admissions and discharges</a> · CC0</p>
+  </details>
+</section>
 <footer>
   <p>Use the lesson menu or left and right arrow keys to navigate. Animations start on request. Press Escape to pause.</p>
   <details><summary>Reproduce these figures and read further</summary>

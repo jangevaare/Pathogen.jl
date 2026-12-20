@@ -92,7 +92,7 @@ draws = WardOutcomes.sample(; chains=4)
 
 This block update depends on the specific model above. It would need a
 new derivation if an exit changed someone else's risk, if rates changed
-with time, or if reports had a separate delay. Use the more general
+within a recorded day, or if reports had a separate delay. Use the more general
 [date and path updates](operators.md) in those settings.
 
 ### Check the answer without simulation
@@ -125,12 +125,94 @@ would require an entirely different denominator.
     ``u+v/u`` with ``u=\sum_{k=0}^{251}(A+k)^{-1}`` and
     ``v=\sum_{k=0}^{251}(A+k)^{-2}``.
 
-**Does the model fit?** Two constant competing rates predict the same
-distribution of exit times for both causes. The observed mean day
-difference is **1.88 days for deaths and 7.43 days for discharges**.
-The simple model misses that pattern by a wide margin. Agreement with
-the exact posterior checks the computation. A next analysis could allow
-rates to vary with time since admission.
+### Does the model reproduce the pattern in the records?
+
+The two constant rates imply that the fraction of exits ending in
+death should be similar for short and long stays. Yet the mean day
+difference was **1.88 days for deaths and 7.43 days for discharges**.
+
+We can check this implication without fitting any rates. Keep the 251
+recorded exit days and the total of 153 deaths fixed. Under the model,
+any way of assigning 153 death labels to those exits is equally likely.
+Think of drawing labels from a bag without putting them back. The count
+of deaths among the first 99 exits follows the **hypergeometric
+distribution**, the count of one kind of label in such a draw.
+
+```@example wards
+WardOutcomes.timing_check(2)
+```
+
+The first two days account for 99 exits, including **91 deaths**.
+Under the model we would expect about 60, with 53 to 68 in the
+central 95% of random allocations. A sampler can agree closely with
+the exact answer and still leave this discrepancy.
+
+```@raw html
+<div class="pg-lab" data-activity="ward"></div>
+```
+
+### Let the rates change after two days
+
+Give death and discharge separate rates in each period, with the
+same independent Gamma priors as above. A patient still in hospital
+after two days contributes two whole days of exposure to the first
+period, then time at risk and one exit in the second. For example, a
+recorded stay of four days puts the final exit in ``(4,5]``. This
+person contributes two days to the first period and between two and
+three to the second.
+
+```julia
+draws = WardOutcomes.sample(; change=2, chains=4)
+(mean(draws.total), mean(draws.share),
+ mean(draws.later_total), mean(draws.later_share))
+```
+
+The change falls on a day boundary, so the same within-day sampler
+works with the rates of the appropriate period. To check the estimates,
+repeat the integration separately for each period. Replace 1,016 days
+by 366 and 650 whole days at risk, and 251 exits by 99 and 152.
+
+```@example wards
+WardOutcomes.exact_means(; change=2)
+```
+
+| Time since admission | Mean exit rate per day | Mean probability of death given an exit |
+|:--|--:|--:|
+| First two days | 0.238 | 91.1% |
+| From then on | 0.210 | 40.9% |
+
+The **91.1%** refers to the outcome among those leaving hospital
+in the first two days. Most of the 251 patients were still in hospital
+at that point. To estimate how many admissions end in death by day two,
+we also need the chance of an exit by then.
+
+Combining the two probabilities gives the **cumulative incidence** of death by day two, the
+chance that an admission has ended in death by that time, allowing for
+discharge. Within a draw the chance of either exit is
+``1-\exp(-2r)``. Multiply that chance by the fraction ending in
+death, then average over the draws.
+
+```julia
+mean(draws.share .* (-expm1.(-2 .* draws.total)))
+```
+
+The result is about **34.5% of admissions**. Compare with the recorded
+91 out of 251, or 36.3%. The same numerator, 91 observed deaths, is
+also part of the comparison with 99 early exits.
+
+**Check again.** Among people still in hospital after two days,
+look at the next three days.
+
+```@example wards
+WardOutcomes.timing_check(5; start=2)
+```
+
+Of 75 exits, **48 were deaths**. The second period's constant rates
+predict about 31, with a central range of 25 to 37. Even two sets of
+rates miss part of the pattern. The cutoffs were chosen after looking
+at the data. Each range describes a single cutoff. Trying several is an
+exploratory check. Compare towns, admission practices and the precision
+of the dates before interpreting a change as a biological effect.
 
 [Julia script](../examples/admissions/outcomes.jl) · [Admissions](../examples/admissions/admissions.csv) · [Source notice](../examples/admissions/NOTICE.txt) ·
 [R import and count check](../examples/admissions/compare.R) · [Attribution](datasets.md)

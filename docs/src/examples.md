@@ -96,12 +96,13 @@ run from local data. R and its packages are optional and run separately.
 | [Four people in an SIR outbreak](software.md) | [likelihood/sir.jl](../examples/likelihood/sir.jl) | Eight log likelihoods and a hand calculation |
 | [Bighorn sheep](panels.md) | [sheep/visits.jl](../examples/sheep/visits.jl) | Infection and clearance between irregular tests |
 | [Household pairs](panels.md) | [households/pairs.jl](../examples/households/pairs.jl) | Interacting paths against a small transition matrix |
-| [Recorded hospital outcomes](endpoints.md) | [admissions/outcomes.jl](../examples/admissions/outcomes.jl) | Daily observation windows and competing exits |
+| [Recorded hospital outcomes](endpoints.md) | [admissions/outcomes.jl](../examples/admissions/outcomes.jl) | Daily windows, competing exits and a check for changes with time in hospital |
 | [Contact sensors](contacts.md) | [contacts/weights.jl](../examples/contacts/weights.jl) | How two plausible measures can change which source is most likely |
 | [Household outbreak size](cokids.md) | [cokids/households.jl](../examples/cokids/households.jl) | How the duration of infectiousness affects final counts |
 | [Constructed household covariates](endpoints.md) | [flu-watch/synthetic.jl](../examples/flu-watch/synthetic.jl) | How two invented household assignments can fit the same totals and reverse a group comparison |
 | [Introductions in a daily series](reproduction.md) | [notifications/counts.jl](../examples/notifications/counts.jl) | What changes if we pool or exclude imported cases |
 | [Changing contact rates](reproduction.md) | [reproduction/change.jl](../examples/reproduction/change.jl) | Daily and continuous-time reproduction estimates |
+| [Plotting reproduction](plotting.md) | [reproduction/curves.jl](../examples/reproduction/curves.jl) | Show intervals, gaps and incomplete follow-up |
 | [Uncertain dates and sources](reproduction.md) | [reproduction/uncertain.jl](../examples/reproduction/uncertain.jl) | Compare a fitted reproduction estimate to an integral by hand |
 | [Two possible sources](reconstruction.md) | [dates-and-parents/two_sources.jl](../examples/dates-and-parents/two_sources.jl) | Tree likelihoods against a two-sample calculation |
 | [Dated samples](reconstruction.md) | [dates-and-parents/reconstruct.jl](../examples/dates-and-parents/reconstruct.jl) | Acquisition dates and parents in a simulated outbreak |

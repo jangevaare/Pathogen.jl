@@ -7,6 +7,7 @@ include("examples/notifications/counts.jl")
 include("examples/plans/questions.jl")
 include("examples/cokids/households.jl")
 include("examples/contacts/weights.jl")
+include("examples/admissions/outcomes.jl")
 
 function growth()
   sim, entry = ChangingContacts.outbreak()
@@ -196,9 +197,19 @@ function contact_pairs()
   return rows
 end
 
+function ward_checks()
+  checks(start) = [merge((;stop), WardOutcomes.timing_check(stop;start))
+                   for stop in (start+1):14]
+  all, later = checks(0), checks(2)
+  @assert all[2].exits == 99 && all[2].observed == 91
+  @assert later[3].exits == 75 && later[3].observed == 48
+  return (; all, later)
+end
+
 function write_data(file)
   data = (growth=growth(), paths=examples(), plans=Plans.choices(),
-          households=household_sizes(), notifications=notifications(), contacts=contact_pairs())
+          households=household_sizes(), notifications=notifications(), contacts=contact_pairs(),
+          wards=ward_checks())
   open(file, "w") do io
     print(io, "window.PathogenFigures = ", JSON.json(data), ";\n")
   end
