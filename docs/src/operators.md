@@ -17,6 +17,10 @@ A sweep runs the moves in the `moves` tuple in order. Each move must preserve
 the fitted distribution. A single `ConditionalPath()` or `ResamplePath()`
 attempts one randomly selected hidden person's trajectory. Repeat path moves
 within a sweep or use `ConditionalPath(i)` to update a specified hidden person.
+With a plan, set `path_attempts` in `sampling_plan` and pass the whole plan
+to `iterate!(fit, n, plan)`. The tuple `plan.moves` lists the kinds of moves.
+The plan also records how often to try a path before continuing to the
+other moves. Check the counts with `move_diagnostics(fit)`.
 Keep a move that can add and remove events when infection status or recurrence
 is uncertain. A time move can update dates and durations between path moves.
 

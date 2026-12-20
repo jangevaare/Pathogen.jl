@@ -82,10 +82,11 @@ function check_examples()
     records = PanelStudy.panel(n=8, days=3).records
     for strategy in (:forward, :conditional)
         fit = PanelStudy.initialize(records)
-        moves = PanelStudy.schedule(fit, strategy)
-        rng = StableRNG(8203)
-        iterate!(rng, fit, 1; moves, save_every=0)
-        iterate!(rng, fit, 12; moves)
+        plan = sampling_plan(fit, PanelStudy.questions()...; strategy, path_attempts=6)
+        @assert last(plan.moves) isa RateGibbs
+        iterate!(fit, 1, plan; save_every=0)
+        iterate!(fit, 12, plan)
+        @assert sort(move_diagnostics(fit).attempts) == [fill(13,4); fill(78,4)]
         x = PanelStudy.series(fit)
         @assert size(x.ever) == (12,4)
         @assert vec(x.ever) == history_draws(fit,7).acquired

@@ -283,34 +283,36 @@ display(pilot.timing)
 display(pilot.moves)
 ```
 
-A **pilot** is a short comparison on copies of the starting chains. This
-comparison uses four different starting rate pairs and tries one path
-update per sweep followed by an update of the rates. The four histories
-may still agree on whether person 7 was ever infected. Check their
-starting status and later changes. The sampler schedule controls
-calculation. All candidates use the same schedule of visits. See
-[how to keep and test a schedule](estimation.md). With few visits or a
-short run, the pilot may be unable to rank the options. Check for
-agreement in longer independent runs.
+A **pilot** is a short comparison on copies of the starting chains.
+Here we start at four different pairs of rates. We try forward and
+conditional updates, each with either one or six path attempts before
+a rate update. Every attempt selects one person independently. Some
+people can be selected twice in a sweep. Others can be missed. All
+candidates use the same visit records.
 
-To try the schedule used in the longer comparison below, take the path
-update and the rate update from a plan. Repeat the path update six
-times per sweep. In this example all the histories can change. Each
-attempt picks one person independently, so the same person may be
-selected more than once.
+Inspect `pilot.plan.strategy` and `pilot.plan.path_attempts` together.
+The pilot might have too little information to pick a winner.
+If `pilot.ranked` is false, read the warnings and investigate the
+traces. In particular, check for chains where person 7 never changes
+status. See [how to keep and test a schedule](estimation.md).
+
+To try the conditional schedule from the longer comparison below, use
+six path attempts per sweep. Here `PanelStudy.questions()` asks about
+the rate of contact and whether person 7 acquired infection.
 
 ```julia
 using Pathogen
 fit = PanelStudy.initialize(x.records; seed=815401)
-moves = PanelStudy.schedule(fit, :conditional)
-iterate!(fit, 100; moves, save_every=0)
-iterate!(fit, 500; moves)
+plan = sampling_plan(fit, PanelStudy.questions()...;
+                     strategy=:conditional, path_attempts=6)
+iterate!(fit, 100, plan; save_every=0)
+iterate!(fit, 500, plan)
 display(move_diagnostics(fit))
 display(PanelStudy.diagnostics(fit))
 ```
 
-Use a fresh fit and `PanelStudy.schedule(fit, :forward)` to compare with
-forward replacement. Each chain uses its own random stream set at
+Use a fresh fit and `strategy=:forward` to compare with forward
+replacement. Each chain uses its own random stream set at
 initialization. Change the seed in `PanelStudy.initialize` for new
 starts. These short runs only check execution. Warmup was never
 saved, so the helper drops only the initial state. Use
@@ -405,6 +407,60 @@ Time budgets varied. The checks describe numerical exploration and
 cannot tell us whether the fitted model is appropriate. See the
 [study settings and limitations](https://github.com/jangevaare/Pathogen.jl/pull/63)
 for seeds, run lengths and the extended runs.
+
+### What changed with more time?
+
+We extended four of these fits for the first simulated outbreak seed.
+The first two rows describe the **same 49 new infections** over 18 days.
+In the first, 37 of 111 tests were positive. In the second, 11 of
+37 were positive. Both the gap between visits and sensitivity changed.
+In the last two rows, infection has a latent stage, immunity wanes
+and 70% of contact effort is directed to housemates.
+
+The numbers are bulk effective draws per second. Higher is better
+when estimating the **same quantity in the same way**. Compare the two
+entries in each cell, forward first and conditional second.
+
+| Course and roster | Days between visits | Sensitivity | Contact rate | Any infection for person 7 |
+|:--|--:|--:|--:|--:|
+| SIS, 24 people | 3 | 94% | 2.94 → 17.15 | 40.17 → 28.72 |
+| SIS, 24 people | 9 | 70% | 3.54 → 3.04 | 25.08 → 16.81 |
+| SEIRS, 24 people | 3 | 94% | 3.30 → 16.14 | 30.63 → 33.40 |
+| SEIRS, 96 people | 3 | 94% | 0.85 → 1.82 | 4.83 → 3.10 |
+
+- **Frequent, informative tests.** Conditional sampling used the
+  results to construct histories. In the first row it changed 77%
+  of attempted paths, compared with 16% for forward sampling.
+  The estimated mean contact rates were close, 0.442 and 0.445 per day.
+- **Fewer, less sensitive tests.** Forward sampling changed 49% of
+  attempted paths. Conditional sampling changed 92%. The extra work
+  did little for the precision of the contact rate at equal cost.
+- **One untested person.** In the first row the cheaper forward
+  update gave better precision for person 7. In the third row
+  the two methods were close, with a small advantage for conditional
+  sampling. A pilot on one outcome can miss this distinction.
+- **A larger roster.** Both longer runs passed the contact-rate check.
+  Even then, the forward chains disagreed about the number of new
+  episodes and final prevalence, with R̂ of 1.011 and 1.012. Check
+  those estimates separately before using them.
+
+!!! details "How much uncertainty came from the records?"
+    With all event dates known, the central 95% posterior interval for
+    the SIS contact rate was 0.35 to 0.66 per day. Using only the
+    visits widened it to 0.24 to 0.66 in the first row and 0.23 to
+    0.82 in the second. These are the full conditional runs. By
+    comparison, the Monte Carlo errors of the two posterior means
+    were about 0.0013 and 0.0045 per day. More simulation time reduces
+    this last source of error. The dates still have to be inferred.
+
+    We used four chains and six path attempts per rate draw. We compared
+    prefixes with about 390 to 400 seconds of sampling and extraction
+    per schedule for 24 people and 1,162 seconds for 96. We estimated
+    prefix times from the measured time per saved draw. We excluded
+    setup and warmup. The [run details](https://github.com/jangevaare/Pathogen.jl/pull/63)
+    include the seed and revision. These examples illustrate why the
+    outcome matters. They give no universal cutoff for population size
+    or test frequency.
 
 ## What to check before reporting an answer
 

@@ -59,22 +59,13 @@ function initialize(records; seed=815401)
     fit
 end
 
-function compare(records; seed=815404, warmup=100, sweeps=500)
-    fit = initialize(records)
-    q = (InferenceQuestion(:parameter,:beta), InferenceQuestion(:ever,7))
-    pilot = tune_sampler(StableRNG(seed), fit, q...; warmup, sweeps,
-                         strategies=(:forward,:conditional))
-    (; fit,pilot)
-end
+questions() = (InferenceQuestion(:parameter,:beta), InferenceQuestion(:ever,7))
 
-# Six independently chosen paths per rate update for this panel.
-function schedule(fit, strategy)
-    q = (InferenceQuestion(:parameter,:beta), InferenceQuestion(:ever,7))
-    plan = sampling_plan(fit, q...; strategy)
-    @assert length(plan.moves) == 2
-    path, rates = plan.moves
-    @assert path isa Union{ConditionalPath,ResamplePath} && rates isa RateGibbs
-    (ntuple(_ -> path, 6)..., rates)
+function compare(records; seed=815404, warmup=100, sweeps=500, path_attempts=(1,6))
+    fit = initialize(records)
+    pilot = tune_sampler(StableRNG(seed), fit, questions()...; warmup, sweeps,
+                         strategies=(:forward,:conditional), path_attempts)
+    (; fit,pilot)
 end
 
 # Warmup was unrecorded. Row one in each chain is its starting history.

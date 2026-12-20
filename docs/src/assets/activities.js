@@ -876,18 +876,23 @@
   }
   function coverage(root){
     root.innerHTML = title("Study size and effort","Who has had a chance to change?") +
-      '<div class="pg-form">' + slider("Unknown paths","hidden",1,500,100) +
+      '<div class="pg-form">' + slider("Unknown paths","hidden",1,1000,100) +
       slider("Path attempts per sweep","per",1,25,6) + '</div>' +
       wrap("plot","pg-figure") +
       scrub(root,0,200,20,"Number of sweeps") +
       wrap("values","pg-stats") +
       '<div class="pg-stage" aria-live="polite" data-part="explain"></div>' +
-      details("table","See expected coverage by sweep")
+      details("table","See expected coverage by sweep")+
+      '<details><summary>Set the effort in Julia</summary><p>Use a fitted model with hidden paths on a fixed window. The roster comes from your fit. The controls here set the number of attempts and sweeps.</p><pre class="pg-print" data-part="code"></pre><p>Compare this count with another during a pilot. The result still needs independent checks on longer runs.</p><pre class="pg-print" data-part="pilot"></pre></details>'
     function draw(){
       const n=+val(root,"hidden"), k=+val(root,"per"), m=+val(root,"cursor")
       set(root,"hiddenValue",n)
       set(root,"perValue",k)
-      set(root,"readout",m+" sweeps")
+      set(root,"readout",m+(m===1?" sweep":" sweeps"))
+      el(root,"code").textContent=`plan = sampling_plan(fit, questions...; path_attempts=${k})
+iterate!(fit, ${m}, plan)`
+      el(root,"pilot").textContent=`pilot = tune_sampler(fit, questions...; path_attempts=(1, ${k===1?6:k}))
+display(pilot.timing)`
       const missed=s=>!s?1:n===1?0:Math.exp(k*s*Math.log1p(-1/n))
       const first=n===1?1:Math.ceil(Math.log(0.05)/(k*Math.log1p(-1/n)))
       const w=wChart(root), x=s=>50+(w-70)*s/200, y=f=>171-151*f
@@ -903,7 +908,7 @@
       set(root,"values",stats([["Tried at least once",frac(1-missed(m)),"Expected share","blue"],
          ["Still untouched",show(n*missed(m),2),"Expected number of people","rust"],
          ["Attempts per person",show(k*m/n,2),"On average","teal"]]))
-      set(root,"explain",`With ${n} hidden paths and ${k} random attempts per sweep, reaching 95% <strong>average</strong> coverage takes ${first} sweep${first===1?"":"s"}. An attempt can return the same path. Monitor changes and agreement between chains as well.`)
+      set(root,"explain",`With ${n} hidden path${n===1?"":"s"} and ${k} random attempt${k===1?"":"s"} per sweep, reaching 95% <strong>average</strong> coverage takes ${first} sweep${first===1?"":"s"}. An attempt can return the same path. Monitor changes and agreement between chains as well.`)
       set(root,"table",table("Selecting independently and uniformly with replacement",["Sweep","Attempted at least once","Expected untouched"],
         [...new Set([1,5,10,20,50,100,200,m,first])].sort((a,b)=>a-b).map(s=>[s,frac(1-missed(s)),show(n*missed(s),2)])))
     }
