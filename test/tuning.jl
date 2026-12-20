@@ -307,3 +307,26 @@ end
   iterate!(rng,fit,2,pilot.plan;progress=false)
   @test all(d -> replay(fit,d) ≈ d.score, first(fit.markov_chains).draws)
 end
+
+@testset "Report incomplete roster coverage in short pilots" begin
+  pop = Population(DataFrame(id=1:5))
+  g, rng = DiseaseGraph(:SIS), StableRNG(230)
+  states, window, rates = fill(:S,5), (0.,2.), (acquire=0.5,recover=0.5)
+  fit = MCMC(EpidemicModel(ILM,g,pop,states,window,rates))
+  start!(rng,fit;history=History(g,states,window))
+  q = InferenceQuestion(:episodes,1)
+  @test sampling_plan(fit,q).strategy === :forward
+  result = tune_sampler(rng,fit,q;strategies=[:forward],warmup=0,sweeps=4,batches=2)
+  @test result.timing.hidden_attempts_per_person == [4/5]
+  @test result.timing.expected_unattempted_fraction[1] ≈ (1-1/5)^4
+  @test any(s -> occursin("41%",s),result.plan.notes)
+  @test_throws ArgumentError InferenceQuestion(:episodes,1,2)
+
+  # The first-jump convention conditions on the set of events.
+  legacy = MCMC(EpidemicModel(ILM,g,pop,states,window,rates;conditioning=:legacy))
+  start!(rng,legacy;history=History(g,states,window,[Event(1,1,:acquire,1.)]))
+  dates = tune_sampler(rng,legacy,InferenceQuestion(:date,1);warmup=0,sweeps=4,batches=2)
+  @test dates.timing.strategy == [:dates]
+  @test ismissing(dates.timing.expected_unattempted_fraction[1])
+  @test all(==(1.0),dates.comparisons.occurrence)
+end

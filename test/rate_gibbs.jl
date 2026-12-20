@@ -296,3 +296,25 @@ end
   @test draw.parameters.x/draw.parameters.y ≈ p.x/p.y
   @test draw.score ≈ replay(fit,draw)
 end
+
+@testset "Conditional rates with a shared multiplier" begin
+  # Each hazard has two terms in the full model. Holding z fixed
+  # leaves one acquisition count for x and one recovery count for y.
+  x, y, z = RateFormula(:x), RateFormula(:y), RateFormula(:z)
+  rates = (acquire=x+x*z, recover=y+y*z)
+  g, pop = DiseaseGraph(:SIS), Population(DataFrame(id=[1]))
+  m = EpidemicModel(ILM,g,pop,[:S],(0.,4.),rates)
+  h = History(g,m.initial,m.window,[Event(1,1,:acquire,1.),Event(2,1,:recover,3.)])
+  p, priors = (x=0.1,y=0.3,z=2.), (x=Gamma(1.,0.5),y=Gamma(3.,1.))
+  law = Pathogen._pair_law(prepare_rates(m,h,p),p,priors,(:x,:y))
+  # Two days in each state, with 1 + z = 3.
+  @test (law.a,law.b,law.rx,law.ry) == (2.,4.,8.,7.)
+  @test isempty(law.u) && isempty(law.v)
+  fit = MCMC(m; parameters=p,priors=priors,hidden=Int[])
+  rng = StableRNG(15)
+  start!(rng,fit;history=h)
+  iterate!(rng,fit,2;moves=(RateGibbs(:x,:y),))
+  saved = first(fit.markov_chains).current
+  @test saved.parameters.z == p.z
+  @test replay(fit,saved) ≈ saved.score
+end
