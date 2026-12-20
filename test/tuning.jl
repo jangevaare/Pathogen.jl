@@ -13,6 +13,24 @@
   @test ismissing(Pathogen._batch_errors(fill(missing,4,1),2).mean)
 end
 
+@testset "Warn when a precise pilot gives a different answer" begin
+  # Compare questions in order, including two with the same label.
+  r = DataFrame(candidate=repeat([1,2,3],inner=2),question=fill("date",6),
+                trace=[:varying,:varying,:varying,:varying,:flat,:absent],
+                estimate=[.38,.51,.45,.53,.2,missing],mcse=[.006,.01,.009,.01,missing,missing],
+                occurrence=[1.,.7,1.,.9,1.,0.],occurrence_mcse=[0.,.01,0.,.01,0.,0.])
+  notes = String[]
+  Pathogen._pilot_agreement!(notes,r,2,2)
+  @test length(notes) == 2
+  @test occursin("2 and 1 disagree on the estimate",notes[1])
+  @test occursin("occurrence probability",notes[2])
+  r.mcse[1] = .02
+  r.occurrence[2] = .88
+  empty!(notes)
+  Pathogen._pilot_agreement!(notes,r,1,2)
+  @test isempty(notes)
+end
+
 @testset "An all-present pilot needs evidence for the denominator" begin
   g = DiseaseGraph(:SIS)
   m = EpidemicModel(ILM,g,Population(DataFrame(id=1:2)),[:S,:S],(0.,1.),
