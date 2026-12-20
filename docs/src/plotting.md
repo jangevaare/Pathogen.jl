@@ -10,6 +10,16 @@ package how to display a model object. The examples below use
 [Plots.jl](https://docs.juliaplots.org/stable/). Install it in your
 analysis environment or use [the documentation project](examples.md).
 
+```@setup plots
+# Keep a separate vector image with an alternative text description.
+function manual_figure(name, description)
+    file = "figures/" * name * ".svg"
+    mkpath(joinpath("docs", "build", "figures"))
+    savefig(joinpath("docs", "build", file))
+    HTML("""<img alt="$(description)" src="$(file)" loading="lazy">""")
+end
+```
+
 ## Follow the same person through two infections
 
 Four people start susceptible. Person 1 is infected on day 1, recovers
@@ -29,6 +39,7 @@ h = History(graph, fill(:S,4), (0,12), [
     Event(7,2,:recover,10.25)
 ])
 plot(h, 1:4; xlabel="Day")
+manual_figure("sis-history", "Four rows show two infections for person 1, one each for people 2 and 3 and none for person 4.") # hide
 ```
 
 The second argument selects people by their row numbers. For example,
@@ -51,6 +62,7 @@ again = EpisodeID(1,5)
 links = [Transmission(first_case, nothing), Transmission(second, first_case),
          Transmission(third, second), Transmission(again, second)]
 plot(h, links; xlabel="Day")
+manual_figure("sis-transmission", "An outside infection of person 1 leads to person 2. Person 2 transmits to person 3 and back to person 1.") # hide
 ```
 
 Read each vertical line from the hollow circle at the source to the
@@ -81,6 +93,7 @@ curve = plot(h; xlabel="Day", yticks=0:4, legend=:outertop, legend_column=2)
 vline!(curve, [5]; color=:black, linewidth=1, label="")
 snapshot = plot(pop, h, 5; title="Day 5", legend=:outertop, legend_column=2)
 plot(curve, snapshot; size=(760,300))
+manual_figure("counts-and-map", "Two people are infectious on day 5. The map shows that these are people 2 and 3.") # hide
 ```
 
 On day 5, people 2 and 3 are infectious. People 1 and 4 are susceptible.
@@ -108,6 +121,7 @@ example = History(course, [:at_risk, :at_risk], (0,5),
                   [Event(1,1,:fall_ill,1), Event(2,1,:recover,4)])
 plot(example, :ill; xlabel="Day", yticks=0:2, ylim=(-0.1,2),
      linestyle=:solid, linewidth=3)
+manual_figure("custom-states", "One person is ill during days 1 to 4. The count is zero before and after.") # hide
 ```
 
 One person is ill from day 1 until day 4. For many states, draw a few
@@ -131,6 +145,7 @@ rng = StableRNG(63)
 start!(rng, fit, 2; history=h)
 iterate!(rng, fit, 200; moves=(RateGibbs(:recovery),), save_every=2)
 plot(:recovery, fit; ylabel="Recovery rate per day")
+manual_figure("recovery-traces", "Two chains give different draws of a recovery rate at every second sweep, up to sweep 200.") # hide
 ```
 
 A **trace** shows the sequence of sampled values. Here each chain

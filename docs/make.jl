@@ -90,6 +90,9 @@ mktempdir(@__DIR__) do dir
         format = Documenter.HTML(;
             prettyurls = false, edit_link = nothing, collapselevel = 2,
             repolink = "https://github.com/jangevaare/Pathogen.jl",
+            # Index the Julia source in all seven worked notebooks as well
+            # as narrative pages and public help. Keep a size warning.
+            search_size_threshold_warn = 640 * 1024,
             assets = ["assets/field-guide.css", "assets/figures.js", "assets/activities.js"],
         ),
     )

@@ -1,3 +1,9 @@
+# This test backend accepts the series data and no custom keywords.
+# Recipes with keyword arguments ask the backend which keys to forward.
+if !applicable(Pathogen.RecipesBase.is_key_supported, :transmissions)
+  Pathogen.RecipesBase.is_key_supported(::Symbol) = false
+end
+
 @testset "Re-exported distribution functions" begin
   @test Pathogen.probs === Pathogen.Distributions.probs
 end
@@ -33,6 +39,18 @@ end
   times = [0.0, 0.25, 2.0, 5.0]
   line = first(recipe(Dict{Symbol, Any}(), events, State_I, times))
   @test line.args == (times, [0, 0, 1, 2])
+  curve = first(recipe(Dict{Symbol, Any}(), events, :I, 0.0, 5.0))
+  obs = EventObservations{SI}([0.5, 2.5, NaN])
+  reports = first(recipe(Dict{Symbol, Any}(), obs, :I, 0.0, 5.0))
+  @test curve.args == reports.args
+  @test reports.plotattributes[:yguide] == "Reported individuals"
+  @test curve.plotattributes[:yguide] == "Individuals"
+  band = first(recipe(Dict{Symbol, Any}(), [events], :I, times))
+  for key in (:linecolor, :linestyle)
+    @test reports.plotattributes[key] == curve.plotattributes[key] == band.plotattributes[key]
+  end
+  @test band.plotattributes[:fillcolor] == curve.plotattributes[:linecolor]
+  @test first(band.args)[1:4] == collect(zip(times, [0, 0, 1, 2]))
   @test_throws ArgumentError Pathogen._epidemic_curve(events, State_I, 3.0, 1.0)
   for (dist, expected) in ((TNDistribution(zeros(2), zeros(2, 2)), Float64[]),
                            (TNDistribution([1.0, 0.0], zeros(2, 2)), [0.0]),
@@ -116,13 +134,37 @@ end
 
   pop = Population(DataFrame(x=[0,1,2],y=[1,1,1]))
   recipe = Pathogen.RecipesBase.apply_recipe
+  plain = first(recipe(Dict{Symbol,Any}(), pop))
+  @test plain.plotattributes[:ylims] == (0.5,1.5)
+  compact = recipe(Dict{Symbol,Any}(), pop, Events{SI}([NaN,2.0,NaN]), 3)
   points = recipe(Dict{Symbol, Any}(), pop, h, 3)
+  for i in eachindex(points)
+    @test compact[i].args == points[i].args
+    @test compact[i].plotattributes[:label] == points[i].plotattributes[:label]
+    @test compact[i].plotattributes[:markershape] == points[i].plotattributes[:markershape]
+  end
   @test points[1].args[1] == [0.,2.]
   @test points[2].args[1] == [1.]
   @test points[2].plotattributes[:ylims] == (0.5,1.5)
   @test points[2].plotattributes[:markershape] != points[1].plotattributes[:markershape]
   @test_throws DimensionMismatch recipe(Dict{Symbol, Any}(), Population(DataFrame(id=1:2)), h, 3)
   @test_throws ArgumentError recipe(Dict{Symbol, Any}(), pop, h, 7)
+
+  request = first(recipe(Dict{Symbol,Any}(), h, links))
+  @test request.args == (h, 1:3)
+  rows = recipe(request.plotattributes, request.args...)
+  markers_by_name = Dict(row.plotattributes[:label] => row for row in rows
+                         if row.plotattributes[:seriestype] == :scatter)
+  origin = markers_by_name["Source"]
+  child = markers_by_name["Acquisition"]
+  @test origin.args[1] == child.args[1]
+  directions = zip(origin.args[1], origin.args[2], child.args[2])
+  @test sort(collect(directions)) == [(2.0,1.0,2.0), (4.0,2.0,1.0)]
+  @test origin.plotattributes[:markersize] > child.plotattributes[:markersize]
+  @test markers_by_name["External source"].plotattributes[:markershape] == :diamond
+  subset = recipe(Dict{Symbol,Any}(:transmissions=>links), h, [1])
+  @test last(subset).plotattributes[:markershape] == :utriangle
+  @test last(subset).args == ([4.0],[1.0])
 
   names = [:susceptible, :I, :ward, :admitted, :R, :clinic, :home, :unsure, :recovered]
   styles = [Pathogen._style(Pathogen._style_index(names, s)) for s in names]
@@ -145,7 +187,37 @@ end
   iterate!(rng, fit, 6; moves=(RateGibbs(:beta),), save_every=2)
   paths = Pathogen._parameter_traces(fit, :beta, 1, 2)
   @test length(paths) == 2
+  recipe = Pathogen.RecipesBase.apply_recipe
+  trace = recipe(Dict{Symbol,Any}(:thin=>2), :beta, fit)
+  @test [series.args for series in trace] == paths
+  @test first(trace).plotattributes[:xguide] == "Completed sweep"
+  @test first(trace).plotattributes[:linestyle] != last(trace).plotattributes[:linestyle]
+  band = first(recipe(Dict{Symbol,Any}(:seriescolor=>:gray), fit, :S, [0.,1.]))
+  @test band.plotattributes[:fillcolor] == band.plotattributes[:linecolor] == :gray
+  @test first(band.args) == [(0.,1.),(1.,1.),(1.,1.),(0.,1.)]
   @test paths[1][1] == [2,6]
   @test paths[2][2] == history_draws(fit,1;thin=2).beta[3:4]
   @test_throws ArgumentError Pathogen._parameter_traces(fit, :unknown, 1, 1)
+end
+
+# A fitted one-pass course can show both risk and clock traces.
+function check_phylo_recipes(fit)
+  recipe = Pathogen.RecipesBase.apply_recipe
+  chains = fit.markov_chains
+  k = length(first(chains).risk_parameters[1])
+  risk = recipe(Dict{Symbol,Any}(), 1:3, 1, fit)
+  clock = recipe(Dict{Symbol,Any}(), 1:3, k+1, fit)
+  @test length(risk) == length(clock) == length(chains)
+  @test risk[1].plotattributes[:linestyle] != risk[2].plotattributes[:linestyle]
+  for (i, chain) in enumerate(chains)
+    @test clock[i].plotattributes[:seriescolor] == risk[i].plotattributes[:seriescolor]
+    @test clock[i].args[2] == [s[1] for s in chain.substitution_model[1:3]]
+  end
+  # Pooling the fitted chains should give the same band as pooling
+  # their saved histories by hand.
+  times = [0.0, 1.0]
+  band = first(recipe(Dict{Symbol,Any}(:burnin=>1), fit, :I, times))
+  events = vcat([c.events[2:end] for c in chains]...)
+  @test first(band.args) == Pathogen._epidemic_curve_distribution(events, :I, times)
+  @test band.plotattributes[:fillcolor] == Pathogen._state_style(SEIR, :I).color
 end

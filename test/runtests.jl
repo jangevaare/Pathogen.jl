@@ -400,6 +400,7 @@ end
     end
   end
   iterate!(mcmc, 100, 1.0)
+  check_phylo_recipes(mcmc)
   @test all([mcmc.markov_chains[i].iterations for i = 1:3] .== 100)
   tnd = TNDistribution(mcmc, burnin=2)
   @test sum(tnd) ≈ sum(obs.infection .!== NaN)
