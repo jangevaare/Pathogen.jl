@@ -190,8 +190,8 @@ draws = DatesAndParents.records(fit)
 Before the joint step the four chains had 1, 3, 3 and 1 introductions,
 respectively. Both chains with one introduction changed to three.
 The other two kept their introductions. The log acceptance ratios
-at **these four specific histories** were 33.7, −56.5, −116.1 and 32.8, in chain order. A positive log ratio
-means certain acceptance. For a negative value we exponentiate it to
+at **these four specific histories** were 33.7, −56.5, −116.1 and 32.8,
+in chain order. A positive log ratio means certain acceptance. For a negative value we exponentiate it to
 get the probability of accepting the change.
 
 All 16,000 saved trees then had three introductions. The average
@@ -199,7 +199,9 @@ All 16,000 saved trees then had three introductions. The average
 about 0.000084 expected substitutions per site per day.
 The four chains agreed on the clock (R̂ 1.0004). We cannot calculate
 a useful R̂ for the count of introductions because it never varied
-among saved trees.
+among saved trees. The clock comparison tells us how well the chains
+agreed *within* the three-introduction explanation. It cannot tell us
+the posterior odds of that explanation.
 
 ### How often would we use it?
 
@@ -249,23 +251,126 @@ different seeds and saved draws at different intervals. The actual cost
 of the extra step was about 64% of the second run. The difference in
 precision between runs can have other causes too.
 
-### What can we conclude?
+## What if a different source appears in the chains?
 
-We learned that a coordinated change can move between these
-explanations when changing one parent at a time had failed to do so.
-**We did not learn their posterior odds.** We saw no return to a single
-introduction among the saved trees. A small R̂ for the clock within
-one explanation cannot establish how much probability lies elsewhere.
+Could we keep some of the benefit at lower cost? In another run we
+tried the step once after every 15 ordinary sweeps. Here one call to
+`iterate!` with a single iteration now runs the whole group. The saved
+sweep number counts groups.
 
-For this study, try the joint move during warmup and retain occasional
-attempts in production when the alternative is important. Keep the
-frequency fixed after warmup. Check changes in both directions and
-start independent chains under both explanations. If the choice remains
-unresolved, report results under each assumption separately.
+```julia
+fit = DatesAndParents.build(; root=-4.0, seed=9502)
+group = (Tuple(Iterators.flatten(ntuple(i -> ordinary, 15)))..., joint)
+iterate!(fit, 1_100; moves=group, save_every=0)
+warmup = totals(fit)
+seconds = @elapsed iterate!(fit, 4_000; moves=group, save_every=1)
+final = totals(fit)
+draws = DatesAndParents.records(fit)
+```
 
-For a new outbreak, look at the competing explanations in each chain,
-including disagreements about introductions and how quickly sequences
-change. If you can name a change that would take one explanation to
-another, check its reverse as well. Keep all the ordinary updates.
-A move that helps one particular pair of explanations may do little
-for others.
+The extra step used 63 of 753 seconds during sampling. It made one
+change during warmup and none in 16,000 later attempts. In all
+their saved trees, three chains had three introductions. The fourth
+chain had **one**.
+The clock had R̂ of 1.48. Where did the chains disagree?
+
+Look up the two sources **in the same tree**. A zero in this table
+means the case acquired infection from outside the group.
+
+```julia
+import DataFrames
+function case_parents(draws, person, name)
+    rows = filter(:id => ==(person), draws)
+    return DataFrames.select(rows, :chain, :sweep, :parent => name)
+end
+
+function count_pairs(draws)
+    a = case_parents(draws, 6, :source6)
+    b = case_parents(draws, 23, :source23)
+    pairs = DataFrames.innerjoin(a, b; on=[:chain, :sweep], validate=(true, true))
+    by_source = DataFrames.groupby(pairs, [:chain, :source6, :source23])
+    DataFrames.combine(by_source, DataFrames.nrow => :trees)
+end
+count_pairs(draws)
+```
+
+| Number of trees by source for 6 and 23 | Chain 1 | Chain 2 | Chain 3 | Chain 4 |
+|:--|--:|--:|--:|--:|
+| Both from outside | 3,947 | 3,890 | 3,910 | 0 |
+| 6 from 27 and 23 from outside | 53 | 110 | 90 | 0 |
+| Both from 28 | 0 | 0 | 0 | 4,000 |
+
+Our step can change two introductions to two infections from 19,
+or do the reverse. **It has no action when 28 infected both.**
+In the fourth chain the step took only 0.01 seconds for all 4,000
+attempts. We saved each tree immediately after the step. The step
+made no changes, so it saw the same two assignments as in the saved
+trees. We do not know the sources at every intervening sweep.
+
+### Try both potential sources
+
+We used this finding to design a follow-up on the same outbreak.
+We repeated the first 1,100 groups with the same random streams.
+We then added a second move for case 28, allowed 100 more groups for
+warmup and fixed this new schedule for sampling.
+
+```julia
+fit = DatesAndParents.build(; root=-4.0, seed=9502)
+iterate!(fit, 1_100; moves=group, save_every=0)
+other = OriginChoices.SwitchIntroductions(28, (6,23), 1.3)
+both = (group..., other)
+iterate!(fit, 100; moves=both, save_every=0)
+warmup = totals(fit)
+seconds = @elapsed iterate!(fit, 4_000; moves=both, save_every=1)
+final = totals(fit)
+count_pairs(DatesAndParents.records(fit))
+```
+
+Each step has its own acceptance decision. The second uses the tree and
+clock left by the first. We try both in a fixed order even when a step
+has nothing to change. Choosing whichever source currently seems more
+promising would require accounting for how that choice changes on the
+return trip.
+
+At the end of the first 1,100 groups, the fourth chain had one
+introduction. At that particular history the move for 19 had no
+proposal. The move for 28 had a log acceptance ratio of 70.47 for
+making 6 and 23 introductions. We also checked the reverse move,
+including the change in clock scale.
+
+During the extra warmup the new step changed the fourth chain once.
+All four chains then had three introductions. Here is what happened
+during sampling with 4,000 saved trees per chain.
+
+| Result | Try source 19 | Try 19 then 28 |
+|:--|--:|--:|
+| Introductions in each chain | 3, 3, 3, 1 | 3, 3, 3, 3 |
+| R̂ for the clock | 1.482 | 1.0005 |
+| R̂ above 1.01 for individual infection dates | 7 of 30 | 0 of 30 |
+| Changes by the joint steps | 0 of 16,000 | 0 of 32,000 |
+| Time in those steps | 63 s | 152 s |
+| Total sampling time | 753 s | 837 s |
+
+In the last column the fourth chain gave 6 and 23 outside sources in
+3,924 trees. In the other 76 it assigned 6 to case 27 and 23 to an
+outside source. Counts of introductions can agree even when the
+individuals concerned change.
+
+## What can we conclude?
+
+We found a way out of the explanation we saw at every saved draw in
+one chain over 60,000 sweeps. We saw no return to it in the saved trees
+after the change. **These runs cannot tell us the posterior odds
+of one introduction versus three.** A small R̂ for the clock only checks
+the part of the distribution that the chains visited.
+
+The second potential source came from examining an earlier fit. We
+also allowed extra warmup. This is a way to investigate a problem on
+one dataset. It gives no general rule for how often to try such a move.
+
+For a new outbreak, compare the sampled source assignments, dates and
+clock across chains. Identify which changes might connect the
+explanations. Keep the ordinary updates and check whether the added
+moves **work in both directions**. If the choice remains unresolved,
+describe the competing explanations separately and say which estimates
+depend on them.
