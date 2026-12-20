@@ -1,4 +1,4 @@
-# julia --project=. "examples/Disease Progression and Reporting/severity_reports.jl"
+# julia --project=. "docs/examples/progression/severity_reports.jl"
 using Pathogen, Random
 
 function severity_reports(rng=MersenneTwister(204);

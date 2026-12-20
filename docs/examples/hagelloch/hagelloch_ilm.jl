@@ -1,4 +1,4 @@
-# julia --project=docs "examples/1861 Hagelloch Measles/hagelloch_ilm.jl"
+# julia --project=docs "docs/examples/hagelloch/hagelloch_ilm.jl"
 # A short API and likelihood check. See the Hagelloch notebook for full runs.
 using CSV, DataFrames, Distances, Pathogen, Random
 using LinearAlgebra: Diagonal

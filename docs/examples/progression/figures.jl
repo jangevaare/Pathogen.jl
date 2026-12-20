@@ -4,7 +4,7 @@ function surveillance_timeline(history, reports, groups)
     colors = reporting_colors
     key = plot(; framestyle=:none, legend=:top, legend_column=4, margin=0mm)
     plot!(key, [NaN]; label="Covered time", color=colors.coverage, linewidth=8)
-    plot!(key, [NaN]; label="Mild illness", color=colors.mild, linewidth=4)
+    plot!(key, [NaN]; label="Mild illness", color=colors.mild, linewidth=4, linestyle=:dash)
     plot!(key, [NaN]; label="Severe illness", color=colors.severe, linewidth=4)
     scatter!(key, [NaN]; label="Report", markercolor=colors.report, markershape=:diamond,
              markersize=5, markerstrokewidth=0)
@@ -28,9 +28,10 @@ function surveillance_timeline(history, reports, groups)
         for event in acquisitions(history)
             i = event.individual
             i in ids || continue
-            color = event.transition == :mild_onset ? colors.mild : colors.severe
+            mild = event.transition == :mild_onset
+            color = mild ? colors.mild : colors.severe
             plot!(panel, [event.time, get(recoveries, i, last_day)], [i, i];
-                  color, linewidth=3.5)
+                  color, linewidth=3.5, linestyle=mild ? :dash : :solid)
         end
         for report in reports
             report.individual in ids || continue
@@ -47,9 +48,10 @@ end
 function recording_probabilities(onset_days, schedules, probabilities)
     colors = reporting_colors
     key = plot(; framestyle=:none, legend=:top, legend_column=4, margin=0mm)
-    for (label, color) in (("Mild", colors.mild), ("Severe", colors.severe))
-        plot!(key, [NaN]; label, color, linewidth=2.7)
-        plot!(key, [NaN]; label=label * " (forced)", color, linestyle=:dash, linewidth=2.2)
+    for (label, color, marker) in (("Mild", colors.mild, :circle), ("Severe", colors.severe, :diamond))
+        plot!(key, [NaN]; label, color, marker, markerstrokewidth=0, linewidth=2.7)
+        plot!(key, [NaN]; label=label * " (forced)", color, marker, markerstrokewidth=0,
+              linestyle=:dash, linewidth=2.2)
     end
     panels = map(enumerate(schedules)) do (index, schedule)
         panel = plot(; title=schedule.title, xlabel="Day of illness onset",
@@ -63,6 +65,13 @@ function recording_probabilities(onset_days, schedules, probabilities)
         for (col, color) in enumerate((colors.mild, colors.severe))
             plot!(panel, onset_days, unforced[:, col]; linewidth=2.7, color)
             plot!(panel, onset_days, forced[:, col]; linewidth=2.2, linestyle=:dash, color)
+            marker = col == 1 ? :circle : :diamond
+            for (offset, values) in enumerate((unforced, forced))
+                stride = max(1, length(onset_days) ÷ 6)
+                indices = (1 + (offset - 1)*(stride ÷ 2)):stride:length(onset_days)
+                scatter!(panel, onset_days[indices], values[indices, col]; color, marker,
+                         markersize=3.5, markerstrokewidth=0)
+            end
         end
         return panel
     end

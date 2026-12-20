@@ -1,4 +1,4 @@
-# julia --project=docs "examples/Disease Progression and Reporting/custom_course.jl"
+# julia --project=docs "docs/examples/progression/custom_course.jl"
 using Pathogen, Plots, Random
 
 function custom_course(rng=MersenneTwister(921))

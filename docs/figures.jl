@@ -15,18 +15,30 @@ function save_figure(p, directory, filename)
     return p
 end
 
+# Cycle line styles and colours independently so that line styles also
+# distinguish the four chains used in the worked examples.
+function chain_key(chains)
+    palette = ("#1969A5", "#C24A16", "#00796B", "#8444A0", "#836000")
+    lines = (:solid, :dash, :dot, :dashdot)
+    colors = permutedims([palette[mod1(i,length(palette))] for i in 1:chains])
+    styles = permutedims([lines[mod1(i,length(lines))] for i in 1:chains])
+    labels = permutedims(["Chain $i" for i in 1:chains])
+    key = plot(fill(NaN, 1, chains); color=colors, linestyle=styles, linewidth=2,
+               framestyle=:none, label=labels, legend=:top, legend_column=min(chains,5),
+               margin=0mm)
+    return key, colors, styles
+end
+
 # Each matrix has one column per chain and includes the initial state.
 function trace_plot(series, warmup)
-    colors = ["#1969A5" "#CF6317" "#00796B" "#8444A0"]
-    key = plot(fill(NaN, 1, 4); color=colors, linewidth=3, framestyle=:none,
-               label=["Chain 1" "Chain 2" "Chain 3" "Chain 4"], legend=:top,
-               legend_column=4, margin=0mm)
+    key, colors, styles = chain_key(size(last(first(series)), 2))
     panels = map(enumerate(series)) do (i, (title, values))
         n = size(values, 1) - 1
         rows = 1:max(1, n ÷ 500):(n + 1)
         xlabel = i > length(series) - 2 ? "Sweep" : ""
         p = plot(rows .- 1, values[rows, :]; title, xlabel, titlefontsize=10,
-                 color=colors, linewidth=0.85, linealpha=0.76, xlims=(0, n),
+                 color=colors, linestyle=styles, linewidth=0.9, linealpha=0.82,
+                 xlims=(0, n),
                  xformatter=:plain, right_margin=6mm)
         vline!(p, [warmup]; color="#27384C", linestyle=:dash, linewidth=1.5, label="")
     end
@@ -70,9 +82,8 @@ function sir_counts(sim)
 end
 
 function sir_snapshot(sim, t; markersize=3)
-    colors = [state_color(s) for s in (State_S, State_I, State_R)]
     p = plot(sim.population, sim.events, t; title="Time $(Int(t))", titlefontsize=11,
-             markersize, markercolor=permutedims(colors), markerstrokecolor=:white,
+             markersize, markerstrokecolor=:white,
              markerstrokewidth=0.4, legend=false, framestyle=:none)
     plot!(p, sim, t; show_individuals=false, show_states=false, z_order=:back,
           linecolor="#526477", linealpha=0.75, framestyle=:none, titlefontcolor="#27384C")

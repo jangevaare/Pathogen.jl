@@ -67,20 +67,21 @@ function history_panel(times, ever, infectious, paths)
     p = plot(times, ever; color=c.none, linewidth=2.7,
              fillrange=infectious, fillcolor=c.recovered, fillalpha=0.13,
              label="Infected at least once by this day", ylabel="Probability",
-             xticks=(days, fill("", length(days))), xlims=extrema(times), ylims=(0, 1),
+             xticks=(days, fill("", length(days))), xlims=(first(times), last(times) + 0.06), ylims=(0, 1),
              yticks=(0:0.25:1, ["0%", "25%", "50%", "75%", "100%"]),
              legend=:outertop, legend_column=2, framestyle=:axes)
-    plot!(p, times, infectious; color=c.infectious, linewidth=2.7, label="Infectious on this day")
-    for (data, color) in ((ever, c.none), (infectious, c.infectious))
-        scatter!(p, [last(times)], [last(data)]; markercolor=color, markerstrokewidth=0,
-                 markersize=3.2, label="")
+    plot!(p, times, infectious; color=c.infectious, linestyle=:dash, linewidth=2.7,
+          label="Infectious on this day")
+    for (data, color, marker) in ((ever, c.none, :circle), (infectious, c.infectious, :diamond))
+        scatter!(p, [last(times)], [last(data)]; markercolor=color, markershape=marker,
+                 markerstrokewidth=0, markersize=3.6, label="")
         annotate!(p, last(times) - 0.1, last(data) + 0.068,
                   text(sis_percent(last(data)), 10, :right, color))
     end
 
     rows, chains = size(paths)
     ticks = [(j-0.5)*rows + 0.5 for j in 1:chains]
-    raster = plot(; xlims=extrema(times), xticks=days,
+    raster = plot(; xlims=(first(times), last(times) + 0.06), xticks=days,
                   ylims=(0.25, length(paths) + 0.75), yflip=true,
                   yticks=(ticks, ["Chain $j" for j in 1:chains]), ygrid=false,
                   framestyle=:axes, xlabel="Days since entry", ylabel="Sampled histories")
@@ -93,16 +94,13 @@ function history_panel(times, ever, infectious, paths)
 end
 
 function running_plot(status, final_state)
-    colors = ["#1969A5" "#CF6317" "#00796B" "#8444A0"]
-    key = plot(fill(NaN, 1, 4); color=colors, linewidth=3, framestyle=:none,
-               label=["Chain 1" "Chain 2" "Chain 3" "Chain 4"], legend=:top,
-               legend_column=4, margin=0mm)
+    key, colors, styles = chain_key(size(status, 2))
     function panel(values, title)
         n = size(values, 1)
         # Sample the horizontal axis more often near the beginning.
         rows = unique(round.(Int, exp.(range(log(10), log(n); length=250))))
         averages = cumsum(Float64.(values); dims=1)[rows, :] ./ rows
-        plot(rows, averages; color=colors, linewidth=1.45, title,
+        plot(rows, averages; color=colors, linestyle=styles, linewidth=1.45, title,
              xlabel="Retained sweeps per chain", ylabel="Running mean",
              xscale=:log10, xlims=(10,n), framestyle=:axes, margin=4mm)
     end

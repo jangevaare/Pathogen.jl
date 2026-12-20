@@ -46,6 +46,6 @@ jobs:
             using IJulia
             IJulia.installkernel("Pathogen", "--project=" * dirname(Base.active_project()); specname="pathogen")
           '
-          jupyter execute --kernel_name=pathogen --timeout=1800 examples/*/*.ipynb
+          jupyter execute --kernel_name=pathogen --timeout=1800 docs/examples/*/*.ipynb
       - name: Check the history, conventional ILM and slice examples
         run: julia --project=docs test/examples.jl

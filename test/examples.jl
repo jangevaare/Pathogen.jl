@@ -2,12 +2,12 @@
 # Run with GKSwstype=100 julia --project=docs test/examples.jl
 using Pathogen, Random, Plots, StableRNGs
 
-include("../examples/SIS Simulation and Inference/sis_visits.jl")
-include("../examples/Disease Progression and Reporting/severity_reports.jl")
-include("../examples/Source Attribution/attribution.jl")
-include("../examples/Disease Progression and Reporting/custom_course.jl")
-include("../examples/1861 Hagelloch Measles/hagelloch_ilm.jl")
-include("../examples/PhyloILM SIR Simulation/slice_risk.jl")
+include("../docs/examples/sis/sis_visits.jl")
+include("../docs/examples/progression/severity_reports.jl")
+include("../docs/examples/attribution/attribution.jl")
+include("../docs/examples/progression/custom_course.jl")
+include("../docs/examples/hagelloch/hagelloch_ilm.jl")
+include("../docs/examples/phylo/slice_risk.jl")
 
 function check_examples()
     sis = sis_visits(; data_rng=StableRNG(618), sweeps=100, warmup=25)
@@ -26,6 +26,9 @@ function check_examples()
     sources = attribution(; sweeps=100)
     @assert first(sources.marginal.markov_chains).current.sources === nothing
     @assert length(first(sources.joint.markov_chains).current.sources) == 2
+    d = first(sources.joint.markov_chains).current
+    @assert !isempty(plot(d.history, d.sources).series_list)
+    @assert length(plot(:severe, reports.uncertain).series_list) == length(reports.uncertain.markov_chains)
     @assert length(custom_course().series_list) == 9
 
     migration = hagelloch_ilm()
@@ -41,6 +44,7 @@ function check_examples()
     chain = first(legacy.markov_chains)
     @assert last(chain.log_posterior) ≈ sum(replay(legacy, chain))
     @assert last(chain.transmission_network) isa TransmissionNetwork
+
     println("Short example checks passed")
 end
 

@@ -1,4 +1,4 @@
-# julia --project=. "examples/SIS Simulation and Inference/sis_visits.jl"
+# julia --project=. "docs/examples/sis/sis_visits.jl"
 using Pathogen, Random, Statistics
 
 function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
