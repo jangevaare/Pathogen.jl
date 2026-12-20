@@ -86,7 +86,7 @@ that simulation. We can hide the answers and assess two ways of using
 the same records.
 
 1. Fit with **collection days and sequences**. R also uses the
-   [generation interval distribution supplied with the data](https://www.repidemicsconsortium.org/outbreaker2/reference/fake_outbreak.html),
+   [generation interval distribution supplied with the data](https://rdrr.io/cran/outbreaker2/man/fake_outbreak.html),
    the probabilities of different delays between infection in a source
    and in a recipient. Julia specifies contact rates. Both analyses
    omit the provided contact data.
