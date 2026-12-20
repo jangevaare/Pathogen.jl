@@ -1036,12 +1036,18 @@ display(pilot.timing)`
           (f==="marginal"?" Temporary links help choose joint changes, then disappear.":""),
         fixed:"Supply the recorded paths when starting the fit. They stay fixed. Only unknown parameters and any retained links need sampling."
       }[p.strategy]
-      const checks=isFixed ?
-         "Treat infection status, order and dates as given. Check that the fixed histories agree with the observations." :
-         q==="outside" ?
-         "Check dependence between the outside rate and the number of hidden cases. Compare its distribution with the prior." :
+      const checks=isFixed ? {
+        ever:"D has no recorded acquisition. Because the supplied history is complete, D’s status is fixed.",
+        order:"B acquired on day 2 and C on day 3.25. The order is fixed by the supplied dates.",
+        outside:"The dates are fixed but the outside rate is uncertain. Plot it by chain, compare it with its prior and check how it varies with the rate from infectious contacts.",
+        source:"C acquired on day 3.25, when A and B were both infectious. Neither the source nor the rates are fixed. Compare support for B, A and outside infection across chains."+
+          (illness?" Also check whether the other links change.":"")
+      }[q] : q==="outside" ?
+         "Check how the outside rate varies with the number of hidden cases. Compare its distribution with the prior." :
          q==="ever" ?
          "Compare episode counts and final status too. A person can recover before testing." :
+         q==="source" ?
+         "Report how often C acquired infection. When C acquired, check support for B across chains and compare with other possible sources." :
          "Measure how often both cases occur, how often their order changes and whether all chains agree."
       const when=e==="pin"?" B’s first acquisition stays on day 2.":e==="none"&&!illness?" Without observations or known histories this is a prior exercise.":""
       const update=p.steps.includes("RateGibbs") ?

@@ -65,13 +65,34 @@ else's path fixed.
 
 | What you see in the field | First comparison to try | What could still go wrong? |
 |:--|:--|:--|
-| Few tests and many possible unrecorded cases | Compare `ResamplePath` with `ConditionalPath`. Both can change the number of infections. | A forward proposal uses the risk of becoming infected. It may struggle to explain infections in other people. Conditioning can be costly when there is little evidence to use. |
-| Frequent tests or precise time information | Try `ConditionalPath`. It can keep an [exact event](decisions.md) in place while changing other dates. | `ResamplePath` cannot update a path with an exact time. Use an interval for a rounded date. |
-| One or two plausible sources given the dates and contacts | Try a linked shift. Try a reversal if the data permit either infection order. | Moving a source alone can leave its recipient with no plausible exposure. Check alternative introductions. |
+| Few tests and many possible unrecorded cases | Compare `strategy=:forward` with `strategy=:conditional`. Both can change the number of infections. | A forward proposal uses the risk of becoming infected. It may struggle to explain infections in other people. Conditioning can be costly when there is little evidence to use. |
+| Frequent tests or precise time information | Use `strategy=:conditional`. It can keep an [exact event](decisions.md) in place while changing other dates. | `ResamplePath` cannot update a path with an exact time. Use an interval for a rounded date. |
+| One or two plausible sources given the dates and contacts | Try `strategy=:linked` for joint shifts and reversals. You need source rates and at least two people whose acquisition times can move. | Moving a source alone can leave its recipient with no plausible exposure. Check alternative introductions. |
 | Many people infectious at once | Compare averaging over sources with a network fit if both answer your question. | Many possible parents can each have low probability. For groups of related cases, reconstruct whole networks on each draw. |
 | A latent stage or different courses for mild and severe illness | Keep a whole-path update. Try shifting acquisition and infectious onset together if changing one makes transmission impossible. | A date move alone preserves the number of episodes and the branch taken. Detection can differ between branches. |
-| One known episode per case with bounded dates | For a one-pass SIR network fit with no network prior, finite static rates and finite nonnegative delay bounds, try `SIRTimeGibbs`. Otherwise compare smaller batches of dates. | A fixed case list gives no estimate of hidden cases. The one-pass time convention changes the likelihood. |
+| One known episode per case with bounded dates | For a one-pass SIR network fit with no network prior, finite static rates and finite nonnegative delay bounds, try `strategy=:sir` for `SIRTimeGibbs`. Otherwise compare smaller batches of dates. | A fixed case list gives no estimate of hidden cases. The one-pass time convention changes the likelihood. |
 | Sequences sampled on different dates | Compare separate risk and substitution updates with a joint update. Try a timed subtree change if a group is hard to reattach. | Changing a date or a parent can change the sequence likelihood. Monitor the clock rate, dates and source indicators independently. |
+
+If you know only the total hazard, use `strategy=:paired` to explore
+infection order without choosing parents. This requires at least two
+people whose acquisition dates can change. For a question about one
+specific pair, `:focused` adds extra attempts for those two people.
+It keeps the broader moves, including a path update when the number
+of episodes can change.
+
+Here is a comparison for two people with uncertain dates. You can
+build both plans before fitting. Switch `:total` to `:network` and
+`:paired` to `:linked` to use rates for individual sources.
+
+```@example orderplans
+using Pathogen
+include("docs/examples/plans/questions.jl")
+fit = Plans.fit(:total, :visits)
+order = InferenceQuestion(:order, 2, 3)
+broad = sampling_plan(fit, order; strategy=:paired)
+focused = sampling_plan(fit, order; strategy=:focused)
+focused
+```
 
 A **source indicator** is 1 in a draw with the specified link and 0 if
 the episode occurred with a different source. If the episode is absent,
@@ -305,10 +326,12 @@ contact rate and the chance that person 7 ever acquired infection.
 This person never has a scheduled test.
 
 ```julia
+using Pathogen
 include("docs/examples/plans/panels.jl")
 x = PanelStudy.panel()
 fit, pilot = PanelStudy.compare(x.records)
 display(pilot.plan)
+display((pilot.plan.strategy, pilot.plan.path_attempts, pilot.plan.estimators))
 display(pilot.comparisons)
 display(pilot.timing)
 display(pilot.moves)
@@ -321,21 +344,40 @@ a rate update. Every attempt selects one person independently. Some
 people can be selected twice in a sweep. Others can be missed. All
 candidates use the same visit records.
 
-Inspect `pilot.plan.strategy` and `pilot.plan.path_attempts` together.
+There are **two decisions** here. The strategy and number of attempts
+determine how the history changes. The **estimator** determines how
+you calculate the answer from a saved draw. For person 7 you could
+count draws with an acquisition, or average the [chances of acquisition
+given the other histories](estimation.md). Either calculation can follow
+a forward or a conditional update.
 The pilot might have too little information to pick a winner.
 If `pilot.ranked` is false, read the warnings and investigate the
 traces. In particular, check for chains where person 7 never changes
 status. See [how to keep and test a schedule](estimation.md).
 
-To try the conditional schedule from the longer comparison below, use
-six path attempts per sweep. Here `PanelStudy.questions()` asks about
-the rate of contact and whether person 7 acquired infection.
+After checking the pilot, you can keep its choice. Pass the whole plan
+to `iterate!`. The short lengths here illustrate the calls. Warmup is
+unrecorded, so the first saved state is the starting history.
+
+```julia
+iterate!(fit, 100, pilot.plan; save_every=0)
+iterate!(fit, 500, pilot.plan)
+display(posterior_estimates(fit, pilot.plan; burnin=1))
+```
+
+### Compare path updates using the same estimator
+
+To reproduce the choice of updates in the longer comparison below,
+start again with six path attempts per sweep. We count sampled
+histories for person 7 with `estimator=:draw`. The first question
+asks about the extra rate contributed by each infectious contact.
 
 ```julia
 using Pathogen
 fit = PanelStudy.initialize(x.records; seed=815401)
-plan = sampling_plan(fit, PanelStudy.questions()...;
-                     strategy=:conditional, path_attempts=6)
+questions = (InferenceQuestion(:parameter, :beta),
+             InferenceQuestion(:ever, 7; estimator=:draw))
+plan = sampling_plan(fit, questions...; strategy=:conditional, path_attempts=6)
 iterate!(fit, 100, plan; save_every=0)
 iterate!(fit, 500, plan)
 display(move_diagnostics(fit))
