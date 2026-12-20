@@ -19,8 +19,10 @@ from G.
 <div class="pg-lab" data-activity="ancestry"></div>
 ```
 
-Trace the branches back from the two samples. Suppose B acquired on day
-8. If A infected B, the lineages separate on day 8. The sample from A
+This model follows one lineage per infection episode. Each transmission
+splits a lineage in two. Trace the branches back from the two samples.
+Suppose B acquired on day 8. If A infected B, the lineages separate on
+day 8. The sample from A
 has one day of independent change and B has two, giving **three days**
 of branch time. If G infected both, the lineages separated on day 6.5.
 The branches add up to **six days**. Over a longer time we expect
@@ -83,8 +85,11 @@ with one dated sample from each of 30 people. We know what happened in
 that simulation. We can hide the answers and assess two ways of using
 the same records.
 
-1. Fit with **collection days and sequences**. Omit the provided
-   contact data from both analyses.
+1. Fit with **collection days and sequences**. R also uses the
+   [generation interval distribution supplied with the data](https://www.repidemicsconsortium.org/outbreaker2/reference/fake_outbreak.html),
+   the probabilities of different delays between infection in a source
+   and in a recipient. Julia specifies contact rates. Both analyses
+   omit the provided contact data.
 2. Inspect dates, alternative parents and introductions. An **introduction**
    here is an infection with a source outside the 30-person roster.
 3. Only then compare with the simulated dates and parents.
@@ -207,6 +212,14 @@ probabilities. Run 15,000 iterations, discard the first 3,000 and retain
 every tenth. A parent code of zero in either result denotes an outside
 introduction. A value fixed by screening will have no variation across
 chains. Report it as fixed.
+
+The screen selected cases **6, 19 and 23** in our run. Consider case 19,
+sampled on day 3. The next earliest sample was on day 5. On the R
+calendar, the latest possible acquisition for case 19 and the earliest
+for any potential source are both day 2. An internal link requires at
+least one day between infections. Case 19 must therefore be an
+introduction under those rules. The continuous windows in Julia allow
+two acquisitions on the same day, in a specific order.
 
 ## Open the validation file
 

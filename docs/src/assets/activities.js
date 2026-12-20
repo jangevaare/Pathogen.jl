@@ -1426,8 +1426,8 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
   function panels(root){
     // One letter per simulated outbreak, in seed order. The five groups
     // follow the five questions below. See the comparison at revision 770e6b4.
-    const questions=["Any infection for person 7","Outside rate","Contact rate",
-                     "Infectious fraction at the end","Number of episodes"]
+    const questions=["Person 7 acquired during follow-up","Outside rate","Contact rate",
+                     "Infectious fraction at the end","New episodes during follow-up"]
     const runs={
       "slow": "bbbb bbbb bbbb bccc ccbc",
       "fast": "bbbb bbbb c--c cccc ----",
@@ -1453,7 +1453,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     }
     const groups=[
       ["Tests and visits",["fast","fewer","less_sensitive","overstated","sparse"],
-        "The same simulated infections are viewed through different visit schedules and test sensitivities. The two fits with three-day gaps and 70% test sensitivity use identical test records. In one fit we wrongly assume 99% sensitivity."],
+        "The same simulated infections are viewed through different visit schedules and test sensitivities. The two fits with three-day gaps and 70% test sensitivity use identical test records. In one fit we wrongly assume 99% sensitivity. In each pair that fit ran for more conditional sweeps."],
       ["Spread and entry",["slow","fast","prevalent","introductions"],
         "The first two rows vary the average number of potentially infectious contacts per case. Contacts can repeat. In the last two rows we keep the average at 2.4, then change either the number already infectious from 2 to 12 out of 24 or the outside rate from 0.008 to 0.04 per day."],
       ["Household exposure",["household","omitted"],
@@ -1479,7 +1479,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
       wrap("scenario","pg-small")+legend(Object.values(symbols))+
       '<div class="pg-comparisons" data-part="rows"></div>'+
       '<div class="pg-stage" data-part="counts" role="status"></div>'+
-      '<p class="pg-small">Each column is a simulation seed. A dot means no run. Crosses mark comparisons where both schedules need further checks. Clearing a check cannot establish that the model fits the observations.</p>'
+      '<p class="pg-small">Each column is a simulation seed. A dot means no run. Run lengths varied. Counts exclude infections present at entry. Crosses mark comparisons where both schedules need further checks. Clearing a check cannot establish that the model fits the observations.</p>'
     function draw(){
       const group=+val(root,"group"),q=+val(root,"question")
       const [,cases,hint]=groups[group]

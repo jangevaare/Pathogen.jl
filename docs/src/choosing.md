@@ -244,8 +244,18 @@ Use the [panel exercise](../examples/plans/panels.jl) to change the setting.
 A **panel** is a group observed at more than one time. Every seventh
 person has no scheduled tests and each scheduled visit has a 10% chance
 of being missed. Those absences are independent of illness. Specificity
-is 99%, so a susceptible person tested at a visit has a 1% chance of a
-positive result.
+is 99%. At a visit, a person outside the infectious state has a 1%
+chance of a positive result. In the SEIRS example that includes people
+who are latent or recovered.
+
+At entry we know everyone's state. The fit also fixes contact weights,
+test accuracy and rates of progression. The mean infectious period is
+four days. In SEIRS the mean latent period is two days and protection
+after recovery lasts 35 days on average. Each waiting time has an
+exponential distribution. For the two unknown rates we use independent
+Gamma priors. In Julia's shape and scale convention these are
+`Gamma(1, 0.01)` for outside exposure and `Gamma(2, 0.25)` for contacts.
+Their means are 0.01 and 0.5 per day.
 
 ```@example contacts
 x = PanelStudy.panel()
@@ -290,18 +300,19 @@ attempt picks one person independently, so the same person may be
 selected more than once.
 
 ```julia
-using Pathogen, StableRNGs
-fit = PanelStudy.initialize(x.records)
+using Pathogen
+fit = PanelStudy.initialize(x.records; seed=815401)
 moves = PanelStudy.schedule(fit, :conditional)
-rng = StableRNG(825303)
-iterate!(rng, fit, 100; moves, save_every=0)
-iterate!(rng, fit, 500; moves)
+iterate!(fit, 100; moves, save_every=0)
+iterate!(fit, 500; moves)
 display(move_diagnostics(fit))
 display(PanelStudy.diagnostics(fit))
 ```
 
-Use a fresh fit and `PanelStudy.schedule(fit, :forward)` to compare with forward
-replacement. These short runs only check execution. Warmup was never
+Use a fresh fit and `PanelStudy.schedule(fit, :forward)` to compare with
+forward replacement. Each chain uses its own random stream set at
+initialization. Change the seed in `PanelStudy.initialize` for new
+starts. These short runs only check execution. Warmup was never
 saved, so the helper drops only the initial state. Use
 `PanelStudy.series(fit).contact` to get a matrix of the contact rate
 with one column per chain. A flat series leaves the diagnostics
@@ -319,24 +330,31 @@ choosing a longer run.
 | `sensitivity=0.70, assumed_sensitivity=0.99` | How would giving too much weight to negative results change this fit? |
 | `home=0.7, assumed_home=0.0` | What if we ignored household clustering in the analysis? |
 | `outside=0.04` | Could more outside introductions explain the cases? |
-| `course=:SEIRS, home=0.7, days=36` | What if a latent period precedes infectiousness and protection after recovery wanes? |
-| `n=96, course=:SEIRS, home=0.7` | How much work does a larger roster require? |
+| `course=:SEIRS, home=0.7` | Compared with `course=:SIS, home=0.7`, what changes with a latent period and temporary protection after recovery? |
+| `course=:SEIRS, home=0.7, days=36` | Compare with 18 days in the row above. What changes with longer follow-up? |
+| `n=96, course=:SEIRS, home=0.7` | Compare with 24 people over the same 18 days. How much work does a larger roster require? |
 
 These settings can change the outbreak itself. To compare two fitted
 assumptions with identical data, hold the seed and the simulation
-settings fixed and change only an `assumed_` argument. The analysis
-treats the contact weights, recovery rate and test accuracy as known.
+settings fixed and change only an `assumed_` argument.
 
 ### A comparison where the question changed the choice
 
 Consider two decisions using the same panel. A contact-tracing team wants
-to know whether person 7 could have had an infection. A transmission
-study needs the contact rate for the whole population. Person 7 had **no
+to know whether person 7 acquired infection during follow-up.
+A transmission study needs the contact rate for the whole population. Person 7 had **no
 visits** in these simulations. Redrawing their history from exposure can
 work well even when most other histories must explain several tests.
 
 We repeated the exercise above with six randomly selected path updates
-per rate draw. We used four chains per schedule and timed the work.
+per rate draw. Each schedule began with a copy of the same four
+starting histories, rates and random streams. The methods then used
+random draws in different ways. We timed both methods and limited run
+lengths. For 24 people we kept every sweep, between 1,100 and 11,000
+per chain. For 96 people we ran 4,400 to 9,600 sweeps per chain and
+kept every fourth sweep. We exclude infections present at entry from
+the count of new episodes.
+
 Across 50 combinations of setting and outbreak seed, the table counts
 how often each schedule cleared an initial [diagnostic check](diagnostics.md).
 Here both schedules count sampled histories. The word **conditional**
@@ -366,11 +384,12 @@ with the runs that assumed a sensitivity of 99%.
 <div class="pg-lab" data-activity="panels"></div>
 ```
 
-**The wrong sensitivity looked easier to fit.** In this small comparison,
-the conditional sampler passed the contact-rate check more often when we
-assumed 99% sensitivity. The same observations were used in both fits.
-The checks measure the quality of the calculation for the assumed model.
-Choose test properties from evidence about the test.
+**An incorrect model can pass a sampling check.** The conditional
+sampler passed the contact-rate check in all four runs that assumed
+99% sensitivity and in one of four with the correct value. Within each
+pair, the fit assuming 99% used the same observations and ran for more
+sweeps under our time limits. We cannot separate those effects from
+these counts. Choose test properties from evidence about the test.
 
 In all 41 comparisons where both schedules cleared the check for
 person 7, the forward schedule gave more effective draws per second

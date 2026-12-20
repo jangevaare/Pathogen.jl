@@ -46,8 +46,12 @@ The four-letter alignment is deliberately tiny. `JC69` is a nucleotide
 substitution model with equal equilibrium frequencies and equal rates
 between different bases. In this implementation, `JC69(λ)` gives each
 of the three possible changes a rate of ``λ/4``. The total rate of
-substitutions per site per time unit is ``3λ/4``. A longer shared history
-can make similar sequences more likely. Try changing the dates in the
+substitutions per site per time unit is ``3λ/4``. Each infection episode
+carries one lineage. At transmission the lineage splits, with one
+branch continuing in the source and another entering the recipient.
+For a fixed clock rate, the shorter the total branch time connecting
+two samples, the more likely their bases are to match. Try changing
+the dates in the
 [two-source example](reconstruction.md).
 
 The model conditions on collection times. At each date the host must
