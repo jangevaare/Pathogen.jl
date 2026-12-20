@@ -350,9 +350,11 @@ function _sweep_logdensity!(work, m, h, p, table; record=nothing, score=true)
   _reset!(work, m)
   states = work.states
   time, stop = m.window
-  period = 1
-  _fill_table!(table, m, p, work, period)
   first_jump = m.conditioning === :legacy
+  # Legacy graph histories start with the rate at the first event.
+  # No hazard or survival in any preceding period enters the score.
+  period = first_jump && h isa History ? _period(m, first(h.events).time) : 1
+  _fill_table!(table, m, p, work, period)
   ll = 0.0
   for e in h
     if !(time < e.time <= stop)

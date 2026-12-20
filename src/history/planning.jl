@@ -122,9 +122,6 @@ function _direct_blocks(problem,notes)
   any(_has_formula,values(m.rates)) && all(_auto_rate,values(m.rates)) || return steps
   spec = _rate_basis(m)
   spec === nothing && return steps
-  # Automatic use is deliberately narrower than the manual moves. This
-  # avoids relying on the current history to remove a mixed log term.
-  all(row -> length(row) <= 1,spec.powers) || return steps
   if !_direct_domain(problem,spec)
     push!(notes,"A prior or rate scale needs a general parameter update.")
     return steps
@@ -140,6 +137,9 @@ function _direct_blocks(problem,notes)
     filter!(row -> !any(k -> !haskey(priors,k) && iszero(getproperty(problem.parameters,k)),row), powers)
     powers
   end
+  # Check the whole model after removing structural zeros. A zero on
+  # just the current history may disappear when a path is updated.
+  all(group -> all(row -> length(row) <= 1,group),rows) || return steps
   for k in copy(candidates)
     if _linear_block(rows,(k,))
       steps = (steps...,RateGibbs(k;condition_on_network=genetic))
