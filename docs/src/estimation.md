@@ -315,6 +315,19 @@ keeps its earlier checkpoint. A supplied random generator or callback
 can have advanced. Keep the plan and recording settings with the
 analysis so you can continue it.
 
+In a [fixed-history comparison](https://github.com/jangevaare/Pathogen.jl/pull/63)
+with 73 people, four chains and 2,048 sweeps each, we estimated two
+rates. Saving each history left a 33.5 MiB fit. Recording just the
+rates left a 0.16 MiB fit and a 0.77 MiB table. Both gave the same
+numeric draws with matched random streams. These are object sizes from
+`Base.summarysize` on Julia 1.13.5. The program also needs working
+memory while it runs.
+
+Each returned table grows with the number of questions, saved sweeps
+and chains. To limit memory, process or write each table before calling
+`question_draws!` again. Keep chain and sweep identifiers for
+diagnostics.
+
 See [how to compute rates](computation.md) for a model with uncertain
 transmission and recovery rates, and [reproduction over time](reproduction.md)
 for a summary that requires more than a table of individual questions.

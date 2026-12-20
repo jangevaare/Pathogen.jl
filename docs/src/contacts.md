@@ -128,6 +128,14 @@ that E infected A. We can use it to test the fit.
  for a in (0.5,1.0,1.5)]
 ```
 
+With `fit_rates(; draws=4000)`, seed 1634 and equal prior shapes,
+the four chains together gave **48.10%**. The calculation above gives
+**48.11%**. The estimated [Monte Carlo standard error](diagnostics.md),
+the uncertainty from running a finite number of draws, was 0.027
+percentage points. The closeness checks the calculation under these
+assumptions. It gives no evidence that the assumptions fit any real
+outbreak.
+
 Even after using the dates, E's probability changes from about 45% to
 51% across these priors. A precise calculation of this probability cannot
 settle which contact measure better predicts infection. More cases where
