@@ -19,7 +19,7 @@ function _bin_edges(edges; equal=false)
 end
 
 function _check_followup(h,cuts,complete)
-  if h.ties === :course
+  if h.inferred_window
     complete || throw(ArgumentError("Confirm coverage of a one-pass case series with assume_complete=true"))
   elseif !(h.window[1] <= first(cuts) && last(cuts) <= h.window[2])
     throw(ArgumentError("Use bins inside the fixed follow-up interval"))
@@ -88,7 +88,8 @@ bins. Entry infections have no dated acquisition. By default external
 parents are counted separately as imports. This requires episode links.
 Use `external=:local` only when all acquisitions should count as local.
 For one-pass histories explicitly confirm coverage of the requested
-interval with `assume_complete=true`. This cannot extend fixed follow-up.
+interval with `assume_complete=true`. This cannot extend fixed follow-up,
+including a supplied interval with the one-pass ordering of ties.
 A conventional simulation with a
 decomposition draws compatible sources when imports are requested.
 """
@@ -193,7 +194,7 @@ end
 
 # An empty one-pass history has no observed time origin. Once the
 # caller confirms coverage, use the first requested edge as entry.
-_renewal_entry(h,cuts) = h.ties === :course && isempty(h.events) ? first(cuts) : h.window[1]
+_renewal_entry(h,cuts) = h.inferred_window && isempty(h.events) ? first(cuts) : h.window[1]
 
 function _renewal_history(h,cuts,weights::AbstractVector,counts,prehistory,width)
   if prehistory === nothing
@@ -494,8 +495,14 @@ function _reproduction_draws(visit,rng,fit::MCMC{S,M},needlinks,complete,burnin,
     throw(ArgumentError("Confirm that the case series covers these bins with assume_complete=true"))
   end
   for (c,s,d) in _retained(fit,burnin,thin)
+    h = d.history
+    if S === DiseaseGraph && h.inferred_window
+      # A graph fit supplies its process interval even if start! was
+      # given a matching conversion from a one-pass table.
+      h = History(h.graph,h.initial,fit.problem.model.window,h.events;ties=h.ties)
+    end
     links = needlinks && M === ILM ? sample_sources(rng,fit,d) : d.sources
-    visit(c,s,d.history,links)
+    visit(c,s,h,links)
   end
 end
 
@@ -539,7 +546,7 @@ end
 
 function _offspring(h,links,cuts,cutoff,complete)
   _check_followup(h,cuts,complete)
-  last(cuts) <= cutoff < Inf && (h.ties === :course || cutoff <= h.window[2]) ||
+  last(cuts) <= cutoff < Inf && (h.inferred_window || cutoff <= h.window[2]) ||
     throw(ArgumentError("Follow each cohort through a common cutoff within follow-up"))
   parents = _episode_parents(h,links)
   bins = Dict{EpisodeID,Int}()

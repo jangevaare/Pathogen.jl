@@ -19,7 +19,9 @@ A complete path on a fixed roster, conditional on the state at the start.
 Events occur in `(start, stop]`. Construction sorts a copy and rejects ties,
 duplicate IDs and illegal transitions. The one-pass conversion can request
 `ties=:course` to process simultaneous events by transition column and then
-roster order. Treat the stored vectors as read-only.
+roster order. Tie ordering has no effect on the follow-up window. A one-pass
+conversion with no supplied window stores only the span of the events.
+Treat the stored vectors as read-only.
 Use [`retime`](@ref) to move a jump and check its new position.
 """
 struct History
@@ -28,10 +30,12 @@ struct History
   window::Tuple{Float64,Float64}
   events::Vector{Event}
   ties::Symbol
+  inferred_window::Bool
   offsets::Vector{Int}
   order::Vector{Int}
 
-  function History(graph::DiseaseGraph, initial, window, events=Event[]; ties::Symbol=:reject)
+  function History(graph::DiseaseGraph, initial, window, events=Event[];
+                   ties::Symbol=:reject, inferred_window::Bool=false)
     start, stop = _window(window)
     states = _initial(graph, initial)
     ties in (:reject, :course) || throw(ArgumentError("Expected :reject or :course for ties"))
@@ -69,12 +73,12 @@ struct History
       next[i] += 1
       order[next[i]] = k
     end
-    return new(graph, states, (start, stop), ordered, ties, offsets, order)
+    return new(graph, states, (start, stop), ordered, ties, inferred_window, offsets, order)
   end
 
   function History(h::History)
     return new(h.graph, copy(h.initial), h.window, copy(h.events), h.ties,
-               copy(h.offsets), copy(h.order))
+               h.inferred_window, copy(h.offsets), copy(h.order))
   end
 end
 
@@ -83,6 +87,12 @@ Base.length(h::History) = length(h.events)
 Base.iterate(h::History, args...) = iterate(h.events, args...)
 Base.eltype(::Type{History}) = Event
 Base.copy(h::History) = History(h)
+
+# A time edit cannot supply missing follow-up information.
+function _with_events(h::History, events)
+  return History(h.graph, h.initial, h.window, events;
+                 ties=h.ties, inferred_window=h.inferred_window)
+end
 
 """Iterate over a person's jumps in time order."""
 function events_for(h::History, i::Integer)
@@ -124,7 +134,7 @@ function retime(h::History, id::Integer, time::Real)
   events = copy(h.events)
   e = events[index]
   events[index] = Event(id, e.individual, e.transition, time)
-  return History(h.graph, h.initial, h.window, events; ties=h.ties)
+  return _with_events(h, events)
 end
 
 function Base.show(io::IO, h::History)

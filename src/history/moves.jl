@@ -362,7 +362,7 @@ function _exchange(h, i, j)
       events[k] = Event(e.id, who == i ? j : i, e.transition, e.time)
     end
   end
-  return History(h.graph, h.initial, h.window, events; ties=h.ties)
+  return _with_events(h, events)
 end
 
 function apply_move(rng, ::SwapPaths, problem, draw, work)

@@ -269,3 +269,30 @@ end
   missinglag = estimate_Rt(legacy,5:6,[1.];assume_complete=true,sources=Transmission[])
   @test missinglag.status == [:incomplete]
 end
+
+@testset "Ordering simultaneous events does not extend follow-up" begin
+  g = DiseaseGraph(SI)
+  pop = Population(DataFrame(id=[1]))
+  jumps = [Event(1,1,:infection,0.8)]
+  ordered = History(g,[:S],(0.,2.),jumps;ties=:course)
+  implicit = History(Events{SI}([0.8]))
+  links = [Transmission(EpisodeID(1,1),nothing)]
+  @test episode_incidence(ordered,0:2;sources=links).imported == [1,0]
+  @test_throws ArgumentError episode_incidence(ordered,0:4;sources=links,assume_complete=true)
+  @test_throws ArgumentError cohort_reproduction(copy(ordered),links,0:2;cutoff=4.,assume_complete=true)
+  @test_throws ArgumentError estimate_Rt(retime(ordered,1,1.),-1:2,[1.];sources=links,assume_complete=true)
+  tied = History(g,[:S,:S],(0.,2.),[Event(2,2,:infection,.8),jumps[1]];ties=:course)
+  @test episode_incidence(tied,0:2;external=:local).local_cases == [2,0]
+  @test_throws ArgumentError episode_incidence(tied,0:3;external=:local,assume_complete=true)
+  for h in (implicit,copy(implicit),retime(implicit,1,.8))
+    @test_throws ArgumentError episode_incidence(h,0:4;sources=links)
+    @test episode_incidence(h,0:4;sources=links,assume_complete=true).imported == [1,0,0,0]
+  end
+  for h in (ordered,implicit)
+    m = EpidemicModel(TNILM,g,pop,h.initial,h.window,(infection=SourceRates(.5,zeros(1,1)),))
+    fit = MCMC(m)
+    start!(StableRNG(92),fit;history=h,sources=links)
+    @test_throws ArgumentError estimate_Rt(fit,0:4,Exponential();assume_complete=true,burnin=0)
+    @test_throws ArgumentError cohort_reproduction(fit,h.window;cutoff=4.,assume_complete=true,burnin=0)
+  end
+end
