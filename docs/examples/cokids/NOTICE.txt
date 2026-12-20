@@ -1,0 +1,14 @@
+The eight cell counts in households.csv are derived from the CoKids
+household final-size table by Michiel van Boven and colleagues, v1.0.
+Source https://doi.org/10.5281/zenodo.10534386
+Licence https://creativecommons.org/licenses/by/4.0/
+See also van Boven et al. (2024), PLOS Computational Biology 20,
+e1011832. https://doi.org/10.1371/journal.pcbi.1011832
+
+We selected households with two children, two adults, no adolescents
+and exactly one study-classified primary case. We counted households
+by the age group of the primary case and the number of secondary cases.
+No original identifiers, individual records or dates are included.
+The illustrative rate inputs are the rounded medians from Table 3.
+The code is original. It does not reuse the authors' R or Stan code.
+The study authors have not endorsed this exercise.
