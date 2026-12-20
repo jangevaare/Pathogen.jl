@@ -81,9 +81,13 @@ contact can never exceed one.
 
 The rates use single values to isolate this comparison. The product of
 two reported medians need not be the median of their product. The
-published model used all the households and carried uncertainty in
-the rates into its predictions. Its prediction intervals answer a
-different question from the confidence intervals on the observations.
+researchers used these same households to estimate the rates. Agreement
+here is an in-sample check. To test how well the model predicts in new
+households, we would need data set aside before fitting.
+
+The published model carried uncertainty in the rates into its predictions.
+Its prediction intervals answer a different question from the confidence
+intervals on the observations.
 
 ## Simulate one possible transmission network
 
