@@ -265,8 +265,9 @@ likelihood does not model how sampling times were chosen.
 The [comparison with outbreaker2](reconstruction.md) changes several assumptions at once.
 For a check with the **same** model and data in Julia and R, fix a
 collection of trees and ask only how well each tree and its clock
-explain the sequences. We use [phangorn](https://cran.r-project.org/web/packages/phangorn/refman/phangorn.html#pml)
-to calculate this probability independently.
+explain the sequences. In R we calculate the probability directly
+and also ask [phangorn](https://cran.r-project.org/web/packages/phangorn/refman/phangorn.html#pml)
+to calculate it.
 
 Run this short check from the repository root in the documentation
 environment. It saves two trees from each of four chains. The starting
@@ -303,9 +304,39 @@ cd docs/examples/dates-and-parents
 Rscript --vanilla trees.R
 ```
 
-The script restores the 10,000 alignment columns, converts the branch
-lengths to expected substitutions per site and checks every genetic
-log likelihood. It keeps the sites at which all samples agree. Omitting
-them would change the clock estimate. This checks the genetic score at
-fixed trees. It says little about how efficiently a sampler explores
-different trees.
+The script restores the 10,000 alignment columns. It keeps the sites at
+which all samples agree. Omitting them would change the clock estimate.
+The two columns of differences compare Julia and phangorn with the
+direct R calculation. Values close to zero mean that the programs give
+the same log likelihood at that tree.
+
+### Why does a branch of zero days matter?
+
+Suppose a person gives a sample at the moment of transmission.
+No time passes along one of the branches. Under JC69 there is **no
+chance of a change on that branch**. Even a tiny numerical probability
+of a change can matter when all the other ways to explain a sequence
+pattern are very unlikely.
+
+In the direct calculation, the probability of a change from one base to
+a *specified* other base over `d` days is `(1 - exp(-clock*d))/4`.
+We use `-expm1(-clock*d)/4`. This gives exactly zero at zero days and
+avoids subtracting nearly equal numbers for short branches. The script
+starts at the tips. At each split it multiplies the contributions from
+the branches, one possible ancestral base at a time. At the root it
+averages over the four bases.
+
+On the eight trees above, the largest absolute difference in log
+likelihood between Julia and direct R was below ``8 \times 10^{-10}``.
+With phangorn 2.8.1 it was about 0.00011. We reproduced the difference
+using the [matrix calculation in that version](https://github.com/cran/phangorn/blob/2.8.1/src/ml.c#L204-L226).
+At zero days, rounding left some probabilities of change as large
+as ``3.9 \times 10^{-16}``. Using the exact no-change matrix there
+reduced the largest difference to about ``1.1 \times 10^{-8}``. Results
+can vary with the software version and the trees.
+
+In a second check, we rebuilt 44 trees from the [longer fit](reconstruction.md)
+using the saved dates and parents. All three calculations agreed within
+``5 \times 10^{-10}`` on those trees. These checks test how the programs
+**score a given tree**. They say little about how efficiently a sampler
+explores different trees.
