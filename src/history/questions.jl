@@ -225,8 +225,10 @@ end
 function _answer_reader(fit,questions,methods; skip=nothing)
   groups = _question_groups(fit,questions,methods,skip)
   fixed = map(groups) do group
-    j = first(group)
-    methods[j] === :conditional && _known_constant(fit.problem,questions[j],methods[j])
+    # A positive visit can settle whether infection ever occurred while
+    # the chance of still being infectious depends on the recovery rate.
+    all(j -> methods[j] === :conditional &&
+             _known_constant(fit.problem,questions[j],methods[j]), group)
   end
   out = fill!(Vector{Union{Missing,Float64}}(undef,length(questions)),missing)
   first_draw = true
