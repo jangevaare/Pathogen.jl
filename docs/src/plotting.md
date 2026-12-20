@@ -107,8 +107,12 @@ State curves have both colours and line patterns. Maps also use distinct
 marker shapes. These choices follow [Okabe and Ito's advice on colour
 vision](https://jfly.uni-koeln.de/color/) to make categories recognizable
 without relying on hue. Standard state names keep their colours across
-the presets. A graph can use longer names, local labels and its own
-colours.
+the presets. The nine default colours each have a
+[contrast ratio](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+of at least 3 to 1 against solid white or solid black. This checks
+a line against the background. Two lines crossing one another can
+still be hard to follow. A graph can use longer names, local labels
+and its own colours.
 
 ```@example plots
 course = DiseaseGraph([:at_risk, :ill], [
@@ -130,6 +134,23 @@ and markers eventually repeat. Check a grayscale copy at the intended
 print size. Use higher contrast against a dark background and supply
 a short description of the pattern and its meaning for screen readers.
 
+### Can you still read the links in one colour?
+
+On a dark background, choose a light `linkcolor` for the vertical
+connections, marker outlines and filled symbols. Set `sourcefill`
+to the background colour to keep the source end hollow. To check
+that the state patterns carry the meaning on their own, also set
+`linecolor` to white.
+
+```@example plots
+plot(h, links; xlabel="Day", background_color=:black, foreground_color=:white,
+     linecolor=:white, linkcolor=:white, sourcefill=:black)
+manual_figure("sis-contrast", "Dashed white lines mark susceptibility. Solid lines mark infectious periods. Hollow circles mark sources and filled circles mark recipients on the linked timeline.") # hide
+```
+
+Check the link at day 6.25. The open circle on row 2 and filled
+circle on row 1 show the return transmission from person 2.
+
 ## Plot estimates across chains
 
 Here the history is fixed. We estimate the recovery rate from three
@@ -143,7 +164,7 @@ fit = MCMC(model; hidden=Int[], parameters=(recovery=0.25,),
            priors=(recovery=Gamma(1,1),))
 rng = StableRNG(63)
 start!(rng, fit, 2; history=h)
-iterate!(rng, fit, 200; moves=(RateGibbs(:recovery),), save_every=2)
+iterate!(fit, 200; moves=(RateGibbs(:recovery),), save_every=2)
 plot(:recovery, fit; ylabel="Recovery rate per day")
 manual_figure("recovery-traces", "Two chains give different draws of a recovery rate at every second sweep, up to sweep 200.") # hide
 ```

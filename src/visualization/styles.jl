@@ -2,10 +2,10 @@
 # deficiencies. The slots are presentation choices only. Any graph can
 # introduce arbitrary states and override colours by name.
 const _plot_colours = ("#1969A5", "#C24A16", "#00796B", "#8444A0",
-                       "#836000", "#414D5E", "#A13E6C")
+                       "#836000", "#89688D", "#68783C", "#D43060", "#5C6054")
 const _plot_lines = (:dash, :solid, :dot, :dashdot)
 const _plot_shapes = (:circle, :utriangle, :rect, :diamond, :cross, :dtriangle,
-                      :pentagon, :xcross, :star5)
+                      :pentagon, :xcross, :star5, :hexagon)
 const _plot_names = (State_S, State_I, State_R, State_E)
 
 function _style_index(names, state)

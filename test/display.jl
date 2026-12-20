@@ -90,6 +90,21 @@ end
     end
   end
 
+  # Check the relative luminance of the default sRGB lines on plain
+  # black and white backgrounds. Thin lines can still need more contrast.
+  function linear_channel(h)
+    x = parse(Int, h; base=16)/255
+    x <= 0.04045 ? x/12.92 : ((x+0.055)/1.055)^2.4
+  end
+  for colour in Pathogen._plot_colours
+    r, g, b = (linear_channel(colour[j:j+1]) for j in (2,4,6))
+    light = 0.2126r + 0.7152g + 0.0722b
+    @test min(1.05/(light+0.05), (light+0.05)/0.05) >= 3
+  end
+  styles = Pathogen._style.(1:10)
+  @test length(unique([(s.shape, s.color) for s in styles])) == length(styles)
+  @test length(unique([(s.line, s.color) for s in styles])) == length(styles)
+
   # Confirm dispatch without requiring a plotting backend.
   recipe = Pathogen.RecipesBase.apply_recipe
   @test which(recipe, (Dict{Symbol, Any}, TNDistribution, Population)).module === Pathogen
@@ -162,6 +177,16 @@ end
   @test sort(collect(directions)) == [(2.0,1.0,2.0), (4.0,2.0,1.0)]
   @test origin.plotattributes[:markersize] > child.plotattributes[:markersize]
   @test markers_by_name["External source"].plotattributes[:markershape] == :diamond
+  @test origin.plotattributes[:markercolor] == :white
+  @test child.plotattributes[:markercolor] == :black
+  # On dark backgrounds the hollow end should still mark the source.
+  dark = recipe(Dict{Symbol,Any}(:transmissions=>links, :linkcolor=>:white,
+                                  :sourcefill=>:black), h, 1:3)
+  colours = Dict(r.plotattributes[:label] => r.plotattributes for r in dark)
+  @test colours[""][:linecolor] == :white
+  @test colours["Source"][:markercolor] == :black
+  @test colours["Source"][:markerstrokecolor] == :white
+  @test colours["Acquisition"][:markercolor] == :white
   subset = recipe(Dict{Symbol,Any}(:transmissions=>links), h, [1])
   @test last(subset).plotattributes[:markershape] == :utriangle
   @test last(subset).args == ([4.0],[1.0])

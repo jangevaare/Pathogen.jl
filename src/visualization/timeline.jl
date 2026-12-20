@@ -51,7 +51,8 @@ end
   h, 1:length(h.initial)
 end
 
-@recipe function f(h::History, people::AbstractVector{<:Integer}; transmissions=nothing)
+@recipe function f(h::History, people::AbstractVector{<:Integer};
+                   transmissions=nothing, linkcolor=:black, sourcefill=:white)
   spells, edges, markers = _timeline(h, people, transmissions)
   xguide --> "Time"
   yguide --> "Person"
@@ -74,7 +75,7 @@ end
   end
   if !isempty(edges[1])
     @series begin
-      linecolor --> :black
+      linecolor --> linkcolor
       label := ""
       linewidth --> 1.5
       seriestype := :path
@@ -86,8 +87,8 @@ end
     isempty(markers[key][1]) && continue
     @series begin
       label --> name
-      markercolor --> (key === :source ? :white : :black)
-      markerstrokecolor --> :black
+      markercolor --> (key === :source ? sourcefill : linkcolor)
+      markerstrokecolor --> linkcolor
       markershape --> shape
       # Under the course tie rule a recipient may transmit at the same
       # instant. Keep the larger source ring visible behind the recipient.
