@@ -1,3 +1,12 @@
+"""
+    RiskPriors{course}(groups...)
+
+Independent prior distributions for a one-pass fit. Use the group order
+of [`RiskFunctions`](@ref) for this course, with a vector of univariate
+distributions for each parameter group and `nothing` for an absent group.
+For example, `[Gamma(2, 0.125)]` expresses a prior mean removal rate of
+0.25. The second argument to `Gamma` is its scale.
+"""
 struct RiskPriors{T} <: AbstractRisk{T}
   sparks::Union{Nothing, Vector{UnivariateDistribution}}
   susceptibility::Union{Nothing, Vector{UnivariateDistribution}}

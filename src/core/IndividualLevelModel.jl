@@ -10,6 +10,8 @@ struct TNILM <: AbstractILM end
 """Transmission network model with dated sequence evidence."""
 struct PhyloILM <: AbstractILM end
 
+"""Long name for [`TNILM`](@ref), which retains episode links."""
 const TransmissionNetworkILM = TNILM
+"""Long name for [`PhyloILM`](@ref), which also uses dated sequence evidence."""
 const PhylodynamicILM = PhyloILM
 const _NonSequenceILM = Union{TNILM,ILM}

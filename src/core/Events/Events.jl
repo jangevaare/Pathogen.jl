@@ -137,6 +137,15 @@ function Base.maximum(x::Events{T}) where T <: DiseaseStateSequence
   return maximum(y[(y .!== NaN) .& (y .> -Inf)])
 end
 
+"""
+    mean(draws::AbstractVector{Events{T}})
+
+Average each one-pass date across draws with the same roster and
+course. Entry markers of `-Inf` and unreached stages marked `NaN`
+propagate through the average. For uncertain occurrence, estimate
+whether an episode happened separately from its date conditional on
+occurring. See [`history_draws`](@ref).
+"""
 function mean(x::AbstractVector{Events{T}}) where T <: DiseaseStateSequence
   return Events{T}(mean([convert(Array{Float64, 2}, i) for i in x]))
 end
