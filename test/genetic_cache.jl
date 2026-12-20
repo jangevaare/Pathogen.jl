@@ -178,6 +178,28 @@ end
 Pathogen.PhyloModels.P(model::GeneticCacheTestModel, t::Float64) = P(JC69(model.rate), t)
 Pathogen.PhyloModels._π(model::GeneticCacheTestModel) = Pathogen.PhyloModels._π(JC69(model.rate))
 
+# Custom members of a model family need only supply their own probabilities.
+struct WrappedClock <: JC69 end
+Pathogen.PhyloModels.P(::WrappedClock, t::Float64) = P(JC69(0.1), t)
+Pathogen.PhyloModels._π(::WrappedClock) = Pathogen.PhyloModels._π(JC69(0.1))
+
+@testset "Positive branch probabilities below the Float64 range" begin
+  tree = Tree()
+  addnode!(tree)
+  Pathogen._append_tree_branch!(tree,1,0.0)
+  Pathogen._append_tree_branch!(tree,1,1.e-300)
+  sequences = NodeRNA(2 => RNASeq("A"), 3 => RNASeq("C"))
+  part = (tree=tree,leaves=Dict(2=>2,3=>3))
+  clock = JC69(1.e-100)
+  # At the root P(A) = 1/4. For the other leaf P(C | A) is
+  # (1 - exp(-rate*time))/4, indistinguishable from rate*time/4 here.
+  expected = log(1.e-100) + log(1.e-300) - log(16.)
+  @test Pathogen._sequence_loglikelihood(tree,clock,sequences) ≈ expected
+  cache = Pathogen._GeneticCache()
+  @test Pathogen._partial_genetic_score!(cache,[part],clock,sequences) ≈ expected
+  @test P(Pathogen._BranchModel(WrappedClock()), 1.e-10) == P(WrappedClock(), 1.e-10)
+end
+
 @testset "Full genetic fallback and legacy sample dates" begin
   graph, initial, window = DiseaseGraph(SI), [:I, :S], (0.0, 3.0)
   acquisition = first(graph.transitions).name
@@ -259,6 +281,7 @@ end
   cache = Pathogen._GeneticCache(; bytes_per_frame=per_site)
   single = NodeRNA(2 => RNASeq("A"), 3 => RNASeq("N"), 4 => RNASeq("G"))
   expected = 128 * Pathogen._sequence_loglikelihood(tree, substitution, single)
+  Pathogen._start_genetic_proposal!(cache)
   @test Pathogen._partial_genetic_score!(cache, [part], substitution, repeated) ≈ expected
   patterns = cache.proposed.components[2].patterns
   @test patterns.representatives == [1]
@@ -267,6 +290,8 @@ end
   @test Pathogen._genetic_patterns(patterns.ids, repeated, patterns, 1) === patterns
   @test Pathogen._genetic_patterns(patterns.ids, repeated, patterns, 0) === nothing
   Pathogen._finish_genetic_proposal!(cache, true)
+  @test cache.accepted.components[2].patterns === patterns
+  Pathogen._start_genetic_proposal!(cache)
   repeated[3] = RNASeq("N"^127 * "C")
   fresh = Pathogen._sequence_loglikelihood(tree, substitution, repeated)
   @test Pathogen._partial_genetic_score!(cache, [part], substitution, repeated) ≈ fresh

@@ -19,9 +19,10 @@ function _bin_edges(edges; equal=false)
 end
 
 function _check_followup(h,cuts,complete)
-  if !complete
-    h.ties !== :course && h.window[1] <= first(cuts) && last(cuts) <= h.window[2] ||
-      throw(ArgumentError("Use bins inside fixed follow-up or explicitly assume_complete=true for a complete case series"))
+  if h.ties === :course
+    complete || throw(ArgumentError("Confirm coverage of a one-pass case series with assume_complete=true"))
+  elseif !(h.window[1] <= first(cuts) && last(cuts) <= h.window[2])
+    throw(ArgumentError("Use bins inside the fixed follow-up interval"))
   end
 end
 
@@ -87,7 +88,8 @@ bins. Entry infections have no dated acquisition. By default external
 parents are counted separately as imports. This requires episode links.
 Use `external=:local` only when all acquisitions should count as local.
 For one-pass histories explicitly confirm coverage of the requested
-interval with `assume_complete=true`. A conventional simulation with a
+interval with `assume_complete=true`. This cannot extend fixed follow-up.
+A conventional simulation with a
 decomposition draws compatible sources when imports are requested.
 """
 function episode_incidence(h::History,edges;sources=nothing,external=:imported,assume_complete=false)
@@ -228,7 +230,15 @@ function _renewal_logmass(g,lower,upper,u)
   (left >= maximum(g) || right <= minimum(g)) && return -Inf
   right > left ||
     throw(ArgumentError("The calendar cannot distinguish these generation lags. Use wider bins."))
-  return _report_interval_logmass(g,left,right)
+  mass = _report_interval_logmass(g,left,right)
+  if mass == -Inf
+    # A flat CDF can mean a gap in support or insufficient numerical
+    # resolution. Never report zero pressure when the density is positive.
+    a, b = max(left,minimum(g)), min(right,maximum(g))
+    logpdf(g, a + (b-a)/2) > -Inf &&
+      throw(ArgumentError("The generation distribution cannot resolve this interval. Try wider bins."))
+  end
+  return mass
 end
 
 function _renewal_logmass(g::Exponential,lower,upper,u)
@@ -529,7 +539,7 @@ end
 
 function _offspring(h,links,cuts,cutoff,complete)
   _check_followup(h,cuts,complete)
-  last(cuts) <= cutoff < Inf && (complete || cutoff <= h.window[2]) ||
+  last(cuts) <= cutoff < Inf && (h.ties === :course || cutoff <= h.window[2]) ||
     throw(ArgumentError("Follow each cohort through a common cutoff within follow-up"))
   parents = _episode_parents(h,links)
   bins = Dict{EpisodeID,Int}()
@@ -584,8 +594,14 @@ function _cohort_row(l,r,cutoff,rows,tail)
   if isempty(values)
     return (l,r,cutoff,sizes,offspring,active,0.,missing,missing,missing,n)
   end
-  return (l,r,cutoff,sizes,offspring,active,length(values)/n,mean(values),
-          quantile(values,tail),quantile(values,1-tail),n)
+  # Trim at most the requested mass from each empirical tail. With a
+  # small number of occupied cohorts, interpolation could exclude every
+  # observed value (for example when the only two ratios are 0 and 2).
+  average = mean(values)
+  skip = floor(Int,tail * length(values))
+  sort!(values)
+  return (l,r,cutoff,sizes,offspring,active,length(values)/n,average,
+          values[1+skip],values[end-skip],n)
 end
 
 """
@@ -600,8 +616,10 @@ no known acquisition date and do not enter the denominator.
 
 This is realized transmission through the cutoff. An episode still active
 then may have future children. For a fit, `nonempty` reports the probability
-of any episodes in the cohort. The mean and equal-tail interval of
-`realized_R` condition on a nonempty cohort. Counts average over all draws.
+of any episodes in the cohort. The mean and empirical equal-tail interval
+of `realized_R` condition on a nonempty cohort. The limits are retained
+ratios with at most half the excluded probability on either side.
+Counts average over all draws.
 For an ILM supply a decomposition so that the function can draw one set
 of links per history. For one-pass fits confirm `assume_complete=true` and
 supply a cutoff. See [`estimate_Rt`](@ref) for instantaneous transmission.

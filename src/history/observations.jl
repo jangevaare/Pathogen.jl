@@ -253,6 +253,14 @@ end
 
 _report_logdifference(a, b) = b < a ? a + log(-expm1(b - a)) : -Inf
 
+# Distinct ends of a very short interval can have identical log CDFs.
+# For a uniform law the overlap itself gives the exact numerator.
+function _report_interval_logmass(delay::Uniform, lo, hi)
+  a, b = minimum(delay), maximum(delay)
+  span = min(hi,b) - max(lo,a)
+  return span > 0 ? log(span) - log(b-a) : -Inf
+end
+
 function _report_interval_logmass(delay, lo, hi)
   hi > lo || return -Inf
   upper_logcdf = logcdf(delay, hi)
