@@ -132,8 +132,17 @@ history with no events contributes the probability of staying in the
 entry states for the whole period. A week with no clinic visits can
 still include infections and recoveries.
 
-The one-pass interface fixes the case roster, conditions on a jump at
-the first finite event time and stops at the last jump. It omits
-both end waits. This preserves the interpretation of existing analyses. Read the [migration notes](migration.md) before
+In a **one-pass fit**, you specify which people experienced each
+stage. Keep everyone at risk in `Population`. For example, in a class
+of 24 children with eight known infections, keep the other 16 in the
+analysis. Their time at risk matters. For a child known to have stayed
+susceptible, use `NaN` for each stage they never reached. If any
+unreported child might have had an infection, model that uncertainty
+with fixed follow-up, hidden paths and an [observation model](surveillance.md).
+
+The one-pass likelihood conditions on a jump at the first finite
+event time and stops at the last jump. It omits both end waits.
+This preserves the interpretation of existing analyses.
+Read the [migration notes](migration.md) before
 moving between conventions. Then use [the choice of updates](choosing.md)
 to decide how to explore the histories your study permits.

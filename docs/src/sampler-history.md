@@ -182,6 +182,12 @@ scaled node times and changed evolutionary rates in the opposite direction.
 The shared idea is to move quantities that compensate for one another.
 [RevBayes](https://revbayes.github.io/documentation/mvUpDownScale.html) implements a related up-down scale proposal.
 
+The [example with two introductions](introductions.md) uses a related
+idea. The proposed transmission links bring two lineages together
+more recently. A faster genetic clock can help explain the same
+sequence differences in the shorter time. Try adjusting the clock by
+too much. The example shows why this can also reduce acceptance.
+
 In an epidemic model, [Britton and O’Neill (2002)](https://staff.math.su.se/tom.britton/papers/J14.pdf#page=7) held
 the latest infection fixed while rescaling other dates and two rates.
 A separate move exchanged the infection dates of the first case and one

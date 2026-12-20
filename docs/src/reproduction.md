@@ -53,8 +53,9 @@ All curves use the **same outbreak**. The first chart uses windows ending
 on the indicated day. The cohort chart groups people by when they acquired
 infection. An episode can contribute children several days later.
 
-Now end follow-up on day 20. A ring marks a cohort with people who
-are still infectious then. Move the slider to day 20 and extend
+Now end follow-up on day 20. A ring marks a cohort with at least one
+active episode. In this SIR model, that person is still infectious.
+Move the slider to day 20 and extend
 follow-up to day 45 without moving the slider. The instantaneous estimate
 for day 20 stays the same. The number of observed recipients from the
 cohort can grow.
@@ -131,7 +132,14 @@ episode contributes the number of acquisitions directly linked to it by
 the cutoff, including zero. Two transmissions to the same person count
 twice. An entry episode can be a parent but has no dated
 acquisition in the history and stays outside the cohort denominator.
-A missing `realized_R` means the cohort was empty. Check `active_at_cutoff`.
+A missing `realized_R` means the cohort was empty.
+
+`active_at_cutoff` counts episodes that have started and have yet to
+end. The [disease graph](histories.md) defines which states belong to
+an episode. In an SEIR model, someone who is exposed but not yet
+infectious has an active episode. For example, a person exposed on day
+1 who becomes infectious on day 3 adds one to this count on day 2.
+
 Recent cohorts often have less opportunity to transmit before follow-up
 ends. This is **right censoring** of future offspring, which this summary
 leaves unadjusted.
@@ -148,8 +156,8 @@ they infected. Nine of the 18 were still infectious. By day 45 we
 could count **ten** recipients. The mean went from 1/18 to 10/18
 because we allowed longer to observe transmissions.
 
-For your own study, check the numbers of episodes and people still
-infectious alongside each cohort average. With uncertain histories,
+For your own study, check the cohort size and the number of active
+episodes alongside each cohort average. With uncertain histories,
 repeat that check across the fitted draws.
 
 The cohort measure and the instantaneous estimate can turn at different
@@ -393,6 +401,31 @@ uses the retained offspring ratios, trimming up to 2.5% from each end
 at the default 95% level. If only two draws contain an episode and
 their ratios are 0 and 2, the interval is 0 to 2. Check how many
 draws actually informed it.
+
+### Why combine distributions before taking an interval?
+
+Suppose two sets of possible histories have equal weight. Both give
+an infectious pressure of 0.8 for the day. In one set there are no local
+acquisitions that day. In the other there are nine. With the default
+Gamma prior, the two updated distributions have shapes 1 and 10 and
+a common scale of 1.
+
+The combined 95% interval runs from about **0.05 to 15.71**. Averaging
+the individual lower limits and the individual upper limits would give
+2.41 to 10.39. That narrower interval covers only **34%** of the combined
+distribution. It excludes many of the possibilities supported by each
+history.
+
+```@example mixture
+using Pathogen
+a, b = Gamma(1.0,1.0), Gamma(10.0,1.0)
+average_limit(p) = (quantile(a,p) + quantile(b,p))/2
+probability_below(x) = (cdf(a,x) + cdf(b,x))/2
+lo, hi = average_limit(0.025), average_limit(0.975)
+@assert isapprox(probability_below(0.0513), 0.025; atol=1e-5) # hide
+@assert isapprox(probability_below(15.7052), 0.975; atol=1e-5) # hide
+(average_limits=(lo,hi), coverage=probability_below(hi)-probability_below(lo))
+```
 
 ### Checks before interpreting a curve
 

@@ -115,8 +115,19 @@ answer. The first or second test alone would give a different answer.
 With more hidden people, a different set of paths is held fixed at
 each draw and the integrated estimates can vary.
 
-The third question asks if person 1 infected person 2. Estimates for this
-example should approach 0.1355. The fourth gives the mean first acquisition
+The third question asks whether A infected B. B’s first acquisition
+is certain, so the overall probability and the probability given that
+acquisition are both about 13.55%.
+
+For a second episode, `InferenceQuestion(:source, 2, 1; episode=2)`
+asks whether A was the source **given that B had a second acquisition
+during follow-up**. Suppose it occurs in 40% of histories and A is the
+source in 60% of those. Then the overall probability of this transmission
+is **0.40 × 0.60 = 24%**. Use `occurrence` for the first factor and
+`estimate` for the second. With no such episode in any draw, the source
+given that episode is unknown.
+
+The fourth question gives the mean first acquisition
 date among histories with at least one acquisition by person 1. Read
 `occurrence` beside the date. `question_draws(fit, plan)` keeps missing
 dates on the original sweep numbers. Specify an estimator in the question,
@@ -281,7 +292,9 @@ many sweeps will suffice in another outbreak.
 
 ### How many dates change together?
 
-A one-pass fit conditions on a known list of cases. A random walk proposes
+A one-pass fit holds the set of cases fixed. Keep [everyone at risk](decisions.md)
+in the population, including people known to have stayed susceptible.
+A random walk proposes
 new dates near the current dates. With many observations, changing them all
 at once can make a whole proposal fail because one date conflicts with a
 report, a parent or a genetic sample. A plan groups about ten dates at a
