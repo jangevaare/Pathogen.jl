@@ -115,3 +115,43 @@ end
     @test isapprox(prepare_rates(model,h;backend=:table)(p),replay(model,h,p).epidemic;atol=1.e-12)
   end
 end
+
+@testset "Legacy conditioning skips periods before the first jump" begin
+  g = DiseaseGraph(:SIS)
+  pop = Population(DataFrame(id=1:2))
+  feature = LocalRate((p,pop,i,s,k) -> k == 3 ? Float64(i) : error("unscored period");
+                      parameters=())
+  rates = (acquire=RateFormula(:x)*feature,recover=.4)
+  p = (x=.5,)
+  m = EpidemicModel(ILM,g,pop,[:S,:S],(0.,1.),rates;
+                    conditioning=:legacy,changes=[.25,.5])
+  for date in (.5,.75)
+    h = History(g,m.initial,m.window,[Event(1,2,:acquire,date),Event(2,1,:acquire,.9)])
+    target = log(2/3) - (.5+.4)*(.9-date) + log(.5)
+    @test replay(m,h,p).epidemic ≈ target
+    @test replay(m,h,p;incremental=true).epidemic ≈ target
+    @test prepare_rates(m,h;backend=:table)(p) ≈ target
+  end
+end
+
+@testset "Prepared contact weights can be views of larger tables" begin
+  g,pop = DiseaseGraph(SI), Population(DataFrame(id=1:3))
+  h = History(g,[:I,:S,:S],(0.,1.),[Event(3,2,:infection,.5)])
+  # This study uses three consecutive rows of a larger roster.
+  spark = view([7.,.1,.2,.3,9.],2:4)
+  contacts = fill(7.,5,5)
+  W = view(contacts,2:4,2:4)
+  W .= [0. 2. .5; 1. 0. 6.; 4. 3. 0.]
+  risk = SourceRates(spark,RateFormula(:beta)*W)
+  m = EpidemicModel(TNILM,g,pop,h.initial,h.window,(infection=risk,))
+  p = (beta=.4,)
+  links = [Transmission(EpisodeID(2,3),EpisodeID(1,0))]
+  marginal = prepare_rates(m,h)
+  joint = prepare_rates(m,h;sources=links)
+  # The bystander has hazard 0.5 before the jump and 2.9 afterwards.
+  @test marginal(p) ≈ -(1.5+2.9)/2
+  @test joint(p) ≈ marginal(p)+log(.8)
+  @test rate_gradient(marginal,p).gradient.beta ≈ -2.5
+  @test rate_gradient(joint,p).gradient.beta ≈ -2.
+  @test joint(p) ≈ sum(replay(m,h,p;sources=links))
+end

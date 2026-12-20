@@ -318,3 +318,72 @@ end
   @test saved.parameters.z == p.z
   @test replay(fit,saved) ≈ saved.score
 end
+
+@testset "Linearity depends on nonzero exposure and jump coefficients" begin
+  g, pop = DiseaseGraph(:SIS), Population(DataFrame(id=[1]))
+  x,y = RateFormula(:x),RateFormula(:y)
+  p, priors = (x=.4,y=.6), (x=Gamma(2.,1.),y=Gamma(2.,1.))
+  h = History(g,[:S],(0.,1.))
+  rates = (acquire=x+y+0.0*x*y,recover=0.)
+  m = EpidemicModel(ILM,g,pop,h.initial,h.window,rates)
+  law = Pathogen._pair_law(prepare_rates(m,h),p,priors,(:x,:y))
+  @test law.rx == law.ry == law.a == law.b == 2.
+  @test isempty(law.u) && isempty(law.v)
+  fit = MCMC(m;hidden=Int[],parameters=p,priors=priors)
+  step = first(sampling_plan(fit).moves)
+  @test step isa RateGibbs && step.block == (:x,:y)
+
+  # At the change, the jump rate is x+y+x*y. The susceptible time in
+  # the second period is zero, but the nonlinear jump still matters.
+  active = LocalRate((p,pop,i,s,k) -> k == 2 ? 1.0 : 0.0;parameters=())
+  rates = (acquire=x+y+x*y*active,recover=0.)
+  m = EpidemicModel(ILM,g,pop,h.initial,h.window,rates;changes=[.5])
+  jump = History(g,h.initial,h.window,[Event(1,1,:acquire,.5)])
+  plan = prepare_rates(m,jump)
+  @test plan(p) ≈ log(p.x+p.y+p.x*p.y)-.5
+  @test_throws ArgumentError Pathogen._pair_law(plan,p,priors,(:x,:y))
+  @test_throws ArgumentError Pathogen._pair_law(prepare_rates(m,h),p,priors,(:x,:y))
+end
+
+@testset "A common prior weight cancels for each acquisition" begin
+  g = DiseaseGraph(SI)
+  h = History(g,[:I,:S,:S],(0.,1.),[Event(11,2,:infection,.5),Event(12,3,:infection,.75)])
+  links = [Transmission(EpisodeID(2,11),EpisodeID(1,0)),
+           Transmission(EpisodeID(3,12),EpisodeID(2,11))]
+  p, priors = (x=.4,y=.6), (x=Gamma(2.,1.),y=Gamma(2.,1.))
+  rates = (infection=SourceRates(RateFormula(:x),RateFormula(:y)*ones(3,3)),)
+  pop = Population(DataFrame(id=1:3))
+  function model(w)
+    prior = TNPrior([0.,2.,w],[0. 2. 3.;0. 0. 3.;0. 0. 0.])
+    EpidemicModel(TNILM,g,pop,h.initial,h.window,rates;tnprior=prior)
+  end
+  m = model(3.)
+  plan = prepare_rates(m,h;sources=links)
+  @test isempty(plan.signs)
+  @test plan(p) ≈ 2log(p.y) - 1.25*p.x - 1.5*p.y
+  pair = Pathogen._pair_law(plan,p,priors,(:x,:y))
+  @test (pair.a,pair.b,pair.rx,pair.ry) == (2.,4.,2.25,2.5)
+  rng = StableRNG(414)
+  fit = MCMC(m;parameters=p,priors=priors,hidden=Int[])
+  start!(rng,fit;history=h,sources=links)
+  iterate!(rng,fit,2;moves=(RateGibbs(:x,:y;condition_on_network=true),))
+  for d in first(fit.markov_chains).draws
+    @test d.sources == links
+    @test d.score ≈ replay(fit,d)
+  end
+
+  # An excluded external source or even a one-bit difference in its
+  # prior weight prevents the same cancellation at the second jump.
+  for w in (0.,prevfloat(3.),7.)
+    m = model(w)
+    conditional = prepare_rates(m,h;sources=links)
+    @test !isempty(conditional.signs)
+    for q in (p,(x=1.5,y=.3))
+      score = replay(m,h,q;sources=links)
+      @test conditional(q) ≈ score.epidemic + score.source
+    end
+    if w > 0
+      @test_throws ArgumentError Pathogen._pair_law(conditional,p,priors,(:x,:y))
+    end
+  end
+end

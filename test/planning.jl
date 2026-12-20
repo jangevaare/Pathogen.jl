@@ -201,6 +201,28 @@ end
     @test data.value[data.chain.==chain] ≈
       [1-exp(-beta),beta/(beta+.5)*(1-exp(-beta-.5)),1-exp(-beta*.25)]
   end
+
+  # The perfect positive at 0.5 guarantees acquisition. With no later
+  # exposure, infection at 1 requires surviving the next half time unit.
+  acquire = (p,pop,i,s,k) -> k == 1 ? 1.0 : 0.0
+  rates = (acquire=acquire,recover=RateFormula(:gamma))
+  model = EpidemicModel(ILM,g,m.population,[:S],t,rates;changes=[.5])
+  known = MCMC(model,VisitSchedule([(1,.5)]),[true];parameters=(gamma=1.,),
+               priors=(gamma=Gamma(2.,1.),))
+  path = History(g,[:S],t,[Event(1,1,:acquire,.25)])
+  for gamma in (1.,2.)
+    start!(rng,known;history=path,parameters=(gamma=gamma,))
+  end
+  expected = exp.(-.5 .* [1.,2.])
+  for (order,index) in ((q,2),(reverse(q),1))
+    plan = sampling_plan(known,order...)
+    values = question_draws(known,plan;burnin=0).value
+    @test values[index:2:end] ≈ expected
+    @test values[3-index:2:end] ≈ ones(2)
+    result = posterior_estimates(known,plan;burnin=0)
+    @test result.estimate[index] ≈ sum(expected)/2
+    @test result.trace[index] === :varied
+  end
 end
 
 @testset "Plan a one-pass SIR analysis" begin

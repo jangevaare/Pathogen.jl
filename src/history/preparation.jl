@@ -125,10 +125,10 @@ function _record_rates!(d, b, m, h, p)
   work = LikelihoodWorkspace(m)
   table = _configure!(work.updates, m)
   states = work.states
-  period = 1
+  first_jump = m.conditioning === :legacy
+  period = first_jump ? _period(m, first(h.events).time) : 1
   _fill_table!(table, m, p, work, period)
   time, stop = m.window
-  first_jump = m.conditioning === :legacy
   exposure = _RateSum()
   for (k,e) in enumerate(h)
     while _next_change(m, period) <= e.time
@@ -187,11 +187,12 @@ function _add_weight(total,value,weight,assigned)
   return assigned ? _report_logadd(total,log(value)+log(weight)) : 0.0
 end
 
-function _origin_coefficients(r, m, p, states, period, i, parent)
+function _origin_coefficients(r, m, p, states, period, i, parent, weight)
   spark = r isa SourceRates ? r.external : r
   external = _individual_rate(spark, p, m.population, i, states, period)
   prior = m.tnprior
   chosen = parent == 0 ? external : 0.0
+  same = prior === nothing || external == 0 || prior.external[i] == weight
   total = prior === nothing ? -Inf : _add_weight(-Inf,external,prior.external[i],parent >= 0)
   if r isa SourceRates
     for j in _candidates(r, i, states)
@@ -200,13 +201,14 @@ function _origin_coefficients(r, m, p, states, period, i, parent)
       v = _pair_rate(r.pair, p, m.population, i, j, states, period)
       j == parent && (chosen = v)
       if prior !== nothing
+        same &= v == 0 || prior.internal[j,i] == weight
         total = _add_weight(total,v,prior.internal[j,i],parent >= 0)
       else
         break
       end
     end
   end
-  return chosen, total
+  return chosen, total, same
 end
 
 function _source_rows(m, h, p, models, links)
@@ -223,6 +225,7 @@ function _source_rows(m, h, p, models, links)
   n, k = length(models), length(h.events)
   selected = links === nothing ? nothing : zeros(n,k)
   weighted = links === nothing || m.tnprior === nothing ? nothing : zeros(n,k)
+  cancels = weighted === nothing ? nothing : trues(k)
   states = copy(m.initial)
   active = zeros(Int,length(states))
   logweight = 0.0
@@ -232,6 +235,7 @@ function _source_rows(m, h, p, models, links)
     if edge.acquisition
       period = _period(m, e.time)
       parent = links === nothing ? -1 : 0
+      weight = 1.0
       if links !== nothing
         child = EpisodeID(i, e.id)
         haskey(assigned, child) || throw(ArgumentError("Missing parent of $child"))
@@ -242,17 +246,19 @@ function _source_rows(m, h, p, models, links)
             _eligible(m, states, i, parent) || throw(ArgumentError("Ineligible parent of $child"))
         end
         if m.tnprior !== nothing
-          w = parent == 0 ? m.tnprior.external[i] : m.tnprior.internal[parent,i]
-          w > 0 || throw(ArgumentError("The prior excludes this parent of $child"))
-          logweight += log(w)
+          weight = parent == 0 ? m.tnprior.external[i] : m.tnprior.internal[parent,i]
+          weight > 0 || throw(ArgumentError("The prior excludes this parent of $child"))
         end
       end
       lo, hi = Inf, -Inf
       for b in eachindex(models)
         r = getproperty(models[b].rates, e.transition)
-        value, total = _origin_coefficients(r, m, p, states, period, i, parent)
+        value, total, same = _origin_coefficients(r, m, p, states, period, i, parent, weight)
         selected === nothing || (selected[b,j] = value)
-        weighted === nothing || (weighted[b,j] = total)
+        if weighted !== nothing
+          weighted[b,j] = total
+          cancels[j] &= same
+        end
         if isfinite(total)
           lo, hi = min(lo,total),max(hi,total)
           links === nothing && break
@@ -261,9 +267,9 @@ function _source_rows(m, h, p, models, links)
       if m.tnprior !== nothing && hi == -Inf
         throw(ArgumentError("No supported source for event $(e.id)"))
       end
-      if weighted !== nothing
+      if weighted !== nothing && !cancels[j]
         offset = (lo+hi)/2
-        logweight -= offset
+        logweight += log(weight) - offset
         for b in eachindex(models)
           term = weighted[b,j]
           weight = exp(term-offset)
@@ -276,7 +282,8 @@ function _source_rows(m, h, p, models, links)
     states[i] = edge.to
   end
   isempty(assigned) || throw(ArgumentError("Unexpected source assignment"))
-  return links === nothing ? nothing : (selected=selected, weighted=weighted, constant=logweight)
+  return links === nothing ? nothing : (selected=selected, weighted=weighted,
+                                      cancels=cancels, constant=logweight)
 end
 
 # Write the log density as a constant, counts times log parameters,
@@ -329,9 +336,10 @@ function _compile_rates(m, h, spec, fixed, d, origins)
       logterm(view(d.hazard,:,j),1)
     else
       logterm(view(origins.selected,:,j),1)
-      # With ordinary rate fractions the marginal jump cancels. With
-      # TNPrior the weighted denominator differs from that jump rate.
-      if origins.weighted !== nothing
+      # All possible origins with a positive coefficient must have the
+      # same weight for the denominator to cancel. Check every basis
+      # term, even when a parameter currently makes its rate zero.
+      if origins.weighted !== nothing && !origins.cancels[j]
         logterm(view(d.hazard,:,j),1)
         logterm(view(origins.weighted,:,j),-1)
       end

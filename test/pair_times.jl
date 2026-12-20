@@ -65,12 +65,18 @@ time_tape(d, tail...; n=2) = PairTimeTestRNG([d; fill(0.5,n); Float64[tail...]])
   @test all(==(:mh), move_diagnostics(fit).kind)
 end
 
-function pair_time_fixture(family; reverse_weight=2.2)
+function pair_time_fixture(family; reverse_weight=2.2, competing=false)
   g = DiseaseGraph(SI)
   initial, window = [:S, :S, :I], (0.0, 2.0)
-  rates = (infection=SourceRates(0.0, [0.0 2.5 0.0; 0.9 0.0 0.0; 1.0 1.4 0.0]),)
+  # Split some pressure from C into an external source with the same
+  # prior weight. This changes who infected the first case but preserves
+  # the epidemic term and the probability of the marked direct link.
+  spark = competing ? [.75,.28,0.] : zeros(3)
+  weights = [0.0 2.5 0.0; 0.9 0.0 0.0; 1.0 1.4 0.0]
+  weights[3,:] .-= spark
+  rates = (infection=SourceRates(spark, weights),)
   prior = family === ILM ? nothing :
-    TNPrior(zeros(3), [0.0 0.8 0.0; reverse_weight 0.0 0.0; 0.6 1.7 0.0])
+    TNPrior([.6,1.7,0.], [0.0 0.8 0.0; reverse_weight 0.0 0.0; 0.6 1.7 0.0])
   genetics = family === PhyloILM ?
     GeneticData(JC69(0.37), [SequenceSample(1, 1, 2.0, RNASeq("A")),
                             SequenceSample(2, 2, 2.0, RNASeq("C"))]) : nothing
@@ -105,10 +111,11 @@ end
 @testset "Marked links, reverse support and exact correction" begin
   for family in (TNILM, PhyloILM), focus in (nothing, (2,1))
     move = PairTimeMove(:gap; linked=true, width=0.75, pair=focus)
-    fit, old, (a, b, c) = pair_time_fixture(family)
+    fit, old, (a, b, c) = pair_time_fixture(family; competing=family === TNILM)
     work = LikelihoodWorkspace(fit.problem.model)
-    # In the TNILM only, draw the remaining parent from its conditional law.
-    tape(x,u) = family === TNILM ? time_tape(x,0.25,u) : time_tape(x,u)
+    # The free parent C is selected with probability 1/4 when A is
+    # first and 4/5 when B is first. Draw C in both directions.
+    tape(x,u) = family === TNILM ? time_tape(x,0.85,u) : time_tape(x,u)
     forward = tape(0.8,0.0)
     next = apply_move(forward, move, fit.problem, old, work)
     @test work.outcome === :accepted
@@ -117,11 +124,11 @@ end
     @test next.score ≈ replay(fit, next)
     old_weight = pair_time_weight(family, 0.5, 1.25, true, true)
     new_weight = pair_time_weight(family, 0.75, 1.0, false, true)
-    @test exp(sum(old.score)) ≈ old_weight
-    @test exp(sum(next.score)) ≈ new_weight
-    # Selection has probability 1/2 in each direction, or 1 when
-    # focused on these two people. The only free parent is C. The reverse displacement density is
-    # 1/1.5, whereas the forward displacement density is 1/1.25.
+    @test exp(sum(old.score)) ≈ old_weight * (family === TNILM ? 1/4 : 1.)
+    @test exp(sum(next.score)) ≈ new_weight * (family === TNILM ? 4/5 : 1.)
+    # Only the free parent probabilities cancel with their proposal
+    # terms. Pair selection is symmetric. The reverse displacement
+    # density is 1/1.5 and the forward density is 1/1.25.
     acceptance = old_weight * 1.5 / (new_weight * 1.25)
     @test 0 < acceptance < 1
     for (u, outcome) in ((acceptance - 1e-4, :accepted), (acceptance + 1e-4, :rejected))

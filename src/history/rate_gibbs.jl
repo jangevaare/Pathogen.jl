@@ -12,8 +12,10 @@ rule out this update. Use [`UpdateParameters`](@ref) for general models.
 
 TNILM normally integrates out parents and restores them immediately.
 Set `condition_on_network=true` to hold every parent fixed. This is
-required for PhyloILM, together with a fixed substitution model. For a
-history too large for the automatic rate table budget, [`sampling_plan`](@ref)
+required for PhyloILM, together with a fixed substitution model. At an
+acquisition with a common prior weight for all possible parents, the
+weight cancels exactly. Unequal weights can leave a mixed denominator.
+For a history too large for the automatic rate table budget, [`sampling_plan`](@ref)
 selects a prior proposal for this block. An explicit Gibbs move raises an
 error in this case.
 """
@@ -152,8 +154,8 @@ function _pair_law(plan,p,priors,block)
   dx, dy = view(plan.powers,x,:), view(plan.powers,y,:)
   q = _monomials(plan,inputs,dx .+ dy)
   for k in eachindex(q)
-    q[k] == 0 && continue
-    dx[k]+dy[k] <= 1 || throw(ArgumentError("The selected rates are nonlinear"))
+    (q[k] == 0 || plan.exposure[k] == 0) && continue
+    dx[k]+dy[k] <= 1 || throw(ArgumentError("The selected exposure is nonlinear"))
     e = _positive_product(plan.exposure[k],q[k])
     rx += dx[k]*e
     ry += dy[k]*e
@@ -163,6 +165,9 @@ function _pair_law(plan,p,priors,block)
     f, g, c = 0.0, 0.0, 0.0
     for k in eachindex(q)
       w = _positive_product(plan.mixed[k,j],q[k])
+      # A jump at a period boundary can contribute a rate with no exposure.
+      w == 0 && continue
+      dx[k]+dy[k] <= 1 || throw(ArgumentError("The selected hazard is nonlinear"))
       if dx[k] == 1
         f += w
       elseif dy[k] == 1
