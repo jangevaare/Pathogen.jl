@@ -319,6 +319,19 @@ check = DatesAndParents.check_reconstruction(draws)
 using Statistics
 combine(groupby(check, :introduction), nrow, :support => mean,
         :day_support => mean, :error_days => mean)
+(mean(check.day_support), mean(check.error_days))
+```
+
+The R function `compare` also prints averages separately for the
+introductions and the local cases. For the two date summaries across
+all cases, use the R draws and the same validation file. The file
+orders the cases by their new identifiers.
+
+```r
+truth <- read.csv("validation.csv")
+mean(draws$day == truth$first_day[draws$id])
+predicted <- tapply(draws$day, draws$id, mean)
+mean(abs(predicted - truth$first_day))
 ```
 
 Read a row's `support` as the fraction of draws that assign the
@@ -337,7 +350,104 @@ by construction. The more demanding questions are how probability is
 distributed inside the range and how often a common sequence leaves
 several parents plausible.
 
+## What did the reconstructions recover?
+
+We opened the validation file after fitting. The comparison uses the
+same 30 cases. The simulated data favour some of the assumptions
+in the R analysis. In particular, the sequence represents the time of
+infection in the simulation. The Julia analysis treats it as a sample
+at collection. R also has the simulated generation interval distribution
+and fixes the introduction labels after screening.
+
+| Question for these records | Pathogen | outbreaker2 with joint updates |
+|:--|--:|--:|
+| Probability assigned to the true parent, averaged over 27 local cases | 53.1% | 89.4% |
+| Probability of an outside source, averaged over three actual introductions | 98.3% | Fixed at 100% by screening |
+| Probability assigned to the actual infection day, averaged over 30 cases | 37.9% | 54.8% |
+| Average absolute difference between an estimated mean date and the actual date | 0.65 days | 0.39 days |
+
+The first row measures how much probability each analysis placed on
+the true parent. To measure how often choosing the most likely parent
+would give the right answer, we would instead count how often that parent
+was correct. The last row is worth comparing with the simple prediction
+of collection day minus two. That had an error of 0.57 days here.
+
+### A confident answer can still be wrong
+
+Case 10 infected case 7. **Both analyses favoured case 18.** The R fit
+assigned case 18 about 87% probability and case 10 about 13%. Julia
+gave them 34% and 29%, with more support for other possibilities.
+Remember that all three sequences were identical.
+
+For these four probabilities, the estimated [Monte Carlo standard
+errors](diagnostics.md) were about half a percentage point each. More
+simulation would give more decimal places. It cannot make the identical
+sequences distinguish these people.
+
+!!! note "Precision of the average over local cases"
+    We used four chains per analysis. Julia used `seed=484`,
+    `warmup=20_000`, `sweeps=100_000` and `every=20`, giving 5,000
+    saved trees per chain. The sampling portion took about 19 minutes
+    in total with one Julia thread and one BLAS thread on our machine.
+    The R run above gave 1,200 trees per chain.
+
+    For the average probability assigned to the true local parent,
+    [R̂](diagnostics.md) was 1.0003 in Julia and 1.0008 in R. This
+    statistic compares variation across and within chains. The bulk
+    effective sample sizes were about 6,060 and 1,399, estimates of
+    how many independent draws would give similar information.
+    Monte Carlo errors were about 0.13 percentage points for both
+    averages. Individual dates still need their own checks. In R the
+    dates of cases 12 and 18 had R̂ values of 1.012 and 1.0101,
+    slightly above the 1.01 warning level.
+
+## Does the assumed common ancestor matter?
+
+In the main Julia run, we started with one, five, three and one
+introductions. Every saved tree after warmup had three introductions.
+Some cases changed between a local and an outside source, even though
+the count stayed the same. A constant count leaves R̂ undefined.
+
+We checked how readily the sampler could leave three introductions.
+In 100 saved trees per chain we considered replacing the parent of
+one randomly chosen case given the dates, clock, sequences and all
+other links. The chance of changing the count was below one in a
+million in every tree. This check describes one update. It cannot
+tell us how much probability lies in other parts of the posterior.
+
+We then changed one assumption at a time. Each comparison used
+15,000 warmup and 60,000 production sweeps per chain, retaining every
+fifteenth sweep.
+
+- **More pressure from outside.** With `outside=0.05` and `seed=715`
+  we again saw three introductions in every saved tree. Average
+  support for the true local parent was 53.0%, close to 53.1%.
+- **A more recent common ancestor.** With `root=-4.0` and `seed=1607`
+  two chains retained one introduction throughout and two retained
+  three. The first pair estimated a faster clock. R̂ was 1.57 for
+  the clock and 2.83 for the average probability of outside infection
+  among the three true introductions. We would withhold pooled
+  estimates from this run.
+
+You can see the problem even without a validation file. In Julia,
+look at the counts and the clock in each chain. Reuse `draws` from
+one fit above.
+
+```julia
+using Statistics
+by_tree = combine(groupby(draws, [:chain, :sweep]),
+                  :parent => (x -> count(iszero, x)) => :introductions,
+                  :clock => first => :clock)
+combine(groupby(by_tree, :chain),
+        :introductions => extrema => :observed_range,
+        :clock => mean => :average_clock)
+```
+
 ### What to change next
+
+The next chapter [changes two sources and the clock together](introductions.md)
+to address the disagreement about introductions. Other useful checks
+look at the modelling assumptions.
 
 - Try a different screening threshold in R. Keep the screened set for
   each run alongside its results. Which links depend on a case being
