@@ -12,7 +12,7 @@ and history.
 | You have | Specify | What can change in a fit? |
 |:--|:--|:--|
 | Repeated tests, with dates of visits | `VisitSchedule` and a result for each scheduled visit | Whole paths between observations, including a missed infection |
-| Symptom reports or admission dates | `DelayedReports` with a detection probability, delay distribution and coverage | Illness times and, where supported, the number of episodes |
+| Symptom reports or admission dates | `DelayedReports` names the transition that starts the delay, such as symptom onset. Specify detection, delay and coverage. | The transition date can differ from the report date. Use `recurrent=true` if each eligible onset can generate a report. |
 | Both visits and reports | `IndependentObservations` if they are conditionally independent, or `CallbackObservation` | Paths given the combined evidence |
 | Reliable event times or intervals | `EventWindow` for the corresponding transition and occurrence | A window requires that event to occur inside it. Exact times stay fixed. Other events can change. |
 | A complete history for one person | Supply it in the starting history and omit this person from `hidden` | Everyone else's unknown paths can change |
@@ -91,7 +91,7 @@ characteristics used to explain differences in risk.
 | Family | What a draw keeps | When to choose it |
 |:--|:--|:--|
 | `ILM` | Dates, states and parameters | Infer risks or histories. A total rate is enough. When individual contributions exist, [recover sources later](../examples/attribution/attribution.ipynb). |
-| `TNILM` | The same information and a parent or outside origin for each acquisition | Ask about whole transmission chains, or use evidence on links |
+| `TNILM` | The same information and a parent or outside origin for each acquisition | Keep complete networks in the fit or use evidence on links |
 | `PhyloILM` | Episode links, history and parameters, scored with dated sequences | [Use an alignment](genetics.md) and a substitution model to inform ancestry |
 
 For a particular history **and rate parameters**, divide a possible
@@ -117,18 +117,23 @@ Consider A infecting B, followed by recovery of A and reinfection from B.
    at particular times. Some people along a transmission chain may
    have no sample.
 
-For the probability of this whole return chain, count draws in which
-both links are present. Averaging each edge separately loses the
-dependence between them.
+To estimate the probability of this whole return chain, count draws in
+which both links are present and divide by the total number of draws.
+Include draws where A has no second episode. Use the saved networks
+or, in a decomposable ILM with no link-dependent evidence, draw a whole
+network given each history and its rates. Multiplying two average link
+probabilities loses the dependence between them.
 
 ## Set the time window before choosing a sampler
 
-With fixed follow-up, waiting for the first event and observing no
-further event through the end both carry information. A week with no
-clinic visits still counts as a week in which disease may spread.
+For each proposed history, fixed follow-up scores the time from entry
+to the first event and the time from the last event to the end. A
+history with no events contributes the probability of staying in the
+entry states for the whole period. A week with no clinic visits can
+still include infections and recoveries.
 
-The one-pass interface conditions on the first finite jump and stops
-at the final jump. It is useful for preserving the interpretation of
-existing analyses. Read the [migration notes](migration.md) before
+The one-pass interface fixes the case roster, conditions on a jump at
+the first finite event time and stops at the last jump. It omits
+both end waits. This preserves the interpretation of existing analyses. Read the [migration notes](migration.md) before
 moving between conventions. Then use [the choice of updates](choosing.md)
 to decide how to explore the histories your study permits.

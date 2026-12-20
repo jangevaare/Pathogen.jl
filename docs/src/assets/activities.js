@@ -1075,7 +1075,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
       scrub(root,1,28,3,"Interval between visits, in days")+
       wrap("values","pg-stats")+
       '<div data-part="explain" aria-live="polite" class="pg-stage"></div>'+
-      '<div class="pg-actions">'+button("reset","Return to a four-day mean")+'</div>'+
+      '<div class="pg-actions">'+button("shorter","Try a two-day mean")+button("reset","Reset to four days")+'</div>'+
       details("table","Compare visit schedules")
     function draw(){
       const days=+val(root,"length"), sensitivity=+val(root,"accuracy")/100
@@ -1112,6 +1112,11 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
         rows.map(d=>[d,frac(survival(d)),frac(first(d)),frac(detect(d))]),rows.indexOf(gap)))
     }
     animateCursor(root,draw,530)
+    el(root,"shorter").onclick=()=>{
+      root.dispatchEvent(new Event("pg-pause"))
+      el(root,"length").value=2
+      draw()
+    }
     el(root,"reset").onclick=()=>{
       root.dispatchEvent(new Event("pg-pause"))
       for(const [key,v] of Object.entries({length:4,accuracy:94,attend:90,cursor:3})) el(root,key).value=v

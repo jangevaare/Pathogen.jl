@@ -66,11 +66,11 @@ else's path fixed.
 | What you see in the field | First comparison to try | What could still go wrong? |
 |:--|:--|:--|
 | Few tests and many possible unrecorded cases | Compare `ResamplePath` with `ConditionalPath`. Both can change the number of infections. | A forward proposal uses the risk of becoming infected. It may struggle to explain infections in other people. Conditioning can be costly when there is little evidence to use. |
-| Frequent tests or precise time information | Try `ConditionalPath`. Use an [event window](decisions.md) for a day and an exact constraint for a known instant. | An unconstrained simulation has probability zero of hitting an exact time. A negative test can miss an infection. |
-| Few current cases and one likely source for each new infection | Include linked shifts and a reversal when asking who infected whom. | Moving the source alone can leave a recipient with no plausible exposure. Check alternative introductions. |
+| Frequent tests or precise time information | Try `ConditionalPath`. It can keep an [exact event](decisions.md) in place while changing other dates. | `ResamplePath` cannot update a path with an exact time. Use an interval for a rounded date. |
+| One or two plausible sources given the dates and contacts | Try a linked shift. Try a reversal if the data permit either infection order. | Moving a source alone can leave its recipient with no plausible exposure. Check alternative introductions. |
 | Many people infectious at once | Compare averaging over sources with a network fit if both answer your question. | Many possible parents can each have low probability. For groups of related cases, reconstruct whole networks on each draw. |
-| Precise delays, a latent stage or differences between mild and severe illness | Keep a whole-path update alongside individual date moves. Try shifting connected episodes together. | Moving acquisition alone can put a later transmission inside the new parent's latent period. Differences in detection can resemble differences in infectiousness. |
-| One known episode per case with bounded dates | For a one-pass SIR fit try `SIRTimeGibbs`. For other courses try smaller batches of dates, then add pair moves where supported. | A fixed case list gives no estimate of hidden cases. The one-pass time convention changes the likelihood. |
+| A latent stage or different courses for mild and severe illness | Keep a whole-path update. Try shifting acquisition and infectious onset together if changing one makes transmission impossible. | A date move alone preserves the number of episodes and the branch taken. Detection can differ between branches. |
+| One known episode per case with bounded dates | For a one-pass SIR network fit with no network prior, finite static rates and finite nonnegative delay bounds, try `SIRTimeGibbs`. Otherwise compare smaller batches of dates. | A fixed case list gives no estimate of hidden cases. The one-pass time convention changes the likelihood. |
 | Sequences sampled on different dates | Compare separate risk and substitution updates with a joint update. Try a timed subtree change if a group is hard to reattach. | Changing a date or a parent can change the sequence likelihood. Monitor the clock rate, dates and source indicators independently. |
 
 A **source indicator** is 1 in a draw with the specified link and 0 if
@@ -80,14 +80,16 @@ conditions under which each operation preserves the fitted distribution.
 
 ## Compare visits with the duration of infection
 
-**Sensitivity** is the chance of a positive test given that the person
-is infectious when tested. **Episode detection** is the chance of at
-least one true positive during the whole infectious period.
+**Sensitivity** is the chance of a positive result when someone in a
+detectable state is tested. Here only the infectious state is detectable.
+**Episode detection** is the chance of at least one true positive
+during the whole infectious period.
 
 Imagine indefinitely repeated visits, an exponential time to recovery
 and an infection beginning at a uniformly random time between visits.
-At every visit, attendance and the test result are independent of
-previous visits given the current state. Here we count only true positives.
+Attendance is independent of infection. At each visit, attendance and
+the test result are independent of previous visits given the current
+state. Here we count only true positives.
 People outside coverage have no scheduled chance of detection.
 
 ```@raw html
@@ -96,8 +98,10 @@ People outside coverage have no scheduled chance of detection.
 
 For a four-day mean duration, 94% sensitivity and 90% attendance, testing
 every three days catches about 64% of episodes among people on the schedule.
-Testing every nine days catches about 34%. In an actual outbreak, infections can cluster just before or after a visit. The end of follow-up may interrupt detection.
-The fit uses the actual calendar and results.
+Testing every nine days catches about 34%. In an actual outbreak,
+infections can cluster just before or after a visit. The end of
+follow-up may interrupt detection. The fit uses the actual calendar
+and results.
 
 ### Where the calculation comes from
 
@@ -126,6 +130,15 @@ surveillance design never collected.
 
 **Infectious prevalence** is the fraction currently able to transmit.
 It can be low early in a fast outbreak or high late in a slowing one.
+At low prevalence, account for false positives. For example, suppose
+100 of 10,000 people tested are infectious. With 94% sensitivity, expect
+94 true positives. **Specificity** is the chance of a negative result
+when testing someone without detectable infection. At 99% specificity,
+expect 99 false positives among the other 9,900 people. Only
+about 49% of positive tests would come from infectious people in this
+example. Enter the results as tests. An `EventWindow` would require
+the specified infection to have occurred.
+
 The **basic reproduction number** ``R_0`` describes onward spread early
 in a susceptible population under specified contact and disease assumptions.
 It differs from [reproduction through time](reproduction.md).
@@ -161,6 +174,23 @@ under uniform mixing and 1.72 if 70% of contacts are reserved for three
 housemates. The remaining contacts still reach anyone, including
 housemates. This calculation describes the first generation from one
 source. It leaves out competition, later generations and repeat illness.
+
+### Same expected spread, faster outbreak
+
+Double the contact rate from 0.6 to 1.2 per day and the recovery rate
+from 0.25 to 0.50 per day. Keep the contact weights and leave out
+introductions. Both models give 2.4 expected attempts per infection.
+In this SIS model every waiting time is now half as long on average.
+The sequence of events has the same probabilities.
+
+Keep three days between visits. In the visit calculation above, change
+the mean infectious period from four days to two. Detection falls
+from 64% to 45% under the same testing assumptions. More infections can
+start and end between visits. Keep a move that can change the number of
+episodes. If test results place tight limits on possible paths, try
+conditional sampling. If long gaps leave many possible histories,
+compare it with forward replacement. Check how often dates, infection
+counts and sources actually change.
 
 ### Which contacts matter at the time of infection?
 
@@ -203,11 +233,12 @@ where this acquisition occurred. Also report how often it occurred.
 - With **many plausible sources**, averaging their contributions can
   save work. An `ILM` can still answer source questions later if the
   risks decompose and no further information depends on the links.
-- With **few possible sources**, look for bottlenecks. If a household
-  has no outside pressure, removing its first infectious member may
-  make every later case impossible. A chain that can only change one
-  person at a time might miss another supported explanation. Compare
-  chains that start with different routes into the household.
+- With **few possible sources**, consider how infection reached each
+  household. If there is no further exposure from other households or
+  outside the roster, removing the first infectious member can make
+  later cases impossible. Single-person updates may then miss other
+  explanations. Compare chains that start with different routes into
+  the household.
 - A **covariate** is a measured predictor such as household membership.
   A strong geographic or household effect can help narrow the sources.
   If all close neighbours are also relatives, the data may tell you
@@ -326,7 +357,7 @@ choosing a longer run.
 
 | Try this inside `PanelStudy.panel(...)` | What you are asking |
 |:--|:--|
-| `contact_ratio=0.85` or `contact_ratio=2.4` | What changes if the average number of attempted transmissions falls below one? |
+| `contact_ratio=0.85` or `contact_ratio=2.4` | What changes with fewer expected transmission attempts per infectious period? |
 | `high_entry=true` | What if half the people already have infection at entry? |
 | `every=9, sensitivity=0.70` | What if short episodes often go undetected? |
 | `sensitivity=0.70, assumed_sensitivity=0.99` | How would giving too much weight to negative results change this fit? |
@@ -442,7 +473,9 @@ entries in each cell, forward first and conditional second.
 - **A larger roster.** Both longer runs passed the contact-rate check.
   Even then, the forward chains disagreed about the number of new
   episodes and final prevalence, with R̂ of 1.011 and 1.012. Check
-  those estimates separately before using them.
+  those estimates separately before using them. The two SEIRS examples
+  also differ in entry prevalence (2 of 24 versus 6 of 96), subsequent
+  infections and run time. They cannot isolate an effect of roster size.
 
 !!! details "How much uncertainty came from the records?"
     With all event dates known, the central 95% posterior interval for

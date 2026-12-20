@@ -119,9 +119,10 @@ The third question asks if person 1 infected person 2. Estimates for this
 example should approach 0.1355. The fourth gives the mean first acquisition
 date among histories with at least one acquisition by person 1. Read
 `occurrence` beside the date. `question_draws(fit, plan)` keeps missing
-dates on the original sweep numbers. Use `estimator=:draw` to inspect
-sampled indicators, where available. Use full histories and matched
-parents for questions about transmission chains.
+dates on the original sweep numbers. Specify an estimator in the question,
+for example `InferenceQuestion(:ever, 1; estimator=:draw)`, to inspect
+sampled indicators. An ILM keeps no sampled source. Use matched histories
+and parents for questions about transmission chains.
 
 ## How the status calculation uses later evidence
 
@@ -177,7 +178,10 @@ meaningful comparison.
 
 A short run can contain an episode on every sweep even when an empty
 path has positive probability. For a date, source or order, check the
-`occurrence` and `occurrence_mcse` columns. If every draw supplies an
+`occurrence` and `occurrence_mcse` columns. For a source question,
+`occurrence` is the fraction of draws with the requested **recipient
+episode**, whatever its source. For order, both requested acquisitions
+must occur. If every draw supplies an
 answer and the model information does not establish that the required
 episodes must occur, the pilot leaves the occurrence error missing.
 Allow more sweeps and inspect the individual histories.
@@ -192,9 +196,11 @@ state can make an episode certain. Other convincing evidence may still
 leave a pilot unranked.
 
 The pilot compares averages over batches of consecutive draws and warns
-about disagreement between starts. For dates it scales error by follow-up,
-for parameters by prior standard deviation where available. It uses the
-worst squared error across questions times the measured seconds.
+about disagreement between starts. In this fixed-window example it
+scales date errors by follow-up length. For one-pass reports it uses
+the delay bounds when available. It scales parameter errors by the
+prior standard deviation where available. The comparison uses the
+largest squared scaled error across questions times the measured seconds.
 
 Use `iterate!(fit, n, pilot.plan)` for a further run. The selected proposal
 covariances and schedule stay fixed. The pilot has not advanced your
