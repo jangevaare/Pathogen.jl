@@ -259,3 +259,53 @@ length(trees)
 as `genetics` to another model. When collection itself reveals event
 dates, encode those date constraints separately in a fit. The sequence
 likelihood does not model how sampling times were chosen.
+
+## Check a 30-case genealogy in R
+
+The [comparison with outbreaker2](reconstruction.md) changes several assumptions at once.
+For a check with the **same** model and data in Julia and R, fix a
+collection of trees and ask only how well each tree and its clock
+explain the sequences. We use [phangorn](https://cran.r-project.org/web/packages/phangorn/refman/phangorn.html#pml)
+to calculate this probability independently.
+
+Run this short check from the repository root in the documentation
+environment. It saves two trees from each of four chains. The starting
+trees help test the calculations. We exclude them when summarizing a
+posterior.
+
+```julia
+using Pathogen, CSV
+include("docs/examples/dates-and-parents/reconstruct.jl")
+fit = DatesAndParents.run_fit(; warmup=2, sweeps=4, every=2)
+include("docs/examples/dates-and-parents/trees.jl")
+tables = FixedTrees.table(fit)
+folder = "docs/examples/dates-and-parents/output"
+@assert nrow(tables) == 8
+mkpath(folder)
+CSV.write(joinpath(folder, "trees.csv"), tables)
+```
+
+The [Julia helper](../examples/dates-and-parents/trees.jl) writes the
+tree in **Newick** notation. Nested parentheses group branches.
+The number after each tip or group gives the length of its branch in
+days. We use sample IDs as labels. If a lineage passes through an
+unsampled host without splitting, we add the successive durations. A
+stem shared by all samples can be left out under this equilibrium JC69
+model. For a model where the state at the root matters, check that
+assumption before adapting the helper.
+
+With R packages `ape` and `phangorn` installed, run the
+[R script](../examples/dates-and-parents/trees.R) from the repository
+root.
+
+```sh
+cd docs/examples/dates-and-parents
+Rscript --vanilla trees.R
+```
+
+The script restores the 10,000 alignment columns, converts the branch
+lengths to expected substitutions per site and checks every genetic
+log likelihood. It keeps the sites at which all samples agree. Omitting
+them would change the clock estimate. This checks the genetic score at
+fixed trees. It says little about how efficiently a sampler explores
+different trees.

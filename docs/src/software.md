@@ -16,6 +16,7 @@ helps distinguish those possibilities.
 | Reports for two groups on one voyage | `dhyper` in base R | [Probabilities before and after a posting threshold](voyages.md) |
 | Local cases and introductions | [EpiEstim](https://mrc-ide.github.io/EpiEstim/reference/estimate_R.html) | [Rolling estimates](reproduction.md) with common weights and prior, including a comparison on NSW notifications |
 | Sample days and simulated sequences | [outbreaker2](https://cran.r-project.org/package=outbreaker2) | [Support for simulated parents](reconstruction.md) under two different models |
+| A dated genealogy and aligned sequences | [phangorn](https://cran.r-project.org/package=phangorn) | [Likelihoods at fixed trees and clocks](genetics.md#Check-a-30-case-genealogy-in-R) |
 
 ## The same SIR likelihood in Julia and R
 
@@ -113,11 +114,18 @@ comparison. See [how to choose the time window](histories.md).
 ## Run the paired examples
 
 From a checkout run `julia --project=docs docs/examples/likelihood/sir.jl`.
-The [installation guide](start.md) sets up that environment. For an R
-comparison, install the named R package, change into the example's
-directory and run `Rscript --vanilla compare.R`. For the reconstruction,
-source `compare.R` and call `compare()`. Each example uses its own input
-files. The statistical comparisons are optional and Julia does not call R.
+[Run the examples](examples.md) shows how to set up this environment.
+For an R comparison, install the named R package and change into the
+example's directory.
+
+- For the fixed SIR likelihood, run `Rscript --vanilla compare.R`.
+- For [outbreaker2](reconstruction.md), open R, run `source("compare.R")`
+  and call `compare()`. This fits four chains and takes longer.
+- For [phangorn](genetics.md#Check-a-30-case-genealogy-in-R), first write
+  the trees in Julia. Then run `Rscript --vanilla trees.R`.
+
+Each example uses its own input files. R is optional and runs separately
+from Julia.
 
 Compare the meaning of estimated parameters before comparing their values.
 A probability of infection during a day, a rate per susceptible day and a

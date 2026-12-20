@@ -395,6 +395,10 @@ would give the right answer, we would instead count how often that parent
 was correct. The last row is worth comparing with the simple prediction
 of collection day minus two. That had an error of 0.57 days here.
 
+To check the genetic calculation **without changing the model**,
+export the Julia trees and [score them in phangorn](genetics.md#Check-a-30-case-genealogy-in-R).
+That comparison uses exactly the same branches, clock and sites.
+
 ### How much did fixing the introductions matter?
 
 Look at the Julia trees with **exactly** the same introductions as the

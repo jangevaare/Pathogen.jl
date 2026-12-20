@@ -28,7 +28,7 @@ recorded.
 | Do many short encounters matter more than a few long ones? | [Household contact sensors](contacts.md) |
 | How do household, classroom and distance effects differ? | [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) |
 | What changes if observations come from periodic inspections? | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) |
-| Can samples from one person share ancestry through someone unsampled? | [Sequence data and recurrent infection](../examples/phylo/phylo.ipynb) |
+| Can samples from one person share ancestry through someone unsampled? | [Follow one lineage](genetics.md) and [fit a model with sequences](../examples/phylo/phylo.ipynb) |
 | How does the duration of infectiousness affect household outbreaks? | [Final counts from Dutch households](cokids.md) |
 | Could a reporting threshold change which group looks more affected? | [Compare two groups travelling together](voyages.md) |
 | Did the model miss an early concentration of deaths? | [Check the outcomes in an admission register](endpoints.md) |

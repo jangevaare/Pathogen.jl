@@ -11,6 +11,7 @@ include("../docs/examples/phylo/slice_risk.jl")
 include("../docs/examples/dates-and-parents/two_sources.jl")
 include("../docs/examples/dates-and-parents/reconstruct.jl")
 include("../docs/examples/dates-and-parents/link_check.jl")
+include("../docs/examples/dates-and-parents/trees.jl")
 include("../docs/examples/plans/questions.jl")
 include("../docs/examples/plans/panels.jl")
 include("../docs/examples/households/pairs.jl")
@@ -59,6 +60,9 @@ function check_examples()
     @assert TwoSources.compare().posterior ≈ 0.90462869627458
     @assert TwoSources.compare(; differences=6).posterior < 0.15
     genetics = DatesAndParents.run_fit(; warmup=1, sweeps=3, every=1, chains=1)
+    trees = FixedTrees.table(genetics)
+    @assert trees.sweep == [0, 4]
+    @assert all(t -> endswith(t, ";") && count(==(':'),t) >= 30, trees.tree)
     records = DatesAndParents.records(genetics)
     @assert nrow(records) == 3 * 30
     checked = DatesAndParents.check_reconstruction(records)
