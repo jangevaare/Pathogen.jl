@@ -29,7 +29,7 @@ end
 _move_name(m::LinkedShift) = m.descendants ? "LinkedShift(descendants=true)" : "LinkedShift"
 
 """
-    ReverseTransmission()
+    ReverseTransmission(; pair=nothing)
 
 Select a retained acquisition uniformly. Exchange its acquisition time
 with its parent's time and translate each episode path by the same
@@ -37,9 +37,59 @@ amount as its acquisition. The former child inherits the incoming link
 and the former parent's children acquired strictly between the two dates.
 All other links stay in place. Both episodes must have acquired infection
 during follow-up and belong to hidden people. Invalid paths, links, or
-observations reject the proposal.
+observations reject the proposal. A swap that cannot restore the original
+dates in floating-point arithmetic also fails.
+
+Set `pair=(i,j)` to focus on a question about two specific people.
+Select one follow-up acquisition uniformly for each person. If either
+is absent or the two selected episodes are not directly linked, leave
+the state unchanged. Keep a separate move for the rest of the network.
 """
-struct ReverseTransmission end
+struct ReverseTransmission
+  pair::Union{Nothing,Tuple{Int,Int}}
+  ReverseTransmission(; pair=nothing) = new(_person_pair(pair))
+end
+
+function _person_pair(pair)
+  pair === nothing && return nothing
+  pair isa Tuple{Integer,Integer} && pair[1] != pair[2] && minimum(pair) > 0 ||
+    throw(ArgumentError("Supply two different positive roster indices in pair=(i,j)"))
+  return minmax(Int(pair[1]), Int(pair[2]))
+end
+
+_move_name(move::ReverseTransmission) = move.pair === nothing ?
+  "ReverseTransmission" : "ReverseTransmission(pair=$(move.pair))"
+
+# Select from all the acquisitions for each named person, before
+# checking the direction or presence of a link. Moving dates and
+# reversing links preserve both counts, including after reinfection.
+function _person_episodes(rng, h, people)
+  last(people) <= individuals(h) || throw(ArgumentError("Pair index outside the roster"))
+  pair = map(people) do i
+    candidates = [EpisodeID(i, e.id) for e in acquisitions(h, i)]
+    isempty(candidates) && return nothing
+    return length(candidates) == 1 ? first(candidates) : rand(rng, candidates)
+  end
+  return nothing in pair ? nothing : pair
+end
+
+function _pair_link(h, pair)
+  for e in h
+    e.id == pair[1].id && return Transmission(pair[2], pair[1])
+    e.id == pair[2].id && return Transmission(pair[1], pair[2])
+  end
+  error("Missing acquisition for a selected pair")
+end
+
+function _select_link(rng, h, links, people)
+  if people === nothing
+    return isempty(links) ? nothing : rand(rng, links)
+  end
+  pair = _person_episodes(rng, h, people)
+  pair === nothing && return nothing
+  link = _pair_link(h, pair)
+  return link in links ? link : nothing
+end
 
 """
     SubtreeMove(; width=0.0)
@@ -60,6 +110,8 @@ struct SubtreeMove
     return new(width)
   end
 end
+
+_move_kind(::Union{LinkedShift,ReverseTransmission,SubtreeMove}, problem) = :mh
 
 function _joint_links(draw)
   draw.sources === nothing &&
@@ -120,7 +172,7 @@ function _time_rewrite(h, dates)
     end
     previous[i], previous_changed[i] = t, changed
   end
-  return History(h.graph, h.initial, h.window, events; ties=h.ties)
+  return _with_events(h, events)
 end
 
 function _translation_bounds(problem, h, selected, width)
@@ -144,31 +196,87 @@ function _translation_bounds(problem, h, selected, width)
   return lower, upper
 end
 
-function _translated_history(h, selected, shift)
+# A Float64 date stands for the interval of real times rounding to it.
+# At a power of two the two halves need not have the same width.
+_time_offsets(x) = ((prevfloat(x)-x)/2, (nextfloat(x)-x)/2)
+
+# TwoSum recovers the low part of the displacement before adding u.
+# Return both the rounded destination and its offset for the inverse.
+function _move_date(x, d, u)
+  s = x + d
+  b = s - x
+  low = (x - (s-b)) + (d-b)
+  r = low + u
+  y = s + r
+  return y, (s-y) + r
+end
+
+# Lift each stored date to a uniform point in its rounding interval.
+# The interval width in the probability of the stored date cancels
+# the offset density. Translation then has unit Jacobian. Requiring
+# y-d == x without the offset can favour dates of coarser precision.
+function _translated_date(rng, x, d)
+  l, r = _time_offsets(x)
+  isfinite(r-l) || return nothing
+  u = rng === nothing ? 0.0 : l + (r-l)*rand(rng)
+  l < u < r || return nothing
+  y, v = _move_date(x, d, u)
+  isfinite(y) && isapprox(y-x,d) && y != x || return nothing
+  a, b = _time_offsets(y)
+  isfinite(b-a) && a < v < b || return nothing
+  back, w = _move_date(y, -d, v)
+  back == x && l < w < r || return nothing
+  return y
+end
+
+function _shifted_history(h, direction, displacement, rng)
   dates = Dict{Int,Float64}()
+  geometry = Tuple{Float64,Float64}[]
   for e in h
-    haskey(selected, e.id) || continue
-    t = e.time + shift
-    t == e.time && return nothing
+    sign = direction(e.id)
+    sign == 0 && continue
+    t = _translated_date(rng,e.time,sign*displacement)
+    t === nothing && return nothing
+    push!(geometry, (sign * e.time, sign * t))
     dates[e.id] = t
+  end
+  # In signed coordinates the operations translate all dates along
+  # the same line. Its adjacent spacings determine every fixed gap
+  # (and for opposite signs, twice the midpoint). Compare these on
+  # their own scale, allowing ordinary floating-point roundoff.
+  sort!(geometry)
+  for i in 2:length(geometry)
+    x, y = geometry[i-1]
+    u, v = geometry[i]
+    isapprox(u-x, v-y) || return nothing
   end
   return _time_rewrite(h, dates)
 end
 
+function _translated_history(h, selected, shift, rng=nothing)
+  return _shifted_history(h, id -> haskey(selected, id) ? 1 : 0, shift, rng)
+end
+
 # The remaining feasibility checks can reject parts of this structural
 # interval. They are applied after sampling, so its full width enters q.
-function _draw_translation(rng, problem, h, selected, width)
-  lower, upper = _translation_bounds(problem, h, selected, width)
-  # The inverse translation must land strictly inside its interval.
-  # A supplied date exactly on a bound needs an individual update first.
-  lower < 0.0 < upper || return nothing, 0.0
-  shift = lower + rand(rng) * (upper - lower)
-  lower < shift < upper || return nothing, 0.0
-  proposed = _translated_history(h, selected, shift)
+function _draw_shift(rng, h, bounds, shift)
+  lo, hi = bounds(h)
+  width = hi - lo
+  lo < 0.0 < hi && isfinite(width) || return nothing, 0.0
+  displacement = lo + rand(rng) * width
+  lo < displacement < hi || return nothing, 0.0
+  proposed = shift(displacement)
   proposed === nothing && return nothing, 0.0
-  reverse_lower, reverse_upper = _translation_bounds(problem, proposed, selected, width)
-  reverse_lower < -shift < reverse_upper || return nothing, 0.0
-  return proposed, log(upper - lower) - log(reverse_upper - reverse_lower)
+  # Rounding can put a date exactly on a bound. The reverse kernel
+  # must be able both to start there and to draw the inverse shift.
+  a, b = bounds(proposed)
+  a < 0.0 < b && a < -displacement < b && isfinite(b - a) || return nothing, 0.0
+  return proposed, log(width) - log(b - a)
+end
+
+function _draw_translation(rng, problem, h, selected, width)
+  bounds = path -> _translation_bounds(problem, path, selected, width)
+  return _draw_shift(rng, h, bounds, d -> _translated_history(h, selected, d, rng))
 end
 
 function apply_move(rng, move::LinkedShift, problem, draw, work)
@@ -188,6 +296,18 @@ function apply_move(rng, move::LinkedShift, problem, draw, work)
   return _accept_edit(rng, work, problem, draw, proposed, links, correction)
 end
 
+# Replace G → A → B by G → B → A. G may be an external introduction.
+# Exchanging the same two slots again restores the incoming links.
+function _reverse_incoming(links, link)
+  parent = link.source
+  i = findfirst(other -> other.child === parent, links)
+  j = findfirst(other -> other.child === link.child, links)
+  revised = copy(links)
+  revised[i] = Transmission(link.child, links[i].source)
+  revised[j] = Transmission(parent, link.child)
+  return revised
+end
+
 function _reverse_episodes(h, links, link, selected)
   daughter, parent = link.child, link.source
   times = Dict(e.id => e.time for e in acquisitions(h))
@@ -196,34 +316,31 @@ function _reverse_episodes(h, links, link, selected)
   dates = Dict{Int,Float64}()
   for e in h
     episode = get(selected, e.id, nothing)
-    if episode === parent
-      dates[e.id] = late + (e.time - early)
-    elseif episode === daughter
-      dates[e.id] = early + (e.time - late)
-    end
+    episode === parent || episode === daughter || continue
+    from, to = episode === parent ? (early,late) : (late,early)
+    offset = e.time - from
+    date = to + offset
+    # This swap is deterministic. Its inverse must recover even a
+    # tightly constrained onset after moving to a distant date.
+    isfinite(date) && from + (date - to) == e.time &&
+      isapprox(date - to, offset) || return nothing, links
+    dates[e.id] = date
   end
   proposed = _time_rewrite(h, dates)
   proposed === nothing && return nothing, links
-  ancestor = links[findfirst(other -> other.child === parent, links)].source
-  reassigned = Transmission[]
-  for other in links
-    child, source = other.child, other.source
-    if child === parent
-      source = daughter
-    elseif child === daughter
-      source = ancestor
-    elseif source === parent && early < times[child.id] < late
-      source = daughter
+  reassigned = _reverse_incoming(links, link)
+  for (k,other) in enumerate(links)
+    if other.source === parent && early < times[other.child.id] < late
+      reassigned[k] = Transmission(other.child, daughter)
     end
-    push!(reassigned, Transmission(child, source))
   end
   return proposed, reassigned
 end
 
-function apply_move(rng, ::ReverseTransmission, problem, draw, work)
+function apply_move(rng, move::ReverseTransmission, problem, draw, work)
   links = _joint_links(draw)
-  isempty(links) && return _infeasible(work, draw)
-  link = rand(rng, links)
+  link = _select_link(rng, draw.history, links, move.pair)
+  link === nothing && return _infeasible(work, draw)
   parent = link.source
   (parent === nothing || parent.id == 0) && return _infeasible(work, draw)
   episodes = (parent, link.child)
@@ -234,7 +351,7 @@ function apply_move(rng, ::ReverseTransmission, problem, draw, work)
   proposed === nothing && return _infeasible(work, draw)
   # Choosing the old parent as the new child undoes the proposal. Swapping
   # the two acquisition dates in acquisition-plus-offset coordinates has
-  # unit absolute Jacobian. The uniform acquisition count cancels.
+  # unit absolute Jacobian. Both selection rules use unchanged counts.
   return _accept_edit(rng, work, problem, draw, proposed, revised, 0.0)
 end
 

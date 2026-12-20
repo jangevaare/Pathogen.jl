@@ -1,15 +1,37 @@
+# A prior can have a well-defined scale and no finite second moment.
+# For such priors match the middle half of a Gaussian proposal to the
+# middle half of the prior. This changes only the proposal, never the prior.
+function _proposal_variance(d)
+  v = try
+    var(d)
+  catch err
+    err isa MethodError || rethrow()
+    NaN
+  end
+  0 < v < Inf && return Float64(v)
+  middle = try
+    quantile(d,0.75) - quantile(d,0.25)
+  catch err
+    err isa MethodError || rethrow()
+    NaN
+  end
+  v = (Float64(middle)/1.3489795003921634)^2
+  0 < v < Inf && return v
+  throw(ArgumentError("Specify a finite proposal covariance for this prior"))
+end
+
 function _initial_Σrp(mcmc::MCMC{S, M}) where {
                       S <: DiseaseStateSequence,
                       M <: AbstractILM}
   rp = mcmc.risk_priors
-  return Float64[i == j ? var(rp[i]) : 0.0 for i in 1:length(rp), j in 1:length(rp)]/(10 * length(rp))
+  return Float64[i == j ? _proposal_variance(rp[i]) : 0.0 for i in 1:length(rp), j in 1:length(rp)]/(10 * length(rp))
 end
 
 function _initial_Σsm(mcmc::MCMC{S, M}) where {
                       S <: DiseaseStateSequence,
                       M <: PhyloILM}
   smp = mcmc.substitution_model_prior
-  return Float64[i == j ? var(smp[i]) : 0.0 for i in 1:length(smp), j in 1:length(smp)]/(10 * length(smp))
+  return Float64[i == j ? _proposal_variance(smp[i]) : 0.0 for i in 1:length(smp), j in 1:length(smp)]/(10 * length(smp))
 end
 
 function Base.convert(::Type{Matrix{Float64}}, sm::AbstractVector{<:NucleicAcidSubstitutionModel})
@@ -83,24 +105,36 @@ function _chain_jobs(run, jobs, distributed, progress, steps, description)
   end
 end
 
-function _advance_chains!(run, rng, fit, n, distributed, progress)
+_run_recorded!(run, stream, mc, show, channel, ::Nothing) =
+  run(stream, mc, show, channel, nothing)
+
+function _advance_chains!(run, rng, fit, n, distributed, progress, recorder)
   chains = fit.markov_chains
   isempty(chains) && throw(ArgumentError("Call start! before iterate!"))
   n >= 0 || throw(ArgumentError("The number of sweeps must be nonnegative"))
   n == 0 && return fit
+  # Stage recorded chunks even in serial runs. A numerical answer can
+  # fail after earlier sweeps have completed. Install the new state and
+  # counters only after all requested answers have been computed.
+  jobs = distributed || recorder !== nothing ? _checkpoint.(chains) : chains
   if length(chains) == 1 && !distributed
-    mc = first(chains)
-    run(rng === nothing ? mc.chain_rng : rng, mc, progress, nothing)
-    return fit
+    mc = first(jobs)
+    result = _run_recorded!(run, rng === nothing ? mc.chain_rng : rng, mc, progress, nothing, recorder)
+    recorder === nothing && return fit
+    _append_chunk!(first(chains),mc)
+    return [last(result)]
   end
-  for mc in chains
+  for mc in jobs
     if mc.chain_rng === nothing
       mc.chain_rng = MersenneTwister(rand(rng, UInt64))
     end
   end
-  jobs = distributed ? _checkpoint.(chains) : chains
   chunks = _chain_jobs(jobs, distributed, progress, n, "MCMC progress") do mc, channel
-    run(mc.chain_rng, mc, false, channel)
+    _run_recorded!(run, mc.chain_rng, mc, false, channel, recorder)
+  end
+  if recorder !== nothing
+    foreach(_append_chunk!, chains, first.(chunks))
+    return last.(chunks)
   end
   distributed && foreach(_append_chunk!, chains, chunks)
   return fit
@@ -125,7 +159,8 @@ end
 function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
                      adapt_cov::Int=100, adapt_until::Int=typemax(Int),
                      regularization::Real=1e-6, progress::Bool=true,
-                     progress_channel=nothing, risk_update=nothing, save_every::Integer=1, extra_moves=(), kwargs...) where {S,M}
+                     progress_channel=nothing, risk_update=nothing, save_every::Integer=1,
+                     extra_moves=(), monitor=nothing, kwargs...) where {S,M}
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
   if σ isa SIRTimeGibbs && !(mcmc isa MCMC{SIR,<:TNILM})
     throw(ArgumentError("SIRTimeGibbs requires an SIR TN-ILM"))
@@ -146,7 +181,9 @@ function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
     proposal = _proposal_covariances(mc, initial, adapt_cov)
     state = _course_transition(rng, mc, mcmc, proposal..., σ; transmission_rate_cache=cache,
                                likelihood_workspace=work, risk_update=risk_update, kwargs...)
-    return _apply_course_moves(rng, mc, state, schedule)
+    result = _apply_course_moves(rng, mc, state, schedule)
+    monitor === nothing || monitor(first(result))
+    return result
   end
   adapt(refresh) = _adapt!(mc, initial, refresh, Float64(regularization), risk_update === nothing)
   return _sweeps!(transition, adapt, mc, n, save_every, adapt_cov, adapt_until, progress, progress_channel)
@@ -155,12 +192,12 @@ end
 _model_only(m::MCMC{<:DiseaseStateSequence}) = typeof(m)(m.problem, similar(m.markov_chains, 0))
 
 function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true,
-                      distributed::Bool=length(mcmc.markov_chains)>1, kwargs...)
+                      distributed::Bool=length(mcmc.markov_chains)>1, _recorder=nothing, kwargs...)
   model = _model_only(mcmc)
   options = (; kwargs...)
-  return _advance_chains!(rng, mcmc, n, distributed, progress) do stream, mc, show, channel
+  return _advance_chains!(rng, mcmc, n, distributed, progress, _recorder) do stream, mc, show, channel, monitor
     _run_chain!(stream, mc, model, n, initial, σ;
-                progress=show, progress_channel=channel, options...)
+                progress=show, progress_channel=channel, monitor=monitor, options...)
   end
 end
 
@@ -187,7 +224,9 @@ of graph date and transmission moves after the standard one-pass transition,
 before recording the state. For instance, pass `event_batches=0` and
 `extra_moves=(EventTimeGibbs(), LinkedShift(1.0))` to use those date moves
 in a TNILM. Case status and the observation law remain fixed. For exact
-ties, including zero latency, use the original batch proposals.
+ties, including zero latency, use the original batch proposals. At zero
+latency, each linked exposure and onset counts as one date when creating
+the shuffled batches.
 
 For PhyloILMs, `split_parameters=true` updates the substitution parameters
 and then the risk parameters in separate Metropolis steps. Rejection of

@@ -3,7 +3,8 @@
 
 Pair rate `recipient[i] * source[j]`. Each argument is an individual rate
 as in [`EpidemicModel`](@ref). The sum over eligible sources is computed
-once per interval when the full product applies.
+once per interval when the full product applies. The factors and each
+positive pair rate must be representable as finite nonzero Float64 values.
 """
 struct FactorizedRates{A,B}
   recipient::A
@@ -28,13 +29,20 @@ struct SourceRates{E,P,C}
 end
 SourceRates(external, pair; candidates=nothing) = SourceRates(external, pair, candidates)
 
+_sparse_pairs(x) = nothing
+_sparse_pairs(x::SparseMatrixCSC) = x
+
+_validate_pair(r, n) = nothing
+function _validate_pair(r::AbstractMatrix, n)
+  size(r) == (n, n) || throw(DimensionMismatch("Expected one pair rate per source and recipient"))
+end
+function _validate_pair(r::FactorizedRates, n)
+  _validate_rate(r.recipient, n)
+  _validate_rate(r.source, n)
+end
+
 function _validate_rate(r::SourceRates, n)
-  if r.pair isa AbstractMatrix
-    size(r.pair) == (n, n) || throw(DimensionMismatch("Expected one pair rate per source and recipient"))
-  elseif r.pair isa FactorizedRates
-    _validate_rate(r.pair.recipient, n)
-    _validate_rate(r.pair.source, n)
-  end
+  _validate_pair(r.pair, n)
   _validate_rate(r.external, n)
   if r.candidates !== nothing
     length(r.candidates) == n || throw(DimensionMismatch("Expected one candidate set per recipient"))
@@ -127,7 +135,7 @@ end
 
 function LikelihoodWorkspace(m::EpidemicModel)
   needs_indices(r) = r isa SourceRates && r.candidates === nothing &&
-                     !(r.pair isa Union{FactorizedRates,SparseMatrixCSC})
+                     !(r.pair isa FactorizedRates) && _sparse_pairs(r.pair) === nothing
   indices = any(needs_indices, values(m.rates)) ? Int[] : nothing
   return _workspace(DiseaseGraph, copy(m.initial), nothing, indices, _RateTable())
 end
@@ -143,6 +151,7 @@ _period(m, t) = 1 + searchsortedlast(m.changes, _time_key(t))
 function _checked_rate(x::Real)::Float64
   r = Float64(x)
   0.0 <= r < Inf || throw(DomainError(x, "Rates must be finite and nonnegative"))
+  iszero(r) && !iszero(x) && throw(DomainError(x, "Rate rounds to zero. Rescale the units."))
   return r
 end
 
@@ -153,29 +162,39 @@ _individual_rate(r, p, pop, i, states, period) = _checked_rate(r(p, pop, i, stat
 _pair_rate(w::AbstractMatrix, p, pop, i, j, states, period) = _checked_rate(w[j, i])
 _pair_rate(w, p, pop, i, j, states, period) = _checked_rate(w(p, pop, i, j, states, period))
 function _pair_rate(w::FactorizedRates, p, pop, i, j, states, period)
-  return _individual_rate(w.recipient, p, pop, i, states, period) *
-         _individual_rate(w.source, p, pop, j, states, period)
+  a = _individual_rate(w.recipient, p, pop, i, states, period)
+  b = _individual_rate(w.source, p, pop, j, states, period)
+  product = a*b
+  if iszero(product) && a > 0 && b > 0
+    throw(DomainError((a,b), "Pair rate rounds to zero. Rescale the units."))
+  end
+  return product
 end
+
+_add_individual_exit(total, r, p, pop, i, states, period, sign) =
+  _add_rate(total, sign * _individual_rate(r, p, pop, i, states, period))
+_add_pair_exit(total, w, p, pop, i, j, states, period, sign) =
+  _add_rate(total, sign * _pair_rate(w, p, pop, i, j, states, period))
 
 # For a difference of exit rates, keep external and pair terms separate.
 # Subtracting rounded hazards can erase a small change in exposure.
-function _add_exit(total, m, p, states, period, r, i, sign)
+function _add_exit(total, m, p, states, period, r, i, sign, indices=nothing)
   local_rate = r isa SourceRates ? r.external : r
-  value = _individual_rate(local_rate, p, m.population, i, states, period)
-  total = _add_rate(total, sign * value)
+  total = _add_individual_exit(total, local_rate, p, m.population, i, states, period, sign)
   r isa SourceRates || return total
-  for j in _candidates(r, i, states)
+  use_active = indices !== nothing && r.candidates === nothing && _sparse_pairs(r.pair) === nothing
+  for j in (use_active ? indices : _candidates(r, i, states))
     _eligible(m, states, i, j) || continue
-    w = _pair_rate(r.pair, p, m.population, i, j, states, period)
-    total = _add_rate(total, sign * w)
+    total = _add_pair_exit(total, r.pair, p, m.population, i, j, states, period, sign)
   end
   return total
 end
 
 function _candidates(r, i, states)
   r.candidates === nothing || return r.candidates[i]
-  if r.pair isa SparseMatrixCSC
-    return view(rowvals(r.pair), nzrange(r.pair, i))
+  matrix = _sparse_pairs(r.pair)
+  if matrix !== nothing
+    return view(rowvals(matrix), nzrange(matrix, i))
   end
   return eachindex(states)
 end
@@ -183,14 +202,16 @@ _eligible(m, states, i, j) = i != j && states[j] in m.graph.infectious
 
 _source_sum(r, m, p, states, period) = nothing
 function _source_sum(r::SourceRates{E,P,Nothing}, m, p, states, period) where {E,P<:FactorizedRates}
-  total = 0.0
+  total, smallest = 0.0, Inf
   for j in eachindex(states)
     if states[j] in m.graph.infectious
-      total += _individual_rate(r.pair.source, p, m.population, j, states, period)
+      w = _individual_rate(r.pair.source, p, m.population, j, states, period)
+      total += w
+      w > 0 && (smallest = min(smallest,w))
     end
   end
   # Individual products can remain finite even if the unscaled sum overflows.
-  return isfinite(total) ? total : nothing
+  return isfinite(total) ? (total,smallest) : nothing
 end
 
 _hazard(r, m, p, i, states, period, mass, indices) = _individual_rate(r, p, m.population, i, states, period)
@@ -199,8 +220,12 @@ function _hazard(r::SourceRates, m, p, i, states, period, mass, indices)
   value = _individual_rate(r.external, p, pop, i, states, period)
   if mass !== nothing && !(states[i] in m.graph.infectious)
     recipient = _individual_rate(r.pair.recipient, p, pop, i, states, period)
-    (iszero(mass) || iszero(recipient)) && return value
-    pooled = recipient * mass
+    total, smallest = mass
+    (iszero(total) || iszero(recipient)) && return value
+    # A large contributor can mask an unrepresentable positive pair.
+    recipient * smallest > 0 ||
+      throw(DomainError((recipient,smallest), "Pair rate rounds to zero. Rescale the units."))
+    pooled = recipient * total
     combined = value + pooled
     # Rounding the source sum first can cause overflow when external
     # pressure is added, or hide underflow of individual pair rates.
@@ -209,7 +234,7 @@ function _hazard(r::SourceRates, m, p, i, states, period, mass, indices)
       return combined
     end
   end
-  if indices !== nothing && r.candidates === nothing && !(r.pair isa SparseMatrixCSC)
+  if indices !== nothing && r.candidates === nothing && _sparse_pairs(r.pair) === nothing
     for j in indices
       j == i && continue
       value += _pair_rate(r.pair, p, pop, i, j, states, period)
@@ -275,15 +300,32 @@ function _rates!(work, m, p, period, person=0)
 end
 
 """
-    LocalRate(f)
+    LocalRate(f; parameters=nothing, states=true, period=true, cache=0)
 
-Declare the state dependencies of a rate callback to enable incremental
-updates. An individual rate may read `states[i]`. A pair rate may also
-read `states[j]`. Parameters, population data and the declared period
-may be used freely. Use a bare function if other people's states matter.
+An individual rate reads at most `states[i]`. A pair rate can also read
+`states[j]`. Use a bare callback for dependencies on other people.
+
+For a reusable feature, list the parameters it reads, e.g.
+`LocalRate(kernel; parameters=(:range,), states=false, period=false, cache=4096)`.
+The callback receives only the listed parameters. Specify `parameters=()`
+for fixed inputs. Disabled arguments are passed as `nothing`. Without a
+declaration the original callback signature and arguments are unchanged.
+
+A positive `cache` bounds the number of stored values per rate, per chain.
+The key includes the roster indices, declared parameters, endpoint states
+and period. The population and captured data must stay fixed during a run.
+Simulation, incremental replay and each call to `iterate!` start with fresh
+caches. Full `replay` evaluates the unmodified function for comparison.
 """
 struct LocalRate{F}
   f::F
+  function LocalRate(f; parameters=nothing, states::Bool=true, period::Bool=true, cache::Integer=0)
+    if parameters === nothing && states && period && cache == 0
+      return new{typeof(f)}(f)
+    end
+    g = _declared_rate(f, parameters, states, period, cache)
+    return new{typeof(g)}(g)
+  end
 end
 (r::LocalRate)(args...) = r.f(args...)
 

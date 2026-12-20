@@ -1,5 +1,8 @@
 # Choosing MCMC moves
 
+Use [questions and pilot comparisons](estimation.md) to choose a schedule
+from the model and the estimates you need, or build one directly.
+
 A sweep runs the moves in the `moves` tuple in order. Each move must preserve
 the fitted distribution. A single `ConditionalPath()` or `ResamplePath()`
 attempts one randomly selected hidden person's trajectory. Repeat path moves
@@ -67,6 +70,21 @@ A stable average date can conceal chains that never change order.
 
 ## Coordinate dates and transmission links
 
+- `PairTimeMove(:translate)` moves the beginnings of two episodes together,
+  including any latent periods through first infectiousness. In
+  `PairTimeMove(:gap; width=0.5)` the two dates move in opposite directions
+  by up to half a time unit each. They can switch order. By default the pair
+  is selected from hidden acquisitions. With `linked=true`, select a
+  transmission and keep the two episodes linked in their new order. The
+  acceptance ratio uses both displacement intervals. A TNILM redraws
+  other parents and corrects for the probability of the selected link.
+  In a PhyloILM, changing unrelated parents could break many genetic
+  matches. When the dates cross, G → A → B becomes G → B → A. All
+  outside links stay fixed, including any children of A. Choosing the
+  new link B → A undoes the change with the same selection probability.
+  The full source and genetic scores enter the ratio. A child infected
+  before its proposed parent became infectious makes the proposal fail.
+  Keep a separate source update to allow the pair to unlink.
 - `LinkedShift(width)` selects an acquisition and translates its episode path
   and its parent's by the same displacement. Both episodes must have
   acquisitions during follow-up and belong to hidden people. Each episode path
@@ -96,12 +114,37 @@ A stable average date can conceal chains that never change order.
   shift interval lengths when dates move. An edit with zero reverse support is
   rejected.
 
-For linked shifts and timed subtree moves, both displacements must lie
-strictly inside their proposal intervals. If a supplied date is exactly on
+When a particular comparison matters, you can add
+`ReverseTransmission(pair=(22,83))` or
+`PairTimeMove(:translate; linked=true, pair=(22,83))`.
+Select the people before fitting. Each attempt chooses one acquisition
+per person uniformly. Both counts stay the same in the reverse move,
+even for recurrent disease. A missing episode or a required link that
+is absent leaves the state unchanged. Choosing repeatedly until a link
+is found would change the proposal probability. Keep other moves for
+the rest of the outbreak and for creating or removing links.
+A reversal must recover the original dates when applied twice. A proposal
+that loses a short interval through rounding is rejected.
+
+For paired dates, linked shifts and timed subtree moves, both starting points
+and both displacements must lie strictly inside their proposal intervals.
+A shift that rounds onto a boundary is rejected. If a supplied date is exactly on
 a window boundary, use an individual time move to draw an interior date
 before translating the group. Exact pins stay fixed.
 
-These three moves use the full Metropolis–Hastings target in a TNILM or
+A computer stores a date as the nearest floating-point number. Two
+dates a few hours apart can have different precision. A group shift
+draws an independent uniform offset inside each date's rounding interval,
+translates the resulting points and checks the inverse with the
+destination offsets. Under the continuous approximation, the probability
+mass of a stored date is its density times the interval width. The
+uniform offset contributes the reciprocal width. These factors cancel
+and translation preserves volume. A failed round trip or a collapsed
+gap leads to rejection. For very large calendar dates, work in time
+since a nearby origin. An individual move can also help if a rounding
+interval is too small to represent, as at time zero.
+
+These moves use the full Metropolis–Hastings target in a TNILM or
 PhyloILM. A genetic edit keeps sample collection dates and derives their
 episode associations and the sequence likelihood from the proposed paths and
 links. A subtree of transmission episodes can span several branches of the

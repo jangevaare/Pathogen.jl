@@ -22,6 +22,12 @@ Each chain stores `HistoryDraw` values. For one-pass courses the date
 columns and sparse network provide the storage. The same `draw.history`,
 `draw.sources` and `draw.score` accessors work in either case.
 
+For one-pass fits, `start!(fit, 4)` used to log an error and keep any
+successful starts. The same call now adds all four chains or throws
+`Pathogen.StartExhausted`. This prevents a summary from silently using
+fewer chains than requested. Existing chains stay intact. Check the
+bounds, possible sources and rates before increasing `attempts`.
+
 Row one is initialization. With every sweep retained, `burnin=b+1`
 discards the first row and `b` warmup sweeps. With `save_every=k` and
 `k > 0`, discard `1 + fld(b,k)` rows if the interval stays constant.
@@ -163,7 +169,10 @@ preserved. Initial removed flags now apply to the correct person.
 
 An exact zero latency in `EventExtents{SEI}` or `EventExtents{SEIR}`
 makes exposure and onset a single date. The batch proposal shifts them
-together, unless onset is pinned or exposure happened before entry.
+together, unless onset is pinned or exposure happened before entry. The
+two dates enter the shuffle as one item. With several batches, each sweep
+now proposes this shared date once even if the original event columns
+would have fallen in separate batches. Seeded draws can therefore change.
 
 For a one-pass simulation, `simulate!(sim; tmax=10.0, nmax=50)` stops at
 time 10 or at 50 cumulative jumps. Use a larger limit to continue.

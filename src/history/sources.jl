@@ -89,15 +89,18 @@ function source_probabilities(m::EpidemicModel, h::History, p=NamedTuple())
   return probabilities
 end
 
-function _draw_sources(rng, m, h, p, retained=nothing)
+function _try_draw_sources(rng, m, h, p, retained=nothing)
   fixed = retained === nothing ? nothing : Dict(l.child => l.source for l in retained)
+  fixed === nothing || length(fixed) == length(retained) || return nothing
   links = Transmission[]
-  term = 0.0
+  term, retained_term = 0.0, 0.0
   supported = _each_source(m, h, p) do child, logs
     if fixed !== nothing && haskey(fixed, child)
-      k = findfirst(pair -> first(pair) === fixed[child], logs)
+      source = pop!(fixed, child)
+      k = findfirst(pair -> first(pair) === source, logs)
       k === nothing && return false
       selected = logs[k]
+      retained_term += last(selected)
     else
       selected = _draw_origin(rng, logs)
     end
@@ -105,8 +108,14 @@ function _draw_sources(rng, m, h, p, retained=nothing)
     term += last(selected)
     return true
   end
-  supported || throw(ArgumentError("No supported source for an acquisition"))
-  return links, term
+  supported && (fixed === nothing || isempty(fixed)) || return nothing
+  return (links=links, term=term, retained_term=retained_term)
+end
+
+function _draw_sources(rng, m, h, p, retained=nothing)
+  result = _try_draw_sources(rng, m, h, p, retained)
+  result === nothing && throw(ArgumentError("No supported source for an acquisition"))
+  return result.links, result.term
 end
 
 """

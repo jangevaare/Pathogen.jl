@@ -99,7 +99,7 @@ function _outgoing(total, row, m, p, states, period, i, k, r)
   from = m.graph.transitions[k].from
   for j in _recipients(row, states, i)
     j != i && states[j] === from || continue
-    total = _add_rate(total, _pair_rate(r.pair, p, m.population, j, i, states, period))
+    total = _add_pair_exit(total, r.pair, p, m.population, j, i, states, period, 1.0)
   end
   return total
 end
@@ -142,7 +142,7 @@ function _focal_rates!(states, m, p, i, period, reverse)
   return rates, exit, other_exit
 end
 
-function _trajectory_rates!(work, m, p, i, period, include_others)
+function _trajectory_rates!(work, m, p, i, period, include_others; check_difference=nothing)
   if !include_others
     return _focal_rates!(work.states, m, p, i, period, nothing)
   end
@@ -166,7 +166,9 @@ function _trajectory_rates!(work, m, p, i, period, include_others)
         exits[s] = _add_exit(_RateSum(), m, p, states, period, r, j, 1.0)
       end
       for s in eachindex(totals)
-        totals[s] = _add_rate(totals[s], _log_difference(exits[s], first(exits)))
+        difference = _log_difference(exits[s], first(exits))
+        check_difference === nothing || check_difference(difference)
+        totals[s] = _add_rate(totals[s], difference)
       end
     end
   end
@@ -211,9 +213,10 @@ function _uniformization(g, rates, exit, extras=0, duration=1.0)
   return omega, _PathKernel(edges, hold)
 end
 
+const _GRID_CAPACITY = "Conditional path grid exceeds max_grid. Check rates and time units, or increase max_grid."
+_grid_capacity_error(err) = err isa ArgumentError && err.msg == _GRID_CAPACITY
 function _check_grid(needed, available)
-  needed <= available || throw(ArgumentError(
-    "Conditional path grid exceeds max_grid. Check rates and time units, or increase max_grid."))
+  needed <= available || throw(ArgumentError(_GRID_CAPACITY))
 end
 
 function _path_grid!(rng, grid, start, stop, rate, extras, available)

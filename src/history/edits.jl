@@ -14,8 +14,7 @@ function _changed_exits(total, m, p, states, different, period, from, r, reverse
     states[j] in m.graph.infectious || continue
     for i in _recipients(reverse, states, j)
       states[i] === from && !(i in different) || continue
-      w = _pair_rate(r.pair, p, m.population, i, j, states, period)
-      total = _add_rate(total, sign * w)
+      total = _add_pair_exit(total, r.pair, p, m.population, i, j, states, period, sign)
     end
   end
   return total
@@ -43,12 +42,10 @@ function _incident_pairs(total, m, p, states, different, period, from, r, j, sig
   for i in different
     if receives && states[i] in m.graph.infectious &&
        (r.candidates === nothing || i in r.candidates[j])
-      w = _pair_rate(r.pair, p, m.population, j, i, states, period)
-      total = _add_rate(total, sign * w)
+      total = _add_pair_exit(total, r.pair, p, m.population, j, i, states, period, sign)
     end
     if sends && states[i] === from && (r.candidates === nothing || j in r.candidates[i])
-      w = _pair_rate(r.pair, p, m.population, i, j, states, period)
-      total = _add_rate(total, sign * w)
+      total = _add_pair_exit(total, r.pair, p, m.population, i, j, states, period, sign)
     end
   end
   return total
@@ -63,15 +60,17 @@ function _incident_difference(total, m, p, left, right, different, period, j, si
   return total
 end
 
-function _edited_jump!(m, p, states, event, period)
+function _edited_rate!(m, p, states, event, period)
   i = event.individual
   edge = transition(m.graph, event.transition)
-  states[i] === edge.from || return -Inf
+  states[i] === edge.from || return 0.0
   r = getproperty(m.rates, event.transition)
   rate = _hazard(r, m, p, i, states, period, nothing, nothing)
   states[i] = edge.to
-  return log(rate)
+  return rate
 end
+
+_edited_jump!(m, p, states, e, period) = log(_edited_rate!(m, p, states, e, period))
 
 function _mark_difference!(different, left, right, i)
   if left[i] === right[i]
@@ -81,12 +80,25 @@ function _mark_difference!(different, left, right, i)
   end
 end
 
-function _edit_delta(m, p, current, proposed, table, edited)
+# Conditioning on the first jump cancels its total hazard only if both
+# histories start scoring at the same time. The last jump ends exposure.
+function _same_scoring_window(m, old, new)
+  m.conditioning === :fixed && return true
+  return !isempty(old.events) && !isempty(new.events) &&
+         first(old.events).time == first(new.events).time &&
+         last(old.events).time == last(new.events).time
+end
+
+# In coefficient mode a single monomial can have zero pressure even at
+# an observed jump. Save its raw value and return only the signed change
+# in the integral. In target mode, include the log jump ratio as usual.
+function _edit_delta(m, p, current, proposed, table, edited, record=nothing)
   old, new = current.events, proposed.events
   a = 1
   while a <= min(length(old), length(new)) && old[a] === new[a]
     a += 1
   end
+  record === nothing || copyto!(record.new, 1, record.old, 1, a-1)
   a > max(length(old), length(new)) && return 0.0
   last_old, last_new = length(old), length(new)
   while min(last_old, last_new) >= a && old[last_old] === new[last_new]
@@ -106,11 +118,12 @@ function _edit_delta(m, p, current, proposed, table, edited)
   delta = _RateSum()
   slope = _RateSum()
   updates = 0
-  while time < m.window[2]
+  stop = m.conditioning === :legacy ? last(old).time : m.window[2]
+  while time < stop
     t_old = a > length(old) ? Inf : old[a].time
     t_new = b > length(new) ? Inf : new[b].time
     change = _next_change(m, period)
-    boundary = min(t_old, t_new, change, m.window[2])
+    boundary = min(t_old, t_new, change, stop)
     if !isempty(different)
       delta = _exposure_difference(delta, slope.main, -slope.residual, boundary - time)
     end
@@ -122,18 +135,25 @@ function _edit_delta(m, p, current, proposed, table, edited)
       e = old[a]
       j = e.individual
       previous = _value(slope)
-      track = !isempty(different) && change != time && updates < 32
+      # The last jump still needs its rate, but no exits after follow-up.
+      track = time < stop && !isempty(different) && change != time && updates < 32
       if track
         slope = _incident_difference(slope, m, p, left, right, different, period, j, -1.0)
       end
       # Local exits cancel. A shared acquisition may have different
       # incoming pressure even though the person makes the same jump.
       if !isempty(different) && getproperty(m.rates, e.transition) isa SourceRates
-        before = _edited_jump!(m, p, left, e, period)
-        after = _edited_jump!(m, p, right, e, period)
-        isfinite(after) || return -Inf
-        delta = _add_rate(delta, after - before)
+        if record === nothing
+          before = _edited_jump!(m, p, left, e, period)
+          after = _edited_jump!(m, p, right, e, period)
+          isfinite(after) || return -Inf
+          delta = _add_rate(delta, after - before)
+        else
+          left[j] = transition(m.graph, e.transition).to
+          record.new[b] = _edited_rate!(m, p, right, e, period)
+        end
       else
+        record === nothing || (record.new[b] = record.old[a])
         left[j] = right[j] = transition(m.graph, e.transition).to
       end
       if track
@@ -147,26 +167,37 @@ function _edit_delta(m, p, current, proposed, table, edited)
       if t_old == time
         event = old[a]
         push!(edited, event.individual)
-        delta = _add_rate(delta, -_edited_jump!(m, p, left, event, period))
+        if record === nothing
+          delta = _add_rate(delta, -_edited_jump!(m, p, left, event, period))
+        else
+          left[event.individual] = transition(m.graph, event.transition).to
+        end
         _mark_difference!(different, left, right, event.individual)
         a += 1
       end
       if t_new == time
         event = new[b]
         push!(edited, event.individual)
-        jump = _edited_jump!(m, p, right, event, period)
-        isfinite(jump) || return -Inf
-        delta = _add_rate(delta, jump)
+        if record === nothing
+          jump = _edited_jump!(m, p, right, event, period)
+          isfinite(jump) || return -Inf
+          delta = _add_rate(delta, jump)
+        else
+          record.new[b] = _edited_rate!(m, p, right, event, period)
+        end
         _mark_difference!(different, left, right, event.individual)
         b += 1
       end
     end
     if isempty(different)
       a > last_old && b > last_new && break
-    elseif refresh && time < m.window[2]
+    elseif refresh && time < stop
       slope = _exit_difference(m, p, left, right, different, period, table)
       updates = 0
     end
+  end
+  if record !== nothing && b <= length(new)
+    copyto!(record.new, b, record.old, a, length(new)-b+1)
   end
   return _value(delta)
 end
@@ -281,7 +312,7 @@ function _edit_score!(work, problem, draw, h)
   m, p = problem.model, draw.parameters
   # A very large common survival cost can obscure a change even in
   # a compensated sum. Full replay can difference these paths exactly.
-  if m.conditioning === :fixed && h.ties === :reject && draw.history.ties === :reject &&
+  if _same_scoring_window(m, draw.history, h) && h.ties === :reject && draw.history.ties === :reject &&
      !_wide_replay(draw.score.epidemic)
     table = _configure!(work.updates, m)
     if table !== nothing

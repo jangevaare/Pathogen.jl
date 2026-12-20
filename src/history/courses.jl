@@ -38,7 +38,8 @@ function History(events::Events{S}, window=nothing) where S
   if window === nothing
     first_time = isempty(jumps) ? 0.0 : minimum(e -> e.time, jumps)
     last_time = isempty(jumps) ? 0.0 : maximum(e -> e.time, jumps)
-    return History(DiseaseGraph(S), initial, (prevfloat(first_time), last_time), jumps; ties=:course)
+    return History(DiseaseGraph(S), initial, (prevfloat(first_time), last_time), jumps;
+                   ties=:course, inferred_window=true)
   end
   return History(DiseaseGraph(S), initial, window, jumps)
 end

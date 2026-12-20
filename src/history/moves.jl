@@ -22,6 +22,9 @@ and `adapt_cov` in [`iterate!`](@ref).
 
 Alternatively, supply a callback `update(rng, logdensity, current)` that
 leaves the block conditional invariant. The vector follows block order.
+The sampler reuses exposure totals across probes of declared
+[`RateFormula`](@ref) variables. It rebuilds the affected terms after
+an accepted path edit and replays changes to other rate inputs.
 """
 struct UpdateParameters{F,B,C}
   update::F
@@ -103,12 +106,16 @@ end
 # conditional redraw of links. A Gibbs step can draw the current state.
 function _outcome(work, state, outcome)
   work.outcome = outcome
+  _finish_genetic_proposal!(work.genetics, outcome === :accepted)
   return state
 end
 _accepted(work, state) = _outcome(work, state, :accepted)
 _rejected(work, state) = _outcome(work, state, :rejected)
 _infeasible(work, state) = _outcome(work, state, :infeasible)
-_move_kind(move, problem) = :mh
+# A user extension returns a complete state. That alone cannot tell us
+# whether it attempted a Metropolis proposal, accepted one or drew directly.
+_move_kind(move, problem) = :callback
+_move_kind(::Union{ResamplePath,ShiftEventTime}, problem) = :mh
 _move_kind(::ResampleSources, problem) = :gibbs
 _move_kind(move::WithSources, problem) = _move_kind(move.move, problem)
 _move_kind(move::UpdateParameters, problem) = move.update === nothing ? :mh : :callback
@@ -130,7 +137,8 @@ function _joint_edit(work, problem, draw, h, links)
   change = _propose_edit(work, problem, draw, h)
   change === nothing && return nothing
   p = draw.parameters
-  joint = _joint_score(problem.model, h, p, links, change.score)
+  m = problem.model
+  joint = _joint_score(m, h, p, links, change.score, _genetic_cache(work, m, draw))
   isfinite(sum(joint)) || return nothing
   ratio = (change.epidemic + change.observation) +
           (joint.source - draw.score.source) + (joint.genetic - draw.score.genetic)
@@ -168,7 +176,7 @@ function _path_accept(rng, work, problem, draw, proposed, logcorrection; conditi
   correction = logcorrection isa Real ? logcorrection : logcorrection()
   isfinite(correction) || return _infeasible(work, _restore(rng, m, draw))
   if m isa EpidemicModel{PhyloILM}
-    candidate = _complete(rng, m, proposed, p, score)
+    candidate = _complete(rng, m, proposed, p, score, _genetic_cache(work, m, draw))
     isfinite(sum(candidate.score)) || return _infeasible(work, draw)
     score = candidate.score
   end
@@ -195,6 +203,8 @@ built-in moves. Treat problem and draw as read-only. Workspace contents
 may be overwritten and are never part of the accepted state. Return a
 supported state with a fresh score and, in a TN-ILM, all source links.
 Preserve fixed paths and any explicit jump bound on hidden paths.
+[`move_diagnostics`](@ref) reports extensions as callbacks, counting
+attempts and actual changes without inferring a Metropolis acceptance rate.
 """
 function apply_move(rng, ::ResamplePath, problem, draw, work)
   problem.model.conditioning === :fixed ||
@@ -215,10 +225,11 @@ end
 
 function _parameter_score(work, problem, draw, q)
   h = draw.history
-  score = _candidate(work, problem, h, q)
+  score = _reuse_candidate(work, problem, draw, q)
   score === nothing && return nothing
   if problem.model isa EpidemicModel{PhyloILM}
-    score = _joint_score(problem.model, h, q, draw.sources, score)
+    m = problem.model
+    score = _joint_score(m, h, q, draw.sources, score, _genetic_cache(work, m, draw))
     isfinite(sum(score)) || return nothing
   end
   return score
@@ -309,7 +320,11 @@ end
 function apply_move(rng, ::ResampleSources, problem, draw, work)
   draw.sources === nothing && throw(ArgumentError("ResampleSources requires TNILM or PhyloILM"))
   m = problem.model
-  state = m isa EpidemicModel{PhyloILM} ? _resample_parent(rng, m, draw) : _restore(rng, m, draw)
+  state = if m isa EpidemicModel{PhyloILM}
+    _resample_parent(rng, m, draw, _genetic_cache(work, m, draw))
+  else
+    _restore(rng, m, draw)
+  end
   return _accepted(work, state)
 end
 
@@ -335,6 +350,7 @@ sources if needed. This symmetric move can change case order while
 preserving the population's unordered event times.
 """
 struct SwapPaths end
+_move_kind(::SwapPaths, problem) = :mh
 
 function _exchange(h, i, j)
   (i == j || h.initial[i] != h.initial[j]) && return nothing
@@ -346,7 +362,7 @@ function _exchange(h, i, j)
       events[k] = Event(e.id, who == i ? j : i, e.transition, e.time)
     end
   end
-  return History(h.graph, h.initial, h.window, events; ties=h.ties)
+  return _with_events(h, events)
 end
 
 function apply_move(rng, ::SwapPaths, problem, draw, work)

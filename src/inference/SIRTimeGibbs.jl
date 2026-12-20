@@ -96,9 +96,11 @@ end
 # Thus only the integrated total hazard from the first to the last finite
 # event varies. Its negative is piecewise linear in a date displacement.
 
+const _SIR_RATE_ERROR = "SIR time updates need finite nonnegative rates"
+
 function _sir_rate(x)
   x = Float64(x)
-  isfinite(x) && x >= 0 || throw(ArgumentError("SIR time updates need finite nonnegative rates"))
+  isfinite(x) && x >= 0 || throw(ArgumentError(_SIR_RATE_ERROR))
   return x
 end
 

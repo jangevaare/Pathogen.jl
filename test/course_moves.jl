@@ -12,7 +12,8 @@ Pathogen.apply_move(rng, ::InterruptReportMove, problem, draw, work) = error("In
     start!(StableRNG(215), fit; attempts=25)
     chain = first(fit.markov_chains)
     before = copy(first(chain.events))
-    linked = (LinkedShift(0.15), ReverseTransmission(), SubtreeMove(width=0.1))
+    linked = (LinkedShift(0.15), PairTimeMove(:gap;linked=true),
+              ReverseTransmission(), SubtreeMove(width=0.1))
     moves = family === ILM ? (EventTimeGibbs(), map(WithSources, linked)...) :
             (EventTimeGibbs(), linked..., ResampleSources())
     options = family === PhyloILM ? (split_parameters=true,) : NamedTuple()
@@ -22,6 +23,18 @@ Pathogen.apply_move(rng, ::InterruptReportMove, problem, draw, work) = error("In
     @test isequal(convert(Matrix{Float64}, before), convert(Matrix{Float64}, first(chain.events)))
     @test family === ILM ? chain.network_logprobabilities === nothing :
           sum(chain.network_logprobabilities) ≈ chain.current.score.source
+    if count(isfinite,obs.infection) >= 2
+      pair = sampling_plan(fit;strategy=:linked)
+      @test length(pair.options.extra_moves) == 3
+      @test (first(pair.options.extra_moves) isa WithSources) == (family === ILM)
+      iterate!(rng,fit,3,pair;progress=false)
+      iterate!(rng,fit,3,sampling_plan(fit;strategy=:paired);progress=false)
+      ids = findall(i -> states[i] === State_S && isfinite(obs.infection[i]),eachindex(states))
+      order = InferenceQuestion(:order,ids[1],ids[2])
+      focus = sampling_plan(fit,order;strategy=:focused)
+      @test length(focus.options.extra_moves) == 5
+      iterate!(rng,fit,3,focus;progress=false)
+    end
     # Resume with ordinary batch moves and check the restored source terms.
     iterate!(rng, fit, 2, 0.1; event_batches=1, progress=false)
     for draw in chain.draws
@@ -29,7 +42,7 @@ Pathogen.apply_move(rng, ::InterruptReportMove, problem, draw, work) = error("In
       @test isfinite(sum(ref)) && isapprox(draw.score, ref; atol=1e-9)
     end
     wrong = family === ILM ? LinkedShift() : WithSources(LinkedShift())
-    for move in (ResamplePath(), wrong, SIRTimeGibbs())
+    for move in (ResamplePath(), wrong, SIRTimeGibbs(), RateGibbs(:beta), RateScale(:beta))
       @test_throws ArgumentError iterate!(rng, fit, 1, 0.1; extra_moves=(move,), progress=false)
     end
     if family === TNILM

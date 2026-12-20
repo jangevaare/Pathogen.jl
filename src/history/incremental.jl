@@ -9,7 +9,7 @@ _has_local_rates(m) = all(_local_rate, values(m.rates))
 # Recover people whose acquisition hazards can change when j enters or
 # leaves an infectious state. A missing list means all recipients.
 function _reverse_support(r, n)
-  if !(r isa SourceRates) || (r.candidates === nothing && !(r.pair isa SparseMatrixCSC))
+  if !(r isa SourceRates) || (r.candidates === nothing && _sparse_pairs(r.pair) === nothing)
     return nothing
   end
   to = [Int[] for _ in 1:n]
@@ -61,6 +61,19 @@ end
 
 _slot(states, i, k) = length(states) * (k-1) + i
 
+# Store the rounded individual hazard and its residual. Otherwise a small
+# contribution can vanish in a large sum and stay lost when the largest
+# source departs. The public rate columns still contain ordinary floats.
+_renormalize(s::_RateSum) = _add_rate(_RateSum(s.main,0.0),s.residual)
+
+function _exit_sum(r, m, p, i, states, period, indices=nothing)
+  s = _renormalize(_add_exit(_RateSum(),m,p,states,period,r,i,1.0,indices))
+  isfinite(s.main) && return s
+  exact = _add_exit(zero(_ExactRate),m,p,states,period,r,i,1.0,indices)
+  main = _checked_rate(exact)
+  return _RateSum(main,Float64(exact - _ExactRate(main)))
+end
+
 function _fill_edge!(table, m, p, states, period, k, r, indices)
   n = length(states)
   from = m.graph.transitions[k].from
@@ -68,7 +81,7 @@ function _fill_edge!(table, m, p, states, period, k, r, indices)
   sources, recipients = _RateSum(), _RateSum()
   for i in 1:n
     slot = _slot(states, i, k)
-    value = 0.0
+    value, residual = 0.0, 0.0
     if r isa SourceRates && table.pooled[k]
       if states[i] in m.graph.infectious
         q = _individual_rate(r.pair.source, p, m.population, i, states, period)
@@ -79,8 +92,10 @@ function _fill_edge!(table, m, p, states, period, k, r, indices)
         value = _individual_rate(r.external, p, m.population, i, states, period)
       end
     elseif states[i] === from
-      value = _hazard(r, m, p, i, states, period, nothing, indices)
+      s = _exit_sum(r, m, p, i, states, period, indices)
+      value, residual = s.main, s.residual
     end
+    table.slot_residual[slot] = residual
     table.slots[slot] = table.slot_peak[slot] = value
     base = _add_rate(base, value)
   end
@@ -150,7 +165,8 @@ function _table_rate(table, m, p, states, period, i, k)
   return _checked_rate(value)
 end
 
-@inline function _set_slot!(table, slot, rate)
+@inline function _set_slot!(table, slot, rate, residual=0.0)
+  table.slot_residual[slot] = residual
   previous = table.slots[slot]
   table.slot_peak[slot] = rate
   rate == previous && return
@@ -231,8 +247,8 @@ function _update_edge!(table, m, p, states, period, k, r, j, was, now)
   # Each recipient can have multiple outgoing transitions. The moving
   # person's own exits are recalculated even in a noninfectious state.
   if was === from || now === from
-    value = now === from ? _hazard(r, m, p, j, states, period, nothing, nothing) : 0.0
-    _set_slot!(table, _slot(states, j, k), value)
+    s = now === from ? _exit_sum(r, m, p, j, states, period) : _RateSum()
+    _set_slot!(table, _slot(states, j, k), s.main, s.residual)
   end
   r isa SourceRates || return nothing
   before, after = was in m.graph.infectious, now in m.graph.infectious
@@ -261,13 +277,14 @@ function _change_exposure!(table, m, p, states, period, k, r, j, was, now,
   after = mode !== :depart
   removed, added = _RateSum(), _RateSum()
   active = table.active
-  slots, peaks = table.slots, table.slot_peak
+  slots, peaks, residuals = table.slots, table.slot_peak, table.slot_residual
   # Check the column once. The states lookup below checks each
   # recipient, including indices from sparse candidate lists.
   offset = (k - 1) * length(states)
   column = (offset + 1):(offset + length(states))
   checkbounds(slots, column)
   checkbounds(peaks, column)
+  checkbounds(residuals, column)
   for i in recipients
     i != j && states[i] === from || continue
     # A local callback can distinguish two infectious stages.
@@ -276,18 +293,22 @@ function _change_exposure!(table, m, p, states, period, k, r, j, was, now,
     old == new && continue
     slot = offset + i
     previous = @inbounds slots[slot]
-    remaining = previous - old
+    residue = @inbounds residuals[slot]
+    remaining = _add_rate(_RateSum(previous,residue), -old)
     peak = @inbounds peaks[slot]
-    combined = remaining + new
-    rebuild = !isfinite(combined) || (before && (_cancellation(peak, remaining) || remaining < 0))
-    value = if active == 0
+    combined = _renormalize(_add_rate(remaining,new))
+    rebuild = !isfinite(combined.main) ||
+              (before && (_cancellation(peak,_value(remaining)) || _value(remaining) < 0))
+    result = if active == 0
       # After the last departure no roundoff can support another infection.
-      _individual_rate(r.external, p, m.population, i, states, period)
+      _RateSum(_individual_rate(r.external, p, m.population, i, states, period), 0.0)
     elseif rebuild
-      _hazard(r, m, p, i, states, period, nothing, nothing)
+      _exit_sum(r, m, p, i, states, period)
     else
       combined
     end
+    value = result.main
+    @inbounds residuals[slot] = result.residual
     @inbounds slots[slot] = value
     @inbounds peaks[slot] = active == 0 || rebuild ? value : max(peak, value)
     removed = _add_rate(removed, previous)
@@ -323,12 +344,17 @@ end
 # Incremental replay has no dependency on previously accepted path scores.
 # Build anew at each period boundary and whenever parameters change.
 function _sweep_logdensity!(work, m, h, p, table; record=nothing, score=true)
+  if h isa History && m.conditioning === :legacy && isempty(h.events)
+    return 0.0
+  end
   _reset!(work, m)
   states = work.states
   time, stop = m.window
-  period = 1
-  _fill_table!(table, m, p, work, period)
   first_jump = m.conditioning === :legacy
+  # Legacy graph histories start with the rate at the first event.
+  # No hazard or survival in any preceding period enters the score.
+  period = first_jump && h isa History ? _period(m, first(h.events).time) : 1
+  _fill_table!(table, m, p, work, period)
   ll = 0.0
   for e in h
     if !(time < e.time <= stop)
@@ -355,6 +381,11 @@ function _sweep_logdensity!(work, m, h, p, table; record=nothing, score=true)
     end
     first_jump = false
     time = e.time
+    # The final event can leave the graph in a state whose outgoing
+    # rates have no role in this history. Keep tied predecessors intact.
+    if h isa History && (m.conditioning === :legacy || time == stop) && e.id == last(h.events).id
+      return ll
+    end
     _table_jump!(table, m, p, states, period, i, m.graph.transitions[k])
   end
   m.conditioning === :legacy && return ll

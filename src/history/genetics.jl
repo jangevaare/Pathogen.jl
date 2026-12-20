@@ -311,33 +311,50 @@ struct _BranchModel{M<:NASM} <: NASM
 end
 PhyloModels._π(b::_BranchModel) = PhyloModels._π(b.model)
 
+# Uniformization gives a sum of nonnegative terms. Even a symmetric
+# matrix exponential can lose tiny off-diagonals when it reconstructs
+# nearly equal eigenvalues.
+function _short_branch(q, scale, t)
+  step = one(q) + q ./ scale
+  elapsed = scale * t
+  term = total = one(q)
+  for k in 1:precision(eltype(step))
+    term = (elapsed / k) * (term * step)
+    next = total + term
+    next == total && return exp(-elapsed) * total
+    total = next
+  end
+  error("Invalid substitution generator for a short branch")
+end
+
 function PhyloModels.P(b::_BranchModel, t::Float64)
   p = P(b.model, t)
   iszero(t) && return one(p)
-  if b.model isa Union{JC69, K80, F81, F84, HKY85, TN93, GTR}
+  if _builtin_substitution(b.model)
     if all(i -> p[i,i] > 1 - sqrt(eps(Float64)), 1:4) || minimum(p) < 0.0
       q = Q(b.model)
       scale = -minimum(q)
       iszero(scale) && return one(p)
-      mean = scale * t
-      if mean <= 1e-4
-        # Uniformization gives a sum of nonnegative terms. Even a
-        # symmetric matrix exponential can lose tiny off-diagonals
-        # when it reconstructs nearly equal eigenvalues.
-        step = one(q) + q ./ scale
-        term = total = one(q)
-        for k in 1:32
-          term = (mean / k) * (term * step)
-          next = total + term
-          next == total && return exp(-mean) * total
-          total = next
-        end
-        error("Invalid substitution generator for a short branch")
-      end
+      scale * t <= 1e-4 && return _short_branch(q, scale, t)
       return typeof(p)(exp(Matrix(q) * t))
     end
   end
   return p
+end
+
+function _log_branch(b::_BranchModel, t)
+  p = P(b,t)
+  if t > 0 && minimum(p) < floatmin(Float64) && _builtin_substitution(b.model)
+    q = Q(b.model)
+    scale = -minimum(q)
+    if scale > 0 && scale*t <= 1e-4
+      # The branch probability itself can underflow. Widen only this
+      # four-state calculation, then return to ordinary log probabilities.
+      wide = _short_branch(Matrix{BigFloat}(q),BigFloat(scale),BigFloat(t))
+      return Float64.(log.(wide))
+    end
+  end
+  return log.(p)
 end
 
 function _logdot4(weights, values, j)
@@ -368,7 +385,7 @@ function _logspace_pruning!(work, model, frequencies)
     fill!(values, 0.0)
     for edge in edges
       branch = work.tree.branches[edge]
-      p = log.(P(model, branch.length))
+      p = _log_branch(model, branch.length)
       child = work.calculations[branch.target]
       for j in axes(values, 2), i in 1:4
         values[i, j] += _logdot4(view(p, i, :), child, j)
@@ -380,11 +397,57 @@ function _logspace_pruning!(work, model, frequencies)
   return sum(work.multiplicities[j] * _logdot4(prior, root, j) for j in axes(root, 2))
 end
 
-_sequence_loglikelihood(::Nothing, model, ::Nothing) = -Inf
+_sequence_loglikelihood(::Nothing, model, ::Nothing; matrix_bytes=_GENETIC_MATRIX_BYTES) = -Inf
 
-function _sequence_loglikelihood(tree, substitution, data)
+function _sequence_loglikelihood(tree, substitution, data; matrix_bytes=_GENETIC_MATRIX_BYTES)
   model = _BranchModel(substitution)
+  leaf = findfirst(node -> isempty(node.out), tree.nodes)
+  if leaf !== nothing && haskey(data, leaf)
+    nsites = length(data[leaf])
+    # Include one scratch column per site for versions of PhyloModels
+    # that store it. A single site sets the minimum working size.
+    width = max(1, div(matrix_bytes, 4 * sizeof(Float64) * (length(tree.nodes) + 1)))
+    if nsites > width
+      return _sequence_loglikelihood_batched(tree, model, data, nsites, width)
+    end
+  end
   work = PhyloModels.LikelihoodWorkspace(tree, data)
+  return _sequence_loglikelihood!(work, model, data)
+end
+
+function _sequence_loglikelihood_batched(tree, model, data::Dict{Int64,T}, nsites, width) where T
+  leaf_data = Dict{Int64,T}()
+  for (id, node) in tree.nodes
+    isempty(node.out) || continue
+    haskey(data, id) || error("Some leaves are missing sequence data")
+    length(data[id]) == nsites || throw(DimensionMismatch("Leaf sequences must have equal lengths"))
+    leaf_data[id] = data[id]
+  end
+  rows = BitMatrix[s.data for s in values(leaf_data)]
+  start, result = 1, 0.0
+  block = Dict{Int64,T}()
+  work = nothing
+  while start <= nsites
+    columns, counts, start = _pattern_block(rows, start, width)
+    n = length(columns)
+    if work === nothing || length(work.multiplicities) != n
+      block = Dict{Int64,T}(id => T(falses(4, n)) for id in keys(leaf_data))
+      work = PhyloModels.LikelihoodWorkspace(tree, block; compress=false)
+    end
+    for (id, sequence) in block
+      source = leaf_data[id].data
+      for j in 1:n, k in 1:4
+        sequence.data[k, j] = source[k, columns[j]]
+      end
+    end
+    # Both ordinary pruning and the log-space retry use these counts.
+    copyto!(work.multiplicities, counts)
+    result += _sequence_loglikelihood!(work, model, block)
+  end
+  return result
+end
+
+function _sequence_loglikelihood!(work, model, data)
   score = PhyloModels.loglikelihood!(work, model, data)
   # A long alignment can have a very negative total even when every
   # individual site is represented accurately. Check pattern by pattern.
@@ -398,19 +461,47 @@ function _sequence_loglikelihood(tree, substitution, data)
   return score
 end
 
-function _genetic_score(m, h, p, links)
+function _genetic_score(m, h, p, links, cache=nothing)
+  _start_genetic_proposal!(cache)
   g = m.genetics
   isempty(g.samples) && throw(ArgumentError("PhyloILM requires sequence observations for scoring"))
   trees = _genealogy(h, links, g.samples, g.root)
   trees === nothing && return -Inf
   model = _substitution(g.substitution, p)
   model === nothing && return -Inf
+  return _forest_genetic_score(trees, model, g.sequences, cache)
+end
+
+function _course_genetic_score!(cache, part, model, sequences)
+  _start_genetic_proposal!(cache)
+  part === nothing && return -Inf
+  return _forest_genetic_score((part,), model, sequences, cache)
+end
+
+function _forest_genetic_score(trees, model, sequences, cache)
+  if cache !== nothing && _cacheable_substitution(model)
+    return _partial_genetic_score!(cache, trees, model, sequences)
+  end
   result = 0.0
   for part in trees
-    leaves = _leaf_sequences(part, g.sequences)
+    leaves = _leaf_sequences(part, sequences)
     result += _sequence_loglikelihood(part.tree, model, leaves)
   end
   return result
+end
+
+_genetic_cache(work, m, draw) = nothing
+function _genetic_cache(work, m::EpidemicModel{PhyloILM}, draw)
+  if work.genetics === nothing
+    cache = work.genetics = _GeneticCache()
+    # Start with the accepted forest when the substitution is fixed. A
+    # callback will be evaluated at its usual proposal and replay sites.
+    if _cacheable_substitution(m.genetics.substitution)
+      _genetic_score(m, draw.history, draw.parameters, draw.sources, cache)
+      _finish_genetic_proposal!(cache, true)
+    end
+  end
+  return work.genetics
 end
 
 # PhyloModels 0.4 simulates using columns of P. Its pruning recursion uses
@@ -475,14 +566,21 @@ observe(sim::Simulation{DiseaseGraph}, samples::AbstractVector{SequenceSample}; 
 
 # At fixed dates and parameters, all other source probabilities cancel
 # between candidate parents. The genetic score need not factor by child.
-function _genetic_source_logs(m, h, p, links, child, logs)
+function _genetic_source_logs(m, h, p, links, child, logs, cache=nothing)
   proposed = copy(links)
   index = findfirst(l -> l.child == child, links)
   index === nothing && throw(ArgumentError("Missing source for $child"))
   terms = similar(logs)
+  # A standalone posterior query has no sampler workspace. Keep one
+  # local reference forest for all alternatives to this parent, without
+  # changing the accepted cache of a running chain.
+  private = cache === nothing && length(logs) > 1
+  private && (cache = _GeneticCache())
   for (k, (source, weight)) in enumerate(logs)
     proposed[index] = Transmission(child, source)
-    terms[k] = _SourceLog(source, weight + _genetic_score(m, h, p, proposed))
+    score = _genetic_score(m, h, p, proposed, cache)
+    terms[k] = _SourceLog(source, weight + score)
+    private && _finish_genetic_proposal!(cache,isfinite(score))
   end
   peak = maximum(last, terms)
   isfinite(peak) || throw(ArgumentError("No parent compatible with the sequences for $child"))
@@ -505,12 +603,14 @@ different rows would generally change the joint distribution.
 function source_probabilities(m::EpidemicModel{PhyloILM}, h::History, p=NamedTuple();
                               sources=nothing)
   _check_history(m, h)
+  cache = _GeneticCache()
   sources isa AbstractVector{Transmission} && isfinite(_source_score(m, h, p, sources)) &&
-    isfinite(_genetic_score(m, h, p, sources)) ||
+    isfinite(_genetic_score(m, h, p, sources, cache)) ||
     throw(ArgumentError("Supply supported episode links in sources"))
+  _finish_genetic_proposal!(cache,true)
   probabilities = Dict{EpisodeID,_SourceWeights}()
   _each_source(m, h, p) do child, logs
-    terms = _genetic_source_logs(m, h, p, sources, child, logs)
+    terms = _genetic_source_logs(m, h, p, sources, child, logs, cache)
     probabilities[child] = _SourceWeights(source => exp(value) for (source, value) in terms)
     return true
   end
@@ -519,7 +619,7 @@ end
 
 # Random-scan Gibbs. The uniform choice of child is independent of the
 # parent assignments. Redraw a single parent and keep every other edge.
-function _resample_parent(rng, m, draw)
+function _resample_parent(rng, m, draw, cache=nothing)
   isempty(draw.sources) && return draw
   h, p = draw.history, draw.parameters
   k = rand(rng, eachindex(draw.sources))
@@ -534,14 +634,17 @@ function _resample_parent(rng, m, draw)
   links = copy(draw.sources)
   _each_source(m, h, p, request) do episode, logs
     length(logs) == 1 && return true
-    terms = _genetic_source_logs(m, h, p, links, episode, logs)
+    terms = _genetic_source_logs(m, h, p, links, episode, logs, cache)
     index = sample(rng, eachindex(terms), Weights([exp(last(term)) for term in terms]))
     links[k] = Transmission(episode, first(terms[index]))
     return true
   end
-  links[k] == draw.sources[k] && return draw
+  if links[k] == draw.sources[k]
+    _finish_genetic_proposal!(cache, false)
+    return draw
+  end
   s = draw.score
   score = HistoryScore(s.epidemic, _source_score(m, h, p, links), s.observation,
-                       s.prior, _genetic_score(m, h, p, links))
+                       s.prior, _genetic_score(m, h, p, links, cache))
   return HistoryDraw(h, p, links, score)
 end

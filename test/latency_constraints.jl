@@ -18,6 +18,10 @@
     @test Pathogen._event_logproposal(broken, current, indices, 0.0, extents, obs) == -Inf
   end
   @test current.exposure == current.infection == [1.5]
+  @test Pathogen._date_order(copy(rng),current,extents) == [1]
+  mixed = Events{SEI}([-Inf,0.6,NaN],[0.9,0.6,NaN])
+  @test sort(Pathogen._date_order(copy(rng),mixed,extents)) == [2,4]
+  @test sort(Pathogen._date_order(copy(rng),mixed,EventExtents{SEI}(1.,1.))) == [2,4,5]
 
   # A known onset fixes both times. Someone exposed at entry has no
   # finite exposure date and can move onset alone.
@@ -87,6 +91,9 @@ end
     start!(rng, fit; attempts=1)
     iterate!(rng, fit, 12, 0.2; event_batches=2, adapt_cov=0, progress=false, options...)
     chain = first(fit.markov_chains)
+    steps = move_diagnostics(fit)
+    changes = steps.attempts[startswith.(steps.move,"Dates")]
+    @test changes == [12]
     @test first(chain.events).infection != last(chain.events).infection
     @test all(e -> e.exposure == e.infection && 1.0 <= e.infection[1] <= 2.0, chain.events)
     @test all(k -> sum(replay(fit, chain, k)) ≈ chain.log_posterior[k], eachindex(chain.events))

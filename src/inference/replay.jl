@@ -157,12 +157,13 @@ function _course_schedule(fit::MCMC{S,M}, mc, moves) where {S,M}
   for move in moves
     move isa WithSources && M !== ILM &&
       throw(ArgumentError("WithSources needs a conventional ILM"))
-    move isa Union{LinkedShift,ReverseTransmission,SubtreeMove,ResampleSources} && M === ILM &&
+    (move isa Union{LinkedShift,ReverseTransmission,SubtreeMove,ResampleSources} ||
+     move isa PairTimeMove && move.linked) && M === ILM &&
       throw(ArgumentError("This move needs retained links or WithSources"))
     inner = move isa WithSources ? move.move : move
     inner isa SIRTimeGibbs &&
       throw(ArgumentError("Use SIRTimeGibbs in place of the time standard deviation on a one-pass SIR fit"))
-    inner isa Union{ResamplePath,ConditionalPath,UpdateParameters} &&
+    inner isa Union{ResamplePath,ConditionalPath,UpdateParameters,RateScale,RateGibbs} &&
       throw(ArgumentError("Use extra_moves for dates and sources only. One-pass reports fix the case set."))
   end
   events = getfield(mc.current, :history)

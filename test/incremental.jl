@@ -143,6 +143,12 @@ end
   work = LikelihoodWorkspace(model)
   score = replay(model, h; workspace=work, incremental=true)
   @test isfinite(score.epidemic) && score ≈ replay(model, h)
+  # Legacy scoring stops at this jump. Give the post-jump state positive
+  # follow-up to exercise both its total and its survival contribution.
+  follow = EpidemicModel(ILM, SEIR, pop, model.initial, (-1e-308,1e-308), rates)
+  observed = History(follow.graph, follow.initial, follow.window, h.events)
+  check = replay(follow, observed; workspace=work, incremental=true)
+  @test isfinite(check.epidemic) && check ≈ replay(follow, observed)
   @test Pathogen._table_total(work.updates) == floatmax(Float64)
 
   unit = floatmax(Float64) - prevfloat(floatmax(Float64))
@@ -218,4 +224,25 @@ end
   fast = replay(model, h; incremental=true)
   @test fast.epidemic ≈ ref.epidemic
   @test calls[] < full ÷ 5
+end
+
+@testset "No rate evaluations after follow-up" begin
+  g, initial, window = DiseaseGraph(:SIS), [:S], (0.,1.)
+  pop = Population(DataFrame(id=[1]))
+  for convention in (:fixed,:legacy)
+    unused = LocalRate((args...) -> error("outside follow-up"); parameters=())
+    m = EpidemicModel(ILM,g,pop,initial,window,(acquire=1.0,recover=unused);
+                      conditioning=convention)
+    h = History(g,initial,window,[Event(7,1,:acquire,1.0)])
+    direct = replay(m,h).epidemic
+    @test replay(m,h;incremental=true).epidemic == direct
+    @test prepare_rates(m,h;backend=:table)(NamedTuple()) == direct
+    if convention === :legacy
+      m0 = EpidemicModel(ILM,g,pop,initial,window,(acquire=unused,recover=unused);
+                         conditioning=convention)
+      empty = History(g,initial,window)
+      @test replay(m0,empty;incremental=true).epidemic == 0.
+      @test prepare_rates(m0,empty;backend=:table)(NamedTuple()) == 0.
+    end
+  end
 end

@@ -67,7 +67,23 @@ display(summary(fit; burnin=501))
 ```
 
 The exact probability of any acquisition is 5/17. The probability of
-being infectious at the visit is 2/17. Run
+being infectious at the visit is 2/17. For this model, you can also
+average over all possible paths for this person. These two estimates
+are exact because both rates are fixed and nobody else is at risk.
+
+```julia
+questions = (InferenceQuestion(:ever, 1), InferenceQuestion(:infectious, 1))
+plan = sampling_plan(fit, questions...)
+display(plan)
+display(posterior_estimates(fit, plan; burnin=501, thin=100))
+```
+
+For a new analysis, pass the plan to `iterate!` or compare compatible
+plans with `tune_sampler`. See [estimating transmission](docs/estimation.md)
+for a worked example, faster hazard calculations and two ways to
+summarize reproduction through an outbreak.
+
+Run
 `julia --project=. "examples/SIS Simulation and Inference/sis_visits.jl"` for the derivation, a simulated
 interacting population, intermittent visits and an ascertainment check.
 The [history guide](docs/histories.md) shows how to define hazards,

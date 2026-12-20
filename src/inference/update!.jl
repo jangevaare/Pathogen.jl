@@ -95,8 +95,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
     plan = _sir_plan(rng, mcmc, new_events, condition_on_network, event_batches)
     event_batches = 0
   else
-    event_indices = findall(convert(Vector{Float64}, new_events) .> -Inf)
-    aug_order = sample(rng, event_indices, length(event_indices), replace=false)
+    aug_order = _date_order(rng,new_events,mcmc.event_extents)
     event_batches = min(something(event_batches, 1), length(aug_order))
     event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
   end
@@ -197,20 +196,23 @@ end
 # Given the dates and parents, changing the substitution parameters only
 # affects their prior and the sequence likelihood. The risk step below
 # can reuse the resulting sequence score while those dates and parents hold.
-function _update_substitution(rng, m, events, network, sm, Σsm, base)
-  tree, data = _sequence_data(events, m.event_observations, network)
-  sequence = _sequence_loglikelihood(tree, sm, data)
+function _update_substitution(rng, m, events, network, sm, Σsm, base, genetics)
+  part, sequences = _legacy_sequence_part(events, m.event_observations, network)
+  sequence = _course_genetic_score!(genetics, part, sm, sequences)
+  _finish_genetic_proposal!(genetics, true)
   candidate = generate(rng, m.substitution_model, sm, Σsm)
   prior_ratio = logprior(candidate, m.substitution_model_prior) -
                 logprior(sm, m.substitution_model_prior)
   log_uniform = log(rand(rng))
   if isfinite(prior_ratio) && log_uniform <= prior_ratio - sequence
-    proposed = _sequence_loglikelihood(tree, candidate, data)
+    proposed = _course_genetic_score!(genetics, part, candidate, sequences)
     change = prior_ratio + (proposed - sequence)
     if isfinite(base + change) && log_uniform <= change
+      _finish_genetic_proposal!(genetics, true)
       return candidate, base + change, proposed, true, true
     end
   end
+  _finish_genetic_proposal!(genetics, false)
   return sm, base, sequence, false, isfinite(prior_ratio)
 end
 
@@ -225,21 +227,22 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
   risk_update === nothing || split_parameters ||
     throw(ArgumentError("A PhyloILM risk_update requires split_parameters=true"))
   work = likelihood_workspace === nothing ? LikelihoodWorkspace(T, individuals(mcmc.population)) : likelihood_workspace
+  work.genetics === nothing && (work.genetics = _GeneticCache())
+  genetics = work.genetics
   new_terms = _ensure_course_score!(mc, mcmc)
   new_tr_cache = transmission_rate_cache
   new_events, new_rp = getfield(mc.current, :history), mc.current.parameters.risk
   new_sm, new_network = mc.current.parameters.substitution, getfield(mc.current, :sources)
   new_base = mc.log_base_posterior
   sequence = mc.current.score.genetic
-  event_indices = findall(convert(Vector{Float64}, new_events) .> -Inf)
-  aug_order = sample(rng, event_indices, length(event_indices), replace=false)
+  aug_order = _date_order(rng,new_events,mcmc.event_extents)
   event_batches < 0 && throw(ArgumentError("Cannot have negative amount of event batches"))
   event_batches = min(event_batches, length(aug_order))
   if split_parameters
     started = time_ns()
     before_sm = new_sm
     new_sm, new_base, sequence, accepted, feasible =
-      _update_substitution(rng, mcmc, new_events, new_network, new_sm, Σsm, new_base)
+      _update_substitution(rng, mcmc, new_events, new_network, new_sm, Σsm, new_base, genetics)
     _tally!(mc, "Substitution", :mh, accepted, !isequal(before_sm, new_sm), started; feasible=feasible)
     if risk_update !== nothing
       started = time_ns()
@@ -315,8 +318,8 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
             if split_parameters && i == 1
               proposed_sequence = sequence
             else
-              tree, data = _sequence_data(proposed_events, mcmc.event_observations, proposed_network)
-              proposed_sequence = _sequence_loglikelihood(tree, proposed_sm, data)
+              part, sequences = _legacy_sequence_part(proposed_events, mcmc.event_observations, proposed_network)
+              proposed_sequence = _course_genetic_score!(genetics, part, proposed_sm, sequences)
             end
             feasible = isfinite(proposed_sequence)
             proposed_base += proposed_sequence
@@ -338,6 +341,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
     changed = accepted && (_changed_risks(new_rp, proposed_rp) || _changed_dates(new_events, proposed_events) ||
                            _changed_links(new_network, proposed_network) || !isequal(new_sm, proposed_sm))
     _tally!(mc, label, :mh, accepted, changed, started; feasible=feasible)
+    _finish_genetic_proposal!(genetics, accepted)
     if accepted
       @debug "MCMC proposal accepted" log_acceptance
       new_rp, new_sm, new_events = proposed_rp, proposed_sm, proposed_events

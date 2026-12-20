@@ -275,20 +275,37 @@ end
   @test isfinite(score.epidemic)
   @test replay(m, h; incremental=true) ≈ score
 
+  # Parameterizing a single factor leaves the same individual products.
+  scaled = (infection=SourceRates(unit, FactorizedRates(RateFormula(:scale), weights)),)
+  fitted = EpidemicModel(ILM, SI, pop, initial, m.window, scaled)
+  p = (scale=top,)
+  @test Pathogen._rates!(LikelihoodWorkspace(fitted), fitted, p, 1) == prevfloat(top)
+  @test replay(fitted, h, p) ≈ score
+  @test replay(fitted, h, p; incremental=true) ≈ score
+
   # A genuinely unrepresentable total must still fail.
   excessive = (infection=SourceRates(3unit, FactorizedRates(top, weights)),)
   @test_throws DomainError replay(EpidemicModel(ILM, SI, pop, initial, m.window, excessive), h)
 end
 
-@testset "A pooled rate must have at least one representable source" begin
+@testset "Every positive factorized rate must be representable" begin
   graph = DiseaseGraph(SI)
   initial = [:S, :I, :I, :I, :I]
   population = Population(DataFrame(person=1:5))
   history = History(graph, initial, followup, [Event(1, 1, :infection, 1.0)])
   rates = (infection=SourceRates(0.0, FactorizedRates(1e-124, 1e-200)),)
   model = EpidemicModel(ILM, graph, population, initial, followup, rates)
-  @test sum(replay(model, history)) == -Inf
-  @test_throws ArgumentError source_probabilities(model, history)
+  @test_throws DomainError replay(model, history)
+  @test_throws DomainError source_probabilities(model, history)
+
+  # Both the outside contribution and the large source could support
+  # the jump. Neither permits dropping another positive source.
+  contact = FactorizedRates(1.e-200,[0.,1.e200,0.,1.e-200,0.])
+  mixed = (infection=SourceRates(0.1,contact),)
+  m = EpidemicModel(ILM,graph,population,initial,followup,mixed)
+  @test_throws DomainError replay(m,history)
+  @test_throws DomainError replay(m,history;incremental=true)
+  @test_throws DomainError source_probabilities(m,history)
 end
 
 struct TotalRate

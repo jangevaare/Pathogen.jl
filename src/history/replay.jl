@@ -17,6 +17,56 @@ _wide_replay(x) = abs(x) >= 2.0^40 && isfinite(x)
 const _ExactRate = Rational{BigInt}
 _add_rate(total::_ExactRate, value) = total + _ExactRate(value)
 
+# Widen before combining terms in a formula as well. Otherwise a
+# parameter change in a small term can vanish beside a large baseline.
+function _add_term(total::_ExactRate, sign, t, p, feature)
+  value = _ExactRate(t.scale) * _ExactRate(feature)
+  for key in t.powers
+    value *= _ExactRate(_checked_rate(getproperty(p,key)))
+  end
+  return total + _ExactRate(sign) * value
+end
+_add_term(total::_RateSum, sign, t, p, feature) =
+  _add_rate(total, sign * _term_value(t,p,feature))
+
+function _add_individual_exit(total, r::RateFormula, p, pop, i, states, period, sign)
+  for t in r.terms
+    value = _individual_rate(t.coefficient, p, pop, i, states, period)
+    total = _add_term(total, sign, t, p, value)
+  end
+  return total
+end
+
+function _add_pair_exit(total, w::RateFormula, p, pop, i, j, states, period, sign)
+  for t in w.terms
+    c = t.coefficient
+    value = c isa Real ? c : _pair_rate(c, p, pop, i, j, states, period)
+    total = _add_term(total, sign, t, p, value)
+  end
+  return total
+end
+
+# A factor made of several terms can lose an additive change. Otherwise
+# use the same rounded pair product as the source probability calculation,
+# including when the pooled hazard overflows and we sum pairs individually.
+_has_sum(r) = r isa RateFormula && length(r.terms) > 1
+_has_sum(w::FactorizedRates) = _has_sum(w.recipient) || _has_sum(w.source)
+
+function _add_pair_exit(total::_ExactRate, w::FactorizedRates, p, pop, i, j, states, period, sign)
+  _has_sum(w) || return _add_rate(total, sign * _pair_rate(w, p, pop, i, j, states, period))
+  a = _add_individual_exit(zero(total), w.recipient, p, pop, i, states, period, sign)
+  b = _add_individual_exit(zero(total), w.source, p, pop, j, states, period, 1.0)
+  return total + a*b
+end
+
+function _add_pair_exit(total::_RateSum, w::FactorizedRates, p, pop, i, j, states, period, sign)
+  rate = sign * _pair_rate(w, p, pop, i, j, states, period)
+  result = _add_rate(total,rate)
+  _wide_replay(rate) && _has_sum(w) || return result
+  exact = _add_pair_exit(zero(_ExactRate), w, p, pop, i, j, states, period, sign)
+  return _add_rate(result,Float64(exact - _ExactRate(rate)))
+end
+
 function _reference_rates!(work, m, p, period, person, ::Type{F}) where F
   total = _rates!(work, m, p, period, person)
   F === Float64 && return total
@@ -85,7 +135,7 @@ end
 function _parameter_prior(p, priors)
   lp = 0.0
   for key in keys(priors)
-    lp += logpdf(getproperty(priors, key), getproperty(p, key))
+    lp += _prior_logpdf(getproperty(priors, key), getproperty(p, key))
   end
   return lp
 end
@@ -126,16 +176,17 @@ function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
     throw(ArgumentError("Sources require TNILM or PhyloILM"))
   end
   work = workspace === nothing ? LikelihoodWorkspace(m) : workspace
+  incremental && (m = _with_rate_cache(m))
   score = _score!(work, m, h, p, law, data, priors; incremental=incremental, refresh=true)
   return _joint_score(m, h, p, sources, score)
 end
 
-function _joint_score(m::EpidemicModel{M}, h, p, sources, score) where M
+function _joint_score(m::EpidemicModel{M}, h, p, sources, score, genetics=nothing) where M
   M === ILM && return score
   isfinite(score.prior) || return score
   source = _source_score(m, h, p, sources)
   if M === PhyloILM && isfinite(source) && isfinite(_marginal(score))
-    genetic = _genetic_score(m, h, p, sources)
+    genetic = _genetic_score(m, h, p, sources, genetics)
     return HistoryScore(score.epidemic, source, score.observation, score.prior, genetic)
   end
   return _with_source(score, source)

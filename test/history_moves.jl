@@ -1,3 +1,38 @@
+struct ExternalDraw end
+# Resample from an independent prior in a model with a constant likelihood.
+function Pathogen.apply_move(rng, ::ExternalDraw, problem, draw, work)
+  p = (x=rand(rng, problem.priors.x),)
+  score = replay(problem.model, draw.history, p; priors=problem.priors)
+  return HistoryDraw(draw.history, p, nothing, score)
+end
+
+@testset "External transitions report changes without guessing acceptance" begin
+  rng = StableRNG(13)
+  m = EpidemicModel(ILM, DiseaseGraph(SI), Population(DataFrame(id=[1])),
+                    [:S], (0, 1), (infection=0.0,))
+  fit = MCMC(m; parameters=(x=0.3,), priors=(x=Uniform(),))
+  start!(rng, fit)
+  iterate!(rng, fit, 3; moves=(ExternalDraw(), ResamplePath()))
+  ext, mh = eachrow(move_diagnostics(fit))
+  @test ext.kind == :callback && ismissing(ext.accepted)
+  @test ext.changed == ext.attempts == 3
+  @test mh.kind == :mh && mh.accepted == 3
+  @test all(d -> sum(replay(fit, d)) ≈ sum(d.score), first(fit.markov_chains).draws)
+end
+
+@testset "Reject parameter proposals outside the prior support" begin
+  d = InverseGamma(1.5, 1.0)
+  priors = RiskPriors{SIR}(UnivariateDistribution[d],
+                           (UnivariateDistribution[] for _ in 1:4)...)
+  for x in (-0.5, 0.0, 0.1)
+    p = RiskParameters{SIR}([x], (Float64[] for _ in 1:4)...)
+    expected = x > 0 ? logpdf(d, x) : -Inf
+    @test Pathogen.logprior(p, priors) == expected
+    @test Pathogen._parameter_prior((spark=x,), (spark=d,)) == expected
+  end
+  @test Pathogen._prior_logpdf(Normal(), -0.1) == logpdf(Normal(), -0.1)
+end
+
 @testset "Joint, collapsed and temporarily augmented transitions" begin
   rng = MersenneTwister(620)
   for family in (TNILM, ILM)

@@ -1,0 +1,148 @@
+struct _RateTerm{T}
+  powers::Tuple{Vararg{Symbol}}
+  scale::Float64
+  coefficient::T
+end
+_rate_term(powers, x::Real) = _RateTerm(powers, _checked_rate(x), 1.0)
+_rate_term(powers, x) = _RateTerm(powers, 1.0, x)
+
+"""
+    RateFormula(name::Symbol)
+
+A named nonnegative parameter in a transition rate. Use sums, products
+and small nonnegative integer powers. Individual coefficients can be
+numbers or vectors and pair coefficients can be numbers or matrices
+indexed by source and then recipient. A [`LocalRate`](@ref) can supply a
+coefficient that depends on endpoint states, the period or other parameters.
+
+```julia
+rates = (acquire=SourceRates(RateFormula(:outside),
+                             RateFormula(:beta) * weights),
+         recover=RateFormula(:gamma))
+parameters = (outside=0.05, beta=0.2, gamma=0.4)
+```
+
+Simulation and [`replay`](@ref) evaluate the formula directly.
+[`prepare_rates`](@ref) can separate its coefficients from the named
+parameters for repeated calculations on one history. Declare the inputs
+of each local coefficient for that optimization. Scalar factors are combined
+as Float64 during construction. Rescale them if the product would underflow.
+"""
+struct RateFormula{T<:Tuple}
+  terms::T
+  function RateFormula(ts::T) where T<:Tuple
+    1 <= length(ts) <= 64 || throw(ArgumentError("Use between one and 64 rate terms"))
+    all(t -> t isa _RateTerm, ts) || throw(ArgumentError("Expected rate terms"))
+    return new{T}(ts)
+  end
+end
+RateFormula(k::Symbol) = RateFormula((_rate_term((k,), 1.0),))
+
+const _RateFeature = Union{Real,AbstractVector,AbstractMatrix,LocalRate}
+_as_formula(x::_RateFeature) = RateFormula((_rate_term((), x),))
+
+function _product(a::_RateTerm, b::_RateTerm)
+  # Never broadcast a scalar over a matrix during construction. This
+  # also lets a sparse matrix retain its exact set of possible parents.
+  x, y = a.coefficient, b.coefficient
+  c = if x isa Real
+    y
+  elseif y isa Real
+    x
+  else
+    throw(ArgumentError("Precompute the product of two features or use one LocalRate"))
+  end
+  powers = Tuple(sort!(Symbol[a.powers..., b.powers...]))
+  scale = _checked_rate(a.scale * b.scale)
+  if iszero(scale) && a.scale > 0 && b.scale > 0
+    throw(DomainError((a.scale,b.scale), "Product of rate factors rounds to zero. Rescale the factors."))
+  end
+  return _RateTerm(powers, scale, c)
+end
+
+Base.:+(a::RateFormula, b::RateFormula) = RateFormula((a.terms..., b.terms...))
+function Base.:*(a::RateFormula, b::RateFormula)
+  length(a.terms) * length(b.terms) <= 64 || throw(ArgumentError("Too many rate terms"))
+  return RateFormula(Tuple(_product(x,y) for x in a.terms for y in b.terms))
+end
+Base.:+(a::RateFormula, b::_RateFeature) = a + _as_formula(b)
+Base.:+(a::_RateFeature, b::RateFormula) = _as_formula(a) + b
+Base.:*(a::RateFormula, b::_RateFeature) = a * _as_formula(b)
+Base.:*(a::_RateFeature, b::RateFormula) = _as_formula(a) * b
+function Base.:^(a::RateFormula, n::Integer)
+  0 <= n <= 8 || throw(ArgumentError("Use nonnegative integer powers of at most eight"))
+  x = _as_formula(1.0)
+  for _ in 1:n
+    x = x * a
+  end
+  return x
+end
+
+function _validate_formula(r, n, pair)
+  for t in r.terms
+    x = t.coefficient
+    x isa LocalRate && continue
+    x isa Real && continue
+    if pair
+      x isa AbstractMatrix && size(x) == (n,n) ||
+        throw(DimensionMismatch("Expected one coefficient per source and recipient"))
+    else
+      x isa AbstractVector && length(x) == n ||
+        throw(DimensionMismatch("Expected one coefficient per person"))
+    end
+  end
+end
+_validate_rate(r::RateFormula, n) = _validate_formula(r, n, false)
+_validate_pair(r::RateFormula, n) = _validate_formula(r, n, true)
+_local_rate(::RateFormula) = true
+_local_pair(::RateFormula) = true
+
+function _cache_rate(r::RateFormula)
+  return RateFormula(map(t -> _RateTerm(t.powers, t.scale, _cache_rate(t.coefficient)), r.terms))
+end
+
+function _sparse_pairs(r::RateFormula)
+  length(r.terms) == 1 || return nothing
+  return _sparse_pairs(first(r.terms).coefficient)
+end
+
+# Multiplication order should not discard a small weight before it
+# meets a large feature. Widen only on extreme intermediate products.
+function _wide_term(t,p,feature)
+  v = BigFloat(t.scale) * BigFloat(feature)
+  for key in t.powers
+    v *= _checked_rate(getproperty(p,key))
+  end
+  return _checked_rate(v)
+end
+@inline function _term_value(t, p, feature)
+  w = t.scale
+  for key in t.powers
+    x = _checked_rate(getproperty(p,key))
+    product = w*x
+    if !isfinite(product) || (product < floatmin(Float64) && w > 0 && x > 0)
+      return _wide_term(t,p,feature)
+    end
+    w = product
+  end
+  rate = w*feature
+  iszero(rate) && w > 0 && feature > 0 && return _wide_term(t,p,feature)
+  return rate
+end
+
+function (r::RateFormula)(p, pop, i, states, period)
+  value = 0.0
+  for t in r.terms
+    value += _term_value(t, p, _individual_rate(t.coefficient, p, pop, i, states, period))
+  end
+  return _checked_rate(value)
+end
+function (r::RateFormula)(p, pop, i, j, states, period)
+  value = 0.0
+  for t in r.terms
+    c = t.coefficient
+    feature = c isa Real ? c : _pair_rate(c, p, pop, i, j, states, period)
+    value += _term_value(t, p, feature)
+  end
+  return _checked_rate(value)
+end

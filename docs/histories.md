@@ -308,11 +308,22 @@ and callbacks declared with `LocalRate`. An individual `LocalRate` can read
 `states[i]`, and a pair `LocalRate` can also read `states[j]`. Keep callbacks
 that read other people as plain functions so the general replay is used.
 
+Starting a chain checks the full history in a fresh workspace. A chain with
+local updates to hidden paths also repeats this check every 256 sweeps to
+limit accumulated rounding error. For at least 128 people and 64 jumps with
+only numerical inputs, including formulas built from arrays and numbers,
+these checks use a fresh event table. Callbacks receive the direct check.
+A fixed history needs no periodic reset because parameter updates compute
+absolute scores. The default `replay` always uses the direct calculation.
+
 For local rates, a proposed path is compared with the accepted path over
 the union of their event times. A change in one person's infectious period
 affects everyone exposed to them, even if that person caused no recorded
 infection. Between edits, a jump shared by both paths updates the difference
 in pair contributions. Changes of rate period refresh the affected hazards.
+For legacy conditioning, interior edits can reuse the initial total rate
+when the first and last times stay fixed. Changing either endpoint or
+editing a history with column-ordered ties triggers a fresh calculation.
 Source probabilities and genealogies are checked separately. A long edit
 can cost more than replaying the proposed history from the start.
 

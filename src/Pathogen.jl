@@ -14,6 +14,8 @@ module Pathogen
         PhyloModels,
         Random
 
+  import Rmath
+
   # Distributions.probs is part of the public API. OnlineStats also exports probs.
   using OnlineStats: OnlineStats, value
 
@@ -66,6 +68,7 @@ module Pathogen
   include("inference/TransmissionNetworkDistribution.jl")
   include("inference/RiskPriors.jl")
   include("inference/EventExtents.jl")
+  include("history/genetic_partials.jl")
   include("inference/LikelihoodWorkspace.jl")
   include("inference/MarkovChain.jl")
   include("inference/MCMC.jl")
@@ -84,22 +87,34 @@ module Pathogen
 
   # Fixed-window histories and observation laws
   include("history/rates.jl")
+  include("history/features.jl")
+  include("history/formulas.jl")
   include("history/incremental.jl")
   include("history/observations.jl")
   include("history/constraints.jl")
   include("history/sources.jl")
   include("history/replay.jl")
+  include("history/preparation.jl")
+  include("history/dense_rates.jl")
   include("history/edits.jl")
+  include("history/profile.jl")
   include("history/simulation.jl")
   include("history/moves.jl")
   include("history/inference.jl")
+  include("history/rate_gibbs.jl")
   include("history/genetics.jl")
   include("history/conditional.jl")
+  include("history/conditional_status.jl")
   include("history/guided.jl")
   include("history/time_moves.jl")
   include("history/network_moves.jl")
+  include("history/pair_times.jl")
   include("history/sir_times.jl")
   include("history/summary.jl")
+  include("history/questions.jl")
+  include("history/planning.jl")
+  include("history/tuning.jl")
+  include("history/reproduction.jl")
   include("inference/replay.jl")
 
   # Visualization
@@ -127,15 +142,19 @@ module Pathogen
     DiseaseGraph, Transition, Event, History, transition,
     acquisitions, events_for, state_at, state_counts, retime,
     State_S, State_E, State_I, State_R,
-    EpidemicModel, LocalRate, SourceRates, FactorizedRates,
+    EpidemicModel, LocalRate, SourceRates, FactorizedRates, RateFormula,
+    prepare_rates, rate_gradient, RateGibbs, RateScale,
+    InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates, tune_sampler,
+    episode_incidence, estimate_Rt, cohort_reproduction,
     LikelihoodWorkspace, HistoryScore, HistoryObservations, replay,
     VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,
     observation_loglikelihood, EventWindow,
     SequenceSample, GeneticData, genealogy,
     EpisodeID, Transmission, source_probabilities, sample_sources,
-    HistoryDraw, history_draws, move_diagnostics, apply_move, ResamplePath, UpdateParameters,
+    HistoryDraw, history_draws, conditional_status, move_diagnostics, apply_move, ResamplePath, UpdateParameters,
     ShiftEventTime, SwapPaths, ResampleSources, WithSources,
     GuidedStart, ConditionalPath, EventTimeGibbs, LinkedShift, ReverseTransmission, SubtreeMove,
+    PairTimeMove,
     RiskFunctions, RiskParameters, RiskPriors,
     Population,
     AbstractTransmissionNetwork,

@@ -26,6 +26,13 @@ const _ParameterBlocks = Dict{Int,_ParameterTuning}
 
 _model_only(fit::MCMC{DiseaseGraph}) = fit.problem
 
+function _with_rate_cache(prob::InferenceProblem)
+  m = _with_rate_cache(prob.model)
+  m === prob.model && return prob
+  return InferenceProblem(m, prob.law, prob.data, prob.parameters, prob.priors, prob.hidden,
+                          prob.nmax, prob.constraints, prob.substitution_parameters, prob.observation_index)
+end
+
 function Base.show(io::IO, fit::MCMC{DiseaseGraph})
   print(io, fit.problem.model, ", ", length(fit.markov_chains), " history chains")
 end
@@ -138,10 +145,10 @@ function _complete(rng, m::EpidemicModel{TNILM}, h, p, score)
   links, term = _draw_sources(rng, m, h, p)
   return HistoryDraw(h, p, links, _with_source(score, term))
 end
-function _complete(rng, m::EpidemicModel{PhyloILM}, h, p, score)
+function _complete(rng, m::EpidemicModel{PhyloILM}, h, p, score, genetics=nothing)
   links, term = _draw_sources(rng, m, h, p)
   joint = HistoryScore(score.epidemic, term, score.observation, score.prior,
-                       _genetic_score(m, h, p, links))
+                       _genetic_score(m, h, p, links, genetics))
   return HistoryDraw(h, p, links, joint)
 end
 function _complete(rng, m::EpidemicModel{ILM}, h, p, score)
@@ -162,6 +169,18 @@ function _start_parameters(rng, problem, overrides, disperse)
   end
   isfinite(_parameter_prior(p, priors)) || throw(ArgumentError("Invalid initial parameters"))
   return p
+end
+
+# Revisit every event, observation, parent and sequence from the initial
+# conditions, without using any proposal workspace. For large static data
+# an event table avoids scanning the entire pair matrix after every jump.
+# Check callbacks with the unmodified, direct evaluation even if declared.
+function _fresh_history_score(problem,draw)
+  m, h = problem.model, draw.history
+  table = length(m.initial) >= 128 && length(h.events) >= 64 &&
+          all(r -> _declared_feature(r,false),values(m.rates))
+  return replay(m,h,draw.parameters; sources=draw.sources,law=problem.law,
+                data=problem.data,priors=problem.priors,incremental=table)
 end
 
 function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, history, parameters, attempts, initializer, sources) where M
@@ -225,8 +244,7 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
       end
     end
     # Always validate the start independently of any proposal scratch.
-    check = replay(m, draw.history, p; sources=draw.sources, law=problem.law,
-                   data=problem.data, priors=problem.priors)
+    check = _fresh_history_score(problem,draw)
     isfinite(sum(check)) || error("Initialization returned an unsupported state")
     state = HistoryDraw(draw.history, p, draw.sources, check)
     return _chain(DiseaseGraph, M, state, rng, _ParameterBlocks())
@@ -370,25 +388,48 @@ function _apply_step(rng, step, problem, old, work, interval)
   return state
 end
 
-function _history_sweeps!(rng, mc, problem, n, moves, save_every, interval, until,
-                          regularization, progress=false, channel=nothing)
+# Only an automatically chosen block can use this fallback. The history
+# is held fixed by both kernels. Decide from its size before any proposal,
+# never from a trial rate, parent, acceptance decision or failed computation.
+function _history_step(mc, problem, step, index, history, limit)
+  if length(history) > limit && step.move isa Union{RateGibbs,RateScale}
+    return _prepare_move(mc,problem,UpdateParameters(;block=step.move.block),index)
+  end
+  return step
+end
+
+function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, until,
+                          regularization, progress=false, channel=nothing, monitor=nothing,
+                          automatic=false, path_attempts=1)
+  problem = _with_rate_cache(original)
   work = LikelihoodWorkspace(problem.model)
   steps = map(enumerate(moves)) do pair
     _prepare_move(mc, problem, last(pair), first(pair))
   end
+  limit = automatic && any(x -> x isa Union{RateGibbs,RateScale},moves) ?
+          _profile_capacity(_rate_basis(problem.model)) : typemax(Int)
   function transition()
     state = mc.current
-    for step in steps
-      state = _apply_step(rng, step, problem, state, work, interval)
+    for (i,proposal) in enumerate(steps)
+      step = _history_step(mc,problem,proposal,i,state.history,limit)
+      # Keep one proposal slot, tuning index and diagnostic counter even
+      # for a large roster. Each draw conditions on the last complete state.
+      move = step.move
+      random_path = move isa ResamplePath || (move isa ConditionalPath && move.individual == 0)
+      for _ in 1:(random_path ? path_attempts : 1)
+        state = _apply_step(rng, step, problem, state, work, interval)
+      end
     end
     # Limit rounding drift from local differences. Use the absolute sweep
-    # so splitting a run never changes its numerical path.
-    if (mc.iterations + 1) % 256 == 0 && _has_local_rates(problem.model)
-      score = replay(problem.model, state.history, state.parameters; sources=state.sources,
-                     law=problem.law, data=problem.data, priors=problem.priors)
+    # so splitting a run never changes its numerical path. On a fully
+    # observed history parameter updates use absolute scores throughout.
+    if (mc.iterations + 1) % 256 == 0 && !isempty(problem.hidden) && _has_local_rates(problem.model)
+      work.profile = nothing
+      score = _fresh_history_score(original,state)
       isfinite(sum(score)) || error("The current history has no support under full replay")
       state = HistoryDraw(state.history, state.parameters, state.sources, score)
     end
+    monitor === nothing || monitor(state)
     return state
   end
   function adapt(refresh)
@@ -441,7 +482,8 @@ end
 function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false,
                            progress::Bool=false,
                            save_every::Integer=1, adapt_cov::Int=100, adapt_until::Int=0,
-                           regularization::Real=1e-6, split_parameters::Bool=false)
+                           regularization::Real=1e-6, split_parameters::Bool=false,
+                           _automatic::Bool=false, _path_attempts::Int=1, _recorder=nothing)
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
   n >= 0 || throw(ArgumentError("Negative number of sweeps"))
   adapt_cov >= 0 && adapt_until >= 0 || throw(ArgumentError("Invalid adaptation interval or cutoff"))
@@ -450,9 +492,9 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, dist
     throw(ArgumentError("Use explicit UpdateParameters moves or the default schedule options"))
   problem = _model_only(fit)
   steps = moves === nothing ? _default_moves(problem, risk_update, split_parameters) : moves
-  return _advance_chains!(rng, fit, n, distributed, progress) do stream, mc, show, channel
+  return _advance_chains!(rng, fit, n, distributed, progress, _recorder) do stream, mc, show, channel, monitor
     _history_sweeps!(stream, mc, problem, n, steps, save_every, adapt_cov, adapt_until,
-                     Float64(regularization), show, channel)
+                     Float64(regularization), show, channel, monitor, _automatic, _path_attempts)
   end
 end
 

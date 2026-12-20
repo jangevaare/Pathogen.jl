@@ -63,7 +63,6 @@ function initialize(rng::AbstractRNG, ::Type{MarkovChain},
     progress_channel === nothing || put!(progress_channel, true)
   end
   pmeter === nothing || finish!(pmeter)
-  markov_chain === nothing && @error "Failed to initialize Markov Chain"
   return markov_chain
 end
 

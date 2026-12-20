@@ -1,6 +1,6 @@
 _subscript(i::Integer) = i<0 ? error("$i is negative") : join('₀'+d for d in reverse(digits(i)))
 
-function _parameters(x::RiskParameters)
+function _parameters(x::Union{RiskParameters,RiskPriors})
   groups = (x.sparks, x.susceptibility, x.infectivity, x.transmissibility, x.latency, x.removal)
   names = ("ϵ", "Ωs", "κ", "Ωt", "Ωl", "Ωr")
   return String[name * _subscript(i) for (name, group) in zip(names, groups)
