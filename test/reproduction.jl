@@ -45,6 +45,8 @@ end
   @test episode_incidence(h,0:4;external=:local).local_cases == [2,1,1,0]
   @test_throws ArgumentError episode_incidence(h,0:4)
   @test_throws ArgumentError episode_incidence(h,0:5;sources=links)
+  @test_throws ArgumentError episode_incidence(h,0:5;sources=links,assume_complete=true)
+  @test_throws ArgumentError estimate_Rt(h,-1:4,[1.];sources=links,assume_complete=true)
   @test_throws ArgumentError episode_incidence(h,0:4;sources=links[1:3])
   @test_throws ArgumentError episode_incidence(h,0:4;sources=[links;links[1]])
   @test_throws ArgumentError episode_incidence(h,0:4;sources=[links[1:3];Transmission(d,a)])
@@ -70,6 +72,13 @@ end
   @test cohort_reproduction(h,links,0:2;cutoff=2.5).offspring == [2,0]
   @test cohort_reproduction(h,links,0:2;cutoff=3.).offspring == [2,1]
   @test_throws ArgumentError cohort_reproduction(h,links,0:3;cutoff=2.)
+  @test_throws ArgumentError cohort_reproduction(h,links,0:4;cutoff=5.,assume_complete=true)
+
+  C = Pathogen._CohortCount
+  row = Pathogen._cohort_row(0.,1.,2.,[C(1,0,0),C(0,0,0),C(1,2,0)],.025)
+  @test row[7:10] == (2/3,1.,0.,2.)
+  middle = Pathogen._cohort_row(0.,1.,2.,[C(1,i,0) for i in 0:3],.25)
+  @test middle[8:10] == (1.5,1.,2.)
 
   pop = Population(DataFrame(id=1:3))
   rng = StableRNG(1484)
@@ -237,6 +246,14 @@ end
   @test r.status == [:ok]
   @test r.pressure[1] ≈ exp(-2)*eps(1.)
   @test_throws ArgumentError estimate_Rt(h,bins,Gamma(2.,1.);sources=link,prehistory=[-1.])
+  lo = 2.0^-40
+  edges = [nextfloat(lo,i) for i in 0:4]
+  short = History(g,[:I,:S],(0.,1.),[Event(1,2,:infection,last(edges))])
+  pressure = estimate_Rt(short,edges,Uniform(0.,1.);sources=link,prehistory=[0.])
+  @test pressure.pressure ≈ fill(eps(lo),4)
+  @test all(==(:ok),pressure.status)
+  @test pressure.local_cases == [0,0,0,1]
+
   entry = History(g,[:I],(0.,800.))
   tail = estimate_Rt(entry,[744.6,744.6+log(2.),784.6],Exponential();
                      window=2,sources=Transmission[],prehistory=[0.])
