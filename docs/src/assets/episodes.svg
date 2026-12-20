@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="294" viewBox="0 0 820 294"
+     role="img" aria-labelledby="title detail">
+  <title id="title">Two negative tests can miss a whole infection</title>
+  <desc id="detail">A tests negative on days 0 and 5. Between those tests, A becomes infectious on day 1, infects B on day 2 and recovers on day 4. B infects A on day 6. B recovers on day 8. At day 9 A is still infectious.</desc>
+  <rect width="820" height="294" rx="14" fill="#f5f9fa"/>
+  <g font-family="system-ui, sans-serif" fill="#172f43">
+    <text x="28" y="36" font-size="21" font-weight="bold">Two negative tests can miss a whole infection</text>
+    <path stroke="#cadbdf" stroke-dasharray="3 4" d="M84 78v162m76-162v162m76-162v162m76-162v162m76-162v162m76-162v162m76-162v162m76-162v162m76-162v162m76-162v162"/>
+    <g fill="none" stroke="#1969a5" stroke-width="4" stroke-dasharray="9 5">
+      <path d="M84 115H160M388 115H540M84 201H236M692 201H768"/>
+    </g>
+    <g fill="#ae4113">
+      <rect x="160" y="100" width="228" height="30" rx="6"/>
+      <rect x="540" y="100" width="228" height="30" rx="6"/>
+      <rect x="236" y="186" width="456" height="30" rx="6"/>
+    </g>
+    <g font-size="16" font-weight="600" text-anchor="middle" fill="#fff">
+      <text x="274" y="121">First infection</text>
+      <text x="654" y="121">Second infection</text>
+      <text x="464" y="207">Infectious</text>
+    </g>
+    <g font-size="22" font-weight="bold"><text x="29" y="122">A</text><text x="29" y="208">B</text></g>
+    <g stroke="#172f43" stroke-width="2.5" fill="none">
+      <path d="M236 131v50m-7-9 7 9 7-9M540 185v-50m-7 9 7-9 7 9"/>
+      <circle cx="84" cy="115" r="9" fill="#fff"/><path d="M79 115h10"/>
+      <circle cx="464" cy="115" r="9" fill="#fff"/><path d="M459 115h10"/>
+    </g>
+    <g font-size="16" font-weight="600">
+      <text x="252" y="164">A infects B</text><text x="556" y="164">B infects A</text>
+      <text x="84" y="77" text-anchor="middle">Negative</text>
+      <text x="464" y="77" text-anchor="middle">Negative</text>
+    </g>
+    <g font-size="15" text-anchor="middle">
+      <text x="38" y="250">Day</text>
+      <text x="84" y="250">0</text>
+      <text x="160" y="250">1</text>
+      <text x="236" y="250">2</text>
+      <text x="312" y="250">3</text>
+      <text x="388" y="250">4</text>
+      <text x="464" y="250">5</text>
+      <text x="540" y="250">6</text>
+      <text x="616" y="250">7</text>
+      <text x="692" y="250">8</text>
+      <text x="768" y="250">9</text>
+    </g>
+    <path d="M87 275h48" stroke="#1969a5" stroke-width="4" stroke-dasharray="9 5"/>
+    <path d="M332 275h48" stroke="#ae4113" stroke-width="9"/>
+    <g font-size="15"><text x="144" y="280">Susceptible</text><text x="390" y="280">Infectious</text>
+      <text x="768" y="280" text-anchor="end" font-style="italic">One possible history</text>
+    </g>
+  </g>
+</svg>

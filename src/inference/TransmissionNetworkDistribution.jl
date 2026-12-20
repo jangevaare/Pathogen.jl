@@ -1,3 +1,22 @@
+"""
+    TransmissionNetworkDistribution(external, internal)
+    TransmissionNetworkDistribution(networks)
+
+Store a vector of external weights and a matrix of directed internal
+weights indexed by source, then recipient. The shorter name is
+`TNDistribution`. Supplying a nonempty vector of one-pass networks
+instead gives the fraction of draws containing each link.
+
+For a prior, `TNPrior` weights the possible origins of an acquisition.
+Pathogen multiplies contributions by these weights and normalizes over
+eligible origins. A zero weight excludes that origin. Positive weights
+need not sum to one. If none can contribute, this acquisition has no
+supported source.
+
+A posterior table (`TNPosterior`) describes one link at a time.
+For a question about a whole transmission chain, count it in individual
+network draws. Keep [`Transmission`](@ref) links by episode for recurrence.
+"""
 struct TransmissionNetworkDistribution <: AbstractTN
   external::Array{Float64, 1}
   internal::Array{Float64, 2}
@@ -31,15 +50,27 @@ function TransmissionNetworkDistribution(x::Vector{TransmissionNetworkDistributi
   return @inbounds TransmissionNetworkDistribution(mean([y.external for y in x]), mean([y.internal for y in x]))
 end
 
+"""Short name for [`TransmissionNetworkDistribution`](@ref)."""
 const TNDistribution = TransmissionNetworkDistribution
+"""An alias of [`TransmissionNetworkDistribution`](@ref) used for prior source weights."""
 const TransmissionNetworkPrior = TransmissionNetworkDistribution
+"""Short name for [`TransmissionNetworkPrior`](@ref)."""
 const TNPrior = TransmissionNetworkPrior
+"""An alias of [`TransmissionNetworkDistribution`](@ref) used for posterior link frequencies."""
 const TransmissionNetworkPosterior = TransmissionNetworkDistribution
+"""Short name for [`TransmissionNetworkPosterior`](@ref)."""
 const TNPosterior = TransmissionNetworkPosterior
 
-
 """
-Generate the posterior mode transmission network from a `TNDistribution`
+    mode(tnd::TNDistribution)
+
+For each recipient separately, select the origin with greatest positive
+weight. Ties use the first origin, considering the external source first,
+then roster order. Leave a column empty when all its weights are zero.
+
+These are marginal choices. The combination can contain a cycle or
+have zero joint probability. Use a sampled network when you need a
+jointly supported set of links.
 """
 function mode(tnd::TNDistribution)
   tn = TransmissionNetwork(individuals(tnd))

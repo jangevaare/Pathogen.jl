@@ -1,3 +1,26 @@
+"""
+    RiskFunctions{SI}(sparks, susceptibility, infectivity, transmissibility)
+    RiskFunctions{SIR}(sparks, susceptibility, infectivity, transmissibility, removal)
+    RiskFunctions{SEI}(sparks, susceptibility, infectivity, transmissibility, latency)
+    RiskFunctions{SEIR}(sparks, susceptibility, infectivity, transmissibility, latency, removal)
+
+Define the rates for a one-pass disease course. Each function receives
+its own [`RiskParameters`](@ref) group, the population and an individual.
+Only `infectivity` takes two individuals, recipient `i` then source `j`.
+
+For each susceptible `i`, add the external rate `sparks` to the sum over
+infectious `j` of the following products.
+
+```julia
+susceptibility(p.susceptibility, pop, i) *
+    infectivity(p.infectivity, pop, i, j) *
+    transmissibility(p.transmissibility, pop, j)
+```
+
+`latency` is the rate of leaving the exposed state and `removal` the rate
+of leaving the infectious state. Supply rates per time unit. For example,
+a constant removal rate of 0.25 per day gives a mean duration of four days.
+"""
 struct RiskFunctions{T <: DiseaseStateSequence, A, B, C, D, E, F}
   sparks::A
   susceptibility::B

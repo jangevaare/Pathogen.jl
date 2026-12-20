@@ -23,10 +23,22 @@ struct TransmissionNetwork <: AbstractTN
   end
 end
 
+"""
+    innerjoin(x::TransmissionNetwork, y::TransmissionNetwork)
+
+Return links present in both one-pass networks on the same roster,
+including shared external acquisitions.
+"""
 function innerjoin(x::TN, y::TN) where {TN <: TransmissionNetwork}
   return TN(x.external .* y.external, x.internal .* y.internal)
 end
 
+"""
+    leftantijoin(x::TransmissionNetwork, y::TransmissionNetwork)
+
+Keep the links of `x` that are absent in `y`, comparing the same
+roster and checking external and internal origins separately.
+"""
 function leftantijoin(x::TN, y::TN) where {TN <: TransmissionNetwork}
   return TN(x.external .* .!y.external, x.internal .- (x.internal .* y.internal) .> 0)
 end

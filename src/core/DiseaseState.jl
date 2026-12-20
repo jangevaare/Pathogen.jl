@@ -1,9 +1,15 @@
 # Names are ordinary Julia symbols. Their meaning belongs to a disease graph.
+"""Alias for `Symbol`. State names are local to a disease graph."""
 const DiseaseState = Symbol
+"""Alias for `Vector{Symbol}`, for example `[:I, :S, :S]` in roster order."""
 const DiseaseStates = Vector{Symbol}
+"""The symbol `:S`, meaning susceptible in the standard courses."""
 const State_S = :S
+"""The symbol `:E`, meaning exposed and still latent in the standard courses."""
 const State_E = :E
+"""The symbol `:I`, meaning infectious in the standard courses."""
 const State_I = :I
+"""The symbol `:R`, meaning removed in the standard courses."""
 const State_R = :R
 
 # These one-pass courses have one column per transition destination. Only the

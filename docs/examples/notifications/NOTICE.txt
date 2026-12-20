@@ -1,0 +1,23 @@
+Derived daily counts from NSW COVID-19 cases by likely source of
+infection (discontinued). Dataset last updated 19 November 2021.
+
+© State of New South Wales NSW Ministry of Health.
+For current information go to www.health.nsw.gov.au.
+
+Publisher and licence
+https://data.nsw.gov.au/data/dataset/nsw-covid-19-cases-by-likely-source-of-infection
+Creative Commons Attribution (CC BY)
+https://opendefinition.org/licenses/cc-by/
+https://www.health.nsw.gov.au/pages/copyright.aspx
+
+Source file
+https://data.nsw.gov.au/data/dataset/c647a815-5eb7-4df6-8c88-f9c537a4f21e/resource/2f1ba0f3-8c21-4a86-acaf-444be4401a6d/download/confirmed_cases_table3_likely_source.csv
+SHA-256 1fa4490226087bf44c078c97bcd1a3841d97a8195bf3470c64b62009adcb49a3
+
+Changes for this example
+Keep notification dates from 9 March through 30 April 2020 inclusive.
+Count records by notification date. Combine the three categories that
+begin with "Locally acquired" into local_cases. The columns overseas and
+interstate retain the other two source categories in these dates.
+No individual records are distributed. The example calculations and
+assumptions are Pathogen teaching material. No endorsement is implied.

@@ -48,14 +48,20 @@
   transmissions caused by each cohort with `cohort_reproduction`.
 - Summarize episode occurrence separately from state at a visit and
   attribution given occurrence. Run the examples in the shared `docs`
-  environment. See [example setup](docs/examples.md).
+  environment. See [example setup](docs/src/examples.md).
+- Read the new Documenter manual, with animated examples, comparisons
+  with R packages and a guide to choosing and checking sampling methods.
+  The notebooks and their companion scripts now live in `docs/examples/`.
+- Plot individual histories, links between episodes and traces of named
+  parameters. State curves use different line styles and maps use
+  different markers in addition to colour.
 - Preserve initial exposures and removals, apply simulation stopping
   limits on continuation and check removal-only reports for compatibility
   with the initial states. Handle very small forced-delay probabilities
   and reject forced reports with zero delay mass by removal.
 - Keep reported cases without sequences in PhyloILM fits and omit
   unsampled lineages with no sampled descendants from the sequence tree.
-  See the [migration guide](docs/migration.md) for assumptions and
+  See the [migration guide](docs/src/migration.md) for assumptions and
   compatibility.
 
 ## 0.5.0 (unreleased)

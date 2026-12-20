@@ -1,0 +1,25 @@
+Data for the two-person household example
+
+uk_pcr_pairs.csv contains grouped counts derived from Figure 1 source
+data 1 in William S. Hart et al. (2022), Inference of the SARS-CoV-2
+generation time using UK household data, eLife 11, e70767.
+© 2022, Hart et al.
+https://doi.org/10.7554/eLife.70767
+https://elifesciences.org/articles/70767/figures
+https://cdn.elifesciences.org/articles/70767/elife-70767-fig1-data1-v2.xlsx
+Original workbook SHA-256 789e32e991bbcdf67aafe4b2d5fbf36049f7b52e40a49cfd3f7e5fa954b318b7
+
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+https://elifesciences.org/terms
+
+Changes for this exercise
+
+We selected households of two with both members tested by PCR on
+the same two follow-up dates, with a positive gap. Counts are grouped
+by the gap in days and the four binary results. We excluded the initial
+recruitment test, identifiers and calendar dates. This calculation
+addresses a different question from the original article.
+
+Retain the source credits and licence with the data and identify
+any further changes. No endorsement by the original authors is implied.

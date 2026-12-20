@@ -1,3 +1,12 @@
+"""
+    RiskParameters{course}(groups...)
+
+Values for a one-pass model, in the argument order of
+[`RiskFunctions`](@ref) for the same course. Each group is a vector
+or `nothing`. For instance, `RiskParameters{SIR}([0.01], [0.2],
+nothing, nothing, [0.25])` passes `nothing` to the pair function and
+the source function. Those two functions must accept it.
+"""
 struct RiskParameters{T <: DiseaseStateSequence, A, B, C, D, E, F} <: AbstractRisk{T}
   sparks::A
   susceptibility::B

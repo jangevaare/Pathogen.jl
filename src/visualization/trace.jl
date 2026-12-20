@@ -23,7 +23,6 @@ end
   yguide --> "Value"
   legend --> :none
   seriestype := :path
-  # label --> permutedims(_parameters(x[1]))
   indices = _trace_indices(iter, x)
   indices, convert(Array{Float64, 2}, x[indices])
 end
@@ -33,7 +32,6 @@ end
   yguide --> "Value"
   legend --> :none
   seriestype := :path
-  # label --> permutedims(_parameters(x[1]))
   indices = _trace_indices(iter, x)
   indices, convert(Array{Float64, 2}, x[indices])
 end
@@ -52,6 +50,8 @@ end
     for i in eachindex(x.markov_chains)
       @series begin
         label --> "Markov chain $i"
+        seriescolor --> _style(i).color
+        linestyle --> _style(i).line
         values = x.markov_chains[i].risk_parameters
         indices = _trace_indices(iter, values)
         indices, getindex.(values[indices], p)
@@ -61,6 +61,8 @@ end
     for i in eachindex(x.markov_chains)
       @series begin
         label --> "Markov chain $i"
+        seriescolor --> _style(i).color
+        linestyle --> _style(i).line
         values = x.markov_chains[i].substitution_model
         indices = _trace_indices(iter, values)
         indices, getindex.(values[indices], p-np)
@@ -83,6 +85,37 @@ end
     @series begin
       subplot := i
       iter, i, x
+    end
+  end
+end
+
+# Use the completed sweep on the horizontal axis. Sampling may have
+# continued without saving all the intermediate histories.
+function _parameter_traces(fit, name, burnin, thin)
+  retained = _retained(fit, burnin, thin)
+  names = _draw_names(fit, first(fit.markov_chains).current.parameters)
+  index = findfirst(==(name), names)
+  index === nothing && throw(ArgumentError("Choose an estimated parameter from $names"))
+  traces = [(Int[], Float64[]) for _ in fit.markov_chains]
+  for (c, sweep, draw) in retained
+    x, y = traces[c]
+    push!(x, sweep)
+    push!(y, _draw_values(fit, draw.parameters)[index])
+  end
+  return traces
+end
+
+@recipe function f(name::Symbol, fit::MCMC; burnin=1, thin=1)
+  xguide --> "Completed sweep"
+  yguide --> string(name)
+  legend --> :outerright
+  for (i, points) in enumerate(_parameter_traces(fit, name, burnin, thin))
+    @series begin
+      label --> "Chain $i"
+      seriescolor --> _style(i).color
+      linestyle --> _style(i).line
+      seriestype := :path
+      points
     end
   end
 end

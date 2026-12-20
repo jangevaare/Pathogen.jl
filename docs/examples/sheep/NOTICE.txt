@@ -1,0 +1,22 @@
+Data for the repeated-test example
+
+intervals.csv is adapted from movi.csv, version 3 of the dataset by
+Brittany Wagler, Rachel Smiley, Jack Gavin and Kevin Monteith (2026),
+Long-term carriage of Mycoplasma ovipneumoniae in bighorn sheep and
+implications for test and remove protocols.
+https://doi.org/10.5281/zenodo.21270906
+https://zenodo.org/records/21270906/files/movi.csv?download=1
+Original file MD5 2c451f7b0c339b03b6a3cf29798daa62
+
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+Changes for this exercise
+
+We kept the herd and test results, relabelled animals and measured days
+from their first test. Each row connects two consecutive visits of one
+animal. Animals with only one test therefore have no rows. A value of
+1 indicates a positive test. This analysis is a teaching example.
+
+Retain the source credits and licence with the data and identify any
+further changes. No endorsement by the original authors is implied.

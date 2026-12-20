@@ -1,0 +1,24 @@
+The US Centers for Disease Control and Prevention (CDC), Vessel
+Sanitation Program, developed the source table. It is available free
+of charge from CDC. Its use and the links here imply no endorsement
+of Pathogen.jl, the authors or this analysis by CDC, ATSDR, HHS or the
+United States Government.
+
+CDC, Earlier Outbreaks on Cruise Ships in VSP's Jurisdiction, 2024 outbreaks
+https://www.cdc.gov/vessel-sanitation/cruise-ship-outbreaks/earlier-outbreaks.html
+Terms for use of public domain materials
+https://www.cdc.gov/other/agencymaterials.html
+Posting criteria
+https://www.cdc.gov/vessel-sanitation/cruise-ship-outbreaks/index.html
+
+We transcribed the four published integer counts for each of the 15
+rows in the 2024 section with Norovirus as the agent. We retained the
+original row order within this subset and omitted the identifiers and
+printed percentages. The first voyage continued into January 2025.
+We used the source as displayed on 20 December 2026. The example uses
+the counts as recorded, including the row where the printed passenger
+percentage differs from 128 divided by 1,959.
+
+The mathematical model, threshold experiment, synthetic histories and
+interpretations were developed for this example. They do not describe
+an official analysis by CDC.

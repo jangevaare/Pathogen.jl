@@ -3,8 +3,6 @@ function _count_by_state(events::Events{T}, state::DiseaseState, time) where T
   return count(i -> state_at(events, i, time) == state, 1:individuals(events))
 end
 
-_state_color(::Type{S}, state) where S <: DiseaseStateSequence = findfirst(==(state), convert(Tuple, S))
-
 function _epidemic_curve(events::Events{T}, state::DiseaseState, lo, hi) where T
   lo < hi || throw(ArgumentError("Minimum time must be less than maximum time"))
   state in T || throw(ArgumentError("Invalid state specified"))
@@ -14,7 +12,7 @@ function _epidemic_curve(events::Events{T}, state::DiseaseState, lo, hi) where T
       append!(times, (t for t in events[edge.to] if lo < t < hi))
     end
   end
-  sort!(times)
+  unique!(sort!(times))
   return times, _epidemic_curve(events, state, times)
 end
 
@@ -29,9 +27,12 @@ end
                    min, max) where {
                    T <: DiseaseStateSequence}
   xguide --> "Time"
-  yguide --> "N"
+  yguide --> "Individuals"
   label --> string(state)
-  linecolor --> _state_color(T, state)
+  style = _state_style(T, state)
+  linecolor --> get(plotattributes, :seriescolor, style.color)
+  linestyle --> style.line
+  linewidth --> 2.0
   seriestype --> :steppost
   _epidemic_curve(events, state, min, max)
 end
@@ -64,9 +65,12 @@ end
                    times) where {
                    T <: DiseaseStateSequence}
   xguide --> "Time"
-  yguide --> "N"
+  yguide --> "Individuals"
   label --> string(state)
-  linecolor --> _state_color(T, state)
+  style = _state_style(T, state)
+  linecolor --> get(plotattributes, :seriescolor, style.color)
+  linestyle --> style.line
+  linewidth --> 2.0
   seriestype --> :steppost
   times, _epidemic_curve(events, state, times)
 end
