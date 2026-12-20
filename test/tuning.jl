@@ -230,6 +230,30 @@ end
   @test isfinite(sum(first(other.markov_chains).current.score))
 end
 
+@testset "A pilot can skip a complete rate table without losing the ordinary sampler" begin
+  pop = Population(DataFrame(id=1:3))
+  unit = (p,pop,i) -> 1.0
+  # Case 2 is already infected before case 3 can be a source.
+  # Only the SIR time update asks for that unused direction.
+  pair = (p,pop,i,j) -> (i == 2 && j == 3 ? NaN : 1.0)
+  rf = RiskFunctions{SIR}((p,pop,i) -> p[1],unit,pair,unit,unit)
+  priors = RiskPriors{SIR}(UnivariateDistribution[Uniform(0.1,1.)],
+                           (UnivariateDistribution[] for _ in 1:4)...)
+  obs = EventObservations{SIR}([-Inf,2.,3.],[6.,7.,8.])
+  fit = MCMC(obs,EventExtents{SIR}(0.5,0.5),pop,[:I,:S,:S],rf,priors)
+  rng = StableRNG(3851)
+  start!(rng,fit;attempts=4,progress=false)
+  q = InferenceQuestion(:date,2)
+  result = tune_sampler(rng,fit,q;strategies=(:sir,:course),warmup=1,sweeps=6,batches=2)
+  @test result.skipped.strategy == [:sir]
+  @test result.skipped.reason == [Pathogen._SIR_RATE_ERROR]
+  @test result.plan.strategy === :course
+  @test first(fit.markov_chains).iterations == 0
+  iterate!(rng,fit,1,result.plan;progress=false)
+  draw = first(fit.markov_chains).current
+  @test isfinite(sum(draw.score)) && draw.score ≈ replay(fit,draw)
+end
+
 @testset "A date fixed by the observation model is a known constant" begin
   g,t = DiseaseGraph(:SIS), (0.,1.)
   model = EpidemicModel(ILM,g,Population(DataFrame(id=[1])),[:S],t,
