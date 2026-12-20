@@ -1,8 +1,13 @@
 # Julia reference
 
 Start with [one negative test](start.md) for a complete runnable analysis.
-Use this page to look up arguments and return values. In Julia, ask about
+Find a task below or look up a function by name. In Julia, ask about
 a name with `?VisitSchedule` at the prompt after `using Pathogen`.
+
+- [Models and histories](process-api.md)
+- [Observations and sources](data-api.md)
+- [Fitting and updates](fit-api.md)
+- [Estimates and diagnostics](results-api.md)
 
 ## Find an operation
 
@@ -31,16 +36,9 @@ PhyloModels. For example, `Gamma` is a distribution from Distributions.
 The name `next!` comes from ProgressMeter. Use [`simulate!`](@ref)
 to advance a simulation and [`iterate!`](@ref) to continue a fit.
 
-## Alphabetical index
+## Index by name
 
 ```@index
 Modules = [Pathogen]
-Pages = ["api.md"]
-```
-
-## Docstrings
-
-```@autodocs
-Modules = [Pathogen]
-Private = false
+Pages = ["process-api.md","data-api.md","fit-api.md","results-api.md"]
 ```

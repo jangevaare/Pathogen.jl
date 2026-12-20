@@ -59,7 +59,13 @@ const pages = [
     "Reference" => [
         "Plotting" => "plotting.md",
         "Glossary" => "glossary.md",
-        "Julia API" => "api.md",
+        "Julia API" => [
+            "Find a name" => "api.md",
+            "Models and histories" => "process-api.md",
+            "Observations and sources" => "data-api.md",
+            "Fitting and updates" => "fit-api.md",
+            "Estimates and diagnostics" => "results-api.md",
+        ],
     ],
 ]
 
@@ -83,6 +89,7 @@ mktempdir(@__DIR__) do dir
         pages,
         format = Documenter.HTML(;
             prettyurls = false, edit_link = nothing, collapselevel = 2,
+            repolink = "https://github.com/jangevaare/Pathogen.jl",
             assets = ["assets/field-guide.css", "assets/figures.js", "assets/activities.js"],
         ),
     )
