@@ -476,6 +476,32 @@ function _compare_pilot!(results,plan,bundle,index)
   return loss,cost
 end
 
+# Candidates can share both starts and random streams. Use the sum of
+# errors as a conservative scale for a difference, even under dependence.
+# A short chain can still underestimate either error.
+function _pilot_agreement!(notes,results,selected,nquestions)
+  apart(x,dx,y,dy) = abs(x-y) > max(3*(dx+dy),8eps(max(abs(x),abs(y))))
+  for j in 1:nquestions
+    # Each candidate contributes all questions in the original order.
+    i = (selected-1)*nquestions+j
+    results.trace[i] in (:fixed,:varying) || continue
+    for k in j:nquestions:length(results.trace)
+      k == i && continue
+      results.trace[k] in (:fixed,:varying) || continue
+      value = apart(results.estimate[i],results.mcse[i],
+                    results.estimate[k],results.mcse[k])
+      chance = apart(results.occurrence[i],results.occurrence_mcse[i],
+                     results.occurrence[k],results.occurrence_mcse[k])
+      if value || chance
+        quantity = value && chance ? "estimate and occurrence probability" :
+                value ? "estimate" : "occurrence probability"
+        push!(notes,"Pilots $selected and $(results.candidate[k]) disagree on the $quantity for $(results.question[i]). Try longer pilots and inspect individual chains.")
+        break
+      end
+    end
+  end
+end
+
 function _pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update,batches,attempts)
   batches === nothing || throw(ArgumentError("event_batches applies to one-pass date proposals"))
   return sampling_plan(fit,qs...;strategy=s,max_grid=max_grid,risk_update=risk_update,
@@ -536,8 +562,14 @@ every pilot draw, its occurrence error remains unresolved unless the
 case set, event constraints or an unambiguous visit guarantee occurrence.
 Dates or orders fixed by observation bounds
 are constants. If no comparison is conclusive, the first compatible choice
-is kept with a warning. Timings and short-run
-errors can be noisy. Check mixing again on independent production draws.
+is kept with a warning.
+
+A ranking compares estimated precision per second. Inspect `result.plan.notes`
+for disagreement with another candidate. A gap larger than three times
+the sum of the two estimated standard errors triggers a warning for the
+estimate or its occurrence probability. This screening rule does not
+change the ranking. Short runs can underestimate uncertainty or all miss
+the same possibilities. Check mixing again on independent production draws.
 """
 function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
                       warmup::Integer=64,sweeps::Integer=128,batches::Integer=8,
@@ -617,6 +649,8 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
   best === nothing && throw(ArgumentError("No pilot could be run. Check the rate table or increase max_grid."))
   if !isfinite(best_loss)
     push!(best.notes,"Pilot inconclusive. Check for flat chains, unresolved occurrence or identical batch means.")
+  else
+    _pilot_agreement!(best.notes,results,selected,length(qs))
   end
   if best.path_attempts > 0
     fraction = _untouched(length(fit.problem.hidden),best.path_attempts * Float64(sweeps))

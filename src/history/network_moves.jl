@@ -172,7 +172,7 @@ function _time_rewrite(h, dates)
     end
     previous[i], previous_changed[i] = t, changed
   end
-  return History(h.graph, h.initial, h.window, events; ties=h.ties)
+  return _with_events(h, events)
 end
 
 function _translation_bounds(problem, h, selected, width)
