@@ -32,8 +32,11 @@ screen_imports <- function(steps=5000L, seed=40401L, threshold=5) {
 }
 
 fit_chain <- function(c, imports, burn=3000L, n=15000L, every=10L,
-                      moves=custom_moves(t_inf=joint_days)) {
-  set.seed(40401+c)
+                      moves=custom_moves(t_inf=joint_days), seed=40401L) {
+  # The chain number selects one of four starting configurations.
+  # Change seed to repeat the comparison from a fresh random stream.
+  stopifnot(length(c) == 1L, c %in% 1:4)
+  set.seed(seed+c)
   day <- inputs$dates
   # Start with different trees, using strictly earlier samples.
   alpha <- vapply(seq_along(day), function(i) {
