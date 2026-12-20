@@ -89,6 +89,20 @@ A **direct draw** uses the known conditional distribution.
   For direct updates in a genetic analysis, hold parents fixed with
   `condition_on_network=true` and use a fixed substitution model.
 
+!!! note "A mathematically simple model can still need a general update"
+    With fixed parents, equal prior weights cancel at each acquisition.
+    If the weights differ, Pathogen keeps the normalization terms even
+    when you can simplify their ratio by hand. A direct update can
+    then be unavailable. Use `UpdateParameters` for the block.
+
+    Rate draws and the intermediate shares of two competing rates
+    must fit in positive `Float64` numbers. A Gamma prior with shape
+    0.001 can put substantial probability closer to zero than the
+    computer can represent. The planner screens for this. An explicit
+    direct update can stop with an arithmetic error. Check the prior
+    in the units of your study. Discarding small draws or replacing
+    them with a chosen minimum would change the model.
+
 ## What to watch after a run
 
 A chain may visit many different dates while keeping exactly the same

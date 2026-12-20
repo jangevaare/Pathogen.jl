@@ -100,9 +100,9 @@ nothing # hide
 
 The first row of the population table is person 1. The visit `(1, T)`
 selects that person at time `T`. The observed value `false`
-means a **negative**. A missed visit would use `missing` and a schedule
-that explicitly declares it missed. By default the person's history is
-unknown. Both rates and both test properties are fixed.
+means a **negative**. By default the person's history is unknown.
+Both rates and both test properties are fixed. A missed visit has
+a different meaning, which we will check below.
 
 ## Fit several possible histories
 
@@ -160,6 +160,30 @@ If two chains always said yes and two always said no, the pooled answer
 would be 50% with **zero** switches in every chain. Here each chain
 should switch many times. This short check cannot tell us how well a
 more complex analysis will work.
+
+## What if the visit was missed?
+
+Suppose A missed the visit because the clinic was closed. Assume
+attendance tells us nothing about infection. Set `missed=[true]` to
+specify the known attendance pattern and use `missing` for the result.
+
+```@example firstfit
+closed = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9,
+                       missed=[true])
+no_test = MCMC(model, closed, [missing])
+start!(rng, no_test; initializer=GuidedStart())
+result = conditional_status(no_test, 1; burnin=0)
+@assert result.ever ≈ 1/2 && result.infectious ≈ 3/8
+(ever=result.ever, infectious=result.infectious)
+```
+
+We are back to the chances before testing. With only one person
+and fixed rates, `conditional_status` integrates over **all** the
+unknown history. That is why we can compute the answer even at
+initialization (`burnin=0`). In a larger study the same calculation
+conditions on other people's histories. Average over their fitted
+draws after warmup. If illness itself can affect attendance, use
+an [observation model](surveillance.md) that accounts for it.
 
 ## Simulate new observations
 

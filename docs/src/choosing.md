@@ -23,6 +23,17 @@ Depth = 2
 
 ## Ask the planner
 
+You can use the controls on this page without installing anything.
+To run the Julia code, use the [documentation project](examples.md).
+This includes the random number generator and diagnostics used in
+the household study. Run these commands in a terminal from the
+repository root, then keep that Julia session open for the examples.
+
+```sh
+julia --project=docs -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
+julia --project=docs
+```
+
 Try this smaller example first. Four people start susceptible. Infection
 makes them infectious and recovery makes them susceptible again. In
 the first set of records, A has one negative test and D has two. B and C
@@ -321,12 +332,14 @@ end
 
 The same simulated outbreak can look quite different on two schedules.
 `history` is available to check the simulation. The fit takes only
-`records`, including the known starting states. Compare the extra
-contact rate and the chance that person 7 ever acquired infection.
+`records`, including the known starting states. Compare the rate of
+potentially transmitting contacts and the chance that person 7 ever
+acquired infection.
 This person never has a scheduled test.
 
 ```julia
 using Pathogen
+# Skip this line if you already loaded the module above.
 include("docs/examples/plans/panels.jl")
 x = PanelStudy.panel()
 fit, pilot = PanelStudy.compare(x.records)
@@ -370,7 +383,10 @@ display(posterior_estimates(fit, pilot.plan; burnin=1))
 To reproduce the choice of updates in the longer comparison below,
 start again with six path attempts per sweep. We count sampled
 histories for person 7 with `estimator=:draw`. The first question
-asks about the extra rate contributed by each infectious contact.
+asks about `beta`, the rate of potentially transmitting contacts made
+by **one infectious person**. Multiply it by the contact weight for
+a pair to get that source's contribution to the recipient's rate of
+acquiring infection.
 
 ```julia
 using Pathogen
