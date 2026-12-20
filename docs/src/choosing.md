@@ -477,7 +477,7 @@ entries in each cell, forward first and conditional second.
   also differ in entry prevalence (2 of 24 versus 6 of 96), subsequent
   infections and run time. They cannot isolate an effect of roster size.
 
-!!! details "How much uncertainty came from the records?"
+!!! note "How much uncertainty came from the records?"
     With all event dates known, the central 95% posterior interval for
     the SIS contact rate was 0.35 to 0.66 per day. Using only the
     visits widened it to 0.24 to 0.66 in the first row and 0.23 to

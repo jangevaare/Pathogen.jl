@@ -134,7 +134,7 @@ and the other people's paths. Multiply these weights and normalize to
 obtain a probability. The [trajectory example](trajectories.md) explains
 how people who stay susceptible contribute to the calculation.
 
-!!! details "Why a very small probability can matter"
+!!! note "Why a very small probability can matter"
     Suppose reaching infectiousness requires seven successive transitions,
     all at rate 0.001. Nobody recovers. Given that a perfect test finds
     someone infectious at time one, what is the chance that they were

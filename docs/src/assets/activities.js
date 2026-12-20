@@ -1096,13 +1096,13 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
         curve(intervals.map(d=>[x(d),y(detect(d))]),"blue",3)+
         rect(x(gap)-6,y(survival(gap))-6,12,12,"purple")+
         dot(x(gap),y(detect(gap)),5,"blue",'stroke="var(--panel)" stroke-width="1"')
-      set(root,"plot",svg(w,229,`With ${gap} days between visits, ${frac(survival(gap))} of episodes reach a scheduled visit and ${frac(detect(gap))} are detected. Both chances fall as visits spread out.`,art))
+      set(root,"plot",svg(w,229,`With ${gap} ${gap===1?"day":"days"} between visits, ${frac(survival(gap))} of episodes reach a scheduled visit and ${frac(detect(gap))} are detected. ${q?"Both chances fall as visits spread out.":"Detection remains at zero."}`,art))
       set(root,"readout",gap+(gap===1?" day":" days"))
       set(root,"lengthValue",days+(days===1?" day":" days"))
       set(root,"accuracyValue",frac(sensitivity,0))
       set(root,"attendValue",frac(attendance,0))
       set(root,"values",stats([
-        ["True positive",frac(first(gap)),"At the first opportunity","purple"],
+        ["Still infectious at next visit",frac(survival(gap)),`${frac(first(gap))} of all episodes detected then`,"purple"],
         ["Ever detected",frac(detect(gap)),"During this infectious spell","blue"],
         ["No detection",frac(1-detect(gap)),"Includes short spells","rust"]
       ]))
