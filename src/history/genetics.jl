@@ -311,33 +311,50 @@ struct _BranchModel{M<:NASM} <: NASM
 end
 PhyloModels._π(b::_BranchModel) = PhyloModels._π(b.model)
 
+# Uniformization gives a sum of nonnegative terms. Even a symmetric
+# matrix exponential can lose tiny off-diagonals when it reconstructs
+# nearly equal eigenvalues.
+function _short_branch(q, scale, t)
+  step = one(q) + q ./ scale
+  elapsed = scale * t
+  term = total = one(q)
+  for k in 1:precision(eltype(step))
+    term = (elapsed / k) * (term * step)
+    next = total + term
+    next == total && return exp(-elapsed) * total
+    total = next
+  end
+  error("Invalid substitution generator for a short branch")
+end
+
 function PhyloModels.P(b::_BranchModel, t::Float64)
   p = P(b.model, t)
   iszero(t) && return one(p)
-  if b.model isa Union{JC69, K80, F81, F84, HKY85, TN93, GTR}
+  if _builtin_substitution(b.model)
     if all(i -> p[i,i] > 1 - sqrt(eps(Float64)), 1:4) || minimum(p) < 0.0
       q = Q(b.model)
       scale = -minimum(q)
       iszero(scale) && return one(p)
-      mean = scale * t
-      if mean <= 1e-4
-        # Uniformization gives a sum of nonnegative terms. Even a
-        # symmetric matrix exponential can lose tiny off-diagonals
-        # when it reconstructs nearly equal eigenvalues.
-        step = one(q) + q ./ scale
-        term = total = one(q)
-        for k in 1:32
-          term = (mean / k) * (term * step)
-          next = total + term
-          next == total && return exp(-mean) * total
-          total = next
-        end
-        error("Invalid substitution generator for a short branch")
-      end
+      scale * t <= 1e-4 && return _short_branch(q, scale, t)
       return typeof(p)(exp(Matrix(q) * t))
     end
   end
   return p
+end
+
+function _log_branch(b::_BranchModel, t)
+  p = P(b,t)
+  if t > 0 && minimum(p) < floatmin(Float64) && _builtin_substitution(b.model)
+    q = Q(b.model)
+    scale = -minimum(q)
+    if scale > 0 && scale*t <= 1e-4
+      # The branch probability itself can underflow. Widen only this
+      # four-state calculation, then return to ordinary log probabilities.
+      wide = _short_branch(Matrix{BigFloat}(q),BigFloat(scale),BigFloat(t))
+      return Float64.(log.(wide))
+    end
+  end
+  return log.(p)
 end
 
 function _logdot4(weights, values, j)
@@ -368,7 +385,7 @@ function _logspace_pruning!(work, model, frequencies)
     fill!(values, 0.0)
     for edge in edges
       branch = work.tree.branches[edge]
-      p = log.(P(model, branch.length))
+      p = _log_branch(model, branch.length)
       child = work.calculations[branch.target]
       for j in axes(values, 2), i in 1:4
         values[i, j] += _logdot4(view(p, i, :), child, j)
