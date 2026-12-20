@@ -198,7 +198,8 @@ count agree with the files read by Julia.
 source("compare.R")
 imports <- screen_imports()
 which(imports)
-draws <- compare(imports)
+moves <- custom_moves(t_inf=joint_days)
+draws <- compare(imports, moves=moves)
 prop.table(table(draws$parent[draws$id == 7]))
 ```
 
@@ -213,13 +214,97 @@ every tenth. A parent code of zero in either result denotes an outside
 introduction. A value fixed by screening will have no variation across
 chains. Report it as fixed.
 
-The screen selected cases **6, 19 and 23** in our run. Consider case 19,
+The preliminary screen gives a working classification. We treat these
+labels as fixed assumptions in the comparison. It selected cases
+**6, 19 and 23** in our run. Consider case 19,
 sampled on day 3. The next earliest sample was on day 5. On the R
 calendar, the latest possible acquisition for case 19 and the earliest
 for any potential source are both day 2. An internal link requires at
 least one day between infections. Case 19 must therefore be an
 introduction under those rules. The continuous windows in Julia allow
 two acquisitions on the same day, in a specific order.
+
+## How R updates dates and links together
+
+Suppose we are uncertain who infected case 7. A proposed infection day
+can be impossible with the current parent and quite plausible with
+another. We want to give that day a chance. We can do so by averaging
+over parents before choosing a date.
+
+The [extra R script](../examples/dates-and-parents/joint.R) supplies
+a date update through the [custom moves interface](https://github.com/cran/outbreaker2/blob/1.1.4/R/custom_moves.R).
+It takes these steps.
+
+1. Choose one case at random. Pick a second case sampled within two
+   days if possible, otherwise pick any other case. This selection
+   uses only the observed dates, so changing the infection dates
+   cannot change the selection rule.
+2. Try all nine combinations of the two infection days. Hold the other
+   dates, the introduction labels and the mutation probability fixed.
+3. For each calendar, add up the possible parents' weights for **every**
+   local case. Multiply those sums across cases. A calendar without
+   a possible parent for even one local case has zero weight.
+4. Choose one calendar in proportion to its weight. Draw a parent
+   for every local case under this calendar, in proportion to that
+   parent's contribution. The next update sees a complete tree.
+
+This is a **Gibbs update**. It draws from the conditional distribution
+of those two dates and all local parents, given the rest. It can move
+a transmission earlier or later and change its direction in the same
+step. Other updates in the R package remain available.
+
+!!! note "Why does adding the parent weights work here?"
+    Suppose person ``j`` could infect person ``i``. Let ``d_{ij}``
+    count sequence differences, ``t_i`` the infection day and ``w`` the
+    probability mass function for the generation interval. Set ``w``
+    to zero unless the parent was infected strictly earlier. For each
+    possible calendar ``t``, case ``i``'s weight for ``j`` is
+
+    ```math
+    b_{ij}(t) = w(t_i-t_j)
+       \left(\frac{\mu}{1-\mu}\right)^{d_{ij}}.
+    ```
+
+    Every proposed parent contributes the same additional factor
+    ``(1-\mu)^{10000}``, which cancels. The likelihood of the collection
+    delays is constant on all nine calendars. All cases have sequences,
+    each local link spans one generation and the model has no extra
+    contact evidence. The recipient can be sampled before the parent. Choosing a strictly earlier parent for every
+    local case makes cycles impossible. So the sum over trees becomes
+    ``\prod_{i\ \mathrm{local}}\sum_j b_{ij}(t)``. We check this
+    calculation by enumerating every feasible tree on four cases.
+
+    The same simplification would fail for the Julia model here.
+    Each parent choice can change the genetic evidence for several
+    samples on a shared genealogy.
+
+!!! note "Why supply a time update in R?"
+    We checked the [built-in date sweep in outbreaker2 1.1.4](https://github.com/cran/outbreaker2/blob/1.1.4/src/moves.cpp#L321-L368)
+    on a small example. It scores a proposal with any earlier changes
+    in the current sweep, but compares it with the dates at the start
+    of the sweep. This matters when two dates affect the same likelihood
+    term.
+
+    Take sample days 3 and 4, delays 1 to 3 with equal probability,
+    and a fixed link from the first case to the second. Give generation
+    intervals of 1, 2 and 3 days relative weights 1, 2 and 4.
+    The possible pairs of infection days are (0,1), (0,2), (0,3),
+    (1,2), (1,3) and (2,3). Their probabilities are proportional to
+    1, 2, 4, 1, 2 and 1. If we start with those probabilities, one correct
+    sweep must leave them unchanged. This is **stationarity**.
+
+    Consider a sweep starting from (1,2). An accepted move to (0,2)
+    raises the weight from 1 to 2. A proposal to (0,1) now has weight 1.
+    Its acceptance probability should be 1/2. Comparing it with (1,2)
+    gives 1 instead. The two proposals each have probability 1/2, so
+    the chance of the whole change rises from 1/8 to 1/4. Summing over
+    all six starting states, the chance of (0,1) after a sweep changes
+    from 1/11 to 9/88. We reproduced the one-sweep probabilities in
+    5,000 calls from each starting pair. The largest difference between
+    predicted and observed probabilities was below 0.02.
+    The example above replaces this update for the posterior draws.
+    The preliminary screen still serves only to pick
+    the cases we treat as introductions.
 
 ## Open the validation file
 

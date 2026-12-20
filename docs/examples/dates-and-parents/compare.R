@@ -1,6 +1,7 @@
 # Run with outbreaker2 1.1.4. The dates are sample days.
 library(outbreaker2)
 source("inputs.R")
+source("joint.R")
 
 # Check that both analyses see the same collection dates and columns.
 # The Julia file stores repeated alignment columns as pattern counts.
@@ -23,13 +24,15 @@ screen_imports <- function(steps=5000L, seed=40401L, threshold=5) {
                        init_tree="star", outlier_threshold=threshold,
                        move_kappa=FALSE, move_swap_cases=FALSE,
                        prior_mu=10)
+  # Use this screen only to define a fixed set for the exercise.
   check <- as.data.frame(outbreaker(data=inputs, config=cfg))
   labels <- paste0("alpha_", seq_len(inputs$N))
   stopifnot(all(labels %in% names(check)))
   is.na(unlist(check[1, labels], use.names=FALSE))
 }
 
-fit_chain <- function(c, imports, burn=3000L, n=15000L, every=10L) {
+fit_chain <- function(c, imports, burn=3000L, n=15000L, every=10L,
+                      moves=custom_moves(t_inf=joint_days)) {
   set.seed(40401+c)
   day <- inputs$dates
   # Start with different trees, using strictly earlier samples.
@@ -46,7 +49,7 @@ fit_chain <- function(c, imports, burn=3000L, n=15000L, every=10L) {
                        init_t_inf=day-c(1L,2L,3L,2L)[c],
                        move_kappa=FALSE, prior_mu=10,
                        n_iter=n, sample_every=every)
-  chain <- as.data.frame(outbreaker(data=inputs, config=cfg))
+  chain <- as.data.frame(outbreaker(data=inputs, config=cfg, moves=moves))
   stopifnot(all(is.finite(chain$post)), all(is.finite(chain$mu)))
   chain <- chain[chain$step > burn, ]
   stopifnot(nrow(chain) > 0L, !anyDuplicated(chain$step))
