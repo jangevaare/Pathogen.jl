@@ -92,4 +92,32 @@ A PhyloILM proposes new episode links using epidemic source probabilities and co
 
 ### Limits that matter for interpretation
 
-Conditional paths require fixed follow-up, piecewise-constant rates and distinct event times. `ConditionalPath(max_grid=100000)` guards against excessive work on the auxiliary grid. Exceeding it stops the run. This differs from `MCMC(...; nmax=k)`, which explicitly truncates the fitted support to at most `k` events per hidden person. The first-jump convention keeps the same transitions and uses date moves instead. A path update can become ineffective when support requires several people to change together, particularly when there is no external pressure. [Check mixing](diagnostics.md) on infection occurrence, event counts, dates, and links as well as parameters. For the time and transmission moves that can complement these updates, see [Event-time and transmission moves](operators.md). For the auxiliary-variable construction, see [Rao and Teh, 2013](https://www.jmlr.org/papers/v14/rao13a.html).
+Conditional paths require fixed follow-up, rates that stay constant
+between declared changes and events, and distinct event times. Under
+the first-jump convention the recorded events stay fixed and you can
+move their dates.
+
+Two limits have different consequences.
+
+- **Work per update.** `ConditionalPath(max_grid=100000)` limits the
+  number of dates the calculation can process in one update. Suppose
+  follow-up lasts ten days, a contact rate changes on day 3 and a
+  person has visits on days 3 and 7. The fixed boundaries alone need
+  three places, for days 3, 7 and 10. The two reasons for including
+  day 3 count once. The person's current path, other relevant events
+  and random candidate times can require many more. [The planner](choosing.md)
+  checks the fixed dates. If they already exceed the limit it can
+  recommend forward replacement where that is valid. If an update
+  exceeds the limit during sampling, the run stops. Allow more space
+  and check that the rates and times use consistent units.
+- **Which histories are allowed.** `MCMC(...; nmax=k)` restricts each
+  hidden person to at most `k` events. This changes the model being
+  fitted. It can exclude repeat infections that occur between visits.
+
+A path update can become ineffective when several people must change
+together, particularly without external pressure. [Check mixing](diagnostics.md)
+for infection occurrence, event counts, dates and links as well as
+parameters. See [event-time and transmission moves](operators.md) for
+updates that can help in these situations and
+[Rao and Teh (2013)](https://www.jmlr.org/papers/v14/rao13a.html) for
+the auxiliary-variable construction.
