@@ -107,6 +107,9 @@ assigned a sequence when infection occurred. The
 came later. The Julia fit treats each sequence as an observation at
 collection and allows the lineage to change up to that time. This
 difference can affect support for a parent and the fitted rate of change.
+The R fit uses one mutation probability per site for each direct link.
+Even that model differs from the archived simulator. The simulator
+[passes elapsed time to its mutation routine](https://github.com/cran/outbreaker/blob/1.1-8/R/simOutbreak.R#L381-L386).
 The exercise compares reconstructions under different assumptions.
 
 ```@example parents
@@ -188,7 +191,7 @@ can give an impossible combination.
 
 ## Run the R analysis
 
-Install `outbreaker2` 1.1.4 and `ape`. Run these commands in R from
+Use R 3.6 or newer with `outbreaker2` 1.1.4 and `ape`. Run these commands from
 `docs/examples/dates-and-parents`. The [input script](../examples/dates-and-parents/inputs.R)
 applies the same permutation using seed 805828. Before fitting, the R
 script verifies that the observation days and every alignment pattern
@@ -357,7 +360,27 @@ same 30 cases. The simulated data favour some of the assumptions
 in the R analysis. In particular, the sequence represents the time of
 infection in the simulation. The Julia analysis treats it as a sample
 at collection. R also has the simulated generation interval distribution
-and fixes the introduction labels after screening.
+and fixes the introduction labels after screening. Here the screening
+happened to identify all three introductions correctly. This limits
+the possible trees even for the 27 local cases. One such outbreak
+cannot tell us which package or sampler would perform better in
+another study.
+
+For the table below we used the R run shown above. To check the same
+diagnostics for both programs, save its draws in the example folder.
+
+```r
+dir.create("output", showWarnings=FALSE)
+write.csv(draws, "output/draws.csv", row.names=FALSE)
+```
+
+In Julia, replace the short fit with this longer run when you are
+ready to check the numbers.
+
+```julia
+fit = DatesAndParents.run_fit(seed=484, warmup=20_000, sweeps=100_000, every=20)
+draws = DatesAndParents.records(fit)
+```
 
 | Question for these records | Pathogen | outbreaker2 with joint updates |
 |:--|--:|--:|
@@ -371,6 +394,37 @@ the true parent. To measure how often choosing the most likely parent
 would give the right answer, we would instead count how often that parent
 was correct. The last row is worth comparing with the simple prediction
 of collection day minus two. That had an error of 0.57 days here.
+
+### How much did fixing the introductions matter?
+
+Look at the Julia trees with **exactly** the same introductions as the
+R screen. Each tree has one row per case. We keep all 30 rows together
+or discard them together. Filtering individual rows could mix assignments
+from incompatible trees.
+
+```julia
+using CSV, DataFrames
+include("docs/examples/dates-and-parents/link_check.jl")
+result = LinkCheck.compare(draws; screened=[6,19,23])
+result.matched_per_chain
+(result.support, result.matched, result.change_mcse)
+r_draws = CSV.read("docs/examples/dates-and-parents/output/draws.csv", DataFrame)
+LinkCheck.compare(r_draws; screened=[6,19,23])
+```
+
+In Julia **19,004 of 20,000** trees matched the screen. Among those
+trees the mean probability assigned to the true local parent was
+53.23%, up from 53.08%. The change was **0.15 percentage points**,
+with a Monte Carlo standard error of about 0.023 points. Fixing these
+labels explains little of the difference here. The generation interval,
+when a sequence represents the case and how its changes are modelled
+still differ. The comparison cannot separate their effects.
+
+The [calculation](../examples/dates-and-parents/link_check.jl) also
+gives diagnostics for the mean over local cases using all trees. To
+estimate the error in the change, we use the same draws for both answers.
+If very few trees agree with a screen, this comparison can be unreliable.
+Check the count in each chain.
 
 ### A confident answer can still be wrong
 
@@ -426,8 +480,11 @@ fifteenth sweep.
   two chains retained one introduction throughout and two retained
   three. The first pair estimated a faster clock. R̂ was 1.57 for
   the clock and 2.83 for the average probability of outside infection
-  among the three true introductions. We would withhold pooled
-  estimates from this run.
+  among the three true introductions. The average over the 27 local
+  cases had a less worrying R̂ of 1.008. That could hide the problem.
+  The numbers of trees matching the R screen were 0, 3,922, 3,908 and
+  0 in chains 1 to 4. Half the chains never contributed to the
+  conditional comparison. We would withhold pooled estimates here.
 
 You can see the problem even without a validation file. In Julia,
 look at the counts and the clock in each chain. Reuse `draws` from
@@ -445,9 +502,9 @@ combine(groupby(by_tree, :chain),
 
 ### What to change next
 
-The next chapter [changes two sources and the clock together](introductions.md)
-to address the disagreement about introductions. Other useful checks
-look at the modelling assumptions.
+The next chapter [changes two sources and the clock together](introductions.md).
+It asks whether this proposal lets the chains leave their starting
+explanation. Other useful checks look at the modelling assumptions.
 
 - Try a different screening threshold in R. Keep the screened set for
   each run alongside its results. Which links depend on a case being

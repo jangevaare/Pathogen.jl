@@ -10,6 +10,7 @@ include("../docs/examples/hagelloch/hagelloch_ilm.jl")
 include("../docs/examples/phylo/slice_risk.jl")
 include("../docs/examples/dates-and-parents/two_sources.jl")
 include("../docs/examples/dates-and-parents/reconstruct.jl")
+include("../docs/examples/dates-and-parents/link_check.jl")
 include("../docs/examples/plans/questions.jl")
 include("../docs/examples/plans/panels.jl")
 include("../docs/examples/households/pairs.jl")
@@ -60,7 +61,11 @@ function check_examples()
     genetics = DatesAndParents.run_fit(; warmup=1, sweeps=3, every=1, chains=1)
     records = DatesAndParents.records(genetics)
     @assert nrow(records) == 3 * 30
-    @assert nrow(DatesAndParents.check_reconstruction(records)) == 30
+    checked = DatesAndParents.check_reconstruction(records)
+    @assert nrow(checked) == 30
+    links = LinkCheck.scores(records, [6,19,23])
+    @assert size(links.matches) == size(links.support) == (3,1)
+    @assert sum(links.support)/3 ≈ sum(checked.support[.!checked.introduction])/27
     @assert sum(DatesAndParents.case_summary(records, 1).delay) ≈ 1
     # In the planner's recorded outbreak, A's two sequences belong to
     # different episodes. The dates stay fixed as the rates change.
