@@ -76,7 +76,7 @@ end
 function _pilot_sweep!(rng,mc,problem::InferenceProblem,n,plan,moves,adapt,monitor)
   interval = adapt ? max(1,div(n,3)) : 0
   return _history_sweeps!(rng,mc,problem,n,moves,0,interval,adapt ? n : 0,
-                          1.e-6,false,nothing,monitor,true)
+                          1.e-6,false,nothing,monitor,true,plan.path_attempts)
 end
 
 function _pilot_sweep!(rng,mc,fit::MCMC,n,plan,moves,adapt,monitor)
@@ -469,22 +469,24 @@ function _compare_pilot!(results,plan,bundle,index)
     estimate = bundle[j]
     v = estimate.v
     item = cost*estimate.error^2
-    push!(results,(index,plan.strategy,_question_label(plan.questions[j]),estimate.method,
+    push!(results,(index,plan.strategy,plan.path_attempts,_question_label(plan.questions[j]),estimate.method,
                    v.mean,v.occurrence,v.mcse,v.occurrence_mcse,cost,item,estimate.flag))
     loss = max(item,loss)
   end
   return loss,cost
 end
 
-function _pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update,batches)
+function _pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update,batches,attempts)
   batches === nothing || throw(ArgumentError("event_batches applies to one-pass date proposals"))
-  return sampling_plan(fit,qs...;strategy=s,max_grid=max_grid,risk_update=risk_update)
+  return sampling_plan(fit,qs...;strategy=s,max_grid=max_grid,risk_update=risk_update,
+                       path_attempts=attempts)
 end
-function _pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid,risk_update,batches)
+function _pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid,risk_update,batches,attempts)
   if s in (:sir,:sir_dates) || (s === :auto && sampling_plan(fit,qs...).strategy === :sir)
-    return sampling_plan(fit,qs...;strategy=s,risk_update=risk_update)
+    return sampling_plan(fit,qs...;strategy=s,risk_update=risk_update,path_attempts=attempts)
   end
-  return sampling_plan(fit,qs...;strategy=s,risk_update=risk_update,event_batches=batches)
+  return sampling_plan(fit,qs...;strategy=s,risk_update=risk_update,
+                       event_batches=batches,path_attempts=attempts)
 end
 
 # Under independent uniform selection each person misses one attempt
@@ -495,7 +497,7 @@ _untouched(n,sweeps) = n == 1 ? 0.0 : exp(sweeps*log1p(-1.0/n))
 """
     tune_sampler([rng,] fit, questions...; warmup=64, sweeps=128, batches=8,
                  strategies=nothing, max_grid=100000, risk_update=nothing,
-                 event_batches=nothing)
+                 event_batches=nothing, path_attempts=nothing)
 
 Compare compatible schedules on disposable copies of the current
 chains. Use several dispersed starts. The caller's chains, stored draws
@@ -519,9 +521,12 @@ standard deviations for parameters where available.
 
 The pilot compares sampled and conditional estimators on the same draws.
 It can choose a different method per question. For random path updates,
-the timing table shows expected attempts per hidden person and the expected
-fraction whose paths receive no attempt in a chain during the measured sweeps.
-These figures exclude warmup. Inspect `result.comparisons`,
+pass `path_attempts=6` or compare counts with `path_attempts=(1,6)`.
+Each schedule has the same number of sweeps. With six attempts
+each sweep starts by selecting six people independently with
+replacement and trying a path update for each. The timing table shows expected attempts per hidden person and the
+expected fraction whose paths receive no attempt in a chain during the
+measured sweeps. These figures exclude warmup. Inspect `result.comparisons`,
 `result.moves`, `result.timing` and `result.skipped`. A conditional mean
 requires the conditioning episode in at least two batches per chain.
 A flat chain or absent episode can prevent a ranking. Matching batch
@@ -537,7 +542,7 @@ errors can be noisy. Check mixing again on independent production draws.
 function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
                       warmup::Integer=64,sweeps::Integer=128,batches::Integer=8,
                       strategies=nothing,max_grid::Integer=100000,risk_update=nothing,
-                      event_batches=nothing)
+                      event_batches=nothing,path_attempts=nothing)
   isempty(qs) && throw(ArgumentError("Select quantities to monitor"))
   chains = length(fit.markov_chains)
   chains > 0 || throw(ArgumentError("Start the fit before comparing samplers"))
@@ -545,29 +550,33 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
     throw(ArgumentError("Use nonnegative warmup and at least two batches of at least two sweeps"))
   options = strategies === nothing ? _pilot_strategies(fit,qs,risk_update) : strategies
   plans = SamplingPlan[]
-  skipped = DataFrame(strategy=Symbol[],reason=String[])
-  for name in options
+  skipped = DataFrame(strategy=Symbol[],path_attempts=Int[],reason=String[])
+  counts = path_attempts isa Union{Tuple,AbstractVector} ? path_attempts : (path_attempts,)
+  isempty(counts) && throw(ArgumentError("Choose at least one path attempt count"))
+  for name in options, attempts in counts
     plan = try
-      _pilot_candidate(fit,qs,name,max_grid,risk_update,event_batches)
+      _pilot_candidate(fit,qs,name,max_grid,risk_update,event_batches,attempts)
     catch err
       _grid_capacity_error(err) || rethrow()
-      push!(skipped,(name,err.msg))
+      push!(skipped,(name,_path_attempts(fit.problem,attempts),err.msg))
       continue
     end
-    any(p -> p.strategy === plan.strategy,plans) || push!(plans,plan)
+    any(p -> p.strategy === plan.strategy && p.path_attempts == plan.path_attempts,plans) ||
+      push!(plans,plan)
   end
   isempty(plans) && throw(ArgumentError("Choose a compatible pilot strategy or increase max_grid"))
   isempty(first(plans).moves) && throw(ArgumentError("No unknown paths, sources or parameters"))
   seeds = [rand(rng,UInt64) for _ in 1:chains]
-  results = DataFrame(candidate=Int[],strategy=Symbol[],question=String[],estimator=Symbol[],
+  results = DataFrame(candidate=Int[],strategy=Symbol[],path_attempts=Int[],
+                      question=String[],estimator=Symbol[],
                       estimate=Union{Missing,Float64}[],occurrence=Float64[],
                       mcse=Union{Missing,Float64}[],occurrence_mcse=Union{Missing,Float64}[],
                       seconds=Float64[],loss=Float64[],trace=Symbol[])
-  diagnostics = DataFrame(strategy=Symbol[],chain=Int[],move=String[],kind=Symbol[],
-                          attempts=Int[],accepted=Union{Missing,Int}[],changed=Int[],
-                          infeasible=Int[],seconds=Float64[])
-  timing = DataFrame(strategy=Symbol[],warmup_and_setup=Float64[],preparation=Float64[],
-                     sampling=Float64[],hidden_attempts_per_person=Float64[],
+  diagnostics = DataFrame(strategy=Symbol[],path_attempts=Int[],chain=Int[],move=String[],
+                          kind=Symbol[],attempts=Int[],accepted=Union{Missing,Int}[],
+                          changed=Int[],infeasible=Int[],seconds=Float64[])
+  timing = DataFrame(strategy=Symbol[],path_attempts=Int[],warmup_and_setup=Float64[],
+                     preparation=Float64[],sampling=Float64[],hidden_attempts_per_person=Float64[],
                      expected_unattempted_fraction=Union{Missing,Float64}[])
   best, best_loss, best_cost, index, selected = nothing, Inf, Inf, 0, 0
   for plan in plans
@@ -577,17 +586,18 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
       unsupported_table = plan.strategy in (:sir,:sir_dates) &&
                           err isa ArgumentError && err.msg == _SIR_RATE_ERROR
       _grid_capacity_error(err) || unsupported_table || rethrow()
-      push!(skipped,(plan.strategy,err.msg))
+      push!(skipped,(plan.strategy,plan.path_attempts,err.msg))
       continue
     end
     for row in eachrow(trial.stats)
-      push!(diagnostics,(plan.strategy,row.chain,row.move,row.kind,row.attempts,
+      push!(diagnostics,(plan.strategy,plan.path_attempts,row.chain,row.move,row.kind,row.attempts,
                          row.accepted,row.changed,row.infeasible,row.seconds))
     end
-    haspath = any(m -> m isa Union{ResamplePath,ConditionalPath},plan.moves)
-    coverage = haspath ? sweeps/length(fit.problem.hidden) : 0.0
-    untouched = haspath ? _untouched(length(fit.problem.hidden),sweeps) : missing
-    push!(timing,(plan.strategy,trial.warmup,trial.preparation,trial.seconds,coverage,untouched))
+    attempts = plan.path_attempts * Float64(sweeps)
+    coverage = attempts > 0 ? attempts/length(fit.problem.hidden) : 0.0
+    untouched = attempts > 0 ? _untouched(length(fit.problem.hidden),attempts) : missing
+    push!(timing,(plan.strategy,plan.path_attempts,trial.warmup,trial.preparation,
+                  trial.seconds,coverage,untouched))
     for bundle in _estimator_choices(fit,plan,trial,batches)
       index += 1
       loss,cost = _compare_pilot!(results,plan,bundle,index)
@@ -599,7 +609,7 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
                      plan.questions[j].kind in (:ever,:infectious),eachindex(methods))
           filter!(s -> !startswith(s,"Status probabilities"),notes)
         end
-        best = SamplingPlan(plan.problem,plan.strategy,trial.moves,plan.options,
+        best = SamplingPlan(plan.problem,plan.strategy,plan.path_attempts,trial.moves,plan.options,
                             plan.questions,methods,notes,true)
       end
     end
@@ -608,8 +618,8 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
   if !isfinite(best_loss)
     push!(best.notes,"Pilot inconclusive. Check for flat chains, unresolved occurrence or identical batch means.")
   end
-  if any(m -> m isa Union{ResamplePath,ConditionalPath},best.moves)
-    fraction = _untouched(length(fit.problem.hidden),sweeps)
+  if best.path_attempts > 0
+    fraction = _untouched(length(fit.problem.hidden),best.path_attempts * Float64(sweeps))
     if fraction >= 0.05
       push!(best.notes,"Expect about $(round(Int,100*fraction))% of hidden people per chain to receive no path attempt in this pilot. Try more sweeps.")
     end

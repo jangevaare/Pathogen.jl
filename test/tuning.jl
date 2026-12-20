@@ -113,6 +113,8 @@ end
   q = InferenceQuestion(:parameter,:rate)
   pilot = tune_sampler(rng,fit,q;warmup=12,sweeps=16,batches=4)
   plan = pilot.plan
+  @test plan.path_attempts == 0
+  @test_throws ArgumentError sampling_plan(fit,q;path_attempts=2)
   @test first(plan.moves).covariance isa Matrix
   @test isposdef(first(plan.moves).covariance)
   @test isempty(first(fit.markov_chains).tuning)
@@ -173,6 +175,7 @@ end
   comparison = tune_sampler(rng,fit,q;warmup=0,sweeps=8,batches=2,
                             strategies=[:conditional,:forward],max_grid=2)
   @test comparison.skipped.strategy == [:conditional]
+  @test comparison.skipped.path_attempts == [1]
   @test comparison.plan.strategy === :forward
   @test first(fit.markov_chains).iterations == 0
   @test_throws ArgumentError tune_sampler(rng,fit,q;strategies=[:conditional],max_grid=1)
@@ -196,6 +199,8 @@ end
   @test first(result.plan.moves) isa Matrix
   @test Set(result.timing.strategy) == Set([:sir,:sir_dates,:course,:narrow,:wide])
   @test all(ismissing,result.timing.expected_unattempted_fraction)
+  @test result.plan.path_attempts == 0
+  @test_throws ArgumentError tune_sampler(rng,fit,q;path_attempts=(1,2))
   @test :linked in Pathogen._pilot_strategies(fit,(InferenceQuestion(:order,2,3),),nothing)
   @test isempty(result.skipped.reason)
   @test first(fit.markov_chains).iterations == 0
@@ -320,13 +325,59 @@ end
   @test result.timing.hidden_attempts_per_person == [4/5]
   @test result.timing.expected_unattempted_fraction[1] ≈ (1-1/5)^4
   @test any(s -> occursin("41%",s),result.plan.notes)
+  for count in (0,-1,1.25,true,())
+    @test_throws ArgumentError tune_sampler(rng,fit,q;path_attempts=count)
+  end
+  compare = tune_sampler(rng,fit,q;strategies=[:forward],path_attempts=(1,3,1),
+                         warmup=0,sweeps=4,batches=2)
+  @test compare.timing.path_attempts == [1,3]
+  @test compare.timing.hidden_attempts_per_person == [4/5,12/5]
+  @test compare.timing.expected_unattempted_fraction ≈ [(4/5)^4,(4/5)^12]
+  @test compare.comparisons.path_attempts == compare.moves.path_attempts == [1,3]
+  @test compare.moves.attempts == [4,12]
+  @test compare.plan.path_attempts == compare.comparisons.path_attempts[compare.selected]
   @test_throws ArgumentError InferenceQuestion(:episodes,1,2)
 
   # The first-jump convention conditions on the set of events.
   legacy = MCMC(EpidemicModel(ILM,g,pop,states,window,rates;conditioning=:legacy))
   start!(rng,legacy;history=History(g,states,window,[Event(1,1,:acquire,1.)]))
   dates = tune_sampler(rng,legacy,InferenceQuestion(:date,1);warmup=0,sweeps=4,batches=2)
+  @test_throws ArgumentError sampling_plan(legacy,q;path_attempts=2)
   @test dates.timing.strategy == [:dates]
   @test ismissing(dates.timing.expected_unattempted_fraction[1])
   @test all(==(1.0),dates.comparisons.occurrence)
+end
+
+@testset "Several path attempts before one rate update and one saved draw" begin
+  g = DiseaseGraph(:SIS)
+  m = EpidemicModel(TNILM,g,Population(DataFrame(id=1:2)),[:I,:S],(0.,1.),
+                    (acquire=SourceRates(RateFormula(:a),[0. 1.; 1. 0.]),recover=.5))
+  for style in (:forward,:conditional)
+    fit = MCMC(m;parameters=(a=.4,),priors=(a=Gamma(2.,.25),))
+    start!(StableRNG(313),fit,2;history=History(g,m.initial,m.window))
+    q = InferenceQuestion(:episodes,2)
+    trial = tune_sampler(StableRNG(414),fit,q;strategies=[style],path_attempts=3,
+                         warmup=2,sweeps=4,batches=2)
+    @test trial.plan.path_attempts == 3
+    @test_throws ArgumentError iterate!(fit,1,trial.plan;path_attempts=7)
+    @test sort(trial.moves.attempts) == [4,4,12,12]
+    @test all(mc -> mc.iterations == 0 && isempty(mc.stats),fit.markov_chains)
+    plan = sampling_plan(fit,q;strategy=style,path_attempts=3)
+    @test length(plan.moves) == 2 && plan.path_attempts == 3
+    # Reuse the covariance learned on the pilot copies in both runs.
+    path, rate = trial.plan.moves
+    manual = typeof(fit)(fit.problem,deepcopy(fit.markov_chains))
+    iterate!(manual,5;moves=(path,path,path,rate))
+    iterate!(fit,2,trial.plan;distributed=true)
+    iterate!(fit,3,trial.plan)
+    @test sort(move_diagnostics(fit).attempts) == [5,5,15,15]
+    for (a,b) in zip(fit.markov_chains,manual.markov_chains)
+      @test a.saved_sweeps == b.saved_sweeps == 0:5
+      @test rand(deepcopy(a.chain_rng)) == rand(deepcopy(b.chain_rng))
+      @test [d.history.events for d in a.draws] == [d.history.events for d in b.draws]
+      @test [d.parameters for d in a.draws] == [d.parameters for d in b.draws]
+      @test [d.sources for d in a.draws] == [d.sources for d in b.draws]
+      @test all(d -> replay(fit,d) ≈ d.score, a.draws)
+    end
+  end
 end

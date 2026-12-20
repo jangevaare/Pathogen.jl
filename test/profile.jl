@@ -133,3 +133,73 @@ end
     @test profile.plan(q) ≈ replay(m,candidate,q).epidemic
   end
 end
+
+@testset "A shared last jump can change pressure but ends exposure" begin
+  g, init, window = DiseaseGraph(:SIS), [:S,:S], (0.,1.)
+  pop, x = Population(DataFrame(id=1:2)), RateFormula(:x)
+  # Person 1 first becomes eligible to transmit at the end of scoring.
+  pair = LocalRate((p,pop,i,j,s,k) -> j == 2 ? 1.0 : error("after follow-up"); parameters=())
+  rates = (acquire=SourceRates(x,x*pair),recover=1.0)
+  p, q = (x=1.,), (x=.4,)
+  for (clock,t) in ((:fixed,1.),(:legacy,.75))
+    m = EpidemicModel(ILM,g,pop,init,window,rates; conditioning=clock)
+    fit = MCMC(m; parameters=p)
+    firstjump, lastjump = Event(1,2,:acquire,.25), Event(2,1,:acquire,t)
+    h = History(g,init,window,[firstjump,lastjump])
+    alt = History(g,init,window,[firstjump,Event(3,2,:recover,.5),lastjump])
+    w = LikelihoodWorkspace(m)
+    old = HistoryDraw(h,p,nothing,replay(m,h,p))
+    next = HistoryDraw(alt,p,nothing,replay(m,alt,p))
+    # Recovery removes one exit for t - .5 and halves the final jump rate.
+    @test next.score.epidemic - old.score.epidemic ≈ (t-.5) - log(2.)
+    @test Pathogen._edit_score!(w,fit.problem,old,alt).score ≈ next.score
+    Pathogen._rate_profile(w,m,old)
+    patch = Pathogen._rate_profile(w,m,next)
+    @test patch.edits == 1
+    @test patch.plan(q) ≈ replay(m,alt,q).epidemic
+  end
+end
+
+@testset "A change within a large rate survives subtraction" begin
+  g, pop = DiseaseGraph(:SIS), Population(DataFrame(id=1:2))
+  p, q = (x=.1,), (x=.9,)
+  hazard = 1.e16 + RateFormula(:x)
+  W = [0. 1.; 0. 0.]
+  for rate in (hazard, SourceRates(hazard, zeros(2,2)), SourceRates(0., hazard*W),
+               SourceRates(0., FactorizedRates(2., .5*hazard)))
+    m = EpidemicModel(ILM,g,pop,[:I,:S],(0.,1.),(acquire=rate,recover=0.))
+    h = History(g,m.initial,m.window)
+    fit = MCMC(m; hidden=Int[], parameters=p, priors=(x=Uniform(0.,1.),))
+    score = replay(m,h,p; priors=fit.problem.priors)
+    @test score.epidemic == replay(m,h,q).epidemic == -1.e16
+    # With a constant prior only the difference in survival remains.
+    probe = UpdateParameters() do rng, target, current
+      @test target([q.x]) - target(current) ≈ -(q.x-p.x)
+      return current
+    end
+    old = HistoryDraw(h,p,nothing,score)
+    next = apply_move(StableRNG(5),probe,fit.problem,old,LikelihoodWorkspace(m))
+    @test next.score == score
+  end
+end
+
+@testset "Relative exposure within one large pair rate" begin
+  pop = Population(DataFrame(id=1:2))
+  g = DiseaseGraph([:carrier,:active],[Transition(:acquire,:carrier,:active; acquisition=true)];
+                   infectious=[:carrier,:active])
+  direct = LocalRate((p,pop,i,j,s,k) -> Float64(s[j] === :active))
+  source = LocalRate((p,pop,j,s,k) -> Float64(s[j] === :active))
+  p = (baseline=1.e16,)
+  for pair in (RateFormula(:baseline)+direct, FactorizedRates(1.,RateFormula(:baseline)+source))
+    rate = SourceRates(1.,pair; candidates=[Int[],[1]])
+    m = EpidemicModel(ILM,g,pop,[:carrier,:carrier],(0.,1.),(acquire=rate,))
+    fit = MCMC(m; parameters=p,hidden=[1])
+    start!(StableRNG(17),fit;history=History(g,m.initial,m.window))
+    work = LikelihoodWorkspace(m)
+    Pathogen._reset!(work,m)
+    @test last(Pathogen._trajectory_rates!(work,m,p,1,1,true)) == [0.,1.]
+    # A jump at t has density exp(-t) times extra survival exp(-(1-t)).
+    # This integrates to exp(-1), the weight of staying a carrier.
+    @test conditional_status(fit,first(fit.markov_chains).current,1).states[:active] ≈ .5
+  end
+end

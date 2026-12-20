@@ -3,6 +3,7 @@
 struct SamplingPlan{P,T,O}
   problem::P
   strategy::Symbol
+  path_attempts::Int
   moves::T
   options::O
   questions::Vector{InferenceQuestion}
@@ -222,7 +223,20 @@ function _focused_steps(pair,linked,notes; width=Inf)
   return (translation, linked ? ReverseTransmission(pair=pair) : PairTimeMove(:gap;pair=pair))
 end
 
-function _plan_paths(problem,questions,strategy,notes,max_grid)
+# Random path selection is available only for uncertain histories on a
+# fixed window. Zero describes a schedule with no such step. Never omit
+# the path update when episode counts can change.
+function _path_attempts(problem,requested)
+  available = problem isa InferenceProblem && problem.model.conditioning === :fixed &&
+              !isempty(problem.hidden)
+  requested === nothing && return Int(available)
+  available || throw(ArgumentError("path_attempts requires hidden paths on a fixed window"))
+  requested isa Integer && !(requested isa Bool) && 0 < requested <= typemax(Int) ||
+    throw(ArgumentError("Use a positive integer for path_attempts"))
+  return Int(requested)
+end
+
+function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
   m = problem.model
   n = length(problem.hidden)
   fixed = m.conditioning === :fixed
@@ -267,7 +281,10 @@ function _plan_paths(problem,questions,strategy,notes,max_grid)
       steps = (ConditionalPath(;max_grid=max_grid),)
       push!(notes,"A conditional path uses tests, exposure and the rest of the roster. Check the event count.")
     end
-    push!(notes,"One path attempt per sweep selects one of $n hidden people uniformly.")
+    count = attempts == 1 ? "one path attempt" : "$attempts path attempts"
+    roster = n == 1 ? "The same person is always selected." :
+             "Select uniformly from $n hidden people with replacement."
+    push!(notes,"Each sweep makes $count. $roster")
   else
     strategy in (:paired,:linked,:focused,:dates) ||
       throw(ArgumentError("Legacy follow-up conditions on a fixed event set"))
@@ -312,7 +329,7 @@ end
 
 """
     sampling_plan(fit, questions...; strategy=:auto, risk_update=nothing,
-                  max_grid=100000)
+                  max_grid=100000, path_attempts=nothing)
     sampling_plan(one_pass_fit, questions...; strategy=:auto, event_batches=nothing,
                   link_rate=nothing, reversals=nothing, risk_update=nothing)
     iterate!([rng,] fit, n, plan; kwargs...)
@@ -327,6 +344,13 @@ its interquartile range. You can still supply a manual tuple of moves to
 [`iterate!`](@ref).
 
 For graphs, `:forward` and `:conditional` pick whole-person updates.
+With hidden paths on a fixed window, `path_attempts=k` makes `k` attempts
+at the start of each sweep (default one). Each attempt selects one hidden
+person independently and uniformly. A person can be selected twice or
+missed. Other moves still run once per sweep. `plan.path_attempts` gives
+the count, or zero when the schedule has no such move. Pass the complete
+plan to `iterate!`. Its `moves` tuple lists the path move just once.
+
 `:paired` adds paired translations and gap changes. `:linked` uses parents
 to pick groups and attempt reversals. Linked ILM moves temporarily draw
 sources and require a decomposition. All schedules for hidden paths on a
@@ -363,12 +387,14 @@ keeping parameter updates split. [`tune_sampler`](@ref) compares schedules
 on private pilots before sampling.
 """
 function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
-                       strategy::Symbol=:auto, risk_update=nothing, max_grid::Integer=100000) where M
+                       strategy::Symbol=:auto, risk_update=nothing, max_grid::Integer=100000,
+                       path_attempts=nothing) where M
   problem = fit.problem
+  attempts = _path_attempts(problem,path_attempts)
   notes = String[]
   questions = InferenceQuestion[qs...]
   estimators = _plan_estimates(fit,questions,notes)
-  choice, paths = _plan_paths(problem,questions,strategy,notes,max_grid)
+  choice, paths = _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
   parameters = _plan_parameters(problem,notes,risk_update)
   steps = (paths...,parameters...)
   if M === PhyloILM
@@ -381,7 +407,7 @@ function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
     refresh || (steps = (steps...,ResampleSources()))
   end
   isempty(steps) && push!(notes,"No quantities require sampling. Summarize initialization with burnin=0.")
-  return SamplingPlan(problem,choice,steps,NamedTuple(),questions,estimators,notes,false)
+  return SamplingPlan(problem,choice,attempts,steps,NamedTuple(),questions,estimators,notes,false)
 end
 
 function _course_pairs(fit)
@@ -422,7 +448,9 @@ end
 
 function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
                        strategy::Symbol=:auto, risk_update=nothing, reversals=nothing,
-                       link_rate=nothing, event_batches=nothing) where {S<:DiseaseStateSequence,M}
+                       link_rate=nothing, event_batches=nothing,
+                       path_attempts=nothing) where {S<:DiseaseStateSequence,M}
+  attempts = _path_attempts(fit.problem,path_attempts)
   questions = InferenceQuestion[qs...]
   notes = String["A one-pass fit fixes the case roster and uses hard delay bounds."]
   estimators = _plan_estimates(fit,questions,notes)
@@ -489,7 +517,7 @@ function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
       options = merge(options,(extra_moves=extra,))
     end
   end
-  return SamplingPlan(fit.problem,choice,(proposal,),options,questions,estimators,notes,false)
+  return SamplingPlan(fit.problem,choice,attempts,(proposal,),options,questions,estimators,notes,false)
 end
 
 function _plan_options(fit,plan,kwargs)
@@ -509,7 +537,8 @@ end
 function _run_plan!(rng,fit,n,plan,kwargs)
   options = _plan_options(fit,plan,kwargs)
   haskey(options,:moves) && throw(ArgumentError("Pass either a plan or a tuple of moves"))
-  return _iterate_history!(rng,fit,n;moves=plan.moves,_automatic=true,options...)
+  return _iterate_history!(rng,fit,n;moves=plan.moves,_automatic=true,
+                           _path_attempts=plan.path_attempts,options...)
 end
 iterate!(rng::AbstractRNG,fit::MCMC{DiseaseGraph},n::Integer,plan::SamplingPlan;kwargs...) =
   _run_plan!(rng,fit,n,plan,kwargs)

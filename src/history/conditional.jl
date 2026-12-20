@@ -99,7 +99,7 @@ function _outgoing(total, row, m, p, states, period, i, k, r)
   from = m.graph.transitions[k].from
   for j in _recipients(row, states, i)
     j != i && states[j] === from || continue
-    total = _add_rate(total, _pair_rate(r.pair, p, m.population, j, i, states, period))
+    total = _add_pair_exit(total, r.pair, p, m.population, j, i, states, period, 1.0)
   end
   return total
 end
