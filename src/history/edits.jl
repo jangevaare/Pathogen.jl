@@ -14,8 +14,7 @@ function _changed_exits(total, m, p, states, different, period, from, r, reverse
     states[j] in m.graph.infectious || continue
     for i in _recipients(reverse, states, j)
       states[i] === from && !(i in different) || continue
-      w = _pair_rate(r.pair, p, m.population, i, j, states, period)
-      total = _add_rate(total, sign * w)
+      total = _add_pair_exit(total, r.pair, p, m.population, i, j, states, period, sign)
     end
   end
   return total
@@ -43,12 +42,10 @@ function _incident_pairs(total, m, p, states, different, period, from, r, j, sig
   for i in different
     if receives && states[i] in m.graph.infectious &&
        (r.candidates === nothing || i in r.candidates[j])
-      w = _pair_rate(r.pair, p, m.population, j, i, states, period)
-      total = _add_rate(total, sign * w)
+      total = _add_pair_exit(total, r.pair, p, m.population, j, i, states, period, sign)
     end
     if sends && states[i] === from && (r.candidates === nothing || j in r.candidates[i])
-      w = _pair_rate(r.pair, p, m.population, i, j, states, period)
-      total = _add_rate(total, sign * w)
+      total = _add_pair_exit(total, r.pair, p, m.population, i, j, states, period, sign)
     end
   end
   return total

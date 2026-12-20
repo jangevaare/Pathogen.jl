@@ -17,6 +17,49 @@ _wide_replay(x) = abs(x) >= 2.0^40 && isfinite(x)
 const _ExactRate = Rational{BigInt}
 _add_rate(total::_ExactRate, value) = total + _ExactRate(value)
 
+# Widen before combining terms in a formula as well. Otherwise a
+# parameter change in a small term can vanish beside a large baseline.
+function _add_term(total::_ExactRate, sign, t, p, feature)
+  value = _ExactRate(t.scale) * _ExactRate(feature)
+  for key in t.powers
+    value *= _ExactRate(_checked_rate(getproperty(p,key)))
+  end
+  return total + _ExactRate(sign) * value
+end
+_add_term(total::_RateSum, sign, t, p, feature) =
+  _add_rate(total, sign * _term_value(t,p,feature))
+
+function _add_individual_exit(total, r::RateFormula, p, pop, i, states, period, sign)
+  for t in r.terms
+    value = _individual_rate(t.coefficient, p, pop, i, states, period)
+    total = _add_term(total, sign, t, p, value)
+  end
+  return total
+end
+
+function _add_pair_exit(total, w::RateFormula, p, pop, i, j, states, period, sign)
+  for t in w.terms
+    c = t.coefficient
+    value = c isa Real ? c : _pair_rate(c, p, pop, i, j, states, period)
+    total = _add_term(total, sign, t, p, value)
+  end
+  return total
+end
+
+function _add_pair_exit(total::_ExactRate, w::FactorizedRates, p, pop, i, j, states, period, sign)
+  a = _add_individual_exit(zero(total), w.recipient, p, pop, i, states, period, sign)
+  b = _add_individual_exit(zero(total), w.source, p, pop, j, states, period, 1.0)
+  return total + a*b
+end
+
+function _add_pair_exit(total::_RateSum, w::FactorizedRates, p, pop, i, j, states, period, sign)
+  rate = sign * _pair_rate(w, p, pop, i, j, states, period)
+  result = _add_rate(total,rate)
+  _wide_replay(rate) && _has_formula(w) || return result
+  exact = _add_pair_exit(zero(_ExactRate), w, p, pop, i, j, states, period, sign)
+  return _add_rate(result,Float64(exact - _ExactRate(rate)))
+end
+
 function _reference_rates!(work, m, p, period, person, ::Type{F}) where F
   total = _rates!(work, m, p, period, person)
   F === Float64 && return total
