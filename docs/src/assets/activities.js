@@ -1739,9 +1739,97 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     el(root,"reset").onclick=()=>{el(root,"odds").value=1; jump(30)}
     animateCursor(root,draw,250)
   }
+  function origins(root){
+    root.innerHTML=title("Two introductions or one shared source?","How often can the sampler switch?")+
+      '<div class="pg-form">'+slider("Outside rate per person per day","risk",10,100,56)+
+        slider("Clock λ for two outside sources","clock",2,60,15)+
+      '</div>'+wrap("plot","pg-figure")+
+      legend([["━","blue","B and C from outside"],["┄","rust","Both from A, with the clock change"],["▥","teal","Overlap"]])+
+      '<div class="pg-legend">Change the multiplier for the proposed clock</div>'+
+      scrub(root,10,60,26,"Clock multiplier")+
+      wrap("numbers","pg-stats")+'<div data-part="explain" aria-live="polite" class="pg-stage"></div>'+
+      '<div class="pg-actions">'+button("reset","Restore the example")+button("fixed","Keep the clock unchanged")+'</div>'+
+      details("table","Check the probabilities for all six trees")
+    function draw(){
+      const c=+val(root,"cursor")/20, m=+val(root,"clock")/100, risk=+val(root,"risk")/100
+      for(const [key,value] of [["clock",m],["risk",risk]]){
+        set(root,key+"Value",show(value))
+        el(root,key).setAttribute("aria-valuetext",show(value)+" per day")
+      }
+      set(root,"readout","× "+show(c))
+      el(root,"cursor").setAttribute("aria-valuetext","times "+show(c))
+      // One match and one mismatch. The common factor 1/256 cancels.
+      // Integrating with Gamma(2, 0.1) gives the mass of each topology.
+      const mass=d=>1+2/(1+.1*d)**2-3/(1+.2*d)**2
+      const trees=[]
+      for(const [first,a] of [["Outside",risk],["A",.8]]){
+        for(const [second,b] of [["Outside",risk],["A",.4],["B",.1]]){
+          const d=second==="B"?1.5:first==="A"&&second==="A"?3.5:10.5
+          trees.push({first,second,d,weight:a*b*mass(d)})
+        }
+      }
+      const total=trees.reduce((s,r)=>s+r.weight,0)
+      const density=(rate,d)=>{
+        const p=Math.exp(-rate*d)
+        return (1+3*p)*(-Math.expm1(-rate*d))*100*rate*Math.exp(-10*rate)/total
+      }
+      const outside=v=>risk*risk*density(v,10.5)
+      // Plot both densities per unit of the original clock.
+      const linked=v=>.8*.4*c*density(c*v,3.5)
+      const forward=Math.min(1,linked(m)/outside(m)), reverse=Math.min(1,outside(m)/linked(m))
+      // Each direction contributes the area under the lower curve.
+      // Integrate further than the plot. At 4/day the outside tail is negligible.
+      const h=.0005
+      let overlap=0
+      for(let i=0;i<8000;i++){
+        const u=h*(i+.5)
+        overlap+=h*Math.min(outside(u),linked(u))
+      }
+      const w=wChart(root), left=37, right=w-14, base=186
+      const xs=range(0,240).map(i=>i/300), top=Math.max(...xs.map(outside),...xs.map(linked))
+      const unit=top<=1?Math.ceil(top*10)/10:Math.ceil(top)
+      const X=v=>left+(right-left)*v/.8, Y=v=>base-146*v/unit
+      let img=text(4,17,"Probability density", "start","label")
+      for(const v of [0,unit/2,unit]){
+        img+=line(left,Y(v),right,Y(v),"rule")+text(left-5,Y(v)+4,+v.toFixed(2),"end","note")
+      }
+      for(let i=0;i<=4;i++) img+=text(X(i/5),207,show(i/5,1),"middle","note")
+      img+=text((left+right)/2,230,"Clock λ per day if both are outside","middle")
+      const shape=[[left,base],...xs.map(t=>[X(t),Y(Math.min(outside(t),linked(t)))]),[right,base]]
+      img+='<polygon fill="var(--teal)" opacity=".26" points="'+shape.map(x=>x.join(",")).join(" ")+'"/>'
+      img+=curve(xs.map(t=>[X(t),Y(outside(t))]),"blue",2.6)
+      img+=curve(xs.map(t=>[X(t),Y(linked(t))]),"rust",2.6,'stroke-dasharray="6 4"')
+      img+=line(X(m),25,X(m),base,"axis",1.5)+dot(X(m),Y(outside(m)),5)
+      img+=rect(X(m)-4,Y(linked(m))-4,8,8,"rust",'stroke="var(--panel)"')
+      set(root,"plot",svg(w,244,"The two curves are on the same clock scale. At the marked clock, acceptance is "+
+          frac(forward)+" towards the shared source and "+frac(reverse)+" going back. The shaded overlap gives "+
+          frac(overlap)+" of all attempts in each direction.",img))
+      set(root,"numbers",stats([
+        ["Accept both from A",frac(forward),"at λ = "+show(m)],
+        ["Accept both outside",frac(reverse),"at λ = "+show(m*c,3),"rust"],
+        ["Changes at equilibrium",frac(2*overlap),"in either direction, over all trees","teal"]
+      ]))
+      set(root,"explain","The chance that A infected both people is <b>"+frac(trees[4].weight/total)+
+        "</b>. The chance that both came from outside is <b>"+frac(trees[0].weight/total)+
+        "</b>. Only these two trees can switch in this step. Change the multiplier. Watch the shaded overlap change while these probabilities stay fixed.")
+      set(root,"table",table("Sources for the two later cases, averaged over the clock",
+        ["Source of B","Source of C","Days between samples along the tree","Probability"],
+        trees.map(t=>[t.first,t.second,show(t.d,1),frac(t.weight/total,2)])))
+    }
+    animateCursor(root,draw,220)
+    el(root,"fixed").onclick=()=>{el(root,"cursor").value=20; root.dispatchEvent(new Event("pg-pause")); draw()}
+    el(root,"reset").onclick=()=>{
+      root.dispatchEvent(new Event("pg-pause"))
+      el(root,"risk").value=56
+      el(root,"clock").value=15
+      el(root,"cursor").value=26
+      draw()
+    }
+  }
+
 
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, origins}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")

@@ -261,6 +261,10 @@ event count, order and attribution. The first timing can include compilation.
 
 ## Extend a schedule
 
+Try [changing two sources and the clock together](introductions.md).
+You can check this custom step in both directions and compare all six
+trees in the example with an exact calculation.
+
 Define `apply_move(rng, move, problem, draw, workspace)` for a custom move.
 Return a complete, supported `HistoryDraw` with a current score and the
 required episode links. Keep the supplied problem and accepted draw

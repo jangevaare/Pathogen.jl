@@ -41,6 +41,7 @@ const pages = [
         "Recorded outcomes" => "endpoints.md",
         "Which outbreaks get listed?" => "voyages.md",
         "Sequence reconstruction" => "reconstruction.md",
+        "Multiple introductions" => "introductions.md",
         "Sources and licences" => "datasets.md",
     ],
     "Models" => [

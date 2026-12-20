@@ -107,6 +107,7 @@ run from local data. R and its packages are optional and run separately.
 | [Uncertain dates and sources](reproduction.md) | [reproduction/uncertain.jl](../examples/reproduction/uncertain.jl) | Compare a fitted reproduction estimate to an integral by hand |
 | [Two possible sources](reconstruction.md) | [dates-and-parents/two_sources.jl](../examples/dates-and-parents/two_sources.jl) | Tree likelihoods against a two-sample calculation |
 | [Dated samples](reconstruction.md) | [dates-and-parents/reconstruct.jl](../examples/dates-and-parents/reconstruct.jl) | Acquisition dates and parents in a simulated outbreak |
+| [Multiple introductions](introductions.md) | [dates-and-parents/origins.jl](../examples/dates-and-parents/origins.jl) | Change two links and the clock. Check six trees by hand. |
 
 For example, run `julia --project=docs docs/examples/sheep/visits.jl`.
 The [data catalogue](datasets.md) records permissions, transformations
