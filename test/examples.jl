@@ -8,6 +8,8 @@ include("../docs/examples/attribution/attribution.jl")
 include("../docs/examples/progression/custom_course.jl")
 include("../docs/examples/hagelloch/hagelloch_ilm.jl")
 include("../docs/examples/phylo/slice_risk.jl")
+include("../docs/examples/dates-and-parents/two_sources.jl")
+include("../docs/examples/dates-and-parents/reconstruct.jl")
 
 function check_examples()
     sis = sis_visits(; data_rng=StableRNG(618), sweeps=100, warmup=25)
@@ -45,6 +47,13 @@ function check_examples()
     @assert last(chain.log_posterior) ≈ sum(replay(legacy, chain))
     @assert last(chain.transmission_network) isa TransmissionNetwork
 
+    @assert TwoSources.compare().posterior ≈ 0.90462869627458
+    @assert TwoSources.compare(; differences=6).posterior < 0.15
+    genetics = DatesAndParents.run_fit(; warmup=1, sweeps=3, every=1, chains=1)
+    records = DatesAndParents.records(genetics)
+    @assert nrow(records) == 3 * 30
+    @assert nrow(DatesAndParents.check_reconstruction(records)) == 30
+    @assert sum(DatesAndParents.case_summary(records, 1).delay) ≈ 1
     println("Short example checks passed")
 end
 
