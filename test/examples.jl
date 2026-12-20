@@ -10,6 +10,10 @@ include("../docs/examples/hagelloch/hagelloch_ilm.jl")
 include("../docs/examples/phylo/slice_risk.jl")
 include("../docs/examples/dates-and-parents/two_sources.jl")
 include("../docs/examples/dates-and-parents/reconstruct.jl")
+include("../docs/examples/plans/questions.jl")
+include("../docs/examples/households/pairs.jl")
+include("../docs/examples/contacts/weights.jl")
+include("../docs/examples/reproduction/uncertain.jl")
 
 function check_examples()
     sis = sis_visits(; data_rng=StableRNG(618), sweeps=100, warmup=25)
@@ -54,6 +58,35 @@ function check_examples()
     @assert nrow(records) == 3 * 30
     @assert nrow(DatesAndParents.check_reconstruction(records)) == 30
     @assert sum(DatesAndParents.case_summary(records, 1).delay) ≈ 1
+    # In the planner's recorded outbreak, A's two sequences belong to
+    # different episodes. The dates stay fixed as the rates change.
+    complete = Plans.fit(:phylo, :complete)
+    plan = sampling_plan(complete, InferenceQuestion(:source,3,2))
+    start!(StableRNG(212), complete; history=Plans.recorded())
+    iterate!(complete, 2, plan)
+    latest = only(complete.markov_chains).current
+    @assert isfinite(sum(latest.score)) && latest.score ≈ replay(complete,latest)
+
+    # Person 60 has negative swabs eight days apart. In a short run
+    # the first positive period can be absent from every sampled path.
+    pairs_fit = HouseholdPCR.individual_fit(; seed=801, chains=1)
+    iterate!(pairs_fit, 4; moves=HouseholdPCR.moves(), save_every=2)
+    questions = (InferenceQuestion(:ever, 60),
+                 InferenceQuestion(:infectious, 60; time=4),
+                 InferenceQuestion(:source, 60, 59))
+    panel = posterior_estimates(pairs_fit, sampling_plan(pairs_fit, questions...))
+    @assert 0 < panel.estimate[2] <= panel.estimate[1] < 1
+    @assert ismissing(panel.estimate[3]) == iszero(panel.occurrence[3])
+
+    @assert ContactMeasures.exact() ≈ 0.48109274229872107
+    sensors, rates = ContactMeasures.fit_rates(; draws=3)
+    @assert only(rates.moves) isa RateGibbs
+    @assert all(c.current.sources === nothing &&
+                c.current.score ≈ replay(sensors,c.current) for c in sensors.markov_chains)
+    @assert UncertainDates.exact_mean() ≈ 0.6233647543326308
+    rt, cohorts = UncertainDates.summaries(UncertainDates.fit_dates(; sweeps=3))
+    @assert rt.local_cases[2] ≈ cohorts.realized_R[1]
+    @assert cohorts.nonempty[2] + cohorts.nonempty[3] ≈ 1
     println("Short example checks passed")
 end
 
