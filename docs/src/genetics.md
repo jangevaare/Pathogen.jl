@@ -1,5 +1,12 @@
 # Dated sequences and recurrent infections
 
+A **phylogeny** is a tree of shared ancestry. Its tips are the samples
+in your study. Its branching points describe where lineages diverged.
+A **molecular clock** relates the passage of time to genetic change.
+In this model each possible transmission history implies a genealogy.
+We use the probability of the sequence data on that genealogy to weigh
+the history.
+
 A `PhyloILM` retains one source per acquisition. A transmission joins two
 infection episodes. A tree traces the ancestry of the **samples** carried
 by those episodes. If A infects B and B later reinfects A, the two
@@ -9,11 +16,12 @@ episodes of A occupy different points in that tree.
 
 Give each sample its own positive ID, roster index, collection time and
 aligned `RNASeq` or `DNASeq`. Use a single sequence type and length for the
-whole alignment. Collection and report dates can differ. Omit unsampled
+whole alignment. In an **alignment**, each column represents a
+corresponding position across all samples. Collection and report dates can differ. Omit unsampled
 episodes from the table, even when their onsets were reported.
 
-```julia
-using Pathogen, Random
+```@example sequences
+using Pathogen, StableRNGs
 
 graph = DiseaseGraph([:clear, :latent, :infectious], [
     Transition(:acquire, :clear, :latent; acquisition=true),
@@ -31,7 +39,16 @@ samples = [SequenceSample(11, 1, 1.0, RNASeq("AACG")),
 clock(p) = JC69(p.λ)
 data = GeneticData(clock, samples)
 model = EpidemicModel(PhyloILM, graph, pop, initial, window, rates; genetics=data)
+[(s.id, s.time) for s in samples]
 ```
+
+The four-letter alignment is deliberately tiny. `JC69` is a nucleotide
+substitution model with equal equilibrium frequencies and equal rates
+between different bases. In this implementation, `JC69(λ)` gives each
+of the three possible changes a rate of ``λ/4``. The total rate of
+substitutions per site per time unit is ``3λ/4``. A longer shared history
+can make similar sequences more likely. Try changing the dates in the
+[two-source example](reconstruction.md).
 
 The model conditions on collection times. At each date the host must
 occupy an episode state, here `:latent` or `:infectious`. A sample at
@@ -48,7 +65,7 @@ collection dates require a different observation model.
 
 ## Inspect one genealogy
 
-```julia
+```@example sequences
 h = History(graph, initial, window, [
     Event(31, 2, :acquire, 1.0), Event(32, 2, :onset, 1.5),
     Event(16, 1, :recover, 2.0), Event(19, 1, :acquire, 4.0),
@@ -61,6 +78,7 @@ part = first(genealogy(model, h, links))
 @assert part.episodes[11] == EpisodeID(1, 0)
 @assert part.episodes[80] == part.episodes[81] == EpisodeID(1, 19)
 @assert isfinite(score.genetic)
+(score.epidemic, score.source, score.genetic)
 ```
 
 B has no sample but connects both episodes of A. The tree keeps this
@@ -70,12 +88,17 @@ may share a date. A zero-length branch has the identity substitution
 matrix, so contradictory bases there have zero support. With Plots installed,
 `plot(part.tree)` shows branch lengths on the collection time scale.
 
+### What connects separate introductions?
+
 By default every entry episode and external introduction starts an
-independent tree with the substitution model's stationary distribution.
+independent tree with the substitution model's stationary distribution, the distribution of bases
+that stays the same as time passes.
 An entry lineage begins at the process start, an external lineage at its
 acquisition. Log likelihoods add over sampled trees. Use
 `GeneticData(clock, samples; root=-1.0)` to specify a shared stationary
 ancestor at an explicit date at or before entry.
+This is an assumption about how introductions are related. A shift
+of the shared root can alter evidence for their relationship.
 
 The one-pass `generate(Tree, events, observations, network)` adapter
 preserves the legacy shared origin. It uses the first finite event,
@@ -90,8 +113,8 @@ Use an independent or explicitly dated shared root.
 
 ## Estimate the clock and sources
 
-```julia
-rng = MersenneTwister(61)
+```@example sequences
+rng = StableRNG(61)
 fit = MCMC(model; parameters=p, priors=(λ=Gamma(2, 0.1),))
 start!(rng, fit; history=h)
 iterate!(rng, fit, 30; moves=(ResamplePath(), ResampleSources(), UpdateParameters()))
@@ -99,9 +122,17 @@ draw = last(first(fit.markov_chains).draws)
 forest = genealogy(model, draw)
 rows = history_draws(fit, 1)
 attribution = source_probabilities(fit, 1; episode=1)
+(length(forest), draw.parameters, draw.score.genetic)
 ```
 
-These few iterations illustrate the calls. For a fixed clock, use
+These few iterations illustrate the calls. Consider a **joint** update
+of clock and risks when the parameters move together, or separate
+**split** updates when the clock needs a different proposal scale. Inspect
+the clock, dates, directions of transmission and genetic log likelihood
+across chains. See [the worked phylogenetic analysis](../examples/phylo/phylo.ipynb)
+and [sampling strategies](choosing.md).
+
+ For a fixed clock, use
 `GeneticData(JC69(0.3), samples)` and omit the clock parameter and prior.
 A substitution callback receives the same named tuple as the hazards
 and can return `nothing` for unsupported parameters.
@@ -132,7 +163,7 @@ forests, the original sequences, the trees and temporary arrays. Full
 
 ## Simulate sequences
 
-```julia
+```@example sequences
 generator = EpidemicModel(PhyloILM, graph, pop, initial, window, rates;
                           genetics=GeneticData(clock))
 sim = simulate!(rng, Simulation(generator, p))
@@ -143,6 +174,7 @@ for e in acquisitions(sim.history)
 end
 generated = observe(rng, sim, schedule; seq_len=20)
 trees = genealogy(sim.history, sim.sources, generated)
+length(trees)
 ```
 
 `generated` contains the substitution specification and samples. Pass it

@@ -1,0 +1,299 @@
+# Choose updates for your outbreak
+
+Suppose a household study enrolled 24 people. Only 18 have a recorded
+positive result. Two analyses can use the same records and ask different
+questions.
+
+- **How fast did infection spread within the study?** Allow episodes
+  to occur between visits. Learn the rate from both the infections
+  and the time everyone spent at risk.
+- **Did one child infect a sibling?** Explore both infection orders and
+  the possibility of an outside source. The child may have had more
+  than one episode.
+
+A **sampler** is a set of rules for drawing possible explanations.
+A **schedule** is the list of updates on each pass, called a **sweep**.
+Choose updates that can change the quantity you care about, then
+[check how much it actually changed](diagnostics.md).
+
+```@contents
+Pages = ["choosing.md"]
+Depth = 2
+```
+
+## Ask the planner
+
+Try this smaller example first. Four people start susceptible. Infection
+makes them infectious and recovery makes them susceptible again. A has
+one negative test and D has two. B and C have no visits. We estimate an
+outside rate and the extra rate from each infectious contact. We assume
+a known recovery rate of 0.24 per day. The sequence option adds four
+artificial samples, including two from A.
+
+```@raw html
+<div class="pg-lab" data-activity="planner"></div>
+```
+
+These schedules come from [calls to the Julia planner](../examples/plans/questions.jl)
+made when the manual is built. Change the question, then read the printed
+plan. `sampling_plan` knows which evidence and rates you supplied. It
+cannot tell whether an outbreak was fast or slow from the disease graph
+alone. Use the following checks to decide which eligible plans to compare.
+
+## Match the schedule to the study
+
+A **path** records when one person changed state, possibly several
+times. Two updates can replace the entire path while holding everyone
+else's path fixed.
+
+- `ResamplePath()` simulates forward from the person's exposure.
+  It uses the test results and the consequences for other people's risks
+  when deciding whether to keep the proposal.
+- `ConditionalPath()` also uses visits and the other people's histories
+  while constructing a path. It requires fixed follow-up, distinct
+  event times and rates that stay constant between events and declared
+  changes. [Read how it handles other evidence](trajectories.md).
+
+| What you see in the field | First comparison to try | What could still go wrong? |
+|:--|:--|:--|
+| Few tests and many possible unrecorded cases | Compare `ResamplePath` with `ConditionalPath`. Both can change the number of infections. | A forward proposal uses the risk of becoming infected. It may struggle to explain infections in other people. Conditioning can be costly when there is little evidence to use. |
+| Frequent tests or some exact dates | Start with `ConditionalPath`. Supply known dates as `EventWindow` constraints. | Simulating a continuous date cannot hit an exact pin by chance. A negative test can miss an infection. |
+| Few current cases and one likely source for each new infection | Include linked shifts and a reversal when asking who infected whom. | Moving the source alone can leave a recipient with no plausible exposure. Check alternative introductions. |
+| Many people infectious at once | Compare averaging over sources with a network fit if both answer your question. | Many possible parents can each have low probability. For groups of related cases, reconstruct whole networks on each draw. |
+| Precise delays, a latent stage or differences between mild and severe illness | Keep a whole-path update alongside individual date moves. Try shifting connected episodes together. | Moving acquisition alone can put a later transmission inside the new parent's latent period. Differences in detection can resemble differences in infectiousness. |
+| One known episode per case with bounded dates | For a one-pass SIR fit try `SIRTimeGibbs`. For other courses try smaller batches of dates, then add pair moves where supported. | A fixed case list gives no estimate of hidden cases. The one-pass time convention changes the likelihood. |
+| Sequences sampled on different dates | Compare separate risk and substitution updates with a joint update. Try a timed subtree change if a group is hard to reattach. | Changing a date or a parent can change the sequence likelihood. Monitor the clock rate, dates and source indicators independently. |
+
+A **source indicator** is 1 in a draw with the specified link and 0 if
+the episode occurred with a different source. If the episode is absent,
+handle that separately. Read [dates and links](operators.md) for the
+conditions under which each operation preserves the fitted distribution.
+
+## Compare visits with the duration of infection
+
+**Sensitivity** is the chance of a positive test given that the person
+is infectious when tested. **Episode detection** is the chance of at
+least one true positive during the whole infectious period.
+
+Imagine indefinitely repeated visits, an exponential time to recovery
+and an infection beginning at a uniformly random time between visits.
+At every visit, attendance and the test result are independent of
+previous visits given the current state. Here we count only true positives.
+People outside coverage have no scheduled chance of detection.
+
+```@raw html
+<div class="pg-lab" data-activity="duration"></div>
+```
+
+For a four-day mean duration, 94% sensitivity and 90% attendance, testing
+every three days catches about 64% of episodes among people on the schedule.
+Testing every nine days catches about 34%. In an actual outbreak, infections can cluster just before or after a visit. The end of follow-up may interrupt detection.
+The fit uses the actual calendar and results.
+
+### Where the calculation comes from
+
+Let ``d`` be the number of days between tests, ``\gamma`` the recovery rate
+per day and ``q`` the chance of attending times the sensitivity.
+Average the chance of remaining infectious at the next scheduled visit
+over the uniform waiting time from zero to ``d``. This gives
+``(1-\exp(-\gamma d))/(\gamma d)``. After a failure someone must stay
+infectious for ``d`` more days for there to be another chance. Adding up
+the probabilities of first detection on visits 1, 2, 3 and so on gives
+
+```math
+P(\text{detected}) =
+\frac{1-\exp(-\gamma d)}{\gamma d}
+\frac{q}{1-(1-q)\exp(-\gamma d)}.
+```
+
+With long gaps, look separately at the number of episodes, the chance
+of any episode and the state on a visit day. A person can have a
+well determined final state and very uncertain earlier infections.
+[Integrating over candidate paths](estimation.md) can give a more
+precise numerical estimate. It cannot supply evidence that the
+surveillance design never collected.
+
+## Consider prevalence and speed of spread
+
+**Infectious prevalence** is the fraction currently able to transmit.
+It can be low early in a fast outbreak or high late in a slowing one.
+The **basic reproduction number** ``R_0`` describes onward spread early
+in a susceptible population under specified contact and disease assumptions.
+It differs from [reproduction through time](reproduction.md).
+
+Under homogeneous random mixing in a large population, a person making
+potentially infectious contacts at rate ``\beta`` throughout a mean
+infectious duration ``1/\gamma`` makes ``\beta/\gamma`` attempts on
+average. In the simplest setting this gives ``R_0``. In a household,
+repeated contacts can reach the same person. A household model needs a
+definition that reflects its structure, as discussed by
+[Pellis and colleagues](https://pmc.ncbi.nlm.nih.gov/articles/PMC3693038/).
+
+Consider one infectious person in a group of 24. Suppose nobody else
+transmits, nobody introduces infection from outside and we count each
+recipient only once. A fraction ``w_i`` of this person's contacts go to
+recipient `i`. With constant rates the chance of contacting that person
+before recovery is ``\beta w_i/(\gamma+\beta w_i)``. Add these probabilities
+to get the expected number of distinct recipients.
+
+```@example contacts
+include("docs/examples/plans/panels.jl")
+function recipients(home)
+    weights = PanelStudy.contacts(24, home)[1,:]
+    beta, gamma = 0.6, 0.25
+    sum(w -> beta*w/(gamma + beta*w), weights)
+end
+(uniform=recipients(0.0), concentrated=recipients(0.7))
+```
+
+The same 2.4 expected attempts yield about 2.17 distinct recipients
+under uniform mixing and 1.72 if 70% of contacts are reserved for three
+housemates. The remaining contacts still reach anyone, including
+housemates. This calculation describes the first generation from one
+source. It leaves out competition, later generations and repeat illness.
+
+### Which contacts matter at the time of infection?
+
+A member of the first household acquires infection. At that moment
+one of their three housemates and two people in other households
+are infectious. Start with the same 24-person model. Add a rate of
+0.008 per day for introductions from outside the roster.
+
+```@raw html
+<div class="pg-lab" data-activity="sources"></div>
+```
+
+At the initial settings the one infectious housemate accounts for
+**86%** of the risk. The two infectious people elsewhere on the roster
+together account for **9%**. The outside contribution supplies the rest.
+With equal contact weights the three infectious people would contribute
+equally. Change the number infectious outside the household and see how
+a group can have high support while each individual source has little.
+
+```@example contacts
+using Pathogen
+states = fill(:S,24)
+states[[2,5,6]] .= :I
+g = DiseaseGraph(:SIS)
+pop = Population(DataFrame(id=1:24))
+infection = SourceRates(0.008, 0.6*PanelStudy.contacts(24,0.7))
+m = EpidemicModel(ILM,g,pop,states,(0.0,1.0),(acquire=infection,recover=0.25))
+h = History(g,states,m.window,[Event(1,1,:acquire,0.5)])
+prob = source_probabilities(m,h)[EpisodeID(1,1)]
+(inside=prob[EpisodeID(2,0)], elsewhere=prob[EpisodeID(5,0)]+prob[EpisodeID(6,0)],
+ imported=prob[nothing])
+```
+
+These probabilities condition on the **whole history** and assume no
+other evidence about the source. When the dates are uncertain, average
+again over [histories from the fit](estimation.md).
+
+- With **many plausible sources**, averaging their contributions can
+  save work. An `ILM` can still answer source questions later if the
+  risks decompose and no further information depends on the links.
+- With **few possible sources**, look for bottlenecks. If a household
+  has no outside pressure, removing its first infectious member may
+  make every later case impossible. A chain that can only change one
+  person at a time might miss another supported explanation. Compare
+  chains that start with different routes into the household.
+- A **covariate** is a measured predictor such as household membership.
+  A strong geographic or household effect can help narrow the sources.
+  If all close neighbours are also relatives, the data may tell you
+  little about which effect is responsible. Compare estimates when
+  you vary the contact model and the prior information. Faster updates
+  alone cannot separate indistinguishable explanations.
+
+## Allow enough work for the roster and follow-up
+
+For an update that selects one hidden person uniformly, doubling the
+roster of hidden people halves that person's chance of selection.
+Repeated selection is possible. If 100 unknown histories receive 100
+independent attempts, about 37 people are still untouched on average.
+
+```@raw html
+<div class="pg-lab" data-activity="coverage"></div>
+```
+
+A longer study can contain more visits, more changes of risk and more
+episodes per person. A latent period introduces extra dates. Immunity
+that wanes allows further episodes. These can all increase the cost of
+a path update. For schedules with different costs per sweep, compare
+how accurately each estimates the same scientific quantity in a minute.
+
+For a large school, ward or herd, decide whether a zero in a contact
+matrix means exposure is impossible or merely unobserved. Only structural
+zeros, pairs that can never contribute under the model, can be safely
+dropped. [How rates are computed](computation.md) describes sparse
+contacts, shared risk factors and reusable calculations.
+
+## Try two schedules on the same records
+
+Use the [panel exercise](../examples/plans/panels.jl) to change the setting.
+A **panel** is a group observed at more than one time. Every seventh
+person has no scheduled tests and each scheduled visit has a 10% chance
+of being missed. Those absences are independent of illness. Specificity
+is 99%, so a susceptible person tested at a visit has a 1% chance of a
+positive result.
+
+```@example contacts
+x = PanelStudy.panel()
+y = PanelStudy.panel(every=9)
+@assert x.history.events == y.history.events
+for records in (x.records,y.records)
+    println((tested=count(!ismissing,records.data),
+             positive=count(isequal(true),records.data)))
+end
+```
+
+The same simulated outbreak can look quite different on two schedules.
+`history` is available to check the simulation. The fit takes only
+`records`, including the known starting states. Compare the extra
+contact rate and the chance that person 7 ever acquired infection.
+This person never has a scheduled test.
+
+```julia
+include("docs/examples/plans/panels.jl")
+x = PanelStudy.panel()
+fit, pilot = PanelStudy.compare(x.records)
+display(pilot.plan)
+display(pilot.comparisons)
+display(pilot.timing)
+display(pilot.moves)
+```
+
+A **pilot** is a short comparison on copies of the starting chains. This
+comparison uses four different starting rate pairs and tries one path
+update per sweep followed by an update of the rates. The four histories
+may still agree on whether person 7 was ever infected. Check their
+starting status and later changes. The sampler schedule controls
+calculation. All candidates use the same schedule of visits. See
+[how to keep and test a schedule](estimation.md). With few visits or a
+short run, the pilot may be unable to rank the options. Check for
+agreement in longer independent runs.
+
+### Change one assumption
+
+| Try this inside `PanelStudy.panel(...)` | What you are asking |
+|:--|:--|
+| `contact_ratio=0.85` or `contact_ratio=2.4` | What changes if the average number of attempted transmissions falls below one? |
+| `high_entry=true` | What if half the people already have infection at entry? |
+| `every=9, sensitivity=0.70` | What if short episodes often go undetected? |
+| `sensitivity=0.70, assumed_sensitivity=0.99` | How would giving too much weight to negative results change this fit? |
+| `home=0.7, assumed_home=0.0` | What if we ignored household clustering in the analysis? |
+| `outside=0.04` | Could more outside introductions explain the cases? |
+| `course=:SEIRS, home=0.7, days=36` | What if a latent period precedes infectiousness and protection after recovery wanes? |
+| `n=96, course=:SEIRS, home=0.7` | How much work does a larger roster require? |
+
+These settings can change the outbreak itself. To compare two fitted
+assumptions with identical data, hold the seed and the simulation
+settings fixed and change only an `assumed_` argument. The analysis
+treats the contact weights, recovery rate and test accuracy as known.
+
+## What to check before reporting an answer
+
+Keep separate traces for parameters, infection counts, dates, ordering
+and sources. A **trace** is a quantity plotted against sweep number.
+Check several independent chains. Report uncertainty from the data and
+uncertainty due to the finite number of draws separately. If no
+explanation fits, revisit surveillance, the roster and the disease
+course before adding more updates. See [checking the results](diagnostics.md).

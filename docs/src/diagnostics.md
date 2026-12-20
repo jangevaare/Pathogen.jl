@@ -1,0 +1,161 @@
+# How much can I trust the estimate?
+
+Suppose four chains agree on the average infection date. Two chains
+always put A first. Two always put B first. Combining the draws gives
+a seemingly reasonable probability of one half. The same answer could
+have come entirely from your choice of starting histories.
+
+**Mixing** describes how readily a chain moves between the possibilities
+supported by the model and data. Check it for each quantity you intend to report.
+
+## Why order can be hard
+
+C starts infectious. There are two known acquisition dates and two
+possible orders of A and B. The evidence treats A and B the same. C
+contributes rate 1 to each. The earlier case contributes rate 99 to
+the later one. No one recovers. There is no outside pressure.
+
+With A first, B has a 99% chance of acquiring from A and a 1% chance
+of acquiring from C. The two histories have probabilities 49.5% and
+0.5% after accounting for order. With B first, these probabilities
+are reversed in direction. See the [enumeration](../examples/attribution/attribution.ipynb).
+
+```@raw html
+<div class="pg-lab" data-activity="order"></div>
+```
+
+These curves show probabilities across repeated runs of **two teaching
+rules**. Each starts with A first. After redrawing the later person's
+parent, the first rule changes the order only if C infected both. In
+that case it draws a new order with a fair coin. The second rule also
+allows the two dates and a direct transmission to reverse together
+with probability one half. Symmetry makes both changes valid here.
+In a fitted model a [reversal](operators.md) can fail because a child
+would lose a possible source, the dates conflict with reports or the
+genetic evidence changes.
+
+### How much information is in 20,000 draws?
+
+Let ``p=99/100`` be the chance of a direct transmission. For the first
+rule, the probability of still having A first after ``n`` sweeps is
+``(1+p^n)/2``. Starting with draws already distributed according to
+the target, the correlation of the order indicator with its value
+``k`` steps later is ``p^k``. Accounting for all these correlations gives
+a long-run variance multiplier of ``(1+p)/(1-p)=199``. For this question
+20,000 draws provide about as much information as 100 independent draws.
+If you repeated this experiment with independent random seeds, the
+estimated probability of A coming first would have a standard deviation
+of about five percentage points. The second rule gives independent orders
+in this symmetric example.
+
+Run four chains of the first rule. Two begin in each order. We use a
+stable random stream for this teaching example.
+
+```@example check
+using StableRNGs, Statistics
+import MCMCDiagnosticTools as Diagnostics
+
+function orders(rng, p, n)
+    x = zeros(n, 4)
+    for chain in 1:4
+        first_A = isodd(chain)
+        for t in 1:n
+            if rand(rng) >= p
+                first_A = rand(rng, Bool)
+            end
+            x[t, chain] = first_A
+        end
+    end
+    return x
+end
+x = orders(StableRNG(307), 0.99, 5000)
+(mean=mean(x), by_chain=vec(mean(x; dims=1)))
+```
+
+Each column is one chain. An **indicator** takes value 1 if the
+statement is true and 0 otherwise. Its mean estimates the probability
+of that statement.
+
+```@example check
+diagnostic = Diagnostics.ess_rhat(x; kind=:bulk)
+se = Diagnostics.mcse(x; kind=mean)
+(rhat=diagnostic.rhat, effective_draws=diagnostic.ess, mcse=se)
+```
+
+The numbers vary across realizations of this exercise. The exact
+correlation calculation tells us to expect a Monte Carlo standard
+error of roughly five percentage points.
+
+## Read the diagnostic table
+
+| Quantity | What it tells you | A reason to investigate |
+|:--|:--|:--|
+| Trace | The value on each sweep of each chain | A trend, long flat sections or groups of chains that never meet |
+| Split R̂ | How much variation differs within and between chains, including the two halves of each chain | Appreciably above 1, even if the overall mean looks plausible |
+| Bulk effective sample size (ESS) | How much information correlated draws give about the main body of the distribution | Few effective draws despite many sweeps |
+| Tail ESS | Information about the lower and upper extremes of a continuous distribution | Too few effective draws to quote reliable interval endpoints |
+| Monte Carlo standard error (MCSE) | Estimated error in a numerical summary due to a finite run | Large enough to alter a conclusion or the reported precision |
+| Credible interval | The range containing a stated share of the posterior, conditional on model, data and priors | Very sensitive to assumptions about attendance, delays or external pressure |
+
+For continuous draws, the notebooks use rank-normalized split R̂,
+which compares ranks and also checks differences in spread. For
+binary indicators check the bulk statistic and count transitions in
+both directions. Tail diagnostics often have little meaning for two
+possible values. [Vehtari and colleagues](https://doi.org/10.1214/20-BA1221)
+recommend screening with R̂ below 1.01 and at least 400 effective draws
+across four chains. The [Stan guide](https://mc-stan.org/learn-stan/diagnostics-warnings.html)
+suggests a bulk ESS over 100 times the number of chains. Treat those as
+starting checks. Compare the estimates from each chain. Verify that
+each can leave a plausible explanation and return to it. The desired
+precision may require many more draws.
+
+- For an independent estimate of a probability near one half, about
+  2,500 effective draws give a standard error near 0.01. Estimate MCSE
+  directly from your chains. A chain that never reached a plausible
+  explanation can make its own error look reassuringly small.
+- A constant may be a pinned date, an exact [conditional calculation](estimation.md),
+  an event too rare to see or a sampler that cannot move. Undefined R̂
+  or ESS needs an explanation.
+- Separate the probability of an episode from the date **given** that
+  episode. Keep missing dates on their original sweeps. For the mean
+  date, let ``I`` indicate occurrence and set ``Y`` to the date on
+  occurrence and zero otherwise. The estimate is ``\bar Y/\bar I``.
+  With enough occurrences, estimate MCSE from the series
+  ``(Y-\hat\mu I)/\bar I``, where ``\hat\mu`` is this ratio. Dropping
+  nonoccurrence rows before computing a time-series error changes
+  the spacing. With zero occurrences the date is undefined.
+- A chain can mix extremely well around the wrong scientific model.
+  Check sensitivity to the observation process, priors and the
+  definition of external introductions. For a check of the whole
+  process, take parameter draws from the fit, keep the study's starting
+  conditions and simulate fresh epidemic histories and observations
+  under the same surveillance design. Compare timing, case counts and
+  household clustering with the records. Repeating only the observation
+  step on a fitted history checks a narrower part of the model.
+
+## Compare fits
+
+Choose several starting histories that disagree about important events.
+Keep the data, fitted model, warmup policy and computer resources
+comparable. Use the same time budget, or compare MCSE and effective
+samples **per second** for each question. Include the cost of computing
+the estimate. Separate compilation, initialization, warmup, sampling
+and extraction where possible.
+
+Use `move_diagnostics(fit)` to count attempts, infeasible moves, accepted
+proposals and actual changes. A Gibbs draw can repeat the old value.
+A rejected proposal can still leave a new draw of the sources after
+a marginalized step. Acceptance alone says little about the order or
+source questions. See [which updates to try](choosing.md).
+
+In the [notebooks](examples.md), plots use a subset of sweeps. Diagnostics
+use all retained draws. On a fit saved every sweep, `burnin=b+1` skips
+initialization and `b` warmup sweeps. Each chain's first retained value
+then has row index `b+2`. When recording less often, check the actual
+saved sweep numbers. To add another diagnostic to a notebook, use
+`by_draw` to extract one column per chain and add it to `series`.
+
+The notebooks time setup and sampling across four serial chains.
+Sampling includes warmup. Compilation can affect both timers. Use
+[MCMCDiagnosticTools.jl](https://turinglang.org/MCMCDiagnosticTools.jl/stable/)
+on named quantities from your own study.

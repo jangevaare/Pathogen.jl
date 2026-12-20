@@ -1,4 +1,14 @@
-# Choosing MCMC moves
+# Dates, links and parameter updates
+
+A **move** takes a history, links and parameter values to the next
+state of the sampler. A **schedule** combines moves. To understand why
+a particular update might help, [walk through the animations](sampling.md).
+This page gives its requirements and corrections.
+
+```@contents
+Pages = ["operators.md"]
+Depth = 2
+```
 
 Use [questions and pilot comparisons](estimation.md) to choose a schedule
 from the model and the estimates you need, or build one directly.
@@ -69,6 +79,15 @@ Inspect order and both source directions as well as individual dates.
 A stable average date can conceal chains that never change order.
 
 ## Coordinate dates and transmission links
+
+The **Metropolis–Hastings** rule uses the probability density of the
+new state relative to the old one, multiplied by the probability of
+proposing the reverse change relative to proposing the forward change.
+The acceptance probability is this product capped at one. A change of
+coordinates that alters volume also needs a **Jacobian**, the local
+volume factor. Simple translations and swaps have factor one.
+If a proposal interval is shorter going back, a uniform reverse density
+is higher. Ignoring the interval lengths would then distort the fit.
 
 - `PairTimeMove(:translate)` moves the beginnings of two episodes together,
   including any latent periods through first infectiousness. In
@@ -159,10 +178,10 @@ rates can use the direct path and time moves.
 
 ## Run a recurrent TNILM without sequences
 
-```julia
-using Pathogen, Random
+```@example jointfit
+using Pathogen, StableRNGs
 
-rng = MersenneTwister(25)
+rng = StableRNG(25)
 graph = DiseaseGraph(:SIS)
 pop = Population(DataFrame(id=1:3))
 initial = [:S, :S, :I]
@@ -194,8 +213,7 @@ move_diagnostics(fit)
 This short run illustrates composition and adaptation. The schedule updates
 paths, dates, links and risks. For the same visits with sources integrated out,
 construct the model with `ILM` and use
-`(ConditionalPath(), EventTimeGibbs(), WithSources(LinkedShift(0.25)),
-UpdateParameters())`.
+`(ConditionalPath(), EventTimeGibbs(), WithSources(LinkedShift(0.25)), UpdateParameters())`.
 
 ## Update parameters and continue a fit
 
@@ -245,12 +263,13 @@ required episode links. Keep the supplied problem and accepted draw
 read-only. Treat the workspace as scratch for the chain, and preserve fixed
 paths, exact dates and the bounds on event counts. When adapting or composing
 moves, complete each transition before passing its state to the next one.
-A custom Metropolis–Hastings move needs the target ratio, both selection and
+Custom callbacks report attempted and changed states. Pathogen cannot
+infer their internal acceptance decisions. A custom Metropolis–Hastings move needs the target ratio, both selection and
 proposal probabilities and any Jacobian.
 
 Use `replay(fit, draw)` to check a returned or saved state from the model
 inputs. The built-in moves can update affected rates and local observation
 terms for an edit. General rate and observation callbacks can require a full
 recalculation. Full replay provides an independent reference for the same
-score. See [epidemic histories and surveillance](histories.md#check-what-the-chains-learned)
+score. See [computing rates](computation.md)
 for the callback dependencies that enable incremental updates.

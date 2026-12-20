@@ -1,0 +1,1413 @@
+// Numerical illustrations. The history and renewal data are compiled by Julia.
+(() => {
+  "use strict"
+  const figures = window.PathogenFigures
+  const one = (node, query) => node.querySelector(query)
+  const all = (node, query) => Array.from(node.querySelectorAll(query))
+  const el = (node, id) => one(node, "[data-part='" + id + "']")
+  const wrap = (key, cls="") => `<div data-part="${key}" class="${cls}"></div>`
+  const val = (node,key) => el(node,key).value
+  const frac = (x,n=1) => (x * 100).toFixed(n) + "%"
+  const show = (n,places=2) => n == null ? "—" : n.toFixed(places).replace("-","−")
+  const missing = "—"
+  const set = (root,key,value) => { el(root,key).innerHTML = value }
+  const title = (top,headline) => `<div class="pg-upper">${top}</div><div class="pg-head">${headline}</div>`
+  const stats = rows => rows.map(([label,value,note="",colour="blue"]) => `
+    <div class="pg-stat" style="border-color:var(--${colour})">
+      <span>${label}</span><strong>${value}</strong><small>${note}</small>
+    </div>`).join("")
+  const table = (caption,fields,rows,focus=-1) => `
+    <div class="pg-table" tabindex="0" role="region" aria-label="${caption}"><table>
+    <caption>${caption}</caption><thead><tr>${fields.map(h=>`<th scope="col">${h}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((row,i)=>`<tr class="${i===focus?"pg-now":""}"><th scope="row">${row[0]}</th>${row.slice(1).map(v=>`<td>${v}</td>`).join("")}</tr>`).join("")}</tbody>
+    </table></div>`
+  const details = (key,text) => `<details><summary>${text}</summary>${wrap(key)}</details>`
+  const legend = items => `<div class="pg-key">${items.map(([glyph,colour,label]) =>
+    `<span><b style="color:var(--${colour})" aria-hidden="true">${glyph}</b> ${label}</span>`).join("")}</div>`
+  const select = (label,key,options) => `<label>${label}<select data-part="${key}">${
+    options.map(([v,name,active])=>`<option value="${v}" ${active ? "selected":""}>${name}</option>`).join("")
+  }</select></label>`
+  const button = (key,label,cls="") => `<button type="button" class="${cls}" data-part="${key}">${label}</button>`
+  const slider = (label,key,lo,hi,start) => `<label class="pg-control">${label}
+    <span class="pg-value" data-part="${key}Value"></span>
+    <input type="range" min="${lo}" max="${hi}" value="${start}" data-part="${key}">
+  </label>`
+  const range = (a,b,d=1) => Array.from({length:Math.max(0,Math.floor((b-a)/d)+1)},(_,i)=>a+i*d)
+  const svg = (w,h,label,content) => `
+    <svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${label}" viewBox="0 0 ${w} ${h}">
+      <title>${label}</title>${content}
+    </svg>`
+  const text = (x,y,value,anchor="start",cls="") =>
+    `<text x="${x}" y="${y}" text-anchor="${anchor}" class="${cls}">${value}</text>`
+  const line = (x1,y1,x2,y2,colour="rule",width=1,attr="") =>
+    `<line x1="${x1}" x2="${x2}" y1="${y1}" y2="${y2}" stroke="var(--${colour})" stroke-width="${width}" ${attr}/>`
+  const rect = (x,y,w,h,colour,attr="") =>
+    `<rect x="${x}" y="${y}" width="${Math.max(0,w)}" height="${Math.max(0,h)}" fill="var(--${colour})" ${attr}/>`
+  const dot = (x,y,r=4,colour="blue",attr="") =>
+    `<circle cx="${x}" cy="${y}" r="${r}" fill="var(--${colour})" ${attr}/>`
+  const curve = (points,colour="blue",width=2.5,attr="") =>
+    `<polyline points="${points.map(p=>p.join(",")).join(" ")}" fill="none" stroke="var(--${colour})" stroke-linejoin="round" stroke-width="${width}" ${attr}/>`
+  const wChart = root => Math.max(264, Math.floor(el(root,"plot").clientWidth || 630))
+  function watch(root,draw) {
+    let previous = root.clientWidth
+    if (typeof ResizeObserver === "undefined") return window.addEventListener("resize",draw)
+    new ResizeObserver(entries => {
+      const w = entries[0].target.clientWidth
+      if (w && previous!==w) {previous=w; draw()}
+    }).observe(root)
+  }
+  // Animation always starts on request. Pause on navigation or loss of focus.
+  function player(root,advance,delay) {
+    const play = el(root,"play")
+    let timer
+    function pause(){
+      clearInterval(timer)
+      timer = undefined
+      play.textContent = "Play"
+      play.setAttribute("aria-pressed","false")
+    }
+    pause()
+    play.onclick = () => {
+      if(timer) return pause()
+      play.textContent = "Pause"
+      play.setAttribute("aria-pressed","true")
+      if (!advance()) return pause()
+      timer = setInterval(() => { if(!advance()) pause() },delay)
+    }
+    root.addEventListener("input",pause)
+    document.addEventListener("visibilitychange",()=>{if(document.hidden) pause()})
+    root.addEventListener("pg-pause",pause)
+    return pause
+  }
+  const steps = () => `<div class="pg-actions">
+    ${button("back","Back")}${button("next","Next step","pg-primary")}
+    ${button("play","Play")}${button("reset","Start over")}
+  </div>${wrap("progress","pg-legend")}
+  <div data-part="stage" class="pg-stage" aria-live="polite" aria-atomic="true"></div>`
+  function walk(root,count,draw,delay=2950){
+    let position=0
+    const refresh = () => {
+      el(root,"back").disabled = !position
+      el(root,"next").textContent = position===count-1 ? "Replay" : "Next step"
+      set(root,"progress",range(0,count-1).map(k=>`<span class="pg-dot ${k<=position?"now":""}"></span>`).join(""))
+      draw(position)
+    }
+    const advance = () => {
+      position = (position+1)%count
+      refresh()
+      return position < count-1
+    }
+    const pause = player(root,advance,delay)
+    const reset = () => {pause(); position=0; refresh()}
+    el(root,"reset").onclick = reset
+    el(root,"back").onclick = () => {pause(); position=Math.max(0,position-1); refresh()}
+    el(root,"next").onclick = () => {pause(); advance()}
+    watch(root,refresh)
+    refresh()
+    reset.refresh=refresh
+    return reset
+  }
+  const stage = (root,step,count,heading,explanation) =>
+    set(root,"stage",`<div class="pg-position">${step+1} of ${count} · ${heading}</div>${explanation}`)
+  function scrub(root,min,max,value,title){
+    return `<div class="pg-scrubber">
+      ${button("play","Play","pg-primary")}
+      <input type="range" min="${min}" max="${max}" value="${value}" aria-label="${title}" data-part="cursor">
+      <span class="pg-value" data-part="readout"></span>
+    </div>`
+  }
+  function animateCursor(root,draw,delay){
+    const node=el(root,"cursor")
+    root.addEventListener("input",draw)
+    watch(root,draw)
+    player(root,()=>{
+      node.value = +node.value >= +node.max ? +node.min : +node.value+1
+      draw()
+      return +node.value < +node.max
+    },delay)
+    draw()
+  }
+
+  function status(root){
+    root.innerHTML = title("One person · SIS", "What does a final test tell us about earlier infection?") +
+      `<div class="pg-form">${select("Last visit","test",[["neg","Negative"],["pos","Positive"],["none","Missed, ignorable"]])}
+      ${slider("Sensitivity","sens",0,100,80)}${slider("Specificity","spec",0,100,90)}</div>` +
+      wrap("plot","pg-figure") + legend([["●","blue","Never infected"],["■","teal","Infected earlier, susceptible now"],["▲","rust","Infectious now"]]) +
+      scrub(root,0,100,100,"Time within follow-up") + wrap("status","pg-stats") +
+      `<div class="pg-stage" data-part="explain" aria-live="polite"></div>
+      <div class="pg-actions">${button("original","Reset to the negative test")}</div>` +
+      details("table","Check the three probabilities")
+    const T=Math.log(4)
+    const draw=()=>{
+      const mode=val(root,"test"), sens=+val(root,"sens")/100, spec=+val(root,"spec")/100
+      for (const key of ["sens","spec"]){
+        set(root,key+"Value",val(root,key)+"%")
+        el(root,key).disabled=mode==="none"
+      }
+      const positive = mode==="pos"
+      const I = mode==="none"?1:(positive?sens:1-sens)
+      const S = mode==="none"?1:(positive?1-spec:spec)
+      const evidence = (3*I+5*S)/8
+      const pos=+val(root,"cursor")
+      set(root,"readout",pos+"% of T")
+      el(root,"cursor").setAttribute("aria-valuetext",pos+" percent of follow-up")
+      if (!evidence) {
+        for (const area of ["plot","table","status"]) set(root,area,"")
+        set(root,"explain","This observation has probability zero at the selected sensitivity and specificity. A conditional probability is undefined.")
+        return
+      }
+      function mass(t) {
+        const never=Math.exp(-t/2), infectious=-Math.expm1(-t)/2
+        const recovered=(1-never)*(1-never)/2
+        // Future visits weight the two susceptible groups in the same way.
+        const change=-Math.expm1(t-T)/2
+        const fromS = change*I+(1-change)*S
+        const fromI = change*S+(1-change)*I
+        return [never*fromS/evidence, recovered*fromS/evidence, infectious*fromI/evidence]
+      }
+      const series=range(0,100).map(k=>mass(T*k/100))
+      const v=series[pos]
+      const W=wChart(root), H=246, lo=46, right=W-16
+      const X=i=>lo+(right-lo)*i/100, Y=p=>202-183*p
+      let ink=""
+      for(const a of [0,.25,.5,.75,1]) ink+=line(lo,Y(a),right,Y(a))+text(lo-7,Y(a)+4,frac(a,0),"end","note")
+      for(const a of [0,25,50,75,100]) ink+=text(X(a),225,a===100?"T":a===0?"0":a+"%","middle","note")
+      const colours=["blue","teal","rust"]
+      for(const col of [0,1,2]){
+        const pts=series.map((p,i)=>[X(i),Y(p[col])])
+        ink+=curve(pts,colours[col],2.8,["",'stroke-dasharray="7 4"','stroke-dasharray="3 3"'][col])
+      }
+      const x=X(pos)
+      ink+=line(x,11,x,208,"ink",1.25)
+      const a=Y(v[0]), b=Y(v[1]), c=Y(v[2])
+      ink+=dot(x,a,5,"blue") + rect(x-5,b-5,10,10,"teal") +
+        `<polygon points="${x},${c-6} ${x-6},${c+5} ${x+6},${c+5}" fill="var(--rust)"/>`
+      set(root,"plot",svg(W,H,"Probabilities through follow-up, conditional on the final visit",ink))
+      set(root,"status",stats([
+        ["Ever by this time",frac(v[1]+v[2]),"Includes recovery"],
+        ["Recovered",frac(v[1]),"Susceptible again","teal"],
+        ["Infectious",frac(v[2]),"Currently in I","rust"]
+      ]))
+      const final=series[100]
+      const message=mode==="none" ? "Missing this visit was assumed independent of disease." :
+        `The probability of this result before testing is ${frac(evidence,2)}.`
+      const info=mode==="none"?"":I===S?" The test gives no information at these settings.":
+        sens+spec<1?" This test gives a positive more often when susceptible than when infectious.":""
+      set(root,"explain",message+info+` At the final visit, <strong>${frac(final[1]+final[2])}</strong> have had an episode and <strong>${frac(final[2])}</strong> are infectious, among people with the same evidence.`)
+      set(root,"table",table("Condition on the final result at every time",
+        ["Time","Never","Recovered","Infectious"],[...new Set([0,25,50,75,pos,100])].sort((a,b)=>a-b)
+          .map(i=>[i+"% of T",...series[i].map(p=>frac(p,2))])))
+    }
+    el(root,"original").onclick=()=>{
+      root.dispatchEvent(new Event("pg-pause"))
+      for(const [key,v] of Object.entries({test:"neg",sens:80,spec:90,cursor:100})) el(root,key).value=v
+      draw()
+    }
+    animateCursor(root,draw,55)
+  }
+  function exposure(root){
+    root.innerHTML=title("Four people · SIR","Who contributes to the likelihood?") +
+      wrap("plot","pg-figure") + legend([["┅","axis","Susceptible"],["━","blue","Infectious"],["···","teal","Removed"]])+
+      wrap("totals","pg-stats")+steps()+details("table","See every interval")
+    const edges=[0,1,2,3,4,6]
+    const histories=[[0,3],[1,4],[2,6],[Infinity,Infinity]]
+    const intervals=edges.slice(0,-1).map((l,k)=>{
+      const days=edges[k+1]-l
+      const S=histories.filter(([a])=>a>l).length
+      const I=histories.filter(([a,b])=>a<=l && l<b).length
+      return [l+"–"+edges[k+1],days,S,I,S*days,I*days,S*I*days]
+    })
+    const messages=[
+      "Person 1 is already infectious. Three people could acquire infection.",
+      "Person 2 joins the infectious group. Each of two susceptible people is exposed to two possible sources.",
+      "Only person 4 remains susceptible. Each of the three infectious people contributes to that person's risk.",
+      "Person 1 has left the infectious group. The two remaining sources still expose person 4.",
+      "Two days pass with one possible source and one susceptible person. Person 4 stays susceptible throughout."
+    ]
+    walk(root,5,k=>{
+      const W=wChart(root), X=t=>32+(W-53)*t/6, y=i=>38+39*i
+      let ink=rect(X(edges[k]),12,X(edges[k+1])-X(edges[k]),164,"wash",'rx="4"')
+      for(const day of range(0,6)) ink+=line(X(day),14,X(day),185)+text(X(day),201,day,"middle","note")
+      histories.forEach(([start,end],i)=>{
+        const a=Math.min(6,start), b=Math.min(6,end)
+        ink+=text(8,y(i)+4,i+1,"start","label")
+        if(a>0) ink+=line(X(0),y(i),X(a),y(i),"axis",2.2,'stroke-dasharray="5 4"')
+        if(a<6) ink+=line(X(a),y(i),X(b),y(i),"blue",7)+dot(X(a),y(i),5,"blue")
+        if(b<6) ink+=line(X(b),y(i),X(6),y(i),"teal",3,'stroke-dasharray="2 4"')
+        if(end<=6) ink+=rect(X(end)-4,y(i)-4,8,8,"teal")
+      })
+      const t=(edges[k]+edges[k+1])/2, x=X(t)
+      const susceptible=[], infectious=[]
+      histories.forEach(([a,b],i)=>{if(t<a) susceptible.push(i); else if(t<b) infectious.push(i)})
+      infectious.forEach((source,j)=>susceptible.forEach((recipient,i)=>{
+        const dx=(j*susceptible.length+i-(infectious.length*susceptible.length-1)/2)*Math.min(11,(W-53)/32)
+        ink+=line(x+dx,y(source)+6,x+dx,y(recipient)-7,"rust",1.8,'class="pg-draw"')+
+         dot(x+dx,y(recipient)-6,3,"rust")
+      }))
+      const row=intervals[k]
+      set(root,"plot",svg(W,213,"Infectious periods by person. Vertical lines show possible pairs in the selected interval.",ink))
+      const totals=range(4,6).map(col=>intervals.slice(0,k+1).reduce((a,v)=>a+v[col],0))
+      set(root,"totals",stats(["Susceptible days","Infectious days","Pair-days"].map((label,i)=>
+        [label,"+"+row[i+4],totals[i]+" so far",["muted","blue","rust"][i]])))
+      stage(root,k,5,"Day "+row[0],messages[k]+` There ${row[2]*row[3]===1?'is one possible pair':'are '+row[2]*row[3]+' possible pairs'} for ${row[1]} ${row[1]===1?"day":"days"}.`)
+      set(root,"table",table("Contribution of each interval",["Days","Length","S","I","S-days","I-days","Pair-days"],intervals,k))
+    })
+  }
+
+  function renewal(root){
+    const data=figures.growth
+    const options=(values,selected)=>values.map(a=>[a,a+" days",a===selected])
+    root.innerHTML=title("Day 15 · Contact rate falls","Two ways to follow reproduction")+
+      `<div class="pg-form">${select("Estimation window","days",options([3,7,14],7))}
+        ${select("Mean generation interval","mean",options([3,5,7],5))}</div>`+
+      wrap("plot","pg-figure") + scrub(root,7,45,22,"Final day of estimation window") +
+      wrap("values","pg-stats")+wrap("notes","pg-stage")+
+      legend([["■","muted","Local"],["━","blue","Instantaneous estimate"],["▰","blue","95% interval"],["■","rust","Imported"],["◆","teal","Realized cohort mean"]])+
+      details("table","Inspect estimates and cohort counts")+
+      `<div class="pg-small pg-line">Eight infections at entry contribute to pressure from day zero. New episode counts and the cohort averages start after entry. Each window estimates one constant R.</div>`
+    const yMax=Math.ceil(Math.max(2,...Object.values(data.windows).flat().map(v=>v.upper),...data.cohorts.map(v=>v.r||0)))
+    const nMax=Math.max(...data.cases.map((v,i)=>v+data.imports[i]),1)
+    function draw(){
+      const width=+val(root,"days"), mean=+val(root,"mean")
+      const series=data.windows[width+"-"+mean]
+      const input=el(root,"cursor")
+      input.min=width
+      const day=+input.value
+      const current=series[day-width]
+      const cohort=data.cohorts.find(r=>r.left<day&&r.right>=day)
+      set(root,"readout","Day "+day)
+      input.setAttribute("aria-valuetext","Day "+day)
+      const W=wChart(root), X=t=>37+(W-55)*t/45, left=X(0), right=X(45)
+      const Y=r=>294-r*141/yMax, C=r=>433-r*89/yMax
+      let ink=rect(X(day-width),35,X(day)-X(day-width),263,"paper")+
+        rect(X(cohort.left),343,X(cohort.right)-X(cohort.left),95,"paper")+
+        text(4,19,"New episodes per day","start","label")+
+        text(4,136,"Instantaneous R","start","label")+
+        text(4,326,"Direct recipients per episode","start","label")
+      ink+=text(left-7,47,nMax,"end","note")+text(left-7,107,"0","end","note")
+      for(const level of [0,1,yMax]){
+        for(const f of [Y,C]){
+          ink+=line(left,f(level),right,f(level),level===1?"axis":"rule",1.2,level===1?'stroke-dasharray="4 4"':"")
+          ink+=text(left-7,f(level)+4,level,"end","note")
+        }
+      }
+      data.cases.forEach((n,i)=>{
+        const u=62/nMax, x=X(i)+.45, bar=X(1)-left-.9
+        ink+=rect(x,104-n*u,bar,n*u,"muted")+rect(x,104-(n+data.imports[i])*u,bar,data.imports[i]*u,"rust")
+      })
+      const points=key=>series.map(r=>[X(r.endday),Y(r[key])])
+      ink+=`<polygon fill="var(--blue)" opacity=".16" points="${points("upper").concat(points("lower").reverse()).map(v=>v.join(",")).join(" ")}"/>`
+      ink+=curve(points("rt"))
+      ink+=line(left,104,right,104)
+      for (const [lo,hi] of [[35,104],[150,294],[341,433]]) {
+        ink+=line(X(15),lo,X(15),hi,"rust",1.6,'stroke-dasharray="5 4"')
+      }
+      ink+=line(X(day),34,X(day),105,"ink",1.5)+line(X(day),150,X(day),294,"ink",1.5)+
+        line(X(day),Y(current.lower),X(day),Y(current.upper),"blue",1.6)+dot(X(day),Y(current.rt),5)
+      for(const v of data.cohorts){
+        if(v.r==null) {
+          ink+=text(X(v.left+2.5),C(0)-7,"—","middle","note")
+          continue
+        }
+        const cx=X((v.left+v.right)/2), cy=C(v.r)
+        ink+=line(X(v.left)+2,cy,X(v.right)-2,cy,"teal",2.2)
+        ink+=rect(cx-4,cy-4,8,8,"teal",`transform="rotate(45 ${cx} ${cy})"`)
+        if(v.active>0) ink+=dot(cx,cy,8,"panel",'stroke="var(--teal)" stroke-width="1.5" fill-opacity="0"')
+      }
+      for(const i of range(0,45,W<450? 15:5)) ink+=text(X(i),455,i,"middle","note")
+      ink+=text((left+right)/2,478,"Day of follow-up","middle","note")
+      set(root,"plot",svg(W,481,`Incidence and reproduction. Estimated R for day ${day} is ${show(current.rt)}. The dashed orange line falls on day 15.`,ink))
+      set(root,"values",stats([
+        ["R over days "+(day-width+1)+"–"+day,show(current.rt),"95% interval "+show(current.lower)+" to "+show(current.upper)],
+        ["Cohort days "+(cohort.left+1)+"–"+cohort.right,show(cohort.r),cohort.children+" children from "+cohort.cases+" episodes","teal"]]))
+      const span = day<=15 ? "The estimation window ends before contacts decrease." :
+        day-width<15 ? "This window spans both contact rates." :
+        "The entire estimation window follows the drop in contacts."
+      const late = cohort.cases===0 ? "The cohort is empty." : (cohort.active===0 ?
+        "All infections in this cohort have ended by day 45." :
+        `${cohort.active} of ${cohort.cases} episodes in this cohort are still active on day 45. Their future recipients are unknown.`)
+      set(root,"notes",span+" "+late+" A ring marks a cohort with unfinished follow-up.")
+      set(root,"table",table("Instantaneous estimates by window end",["End day","Mean R","Lower","Upper"],
+        series.map(r=>[r.endday,show(r.rt),show(r.lower),show(r.upper)]),day-width)+
+        table("Offspring by acquisition cohort through day 45",["Days","Episodes","Children","Active","Mean"],
+          data.cohorts.map(r=>[(r.left+1)+"–"+r.right,r.cases,r.children,r.active,show(r.r)]),data.cohorts.indexOf(cohort)))
+    }
+    el(root,"plot").onclick=e=>{
+      const rect=el(root,"plot").getBoundingClientRect()
+      const pos=Math.round(((e.clientX-rect.left)-37)/(rect.width-55)*45)
+      el(root,"cursor").value=Math.min(45,Math.max(+val(root,"days"),pos))
+      el(root,"cursor").dispatchEvent(new Event("input",{bubbles:true}))
+    }
+    animateCursor(root,draw,470)
+  }
+
+  // Each example starts from the same history. Julia stores both complete
+  // endpoints. Only the highlights and explanatory layers are animated.
+  const descriptions={
+    shift:["Shift one event","ShiftEventTime(1.2)",
+      "How precisely can we date C's first acquisition?",
+      "Take a Normal step from C's current acquisition date. Its parent and recovery date stay fixed.",
+      "Check the new waiting times and jump rates. Metropolis–Hastings can keep the old date even if the new history is possible.",
+      "This local change is useful inside a narrow window. A tight chain of transmissions can leave very little room."],
+    time:["Draw a conditional date","EventTimeGibbs()",
+      "How can C move further than one small step?",
+      "Hold the other events and parents fixed. Split possible dates at every change in risk or test evidence.",
+      "Choose a region according to its integrated probability, then draw the time inside it.",
+      "For this model with visits the date is a Gibbs draw. Genetic evidence or a nonlinear reporting density would require a correction."],
+    linked:["Move linked episodes","LinkedShift(1.75)",
+      "Could B and C both have been infectious earlier or later?",
+      "Select their link. Include the recovery dates that belong to the two episodes.",
+      "Shift the selected episodes by one common amount. Their internal gaps stay unchanged. A's second episode must still have an infectious parent.",
+      "The acceptance ratio includes the allowable shift range in each direction. Check every link after the shift. Use a separate move to change gaps."],
+    translate:["Translate two starts","PairTimeMove(:translate; linked=true, pair=(2,3), width=2.0)",
+      "Could two acquisition dates move together while their recoveries stay put?",
+      "Keep the interval between the two starts. This time the recoveries are outside the move.",
+      "Both starts move by the same amount. The other parents are drawn again and can stay the same.",
+      "Moving starts alone changes the infectious durations. Compare this with a linked shift of complete episodes."],
+    gap:["Change the signed gap","PairTimeMove(:gap; linked=true, pair=(2,3), width=2.0)",
+      "Could C actually have come first?",
+      "Keep the midpoint of B and C's acquisitions fixed. The signed gap is C's date minus B's.",
+      "Move the starts in opposite directions. Here the gap crosses zero and the direct link switches direction.",
+      "Check the new durations, sources and proposal probabilities. A separate translation can move the midpoint."],
+    reverse:["Reverse a transmission","ReverseTransmission(pair=(2,3))",
+      "Could A have infected C, and C then infected B?",
+      "Exchange the acquisition times of B and C. Move the rest of each episode by its own time change.",
+      "C inherits the link from A. B still has to be infectious when A's next episode begins.",
+      "This reversal changes both order and source. A latent period or a positive test at a fixed time could prevent it."],
+    parent:["Redraw a parent","ResampleSources()",
+      "Was B the only possible source of C's infection?",
+      "Keep all dates fixed. At C's acquisition, A and B both contribute risk. There is also a small external rate.",
+      "Draw all the parents again. Here C's parent changes from B to A.",
+      "Rate fractions suffice here. With sequence evidence, one parent at a time can be drawn conditional on all other links and the sequences."],
+    subtree:["Reattach a subtree","SubtreeMove()",
+      "Could B's infection have come from outside the roster?",
+      "Select B's incoming edge. Both C and the second episode in A descend from B.",
+      "B gets an outside source. The links to C and A's second episode stay the same.",
+      "Reattaching a subtree can change many people's shared ancestry. Its members need not form a separate branch of the genealogy."],
+    genetic:["Move a subtree with sample evidence","SubtreeMove(width=1.2)",
+      "Can we change the attachment and the dates while retaining the sample times?",
+      "Select the subtree rooted at B. Four dated samples stay attached to their hosts. A has one sample in each episode.",
+      "Shift B's episode with all its descendants and change B's source. Rebuild the genealogy and check the sample assignments.",
+      "The sequence likelihood changes even though the alignment is unchanged. For this demonstration introductions share a common ancestor on day zero."],
+    temporary:["Use parents temporarily","WithSources(ReverseTransmission(pair=(2,3)))",
+      "How can a conventional ILM reverse a likely pair without saving links?",
+      "Draw a compatible network from the rates. In this example the two episodes are directly linked in the temporary network.",
+      "Run a joint reversal on that network. After the operation, integrate out the links again.",
+      "The ILM retains new dates and a marginal score. Temporary augmentation needs rates that separate individual sources."],
+    swap:["Exchange two complete paths","SwapPaths()",
+      "Might the same two paths belong to different people?",
+      "Choose two people. Each keeps their own test results and covariates.",
+      "Give B the history of C and vice versa. Recheck both paths and their effect on everyone else's risk.",
+      "Similar observation windows can make this exchange possible. Strong individual evidence may rule it out."],
+    forward:["Propose a hidden episode","ResamplePath()",
+      "Could D have had an infection and recovered between negative tests?",
+      "Simulate D's full path from the exposure due to the other people. This proposal leaves the test results for the acceptance calculation.",
+      "An acquisition and a recovery occur between the visits. D may also affect the rates of the other people.",
+      "The full ratio accounts for visits, other people's risks and the proposal in both directions. Forward simulation can waste many attempts when dates are tightly constrained."],
+    conditional:["Condition a whole path","ConditionalPath(4)",
+      "How can D's two negative tests guide the new dates?",
+      "Draw extra possible jump times. At each candidate state, account for both test results and what happened to other people.",
+      "Sample the intermediate states backwards. Removing artificial self-transitions leaves a complete path, here with a previously unseen episode.",
+      "This is a Gibbs update with this visit model. The two negative visits still allow an infection in between. Other kinds of evidence can require a correction."],
+    invalid:["Try an impossible link","retime(history, 4, 1.5)",
+      "What breaks if A recovered before infecting B?",
+      "Hold all sources fixed. Move the first recovery in A to day 1.5.",
+      "At day 2 the model still allows an introduction into B. The retained source, A's first episode, is already over. Its conditional probability is zero.",
+      "Reject the proposed edit. A valid joint move could also change B's parent. This counterexample was constructed by hand and checked with replay."]
+  }
+  function moves(root){
+    const data=figures.paths
+    const names=["A","B","C","D"]
+    const id=root.dataset.start||"reverse"
+    const options=Object.entries(descriptions).map(([k,row])=>[k,row[0],k===id])
+    root.innerHTML=`<div class="pg-row"><div class="pg-upper" data-part="family"></div>${wrap("number","pg-small")}</div>
+      <div class="pg-form">${select("Explore a move","move",options)}</div>`+
+      wrap("question","pg-head")+wrap("command","pg-command")+wrap("plot","pg-figure")+
+      wrap("key")+steps()+wrap("values","pg-stats")+
+      details("events","Read the dates and sources")+details("scores","Compare the score contributions")+
+      `<div class="pg-small pg-line">Each example shows a selected result from the same starting dates. Captions explain the calculation. Arrows join infection episodes.</div>`
+    const current = () => val(root,"move")
+    const draw=(k)=>{
+      const key=current(), [,call,q,...captions]=descriptions[key]
+      const {before,after,family,attempt}=data.moves[key]
+      const invalid=key==="invalid", rejected=invalid&&k===3
+      const focus=k===1
+      const changed=k>1&&!rejected
+      const frame=changed?after:before, rows=frame.episodes, old=before.episodes
+      const linked=family!=="ILM", genetic=family==="PhyloILM"
+      const compare=k===2||k===3&&!invalid
+      set(root,"family",family+" · "+(genetic?"Dates, links and samples":linked?"Retained links":"Sources averaged out"))
+      set(root,"number",invalid?"Counterexample":"Selected outcome")
+      set(root,"command",call)
+      set(root,"question",q)
+      const W=wChart(root), X=t=>29+(W-46)*t/12, Y=i=>34+(i-1)*53
+      let ink=""
+      for(let t=0;t<=12;t+=W<540?2:1) ink+=line(X(t),10,X(t),214)+text(X(t),233,t,"middle","note")
+      for(let i=1;i<=4;i++) {
+        ink+=text(7,Y(i)+4,names[i-1],"start","label")+line(X(0),Y(i),X(12),Y(i),"axis",1.6,'stroke-dasharray="3 4"')
+      }
+      const changedRow=(a,list)=>!list.some(b=>a.person===b.person&&a.start===b.start&&a.stop===b.stop&&a.parent===b.parent)
+      const stop=r=>r.stop==null?12:r.stop
+      for(const r of old) if(changedRow(r,after.episodes)){
+        const x=X(r.start), end=X(stop(r)), y=Y(r.person)
+        if(compare) ink+=line(x,y+10,end,y+10,"axis",3.4,'stroke-dasharray="5 4"')
+        if(focus) ink+=rect(x-8,y-13,end-x+16,26,"warm",'rx="8"')
+      }
+      if(focus&&["forward","conditional"].includes(key)) ink+=rect(X(0),Y(4)-12,X(12)-X(0),24,"wash",'rx="5"')
+      for(const r of rows) {
+        const x=X(r.start), y=Y(r.person), end=X(stop(r))
+        const fresh=compare&&changedRow(r,old)
+        ink+=line(x,y,end,y,fresh?"teal":"blue",8,fresh?'class="pg-appear"':"")+
+          dot(x,y,5,fresh?"teal":"blue")
+        if(r.stop!=null) ink+=line(end,y-7,end,y+7,"ink",2.2)
+      }
+      if(linked) for(const r of rows) {
+        const x=X(r.start), y=Y(r.person)
+        if(!r.parent) {
+          ink+=`<path d="M ${x-6} ${y} l 6 -7 6 7 -6 7 Z" fill="var(--panel)" stroke="var(--rust)" stroke-width="2.5"/>`
+          continue
+        }
+        const parent=rows.find(s=>s.id===r.parent)
+        const from=Y(parent.person), dir=y>from?1:-1
+        const valid=parent.start<r.start&&stop(parent)>=r.start
+        const colour=valid?"ink":"rust"
+        const fresh=compare&&changedRow(r,old)
+        // Offset overlapping generations slightly toward empty space.
+        const mid=(from+y)/2, shift=Math.abs(from-y)>60?12:0
+        ink+=`<path d="M ${x} ${from} Q ${x+shift} ${mid}, ${x} ${y-dir*9}" stroke="var(--panel)" stroke-width="4.8" fill="none"/>`
+        ink+=`<path d="M ${x} ${from} Q ${x+shift} ${mid}, ${x} ${y-dir*9}" stroke="var(--${colour})" stroke-width="2" fill="none" ${fresh&&valid?'class="pg-draw"':""} ${valid?"":'stroke-dasharray="3 3"'}/>`+
+          dot(x,from,3.5,colour)+`<path d="M ${x} ${y-dir*5} l -5 ${-dir*9} h 10 Z" fill="var(--${colour})"/>`
+        if(!valid) ink+=text(x+8,mid+5,"×","start","label")
+      }
+      for(const [person,t] of data.tests) {
+        const x=X(t), y=Y(person)-13
+        ink+=dot(x,y,6.4,"panel",'stroke="var(--purple)" stroke-width="1.8"')+line(x-3.5,y,x+3.5,y,"purple",2)
+      }
+      if(genetic) for(const [person,t] of data.samples) ink+=rect(X(t)-4,Y(person)-4,8,8,"panel",'stroke="var(--ink)" stroke-width="1.5"')
+      const when=rejected?"Restored":changed?(invalid?"Invalid proposal":"New history"):"Starting history"
+      ink+=text((X(0)+X(12))/2,254,when+" · Days since entry","middle","note")
+      set(root,"plot",svg(W,260,when+". Each thick segment is one infectious episode. Full dates in the table.",ink))
+      set(root,"key",legend([["━","blue","Infectious"],["┅","axis","Susceptible"],["⊖","purple","Negative test"],
+        ...(linked?[["↓","ink","Parent to child"],["◇","rust","Outside"]]:[]),
+        ...(genetic?[["□","ink","Sample"]]:[]),
+        ...(compare?[["━","teal","Changed"],["┅","axis","Previous episode below"]]:[])]))
+      const heading=["Starting history","Selected parts",invalid?"Check the proposed link":"Recalculate the evidence",rejected?"Original history restored":"New history retained"][k]
+      stage(root,k,4,heading,k===0?"A has two episodes. B acquires infection on day 2 and C on day 3.25. D has two negative visits.":captions[k-1])
+      const score=frame.score
+      set(root,"values",stats([
+        ["Acquisitions",rows.length,"Across four people"],
+        ["B before C",rows.find(r=>r.person===2).start<rows.find(r=>r.person===3).start?"Yes":"No","First acquisitions","teal"],
+        ["Log target",score.total==null?"−∞":show(score.total),score.total==null?"Impossible link":"All score terms",score.total==null?"rust":"purple"]
+      ]))
+      const name=e=>names[e.person-1]+" "+(1+rows.filter(v=>v.person===e.person&&v.start<e.start).length)
+      set(root,"events",table(when,["Episode","Acquired","Recovered","Parent"],rows.map(r=>[name(r),show(r.start),r.stop==null?"After day 12":show(r.stop),linked?(r.parent?name(rows.find(v=>v.id===r.parent)):"Outside"):"Averaged"])))
+      const scores=["epidemic","source","observation","genetic","total"]
+      const labels=["Epidemic","Source","Tests","Sequences","Total"]
+      const format=x=>x==null?"−∞":show(x,3)
+      set(root,"scores",table("Log densities and probabilities",["Term","Before","Displayed"],
+        scores.map((s,j)=>[labels[j],format(before.score[s]),format(score[s])]))+
+        `<div class="pg-small">The parameters are fixed. A term outside this model contributes zero. Proposal probabilities belong in the acceptance calculation. A lower target score can still be accepted. ${
+          attempt? "The illustration uses attempt "+attempt+" from repeated updates at this starting point. This tells us nothing about the long-run acceptance rate." : "The attempted source link is impossible."}</div>`)
+    }
+    const reset=walk(root,4,draw,3700)
+    el(root,"move").onchange=reset
+  }
+
+  function rates(root){
+    root.innerHTML=title("One recovery rate · Three updates","How can we draw the next rate?")+
+      `<div class="pg-form">${select("Method","method",[["mh","Gaussian random walk"],["slice","Slice sampling"],["gamma","Direct Gamma draw"]])}
+      ${select("Proposal standard deviation","width",[[0.025,"0.025"],[0.16,"0.16",true],[0.6,"0.60"]])}</div>`+
+      wrap("plot","pg-figure")+wrap("key")+steps()+wrap("numbers","pg-stats")+
+      details("density","See the density and chosen random numbers")
+    const start=0.18
+    // Gamma(5, 1/12) in shape and scale. Normalize the peak for plotting.
+    const conditional=x=>(3*x)**4*Math.exp(4-12*x)
+    function cdf(x){
+      const z=12*x
+      return 1-Math.exp(-z)*(1+z+z**2/2+z**3/6+z**4/24)
+    }
+    function solve(f,lo,hi,target){
+      const rising=f(lo)<f(hi)
+      for(let i=0;i<56;i++){
+        const mid=(lo+hi)/2
+        if ((f(mid)<target)===rising) lo=mid
+        else hi=mid
+      }
+      return (lo+hi)/2
+    }
+    const level=conditional(start)*.52
+    const a=solve(conditional,0,1/3,level), b=solve(conditional,1/3,3,level)
+    const refresh=walk(root,4,k=>{
+      const method=val(root,"method")
+      const gamma=method==="gamma", slice=method==="slice", walkMode=method==="mh"
+      el(root,"width").disabled=!walkMode
+      const width=+val(root,"width")
+      const proposed=gamma?solve(cdf,0,3,0.68):slice?a+0.68*(b-a):start+1.7*width
+      const probability=Math.min(1,conditional(proposed)/conditional(start))
+      const accepted=!walkMode||probability>.42
+      const value=k===0||k===3&&!accepted?start:proposed
+      const W=wChart(root), endX=1.25, X=t=>22+(W-44)*t/endX, Y=y=>190-157*y
+      let ink=line(X(0),Y(0),X(endX),Y(0),"axis")
+      for(const tick of [0,.25,.5,.75,1,1.25]) ink+=line(X(tick),190,X(tick),195,"axis")+text(X(tick),211,tick,"middle","note")
+      ink+=text(W/2,236,"Recovery rate per infectious day","middle","note")
+      const pts=range(0,250).map(i=>[X(i/200),Y(conditional(i/200))])
+      if(k>=1&&gamma) {
+        ink+=`<polygon points="${X(0)},190 ${pts.filter(p=>p[0]<X(proposed)).map(p=>p.join(",")).join(" ")} ${X(proposed)},${Y(conditional(proposed))} ${X(proposed)},190" fill="var(--wash)"/>`
+        ink+=text(X(proposed)+8,Y(conditional(proposed))-8,"68% below","start","label")
+      }
+      if(k>=1&&slice) {
+        ink+=rect(X(a),Y(level),X(b)-X(a),190-Y(level),"wash")+
+          line(X(0),Y(level),X(endX),Y(level),"teal",1.5,'stroke-dasharray="3 3"')+
+          line(X(a),Y(level),X(b),Y(level),"teal",5)
+      }
+      if(k>=1&&walkMode){
+        ink+=curve(range(0,250).map(i=>[X(i/200),Y(Math.exp(-0.5*((i/200-start)/width)**2))]),
+                   "purple",1.75,'stroke-dasharray="5 3"')
+      }
+      ink+=curve(pts)
+      ink+=line(X(start),Y(0),X(start),Y(conditional(start)),"ink",1.7)+
+        dot(X(start),Y(conditional(start)),5,"panel",'stroke="var(--ink)" stroke-width="2"')
+      if(k>=2) {
+        const x=X(proposed), y=Y(conditional(proposed))
+        ink+=line(x,190,x,y,accepted?"teal":"rust",1.5)
+        if(accepted) ink+=dot(x,y,5.5,"teal",'class="pg-appear"')
+        else ink+=line(x-5,y-5,x+5,y+5,"rust",3)+line(x-5,y+5,x+5,y-5,"rust",3)
+      }
+      set(root,"plot",svg(W,241,"Conditional density of the recovery rate, current value 0.18 per infectious day",ink))
+      set(root,"key",legend([["━","blue","Conditional density"],["○","ink","Current rate"],
+        ...(walkMode?[["┅","purple","Proposal shape"]]:[]),
+        ...(slice?[["▬","teal","Eligible rates"]]:[]),
+        ...(k>=2?[[accepted?"●":"×",accepted?"teal":"rust",accepted?"New draw":"Rejected"]]:[])]))
+      const sequence = [
+        ["Start at 0.18","Three recoveries and ten infectious days give this blue curve with a Gamma prior of shape 2 and scale 0.5. The rate is positive."],
+        ...(gamma?[
+          ["Recognize the distribution","The prior and the recovery likelihood combine into another Gamma distribution. Use its cumulative probability."],
+          ["Draw directly","A uniform number of 0.68 gives the rate with 68% probability below it."],
+          ["Keep the conditional draw","No scale needs tuning. The next update must use the new rate. Extra dependence on the rate could invalidate this shortcut."]
+        ]:slice?[
+          ["Choose a height","Draw a height uniformly below the curve at the current rate. All rates with density above that height are candidates."],
+          ["Choose inside the slice","For this single-peaked curve we can solve for the two ends. Draw uniformly between them."],
+          ["Keep the new draw","General slice methods use extra density evaluations to find and shrink an interval. They can work when the conditional distribution has no familiar form."]
+        ]:[
+          ["Choose a width","The dashed curve is a symmetric Normal proposal centred on 0.18. Only positive rates have support. A negative proposal would be rejected. We scale both curves to the same peak for display."],
+          ["Test the candidate",`Propose ${show(proposed,3)}. The conditional density ratio gives acceptance probability ${frac(probability)}. Compare it with the uniform number 0.42.`],
+          [accepted?"Accept the candidate":"Retain the old rate",width<0.1?"Small steps can be accepted often while exploring slowly.":accepted?"An accepted proposal can change the rate substantially.":"Wide proposals often land at implausible rates. Rejected steps still contribute a draw."]
+        ])
+      ]
+      stage(root,k,4,...sequence[k])
+      set(root,"numbers",stats([
+        ["Starting rate",show(start)],["Proposed",k>=2?show(proposed,3):missing,"","purple"],
+        ["Next rate",k===3?show(value,3):missing,"",accepted?"teal":"rust"]]))
+      set(root,"density",`<div class="pg-info">With a Gamma prior of shape 2 and scale 0.5, the posterior density is proportional to
+        <i>r</i><sup>4</sup> exp(−12<i>r</i>) for positive <i>r</i>. The conditional mean is 5/12.
+        We use fixed example numbers to compare calculations. The random walk uses a standard Normal draw of 1.7 and a uniform draw of 0.42.
+        The slice height is 52% of the starting density. Its horizontal draw and the Gamma quantile both use 0.68.</div>`)
+    })
+    root.onchange=refresh
+  }
+
+  // Two states are enough for the filtering calculation. The no-acquisition
+  // path also has a simple closed-form weight, allowing us to report "ever".
+  function pair(sensitivity, strength, k) {
+    const end=Math.log(4), visit=end/3, u=0.6762752085397787
+    const I=k?1-sensitivity:1, S=k ? .9 : 1
+    const jump=k>=3?[.5,.5+strength]:[1,1]
+    const obs=[S,I], eye=[1,1], start=[1,0], sum=x=>x[0]+x[1]
+    const mul=(a,b)=>a.map((v,i)=>v*b[i])
+    const times=[0,visit,u,end]
+    const mark=[eye,obs,jump,obs]
+    // Exponential of [-a a; b -b-c] times the interval length. Removing
+    // the constant contribution to B's survival leaves only c in state I.
+    function interval(i,t,reverse=false){
+      const a=.5+(i>=2?strength:0), b=.5, c=i<2&&k>=2?strength:0
+      const centre=-(a+b+c)/2, diff=(-a+b+c)/2
+      const r=Math.sqrt(diff*diff+a*b)
+      const p=Math.exp(centre*t), q=Math.cosh(r*t), z=Math.sinh(r*t)/r
+      return v=>[p*((q+diff*z)*v[0]+(reverse?a:b)*z*v[1]),
+                 p*((q-diff*z)*v[1]+(reverse?b:a)*z*v[0])]
+    }
+    const past=[start], future=[null,null,null,eye]
+    for(let i=0;i<3;i++){
+      const v=interval(i,times[i+1]-times[i])(past[i])
+      past.push(mul(v,mark[i+1]))
+    }
+    for(let i=2;i>=0;i--){
+      future[i]=interval(i,times[i+1]-times[i],true)(mul(mark[i+1],future[i+1]))
+    }
+    function at(t) {
+      const i=t<visit ? 0 : t<u ? 1 : 2
+      const l=interval(i,t-times[i])(past[i])
+      const r=interval(i,times[i+1]-t,true)(mul(mark[i+1],future[i+1]))
+      const weights=mul(l,r)
+      return weights[1]/sum(weights)
+    }
+    const none=Math.exp(-.5*u-(.5+strength)*(end-u))*S*S*jump[0]
+    return {at,ever:1-none/sum(past[3]),now:at(end),before:at(u),
+            source:at(u)*strength/(.5+strength),end,u,visit}
+  }
+  function interaction(root){
+    root.innerHTML=title("Two people · SIS","Was A infectious when B acquired infection?")+
+      `<div class="pg-form">${slider("Sensitivity","sens",0,100,80)}
+      ${slider("Rate from an infectious partner","strength",0,30,10)}</div>`+
+      wrap("plot","pg-figure")+wrap("key")+steps()+wrap("numbers","pg-stats")+
+      details("table","Check how each piece of evidence changes the answer")+
+      `<div class="pg-small pg-line">Fixed external and recovery rates of 0.5 per day. Specificity is 90%.
+      The middle visit is missing for a reason independent of infection.</div>
+      <div class="pg-actions">${button("original","Reset rates and visits")}</div>`
+    const draw=k=>{
+      const a=+val(root,"sens")/100, b=+val(root,"strength")/10
+      set(root,"sensValue",frac(a,0))
+      set(root,"strengthValue",show(b,1)+" per day")
+      const all=range(0,3).map(i=>pair(a,b,i))
+      const {at,before,end,u,visit,now,source,ever}=all[k]
+      const W=wChart(root), X=t=>47+(W-80)*t/end, Y=p=>241-143*p
+      let ink=text(5,19,"B","start","label")+text(5,56,"A","start","label")+
+        line(X(0),15,X(u),15,"axis",2,'stroke-dasharray="4 3"')+line(X(u),15,X(end),15,"blue",7)+
+        dot(X(u),15,5,"blue")+line(X(0),52,X(end),52,"axis",1)+
+        line(X(u),22,X(u),60,"rust",1.5,'stroke-dasharray="4 3"')+
+        line(X(u),96,X(u),244,"rust",1.5,'stroke-dasharray="4 3"')+
+        text(5,87,"Chance that A is infectious","start","label")
+      for(const t of [visit,2*visit,end]){
+        const missing=t===2*visit, active=k&&!missing
+        ink+=dot(X(t),52,7,"panel",`stroke="var(--${active?"purple":"axis"})" stroke-width="1.8"`)
+        ink+=line(X(t)-4,52,X(t)+4,52,active?"purple":"axis",1.9,missing?'transform="rotate(-50 '+X(t)+' 52)"':"")
+      }
+      for(const y of [0,.25,.5,.75,1]) ink+=line(X(0),Y(y),X(end),Y(y))+text(39,Y(y)+4,frac(y,0),"end","note")
+      for(const f of [0,1,2,3]) ink+=text(X(f*visit),261,["0","T / 3","2T / 3","T"][f],"middle","note")
+      const times=range(0,180).map(i=>i/180*end).concat(u).sort((a,b)=>a-b)
+      if(k) ink+=curve(times.map(t=>[X(t),Y(all[k-1].at(t))]),"axis",2.2,'stroke-dasharray="4 5"')
+      ink+=curve(times.map(t=>[X(t),Y(at(t))]),"blue",3)+dot(X(u),Y(before),5,"rust")+
+        text(X(u)+8,Y(before)-9,frac(before,2),"start","label")
+      set(root,"plot",svg(W,275,"B acquires infection at day 0.676. A's probability of being infectious just before then is "+frac(before,2),ink))
+      set(root,"key",legend([["━","blue","B infectious above, probability for A below"],
+        ["⊖","purple","Negative"],["⊘","axis","Missed"],["┊","rust","B's acquisition"],
+        ...(k?[["┅","axis","Previous calculation"]]:[])]))
+      const material=[
+        ["Start with A's incoming risk","Initially both people are susceptible. Once B acquires infection on day 0.676, A is exposed to an additional source. For now ignore A's tests and the likelihood of B's history."],
+        ["Use A's two negative tests","Reweight A's possible paths by the probability of each test. Evidence from the end of follow-up also affects what we believe about A earlier."],
+        ["Include the waiting time for B",`B stays susceptible until day 0.676. Each day A is infectious before then multiplies B's survival probability by exp(−${show(b,1)}), relative to A being susceptible.`],
+        ["Include B's acquisition","B acquires infection at a known time. The rate then is "+show((.5+b)/.5,1)+" times as high if A is infectious. We now have the full conditional probability for A, with B's history fixed."]
+      ]
+      if(k===1&&a<=.1) material[1][1]+=a===.1?
+        " At 10% sensitivity a negative is equally likely in both states.":
+        " At this sensitivity a negative is actually more likely when infectious."
+      stage(root,k,4,...material[k])
+      set(root,"numbers",stats([
+        ["A infectious just before B",frac(before,2),"Day 0.676","rust"],
+        ["A ever infected",frac(ever,2),"By the final visit"],
+        ["A infected B",k===3?frac(source,2):missing,k===3?"Among all possible histories":"Needs the full calculation","teal"]
+      ]))
+      set(root,"table",table("Chance A is infectious before B acquires and at the end",["Calculation","Before B","At T","Ever by T"],
+        all.map((r,i)=>[["Incoming risk","Add tests","Add waiting","Add the jump"][i],frac(r.before,3),frac(r.now,3),frac(r.ever,3)]),k)+
+        `<div class="pg-help">Only the final row uses all the evidence. Each curve averages over possible paths with evidence from the whole interval. When A is infectious at the jump, the chance that A infected B is ${frac(b/(.5+b),2)}.</div>`)
+    }
+    const reset=walk(root,4,draw,5200)
+    // Keep the selected stage when changing an assumption.
+    root.addEventListener("input",reset.refresh)
+    el(root,"original").onclick=()=>{
+      el(root,"sens").value=80
+      el(root,"strength").value=10
+      reset()
+    }
+  }
+
+  function order(root){
+    root.innerHTML=title("Three people · Two unordered dates","How long will the chain remember who came first?")+
+      `<div class="pg-form">${slider("Rate from the earlier case","tie",1,199,99)}</div>`+
+      wrap("network","pg-figure")+
+      wrap("plot","pg-figure")+legend([["━","blue","Redraw one part at a time"],["┅","teal","Also allow reversals"],["··","axis","Target of 50%"]])+
+      scrub(root,0,200,20,"Number of sweeps")+
+      wrap("values","pg-stats")+wrap("notice","pg-stage")+
+      `<div class="pg-actions">${button("initial","Start with A first") }${button("advance","One more sweep") }${button("preset","Set rate to 99")}</div>`+
+      details("weights","See the four possibilities and the calculation")
+    function draw(){
+      const b=+val(root,"tie"), p=b/(1+b), q=(1-p)/2, n=+val(root,"cursor")
+      set(root,"tieValue",b+" times the rate from C")
+      set(root,"readout",n+(n===1?" sweep":" sweeps"))
+      el(root,"cursor").setAttribute("aria-valuetext",n+" sweeps")
+      const W=wChart(root), compact=W<435
+      const local=n=>.5+.5*p**n, joint=n=>n===0?1:.5
+      const X=i=>46+(W-64)*i/200, Y=u=>165-125*(u-.5)/.5
+      const brand=(x,y,mark,col)=>dot(x,y,15,"panel",`stroke="var(--${col})" stroke-width="2.3"`)+text(x,y+5,mark,"middle","label")
+      const edge=(x1,x2,y,col)=>{
+        const sign=x1<x2?1:-1
+        return line(x1+17*sign,y,x2-19*sign,y,col,2)+
+          `<path d="M ${x2-17*sign} ${y} l ${-8*sign} -5 v10 Z" fill="var(--${col})"/>`
+      }
+      let network=""
+      for(const [i,col,name] of [[0,"blue","A then B"],[1,"teal","B then A"]]){
+        const cx=compact?W/2:(i*2+1)*W/4, y=compact?56+96*i:56
+        const d=Math.min(81,W/(compact?3.5:7))
+        network+=text(cx,y-32,name,"middle","label")+
+          edge(cx-d,cx,y,col)+edge(cx,cx+d,y,col)+
+          brand(cx-d,y,"C",col)+brand(cx,y,i?"B":"A",col)+brand(cx+d,y,i?"A":"B",col)+
+          text(cx,y+34,frac(p/2,2)+" of all histories","middle","note")
+      }
+      set(root,"network",svg(W,compact?194:100,"C infects A who infects B, or C infects B who infects A. These directions have equal probability.",network))
+      let ink=text(3,17,"Probability that A came first","start","label")
+      for(const v of [.5,.75,1]) ink+=line(X(0),Y(v),X(200),Y(v),v===.5?"axis":"rule",1.3,v===.5?'stroke-dasharray="2 4"':"")+
+        text(39,Y(v)+4,frac(v,0),"end","note")
+      for(const i of range(0,200,50)) ink+=text(X(i),187,i,"middle","note")
+      ink+=text((X(0)+X(200))/2,209,"Sweeps from the same start","middle","note")
+      for(const [value,col,style] of [[local,"blue",""],[joint,"teal",'stroke-dasharray="6 5"']]){
+        ink+=curve(range(0,200).map(i=>[X(i),Y(value(i))]),col,2.7,style)
+      }
+      ink+=line(X(n),32,X(n),174,"ink",1.2)+dot(X(n),Y(local(n)),5,"blue")+
+        rect(X(n)-4,Y(joint(n))-4,8,8,"teal")
+      set(root,"plot",svg(W,217,"Chance of A preceding B after repeated sweeps that start with A first.",ink))
+      set(root,"values",stats([
+        ["One part at a time",frac(local(n),2),frac(q,2)+" switch each sweep"],
+        ["With reversals",frac(joint(n),2),"50% switch each sweep","teal"]
+      ]))
+      const textA=n===0?"Start all runs with A first. The data allow either order.":`After ${n} sweeps, ${frac(local(n),2)} of runs updating one part at a time still have A first. This includes runs that switched away and back.`
+      set(root,"notice",textA+` Across both orders, the chance of C infecting both people is ${frac(1-p,2)}. Only then can their dates switch while keeping the parents fixed.`)
+      set(root,"weights",table("Dates are known, their order is unknown",["Order","Source of A","Source of B","Probability"],[
+        ["A first","C","A",frac(p/2,3)],["A first","C","C",frac((1-p)/2,3)],
+        ["B first","B","C",frac(p/2,3)],["B first","C","C",frac((1-p)/2,3)]
+      ])+
+        `<div class="pg-info">C contributes rate 1 to each person. A and B are interchangeable. First redraw the parent of the later case. A direct link has probability <i>p</i> = ${b}/${1+b}.
+        If both parents are C, choose the order with a fair coin. Otherwise keep it. The probability of still having A first after <i>n</i> sweeps is (1 + <i>p</i><sup><i>n</i></sup>)/2.</div>
+        <div class="pg-info">The second rule also flips a fair coin to reverse a direct link together with its dates. Each pair of reversed histories has the same probability. One sweep erases the initial order in this symmetric example. This is an exact calculation for these two teaching rules. Pathogen's general moves must also check other dates, observations and links.</div>`)
+    }
+    function jump(key,value){
+      el(root,key).value=value
+      el(root,key).dispatchEvent(new Event("input",{bubbles:true}))
+    }
+    el(root,"initial").onclick=()=>jump("cursor",0)
+    el(root,"advance").onclick=()=>jump("cursor",(+val(root,"cursor")+1)%201)
+    el(root,"preset").onclick=()=>jump("tie",99)
+    animateCursor(root,draw,90)
+  }
+  function reports(root) {
+    root.innerHTML = title("Observation process","What can silence mean?") +
+      '<div class="pg-form">' +
+      select("After recovery","rule",[["allow","Report still possible"],["stop","Suppress late reports"],["force","Require earlier delay"]]) +
+      select("Coverage","gaps",[["full","From onset"],["late","Open after day 1"],["gap","Closed on days 1–2"]]) +
+      slider("Attempt a report","detect",0,100,60) + '</div>' +
+      wrap("plot","pg-figure") +
+      legend([["━","blue","Possible delays"],["┄","teal","Coverage up to cutoff"],["●","rust","Recorded delays"]]) +
+      scrub(root,0,40,40,"Surveillance cutoff in tenths of a day") +
+      wrap("values","pg-stats") +
+      '<div class="pg-stage" aria-live="polite" data-part="explain"></div>' +
+      '<div class="pg-actions">'+button("reset","Restore full coverage")+'</div>' +
+      details("table","Account for every outcome")
+    const draw=()=>{
+      const rule=val(root,"rule"), gaps=val(root,"gaps"), attempt=+val(root,"detect")/100
+      const end=+val(root,"cursor")/10
+      const coverage=(gaps==="late"?[[1,4]]:gaps==="gap"?[[0,1],[2,4]]:[[0,4]])
+      const duration=rule==="force"?2:4
+      const limit=rule==="allow"?4:2
+      const clipped=(to)=>coverage.map(([l,r])=>[l,Math.min(to,r)]).filter(([l,r])=>l<r)
+      const covered=clipped(end), observed=clipped(Math.min(end,limit))
+      const width=observed.reduce((n,[l,r])=>n+r-l,0)
+      const suppressed=attempt*(duration-limit)/duration
+      const recorded=attempt*width/duration
+      const lost=attempt*(limit-width)/duration
+      const w=wChart(root),x=t=>17+(w-34)*t/4,cut=x(end)
+      const rows=[
+        ["Delay when attempted",[[0,duration]],"blue",""],
+        ["Under surveillance",covered,"teal",'stroke-dasharray="7 3"'],
+        ["Can be recorded",observed,"rust",'stroke-dasharray="1 10" stroke-linecap="round"']
+      ]
+      let plot=text(x(0),20,"Onset")+text(x(2),20,"Recovery","middle")+
+        line(x(2),31,x(2),221,"axis",1.5,'stroke-dasharray="4 4"')+
+        line(cut,27,cut,222,"ink",2)
+      rows.forEach(([label,bands,colour,attr],i)=>{
+        const y=69+i*62
+        plot+=line(x(0),y,x(4),y,"rule",2)
+        plot+=rect(x(0),y-37,174,23,"panel")+text(x(0),y-18,label)
+        for(const [l,r] of bands) plot+=line(x(l),y,x(r),y,colour,9,attr)
+      })
+      for(let day=0;day<=4;day++) plot+=text(x(day),235,day,"middle")
+      plot+=text(w/2,258,"Days after onset","middle")
+      set(root,"plot",svg(w,268,`Recovery is at day 2. Of ${duration} possible days of delay, reports can be recorded for ${width.toFixed(1)}. Surveillance ends at day ${end}.`,plot))
+      set(root,"readout","Day "+end.toFixed(1))
+      set(root,"detectValue",frac(attempt,0))
+      set(root,"values",stats([["Recorded",frac(recorded),"Among all onsets","rust"],
+          ["Silent",frac(1-recorded),"Among all onsets","blue"],
+          ["Visible delay",width.toFixed(1)+" days","Out of "+duration+" possible","teal"]]))
+      const mechanism=rule==="allow"?"The delay can extend past recovery.":
+          rule==="stop"?"Half the attempted reports fall after recovery and are suppressed.":
+            "Conditioning restricts the delay to the first two days. It doubles the density there."
+      set(root,"explain",mechanism+" A report is recorded with probability "+frac(attempt,0)+" × "+width.toFixed(1)+"/"+duration+
+          ". "+(lost>1e-10?"Some otherwise detectable reports fall outside coverage.":"Coverage includes every unsuppressed delay."))
+      set(root,"table",table("Mutually exclusive outcomes",["Outcome","Probability"],
+        [["No report attempted",frac(1-attempt)],["Suppressed by recovery",frac(suppressed)],
+         ["Outside surveillance",frac(lost)],["Recorded",frac(recorded)]],3))
+    }
+    animateCursor(root,draw,185)
+    el(root,"reset").onclick=()=>{
+      root.dispatchEvent(new Event("pg-pause"))
+      el(root,"rule").value="allow"; el(root,"gaps").value="full"
+      el(root,"detect").value=60; el(root,"cursor").value=40
+      draw()
+    }
+  }
+  function coverage(root){
+    root.innerHTML = title("Study size and effort","Who has had a chance to change?") +
+      '<div class="pg-form">' + slider("Unknown paths","hidden",1,500,100) +
+      slider("Path attempts per sweep","per",1,25,6) + '</div>' +
+      wrap("plot","pg-figure") +
+      scrub(root,0,200,20,"Number of sweeps") +
+      wrap("values","pg-stats") +
+      '<div class="pg-stage" aria-live="polite" data-part="explain"></div>' +
+      details("table","See expected coverage by sweep")
+    function draw(){
+      const n=+val(root,"hidden"), k=+val(root,"per"), m=+val(root,"cursor")
+      set(root,"hiddenValue",n)
+      set(root,"perValue",k)
+      set(root,"readout",m+" sweeps")
+      const missed=s=>!s?1:n===1?0:Math.exp(k*s*Math.log1p(-1/n))
+      const first=n===1?1:Math.ceil(Math.log(0.05)/(k*Math.log1p(-1/n)))
+      const w=wChart(root), x=s=>50+(w-70)*s/200, y=f=>171-151*f
+      let chart=""
+      for(const f of [0,.25,.5,.75,1]){
+        chart+=line(x(0),y(f),x(200),y(f))+text(43,y(f)+5,frac(f,0),"end")
+      }
+      for(const s of [0,50,100,150,200]) chart+=text(x(s),193,s,"middle")
+      chart+=text(w/2,217,"Sweeps","middle")+line(x(0),y(.95),x(200),y(.95),"axis",1,'stroke-dasharray="4 4"')
+      chart+=curve(range(0,200).map(s=>[x(s),y(1-missed(s))]),"blue",3)
+      chart+=line(x(m),y(0),x(m),y(1),"ink",1.5)+dot(x(m),y(1-missed(m)),6,"rust")
+      set(root,"plot",svg(w,225,"Expected fraction selected at least once rises to "+frac(1-missed(m))+" by sweep "+m+". Dashed line at 95%.",chart))
+      set(root,"values",stats([["Tried at least once",frac(1-missed(m)),"Expected share","blue"],
+         ["Still untouched",show(n*missed(m),2),"Expected number of people","rust"],
+         ["Attempts per person",show(k*m/n,2),"On average","teal"]]))
+      set(root,"explain",`With ${n} hidden paths and ${k} random attempts per sweep, reaching 95% <strong>average</strong> coverage takes ${first} sweep${first===1?"":"s"}. An attempt can return the same path. Monitor changes and agreement between chains as well.`)
+      set(root,"table",table("Selecting independently and uniformly with replacement",["Sweep","Attempted at least once","Expected untouched"],
+        [...new Set([1,5,10,20,50,100,200,m,first])].sort((a,b)=>a-b).map(s=>[s,frac(1-missed(s)),show(n*missed(s),2)])))
+    }
+    animateCursor(root,draw,80)
+  }
+  // An auxiliary grid conditional on the current path. This tiny example
+  // sums all eight paths. ConditionalPath uses a forward and backward pass.
+  function bridge(root) {
+    root.innerHTML = title("One continuous-time path","Which jumps should we keep?")+
+      '<div class="pg-form">'+select("Test on day 4","result",[["neg","Negative"],["pos","Positive"],["none","Missed"]])+
+      slider("Extra rate from A","rho",0,20,10)+slider("Draw percentile","quantile",1,99,55)+'</div>'+
+      wrap("plot","pg-figure")+legend([["┄","axis","Susceptible"],["━","blue","Infectious"],["●","rust","State change"]])+
+      steps()+wrap("values","pg-stats")+details("table","Inspect all eight possibilities")
+    const times=[0,.5,1.2,3,4]
+    function candidates(k,b,result) {
+      const paths=range(0,7).map(i=>{
+        const bits=i.toString(2).padStart(3,"0"), states=[0,...Array.from(bits,Number)]
+        const label=bits.replaceAll("0","S").replaceAll("1","I")
+        const jumps=states.slice(1).filter((s,j)=>s!==states[j]).length
+        const days=states.reduce((t,s,j)=>t+s*(times[j+1]-times[j]),0)
+        const prior=.4**jumps * .6**(3-jumps)
+        const jump=.5+b*states[3]
+        const survival=Math.exp(-b*days)
+        const test=result==="none"?1:result==="pos"?(states[3] ? .8:.1):(states[3] ? .2:.9)
+        const weight=prior*(k>=1?survival:1)*(k>=2?jump:1)*(k>=3?test:1)
+        return {states,label,jumps,days,prior,survival,jump,test,weight}
+      })
+      const sum=paths.reduce((t,row)=>t+row.weight,0)
+      paths.forEach(row=>row.prob=row.weight/sum)
+      return paths
+    }
+    const reset=walk(root,5,k=>{
+      const b=+val(root,"rho")/10, result=val(root,"result"), pct=+val(root,"quantile")
+      const paths=candidates(k,b,result)
+      set(root,"rhoValue",show(b,1)+"/day")
+      set(root,"quantileValue",pct+"%")
+      let running=0
+      const choice=paths.findIndex(row=>(running+=row.prob)>=pct/100)
+      const chosen=paths[choice]
+      const w=wChart(root), x=t=>54+(w*.57-54)*t/4, left=x(4)+12
+      let img=text(x(0),19,"0","middle")+text(x(4),19,"Day 4","middle")+
+        text(w-4,19,"Chance","end")
+      if(w>=380) for(const t of times.slice(1,-1))img+=text(x(t),19,t,"middle")
+      for(const [i,r] of paths.entries()){
+        const y=48+32*i
+        if(k===4&&i===choice) img+=rect(0,y-15,w,30,"warm",'rx="4"')
+        img+=text(0,y+5,r.label)
+        r.states.forEach((s,j)=>{
+          img+=line(x(times[j]),y,x(times[j+1]),y,s?"blue":"axis",s?6:2,s?"":'stroke-dasharray="4 2"')
+          if(j>0&&s!==r.states[j-1]) img+=dot(x(times[j]),y,4,"rust")
+        })
+        img+=rect(left,y-7,(w-left-64)*r.prob,14,"teal",'rx="2"')
+        img+=text(w-4,y+5,frac(r.prob),"end")
+      }
+      for(const t of times.slice(1,-1))img+=line(x(t),26,x(t),286,"axis",1,'stroke-dasharray="2 4"')
+      set(root,"plot",svg(w,293,"States after opportunities at 0.5, 1.2 and 3 days. "+
+         paths.map(r=>r.label+" "+frac(r.prob)).join(", "),img))
+      const screens=[
+        ["Three possible dates","Every line starts susceptible. The letters give A’s states after days 0.5, 1.2 and 3. Each opportunity has a 40% chance of a change before considering B and the test."],
+        ["B stayed susceptible until day 4","Longer infectious paths for A mean more time at risk for B. Weight each row by exp(−"+show(b,1)+" × days A was infectious). B’s background risk is common to every row."],
+        ["B acquired on day 4","Multiply each row by "+show(.5+b,1)+" if A was infectious at the time, or by 0.5 if A was susceptible. Rescale so that the row probabilities add to one."],
+        ["Use A’s test",result==="none"?"The missed visit is ignorable. The probabilities stay the same.":result==="neg"?"A negative result is 90% likely if A is susceptible and 20% likely if infectious.":"A positive result is 80% likely if A is infectious and 10% likely if susceptible."],
+        ["Keep the real changes","Read down the rows until the cumulative chance reaches "+pct+"%. Path <strong>"+chosen.label+"</strong> has "+chosen.jumps+" state change"+(chosen.jumps===1?"":"s")+". Discard unused dates. The next update adds new random opportunities."]
+      ]
+      stage(root,k,5,...screens[k])
+      set(root,"values",stats([["Any infection",frac(1-paths[0].prob),"On this set of dates"],
+        ["Infectious at end",frac(paths.reduce((t,r)=>t+r.states[3]*r.prob,0)),"On these dates","teal"],
+        ["Selected path",k===4?chosen.label:missing,"From last step","rust"]]))
+      set(root,"table",table("Factors, before normalizing",["Path","Days I","Path weight","Waiting","B's event","Test","Probability now"],
+        paths.map(r=>[r.label,show(r.days,1),show(r.prior,3),k>=1?show(r.survival,3):missing,k>=2?show(r.jump):missing,k>=3?show(r.test):missing,frac(r.prob,3)]),k===4?choice:-1))
+    },5500)
+    root.addEventListener("input",reset.refresh)
+  }
+  function planner(root) {
+    const keys={
+      ever:"InferenceQuestion(:ever,4)",
+      source:"InferenceQuestion(:source,3,2)",
+      order:"InferenceQuestion(:order,2,3)",
+      outside:"InferenceQuestion(:parameter,:outside)"
+    }
+    const plans=figures.plans
+    root.innerHTML = title("Schedules made in Julia","What work does this question need?") +
+      '<div class="pg-form">'+
+      select("How to describe transmission","family",[
+        ["total","Total hazard only"],["marginal","Rates by source, average over links",true],
+        ["network","Keep each source"],["phylo","Use dated sequences"]])+
+      select("Study records","records",[
+        ["visits","Three negative tests"],["none","No tests"],
+        ["pin","Tests and B’s first date"],["complete","All histories known"]])+
+      select("Your question","question",[
+        ["ever","Was D ever infected?"],["order","Was B infected before C?"],
+        ["source","Did B infect C?"],["outside","How much outside risk?"]])+
+      '</div><div aria-live="polite" data-part="decision"></div>'+
+      '<details data-part="explanation"><summary>Show the Julia call and printed plan</summary><pre class="pg-print" data-part="code"></pre></details>'
+    function draw(){
+      const f=val(root,"family"), e=val(root,"records"), q=val(root,"question")
+      const id=f+"-"+e+"-"+q, p=plans[id]
+      const illness=f==="phylo"
+      const isFixed=e==="complete"
+      const name=illness?"PhyloILM":f==="network"?"TNILM":"ILM"
+      el(root,"explanation").hidden=!p
+      if(!p){
+        set(root,"decision",'<div class="pg-stage"><strong>No source probabilities from this interface.</strong> An acquisition rate tells us how often someone becomes infected. To attribute it to B, choose rates by source. Then check how often C had the episode in question.</div>')
+        el(root,"code").textContent=""
+        return
+      }
+      const family={
+        total:"The model supplies a single acquisition rate. The histories can still influence each other.",
+        marginal:"The model gives a rate for each possible source. The fit averages over the source choices.",
+        network:"Each draw retains a source for every acquisition, including an outside origin when appropriate.",
+        phylo:"Four samples add evidence about ancestry. Date and source changes must account for their genetic likelihood."
+      }[f]
+      const estimator=p.estimator==="conditional" ?
+        q==="source" ? "Average the chance B caused C’s first acquisition in draws where C acquired."+ (illness?" Each calculation holds the other links fixed.":"") :
+        "Average over D’s compatible paths conditional on the other people and rates." :
+        q==="ever" ? (isFixed?"Read whether D acquired infection directly from the supplied history.":"Count draws in which D acquired at least once.") :
+        q==="order" ? "Compare first acquisitions in draws where both B and C acquired." :
+        q==="source" ? "Count draws with B as C’s first source among draws where C acquired." :
+        "Read the outside rate in each draw."
+      const path={
+        conditional:"Change one person’s path using evidence, allowing the number of infections to change.",
+        forward:"Propose a path using incoming risk. The acceptance step still accounts for effects on others.",
+        paired:"Try dates together and also change their order. The schedule can replace a whole path too.",
+        linked:"Try shifting related episodes, changing their order and reversing a link. Keep whole-path updates." +
+          (f==="marginal"?" Temporary links help choose joint changes, then disappear.":""),
+        fixed:"The supplied event history stays fixed. Only unknown parameters and any retained links need sampling."
+      }[p.strategy]
+      const checks=isFixed ?
+         "Treat infection status, order and dates as given. Check that the fixed histories agree with the observations." :
+         q==="outside" ?
+         "Check dependence between the outside rate and the number of hidden cases. Compare its distribution with the prior." :
+         q==="ever" ?
+         "Compare episode counts and final status too. A person can recover before testing." :
+         "Measure how often both cases occur, how often their order changes and whether all chains agree."
+      const when=e==="pin"?" B’s first acquisition stays on day 2.":e==="none"&&!illness?" Without observations or known histories this is a prior exercise.":""
+      const update=p.steps.includes("RateGibbs") ?
+         "Independent Gamma priors and a formula for each contribution allow a direct draw of the two competing rates." :
+         "This model supplies a function for total risk. Use the general parameter step to update the two rates."
+      set(root,"decision",`<div class="pg-stage"><strong>${name} · ${p.strategy} schedule</strong><br>${family}${when}</div>
+        <ol class="pg-choice"><li>${path}</li>
+        <li>${update}</li>
+        <li>${estimator}</li></ol>
+        <p class="pg-small">${checks}</p>`)
+      el(root,"code").textContent=`include("docs/examples/plans/questions.jl")
+fit = Plans.fit(:${f}, :${e})
+display(sampling_plan(fit, ${keys[q]}))
+
+${p.printed}`
+    }
+    root.addEventListener("change",draw)
+    draw()
+  }
+  function duration(root) {
+    root.innerHTML = title("Observation design","Will a visit catch the infection?")+
+      '<div class="pg-form">'+slider("Mean infectious period","length",1,21,4)+
+      slider("Test sensitivity","accuracy",0,100,94)+
+      slider("Attendance","attend",0,100,90)+'</div>'+
+      wrap("plot","pg-figure")+
+      legend([["┄","purple","Still infectious at next scheduled visit"],["━","blue","One or more true positives"]])+
+      scrub(root,1,28,3,"Interval between visits, in days")+
+      wrap("values","pg-stats")+
+      '<div data-part="explain" aria-live="polite" class="pg-stage"></div>'+
+      '<div class="pg-actions">'+button("reset","Return to a four-day mean")+'</div>'+
+      details("table","Compare visit schedules")
+    function draw(){
+      const days=+val(root,"length"), sensitivity=+val(root,"accuracy")/100
+      const attendance=+val(root,"attend")/100, gap=+val(root,"cursor"), q=attendance*sensitivity
+      const survival=d=>-Math.expm1(-d/days)*days/d
+      const detect=d=>survival(d)*q/(1-(1-q)*Math.exp(-d/days))
+      const first=d=>survival(d)*q
+      const intervals=range(1,28), marks=[1,3,7,9,14,21,28]
+      const w=wChart(root), x=d=>51+(w-72)*(d-1)/27, y=v=>175-v*158
+      let art=""
+      for(const f of [0,.25,.5,.75,1]){
+        art+=line(x(1),y(f),x(28),y(f))+text(x(1)-7,y(f)+5,frac(f,0),"end")
+      }
+      for(const d of (w<360 ? [1,7,14,21,28]:marks)) art+=text(x(d),195,d,"middle")
+      art+=text(w/2,220,"Days between visits","middle")+
+        line(x(gap),y(1),x(gap),y(0),"axis",1.6)+
+        curve(intervals.map(d=>[x(d),y(survival(d))]),"purple",3,'stroke-dasharray="7 4"')+
+        curve(intervals.map(d=>[x(d),y(detect(d))]),"blue",3)+
+        rect(x(gap)-6,y(survival(gap))-6,12,12,"purple")+
+        dot(x(gap),y(detect(gap)),5,"blue",'stroke="var(--panel)" stroke-width="1"')
+      set(root,"plot",svg(w,229,`With ${gap} days between visits, ${frac(survival(gap))} of episodes reach a scheduled visit and ${frac(detect(gap))} are detected. Both chances fall as visits spread out.`,art))
+      set(root,"readout",gap+(gap===1?" day":" days"))
+      set(root,"lengthValue",days+(days===1?" day":" days"))
+      set(root,"accuracyValue",frac(sensitivity,0))
+      set(root,"attendValue",frac(attendance,0))
+      set(root,"values",stats([
+        ["True positive",frac(first(gap)),"At the first opportunity","purple"],
+        ["Ever detected",frac(detect(gap)),"During this infectious spell","blue"],
+        ["No detection",frac(1-detect(gap)),"Includes short spells","rust"]
+      ]))
+      set(root,"explain",`For every 100 episodes in people on the schedule, about <strong>${Math.round(100*(1-survival(gap)))}</strong> would end before the very next visit. ${q===1?"Every episode reaching a visit would be detected under perfect attendance and testing.":q===0?"No episode can produce a true positive under these settings.":"Missed tests or false negatives can also hide a longer episode."}`)
+      const rows=[...new Set([...marks,gap])].sort((a,b)=>a-b)
+      set(root,"table",table("Among all episodes in people scheduled for testing",["Days apart","Reach first visit","Detected then","Ever detected"],
+        rows.map(d=>[d,frac(survival(d)),frac(first(d)),frac(detect(d))]),rows.indexOf(gap)))
+    }
+    animateCursor(root,draw,530)
+    el(root,"reset").onclick=()=>{
+      root.dispatchEvent(new Event("pg-pause"))
+      for(const [key,v] of Object.entries({length:4,accuracy:94,attend:90,cursor:3})) el(root,key).value=v
+      draw()
+    }
+  }
+  function household(root){
+    root.innerHTML=title("Household study · Dutch CoKids","How many other people became infected?")+
+      '<div class="pg-form">'+select("Study-classified primary case","primary",[["child","Child"],["adult","Adult"]])+
+      '</div>'+wrap("plot","pg-figure")+
+      legend([["●","blue","Observed with 95% confidence interval"],["▧","rust","Model probability"]])+
+      scrub(root,1,50,50,"Number of infectious stages")+
+      wrap("values","pg-stats")+
+      '<div data-part="explain" class="pg-stage" aria-live="polite"></div>'+
+      details("table","Read all the household sizes and probabilities")
+    function draw(){
+      const group=val(root,"primary"), k=+val(root,"cursor")
+      const {counts,intervals,frequencies}=figures.households[group]
+      const n=counts.reduce((a,b)=>a+b,0), model=frequencies[k-1]
+      const w=wChart(root), x=s=>52+(w-64)*(s+.5)/4, y=p=>199-182*p
+      const rows=[]
+      let art=""
+      for(const f of [0,.25,.5,.75,1]){
+        art+=line(50,y(f),w-9,y(f))+text(43,y(f)+5,frac(f,0),"end")
+      }
+      counts.forEach((c,i)=>{
+        const mid=x(i), a=mid-10, b=mid+9, p=c/n
+        const [lo,hi]=intervals[i]
+        art+=rect(b-7,y(model[i]),14,y(0)-y(model[i]),"rust")+
+          line(a,y(lo),a,y(hi),"blue",2.2)+
+          line(a-5,y(lo),a+5,y(lo),"blue",2)+line(a-5,y(hi),a+5,y(hi),"blue",2)+
+          dot(a,y(p),5,"blue")+text(mid,222,i,"middle")
+        rows.push([i,c+" of "+n,frac(p),frac(lo)+" to "+frac(hi),frac(model[i])])
+      })
+      art+=text(w/2,248,"Additional cases","middle")
+      set(root,"plot",svg(w,258,`In ${n} households with one ${group} primary case, counts for zero through three other cases were ${counts.join(", ")}. The model probabilities are ${model.map(p=>frac(p)).join(", ")}.`,art))
+      set(root,"readout",k+" stage"+(k===1?"":"s"))
+      set(root,"values",stats([
+        ["None observed",counts[0]+" of "+n,"No additional cases","blue"],
+        ["Model chance",frac(model[0]),"No additional cases","rust"],
+        ["Duration SD",show(1/Math.sqrt(k)),"Mean duration = 1","teal"]
+      ]))
+      set(root,"explain",`Each infectious period lasts one time unit on average. Its standard deviation (SD) measures the variation in that duration. ${k===1?"One stage gives a broad range of durations, including many short periods.":"More stages make the durations more alike."} The household counts and the pair rates stay fixed.`)
+      set(root,"table",table("One primary case, two children and two adults per household",
+         ["Additional cases","Households","Observed","95% interval","Model"],rows))
+    }
+    animateCursor(root,draw,210)
+  }
+
+  function ancestry(root) {
+    root.innerHTML=title("Two possible sources","Did A infect B, or did G infect both?")+
+      '<div class="pg-form">'+slider("Differences in 10,000 sites","k",0,12,0)+
+      slider("A’s share of risk at B’s infection","share",5,95,50)+
+      select("Clock parameter λ per day","clock",[[0.00002,"0.00002"],[0.0001,"0.00010",true],[0.0002,"0.00020"]])+
+      '</div>'+wrap("plot","pg-figure")+
+      legend([["◆","rust","Transmission to B"],["●","blue","Collected sample"],["┃","teal","Lineages separate"]])+
+      scrub(root,70,95,80,"When B acquires infection, in tenths of a day")+
+      wrap("numbers","pg-stats")+'<div data-part="explain" aria-live="polite" class="pg-stage"></div>'+
+      '<div class="pg-actions">'+button("reset","Restore the two matching samples")+'</div>'+
+      details("table","Compare branch times and evidence")
+    function draw(){
+      const t=+val(root,"cursor")/10, k=+val(root,"k"), q=+val(root,"share")/100, rate=+val(root,"clock")
+      // Trace back to the earlier of A's sample and B's acquisition on
+      // the direct tree. On the other tree G transmitted to A on day 6.5.
+      const direct=Math.min(t,9), D=19-2*direct, C=19-2*6.5
+      const score=d=>{
+        const change=-Math.expm1(-rate*d)/4
+        return (10000-k)*Math.log1p(-3*change)+k*Math.log(change)
+      }
+      const logratio=score(D)-score(C)
+      const p=q/(q+(1-q)*Math.exp(-logratio))
+      set(root,"shareValue",frac(q,0))
+      set(root,"kValue",String(k))
+      set(root,"readout","B infected on day "+show(t,1))
+      el(root,"cursor").setAttribute("aria-valuetext","Day "+show(t,1))
+      const w=wChart(root), x=d=>36+(w-65)*(d-6)/4, top=53, bottom=176
+      let art=""
+      for(const d of range(6,10)){
+        art+=line(x(d),top-15,x(d),bottom+53,"rule",1,'stroke-dasharray="3 5"')
+        art+=text(x(d),251,String(d),"middle")
+      }
+      art+=text(5,251,"Day")
+      for(const [y,link,split,prob] of [[top,true,direct,p],[bottom,false,6.5,1-p]]){
+        const a=x(split), base=y+19
+        art+=text(5,y-31,link?"1   G → A → B":"2   G → A and G → B")
+        art+=text(w-6,y-31,frac(prob),"end")
+        art+=text(6,y+4,"A")+text(6,y+42,"B")
+        art+=line(x(6),base,a,base,"axis",2)
+        art+=line(a,y,a,y+38,"teal",3)
+        art+=line(a,y,x(9),y,"blue",3)
+        art+=line(a,y+38,x(10),y+38,"blue",3)
+        art+=dot(x(9),y,5,"blue")+dot(x(10),y+38,5,"blue")
+        art+=`<path d="M ${x(t)} ${y+31} l 7 7 -7 7 -7 -7 Z" stroke="var(--panel)" fill="var(--rust)" stroke-width="1.3" />`
+      }
+      set(root,"plot",svg(w,265,`Two dated trees, with A sampled on day 9 and B on day 10. For direct transmission the lineages separate on day ${show(direct,1)}. For a shared source they separate on day 6.5.`,art))
+      set(root,"numbers",stats([
+        ["A before sequences",frac(q),"given the two possible sources"],
+        ["A with sequences",frac(p),"given both collection dates","teal"],
+        ["G with sequences",frac(1-p),"another transmission from G","rust"]
+      ]))
+      const favours=Math.abs(logratio)<0.001?"give almost equal weight to the two trees":logratio>0?"favour a shorter path between samples":"favour a longer path between samples"
+      const after=t>=9?
+        "A was sampled at or before transmission. Moving transmission later no longer changes the distance between these samples.":
+        "Try moving B’s infection past A’s sample on day 9. Watch when the distance between the samples stops changing."
+      set(root,"explain",`The sequences ${favours}. The direct path spans ${show(D,1)} branch-days. The path through G spans six. ${after}`)
+      set(root,"table",table("Two trees for the same infection dates",["Source of B","Split day","Sum of times on branches","Relative sequence likelihood"],
+        [["A",show(direct,1),show(D,1),Math.exp(Math.min(0,logratio)).toPrecision(3)],
+         ["G","6.5","6.0",Math.exp(Math.min(0,-logratio)).toPrecision(3)]]))
+    }
+    animateCursor(root,draw,400)
+    el(root,"reset").onclick=()=>{
+      root.dispatchEvent(new Event("pg-pause"))
+      for(const [key,v] of Object.entries({clock:0.0001,k:0,share:50,cursor:80})) el(root,key).value=v
+      draw()
+    }
+  }
+
+  function sources(root){
+    root.innerHTML=title("The moment of acquisition","How likely is a source at home?")+
+      '<div class="pg-form">'+select("Roster size","size",[[24,"24 people"],[96,"96 people"],[500,"500 people"]])+
+      slider("Contacts reserved for home","home",0,100,70)+
+      slider("Infectious housemates","local",0,3,1)+
+      select("Mean attempts while infectious","attempts",[[0.85,"0.85"],[2.4,"2.40",true],[5,"5.00"]])+
+      select("Introduction rate per day","intro",[[0.008,"0.008"],[0.04,"0.04"]])+'</div>'+
+      wrap("plot","pg-figure")+
+      legend([["●","blue","Same home"],["■","purple","Other homes"],["◆","rust","Outside roster"]])+
+      scrub(root,0,20,2,"Number infectious in other homes")+
+      wrap("values","pg-stats")+'<div data-part="explain" aria-live="polite" class="pg-stage"></div>'+
+      '<div class="pg-actions">'+button("reset","Restore 24 people")+'</div>'+
+      details("table","Read the source shares for selected counts")
+    const cursor=el(root,"cursor")
+    function draw(){
+      const n=+val(root,"size"), outside=n-4, local=+val(root,"local"), home=+val(root,"home")/100
+      if(+cursor.max!==outside){
+        const fraction=+cursor.value/+cursor.max
+        cursor.max=outside
+        cursor.value=Math.round(fraction*outside)
+      }
+      const k=+cursor.value, beta=+val(root,"attempts")/4, eps=+val(root,"intro")
+      const away=(1-home)/(n-1), here=home/3+away
+      const split=i=>{
+        const household=local*here*beta, other=i*away*beta
+        const h=eps+household+other
+        return [household/h,other/h,eps/h]
+      }
+      const p=split(k), known=k+local
+      const first=w=>beta*w/(.25+beta*w), direct=3*first(here)+outside*first(away)
+      const w=wChart(root), x=i=>49+(w-69)*i/outside, y=v=>173-154*v
+      const ticks=range(0,4).map(i=>i*outside/4)
+      let plot=""
+      for(const f of [0,.25,.5,.75,1]){
+        plot+=line(x(0),y(f),x(outside),y(f))+text(41,y(f)+4,frac(f,0),"end")
+      }
+      for(const d of ticks) plot+=text(x(d),193,d,"middle")
+      plot+=text(w/2,218,"Infectious in other homes","middle")+line(x(k),y(0),x(k),y(1),"axis",1.5)
+      for(const [j,c,lineType] of [[0,"blue",""],[1,"purple",'stroke-dasharray="7 4"'],[2,"rust",'stroke-dasharray="2 4"']]){
+        plot+=curve(range(0,outside).map(i=>[x(i),y(split(i)[j])]),c,2.7,lineType)
+      }
+      plot+=dot(x(k),y(p[0]),5.5,"blue")+
+        rect(x(k)-5,y(p[1])-5,10,10,"purple")+
+        `<path d="M ${x(k)} ${y(p[2])-6} l 6 6 -6 6 -6 -6 Z" fill="var(--rust)"/>`
+      set(root,"plot",svg(w,227,`${local} infectious at home and ${k} infectious in other homes. The chance of a source at home is ${frac(p[0])}, in other homes ${frac(p[1])}, and outside the roster ${frac(p[2])}.`,plot))
+      set(root,"readout",k+" of "+outside+" in other homes")
+      set(root,"localValue",local+" of 3")
+      set(root,"homeValue",frac(home,0))
+      set(root,"values",stats([
+        ["Same home",frac(p[0]),"All infectious housemates","blue"],
+        ["Other homes",frac(p[1]),"All other roster members","purple"],
+        ["Introduction",frac(p[2]),"From outside this roster","rust"]
+      ]))
+      const message=known===0?"Only the outside source can explain this acquisition.":home===1?
+        "Only housemates and the external source can reach this person.":k>1?
+        `The chance for <strong>one particular infectious person</strong> in another home is ${frac(p[1]/k,2)}. A large group share can coexist with weak support for each individual.`:
+        "Increase the number infectious in other homes and see how much support remains for a household source."
+      set(root,"explain",`<strong>${known} of ${n} people</strong> are infectious just before acquisition (${frac(known/n)}). ${message}
+        <br>At the start of a separate outbreak with everyone else susceptible, a lone source would reach an average of <strong>${show(direct)} distinct recipients</strong> before recovery, ignoring other routes.`)
+      const rows=[...new Set([...ticks,k])].sort((a,b)=>a-b)
+      set(root,"table",table("Given an infection now",["Infectious in other homes","Same home","Other homes","Introduction"],
+        rows.map(i=>[i,...split(i).map(v=>frac(v,2))]),rows.indexOf(k)))
+    }
+    const pause=player(root,()=>{
+      const m=+cursor.max, jump=Math.max(1,Math.round(m/25))
+      cursor.value=+cursor.value===m?0:Math.min(m,+cursor.value+jump)
+      draw()
+      return +cursor.value<m
+    },510)
+    root.addEventListener("input",draw)
+    watch(root,draw)
+    el(root,"reset").onclick=()=>{
+      pause()
+      for(const [key,v] of Object.entries({size:24,home:70,local:1,attempts:2.4,intro:0.008})) el(root,key).value=v
+      cursor.max=20; cursor.value=2
+      draw()
+    }
+    draw()
+  }
+
+  function notifications(root) {
+    const data=figures.notifications
+    const byRule=data.curves
+    const rules=[
+      ["separate","Separate imports","blue","Earlier imports add pressure"],
+      ["combined","Count all as local","rust","Imports also count as local cases"],
+      ["excluded","Exclude imports","teal","Only local cases add pressure"]
+    ]
+    const date=d=>Number(d.slice(-2))+(d.slice(5,7)==="03"?" Mar":" Apr")
+    const last=data.dates.length-1
+    const start=data.dates.indexOf(byRule.separate[0].date)
+    const yMax=Math.ceil(Math.max(...Object.values(byRule).flat().map(r=>r.upper)))
+    const nMax=Math.max(...data.cases.map((n,i)=>n+data.imports[i]))
+    root.innerHTML=title("New South Wales · 2020","Same week, different assumptions")+
+      `<div class="pg-small">These are notification dates. The lags are invented for this exercise. Interpret the differences between the curves with care.</div>`+
+      wrap("plot","pg-figure")+
+      legend([["■","muted","Local"],["▰","rust","Imported"],["━","blue","Separate"],["┅","rust","All local"],["···","teal","Exclude"]])+
+      scrub(root,start,last,start+1,"Last day of the seven-day window")+
+      wrap("values","pg-stats")+wrap("note","pg-stage")+
+      details("table","Inspect counts, pressure and intervals")+
+      `<div class="pg-small pg-line">Daily totals derived from <a href="https://data.nsw.gov.au/data/dataset/nsw-covid-19-cases-by-likely-source-of-infection">Data.NSW</a> under <a href="https://opendefinition.org/licenses/cc-by/">CC BY</a>. © State of New South Wales NSW Ministry of Health. For current information go to <a href="https://www.health.nsw.gov.au/">www.health.nsw.gov.au</a>.</div>`
+    function draw() {
+      const k=+val(root,"cursor"), i=k-start, days=data.dates
+      const total=byRule.combined[i].cases, cases=byRule.separate[i].cases
+      const end=date(days[k]), week=date(days[k-6])+" – "+end
+      set(root,"readout",end)
+      el(root,"cursor").setAttribute("aria-valuetext",week+" 2020")
+      const W=wChart(root), dx=(W-51)/days.length, X=d=>35+dx*(d+.5)
+      const Y=v=>316-137*v/yMax, left=X(-.5), right=X(last+.5)
+      let ink=rect(X(k-6.5),31,dx*7,94,"wash")+
+          text(5,18,"Notifications per day","start","label")+
+          text(5,158,"R using notification dates","start","label")+
+          text(left-6,39,nMax,"end","note")+text(left-6,127,0,"end","note")
+      for(const [d,n] of data.cases.entries()){
+        const scale=90/nMax, x=X(d)-dx*.41
+        ink+=rect(x,124-n*scale,.82*dx,n*scale,"muted")+
+             rect(x,124-(n+data.imports[d])*scale,.82*dx,data.imports[d]*scale,"rust")
+      }
+      ink+=line(left,124,right,124,"axis")
+      for(let v=0;v<=yMax;v++) ink+=text(left-6,Y(v)+4,v,"end","note")+
+          line(left,Y(v),right,Y(v),v===1?"axis":"rule",v===1?1.7:1)
+      ink+=line(X(k),176,X(k),316,"axis",1.2)+line(X(k),30,X(k),124,"axis",1.2)
+      for(const [index,[key,label,c]] of rules.entries()){
+        const rows=byRule[key], r=rows[i]
+        const style=["",'stroke-dasharray="8 3"','stroke-dasharray="1 4" stroke-linecap="round"'][index]
+        ink+=curve(rows.map((row,j)=>[X(j+start),Y(row.rt)]),c,2.6,style)
+        ink+=dot(X(k),Y(r.rt),4,c,'stroke="var(--panel)" stroke-width="1.4"')
+      }
+      for(const d of [0,start,30,last])ink+=text(X(d),338,date(days[d]),d===0?"start":d===last?"end":"middle","note")
+      set(root,"plot",svg(W,347,"Local and imported notifications, then three estimates for seven days ending "+end,ink))
+      set(root,"values",stats(rules.map(([key,label,c])=>{
+        const v=byRule[key][i]
+        return [label,show(v.rt),"95% interval "+show(v.lower)+" to "+show(v.upper),c]
+      })))
+      set(root,"note",`<strong>${week}</strong> · ${total} notifications, including ${cases} local and ${total-cases} imported. Calling imports local increases the count. Excluding imports reduces the pressure from earlier cases.`)
+      set(root,"table",table("Seven days ending "+end+" 2020",["Rule","Counted as local","Pressure","Mean R","95% interval"],rules.map(([key,label])=>{
+        const v=byRule[key][i]
+        return [label,v.cases,show(v.pressure),show(v.rt),show(v.lower)+" to "+show(v.upper)]
+      }))+table("Notifications in 2020",["Day","Local","Imported"],days.map((d,j)=>[date(d),data.cases[j],data.imports[j]]),k))
+    }
+    animateCursor(root,draw,580)
+  }
+
+  function setUp(){
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications}
+    const areas=all(document,".pg-lab")
+    const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
+    const lessons=all(document,"[data-lesson]")
+    const reader=one(document,"body.pg-reader")
+    function mount(root){
+      if(root.dataset.ready) return
+      const build=activities[root.dataset.activity]
+      if(!build) return
+      if(!figures&&["moves","renewal","planner","household","notifications"].includes(root.dataset.activity)){
+        root.textContent="The example data are unavailable. Rebuild the manual or use the self-contained presentation."
+        return
+      }
+      root.dataset.ready="true"
+      build(root)
+    }
+    if(lessons.length&&reader){
+      const to=el(reader,"lesson"), prev=el(reader,"previous"), next=el(reader,"following")
+      const slugs=lessons.map(s=>s.dataset.lesson)
+      const name=i=>one(lessons[i],"h2").textContent
+      to.innerHTML=slugs.map((slug,i)=>`<option value="${i}">${i+1}. ${name(i)}</option>`).join("")
+      let current=0
+      const go=index=>{if(index>=0&&index<slugs.length) location.hash=slugs[index]}
+      function render(){
+        pause()
+        current=Math.max(0,slugs.indexOf(location.hash.slice(1)))
+        to.value=current
+        prev.disabled=current===0
+        next.disabled=current===slugs.length-1
+        lessons.forEach((s,i)=>{
+          s.hidden=current!==i
+          if(!s.hidden) all(s,".pg-lab").forEach(mount)
+        })
+        set(reader,"position",(current+1)+" of "+lessons.length+" · "+name(current))
+        document.title=name(current)+" | Pathogen.jl"
+      }
+      window.addEventListener("hashchange",()=>{
+        render()
+        const title=one(lessons[current],"h2")
+        title.focus({preventScroll:true})
+        one(reader,".pg-nav").scrollIntoView({block:"start"})
+      })
+      window.addEventListener("beforeprint",()=>areas.forEach(mount))
+      to.onchange=()=>go(+to.value)
+      prev.onclick=()=>go(current-1)
+      next.onclick=()=>go(current+1)
+      document.addEventListener("keydown",e=>{
+        if(e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||
+           e.target.closest("select,input,button,a,summary,[contenteditable]")) return
+        if(["ArrowRight","ArrowLeft"].includes(e.key)) {
+          e.preventDefault()
+          go(current+(e.key==="ArrowRight"?1:-1))
+        }
+      })
+      render()
+    } else areas.forEach(mount)
+    const gifs=all(document,"button.pg-gif")
+    for(const b of gifs) {
+      const img=one(b.parentNode,"img")
+      const still=img.getAttribute("src")
+      b.hidden=false
+      b.onclick=()=>{
+        const restart=b.getAttribute("aria-pressed")!=="true"
+        img.src=restart?b.dataset.movie:still
+        b.textContent=restart?"Show still frame":"Play animation"
+        b.setAttribute("aria-pressed",String(restart))
+      }
+    }
+    document.addEventListener("keydown",e=>{
+      if(e.key==="Escape"){
+        pause()
+        for(const b of gifs) if(b.getAttribute("aria-pressed")==="true") b.click()
+      }
+    })
+  }
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",setUp)
+  else setUp()
+})()

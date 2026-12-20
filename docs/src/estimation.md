@@ -9,11 +9,34 @@ model. Each person can acquire infection again after recovery. An infected
 person is immediately infectious. A rate is a chance per unit of time
 in the limit of a short interval. Rates can be greater than one.
 
-## Ask about infection and transmission
+## How does another person's illness change the answer?
 
-```julia
-using Pathogen, Random
-rng = MersenneTwister(723)
+Person 1 (A) tests negative twice, missing one visit. Person 2 (B)
+acquires infection at a known time. Both start susceptible, acquire
+infection from outside at rate 0.5 and recover at rate 0.5 per day.
+Being infectious adds 1 per day to the other person's acquisition rate.
+
+```@raw html
+<div class="pg-lab" data-activity="interaction"></div>
+```
+
+The chance A is infectious just before B acquires infection changes
+at each step. With only incoming risk it is 24.57%. A's negative tests
+reduce it to 9.39%. Each extra day B stayed susceptible while A was
+infectious adds a survival factor of ``\exp(-1)``, reducing this to
+7.84%. At the moment B acquires infection, the rate is three times as high
+if A is infectious. Combining the waiting and the event gives **20.33%**.
+
+At that instant A would account for two thirds of the pressure on B
+when infectious and none otherwise. Multiplying gives about **13.55%**
+that A infected B. This is a useful independent check of a sampled
+transmission network. [See the small matrix calculation](../../test/interaction_oracle.jl).
+
+## Fit the same study in Julia
+
+```@example estimate
+using Pathogen, StableRNGs
+rng = StableRNG(723)
 T = log(4.0)
 pop = Population(DataFrame(id=1:2))
 g = DiseaseGraph(:SIS)
@@ -25,6 +48,15 @@ visits = VisitSchedule([(1, T/3), (1, 2T/3), (1, T)];
 fit = MCMC(m, visits, [false, missing, false]; hidden=[1])
 
 u = 0.6762752085397787
+nothing # hide
+```
+
+We take B’s entire path as given. B is susceptible until day `u`,
+then infectious until follow-up ends. We deliberately start four
+chains with different numbers of jumps for A. With ordinary study data,
+use [guided starts](trajectories.md) to construct supported paths.
+
+```@example estimate
 for times in ((), (0.2,), (0.2, 0.7), (0.2, 0.7, 1.1))
     events = [Event(1, 2, :acquire, u)]
     for (k, t) in enumerate(times)
@@ -33,13 +65,40 @@ for times in ((), (0.2,), (0.2, 0.7), (0.2, 0.7, 1.1))
     start!(rng, fit; history=History(g, m.initial, m.window, events))
 end
 
+length(fit.markov_chains)
+```
+
+## Name the quantities of interest
+
+| Question | Meaning |
+|:--|:--|
+| `:ever, 1` | Did A acquire infection at least once **during follow-up**? |
+| `:infectious, 1` | Is A infectious at the end? Use `time=t` for an earlier visit. |
+| `:episodes, 1` | How many times did A acquire infection? |
+| `:source, 2, 1` | Given B’s first follow-up acquisition, was A the source? Use `0` for outside pressure. |
+| `:date, 1` | When did A first acquire infection, given it happened? |
+| `:order, 1, 2` | Did A acquire infection before B, among histories where both did? |
+| `:parameter, :beta` | What value did the unknown parameter `beta` take, in a fit that estimates it? |
+
+Request one or several answers. `sampling_plan` combines a schedule
+of moves with an **estimator**, the calculation applied to the resulting
+draws. Each sweep applies the schedule once to every chain.
+
+```@example estimate
 questions = (InferenceQuestion(:ever, 1), InferenceQuestion(:infectious, 1),
              InferenceQuestion(:source, 2, 1), InferenceQuestion(:date, 1))
 plan = sampling_plan(fit, questions...)
-display(plan)
+plan
+```
+
+Run a short check. Row 1 holds the starting state and the next 200
+rows are warmup. With all sweeps saved, `burnin=201` drops these rows.
+
+```@example estimate
 iterate!(fit, 1000, plan)
-display(posterior_estimates(fit, plan; burnin=201))
-display(move_diagnostics(fit))
+answers = posterior_estimates(fit, plan; burnin=201)
+@assert isapprox(answers.estimate[1:2], [0.523070, 0.279601]; atol=1e-5)
+answers
 ```
 
 The missed visit is ignorable in this example. Sensitivity is the
@@ -64,14 +123,42 @@ dates on the original sweep numbers. Use `estimator=:draw` to inspect
 sampled indicators, where available. Use full histories and matched
 parents for questions about transmission chains.
 
+## How the status calculation uses later evidence
+
+The calculation follows one person's possible states forward to the
+question time. It keeps track of whether that person has **ever**
+acquired infection. It also works backwards from the end to find how
+well each state at the question time explains subsequent observations
+and the other people's paths. Multiply these weights and normalize to
+obtain a probability. The [trajectory example](trajectories.md) explains
+how people who stay susceptible contribute to the calculation.
+
+!!! details "Why a very small probability can matter"
+    Suppose reaching infectiousness requires seven successive transitions,
+    all at rate 0.001. Nobody recovers. Given that a perfect test finds
+    someone infectious at time one, what is the chance that they were
+    infectious halfway through? If ``F`` is the distribution function of
+    the sum of the seven waiting times, the answer is
+    ``F(0.5)/F(1) \approx 0.007816``. Both probabilities in that ratio
+    are tiny. An approximation with a small **absolute** error can still
+    change the ratio substantially. Pathogen expands the matrix exponential
+    using nonnegative terms after a common shift. It sums enough terms
+    to include paths through every reachable stage, retains additional
+    terms for repeated jumps and uses logarithms for extremely small
+    weights. The common shift cancels when the probabilities are normalized.
+
 ## Compare schedules before a longer run
 
-```julia
+```@example estimate
 pilot = tune_sampler(rng, fit, questions...; warmup=40, sweeps=160)
-display(pilot.comparisons)
-display(pilot.moves)
-display(pilot.skipped)
-display(pilot.plan)
+(ranked=pilot.ranked, selected=pilot.selected, strategy=pilot.plan.strategy)
+```
+
+Timing depends on the machine, so the selected schedule can change
+between runs. Inspect the result on your own machine.
+
+```@example estimate
+pilot.timing
 ```
 
 A pilot is a short preliminary run. Each candidate starts on private
@@ -79,9 +166,12 @@ copies of your chains. The pilot tests complete sweeps and estimates
 Monte Carlo error, the variation caused by finite sampling time.
 It compares the largest scaled error across the questions, accounting for
 computation time. It can use a sampled indicator for one question and
-a conditional probability for another. A constant trace may reflect a
+a conditional probability for another. Inspect `pilot.comparisons`, `pilot.moves` and `pilot.skipped`.
+A constant trace may reflect a
 known value, a rare event or a stuck chain. Check `ranked` and inspect the
-traces. An unranked plan is a starting suggestion.
+traces. An unranked plan is a starting suggestion. Missing episodes, a
+flat chain or equal batch means for a varying quantity can prevent a
+meaningful comparison.
 
 A short run can contain an episode on every sweep even when an empty
 path has positive probability. For a date, source or order, check the
@@ -90,16 +180,44 @@ answer and the model information does not establish that the required
 episodes must occur, the pilot leaves the occurrence error missing.
 Allow more sweeps and inspect the individual histories.
 
+For example, suppose an initially susceptible person acquires infection
+at constant rate two over one time unit. The chance of an acquisition is
+about 86.5%. Even eight independent histories will all have an acquisition
+about 31% of the time. Their dates can vary despite the lack of information
+about how often the history should be empty. A fixed case list, a required
+acquisition or a positive test with no false positives in an episode-only
+state can make an episode certain. Other convincing evidence may still
+leave a pilot unranked.
+
+The pilot compares averages over batches of consecutive draws and warns
+about disagreement between starts. For dates it scales error by follow-up,
+for parameters by prior standard deviation where available. It uses the
+worst squared error across questions times the measured seconds.
+
 Use `iterate!(fit, n, pilot.plan)` for a further run. The selected proposal
 covariances and schedule stay fixed. The pilot has not advanced your
 production chains. Allow separate warmup and check the estimates again
-on longer chains with dispersed starts. A sweep with one random path move
+on longer chains with dispersed starts.
+
+### Has everyone had a chance to change?
+
+A sweep with one random path move
 attempts an average of one path per hidden person every `length(hidden)`
 sweeps. With 1,000 unknown paths and 128 sweeps, about 88% of people
 are expected to receive no path attempt in a chain during that comparison.
 Inspect `pilot.timing.expected_unattempted_fraction`, the actual number of
 changes and the precision of all important answers. See
 [choosing moves](operators.md) for manual schedules.
+
+```@raw html
+<div class="pg-lab" data-activity="coverage"></div>
+```
+
+A new attempt can pick the same person. For ``n`` unknown paths and
+``a`` independent uniform attempts, an individual still has probability
+``(1-1/n)^a`` of receiving no attempt. Coverage is about the opportunity
+to move. [Check actual changes](diagnostics.md) and the precision of
+answers on the resulting chains.
 
 ### How many dates change together?
 
@@ -160,105 +278,18 @@ also save each fiftieth complete state. To ask about a different person,
 reconstruct sources later or estimate reproduction from histories, keep
 enough complete states. Numeric answers alone cannot recover a network.
 
-## Reuse a rate calculation
-
-A source contributes `pair[j,i]` when person `j` is infectious and
-person `i` is at risk. Keep that weight separate from its unknown multiplier.
-
-```julia
-p = (outside=0.5, beta=1.0, recovery=0.5)
-terms = (acquire=SourceRates(RateFormula(:outside), RateFormula(:beta) * pair),
-         recover=RateFormula(:recovery))
-other = EpidemicModel(ILM, g, pop, m.initial, m.window, terms)
-h = first(fit.markov_chains).current.history
-prepared = prepare_rates(other, h)
-@assert prepared(p) ≈ replay(other, h, p).epidemic
-display(rate_gradient(prepared, p))
-priors = (outside=Gamma(2.0, 0.25), beta=Gamma(2.0, 0.5),
-          recovery=Gamma(2.0, 0.25))
-unknown = MCMC(other, visits, [false, missing, false];
-               hidden=[1], parameters=p, priors=priors)
-display(sampling_plan(unknown, InferenceQuestion(:parameter, :beta)))
+```@example estimate
+rows = question_draws!(rng, fit, 100, pilot.plan; every=2, save_every=50)
+@assert nrow(rows) == 50 * 4 * length(questions)
+first(rows, 4)
 ```
 
-This last model illustrates how to specify priors. Two people and two
-tests provide very little information about three rates. A prior describes
-plausible values before using these observations. Julia's `Gamma` takes
-shape and scale.
+Recording uses absolute sweep numbers divisible by the interval. Each
+call returns the new numeric answers. If a calculation fails, the fit
+keeps its earlier checkpoint. A supplied random generator or callback
+can have advanced. Keep the plan and recording settings with the
+analysis so you can continue it.
 
-Rates use `Float64`. A positive input or product of pair factors that
-rounds to zero raises a `DomainError` when evaluated. Rescale rates,
-durations and priors together if you change time units. Check calculations
-inside a custom rate function too. Once it returns zero the model cannot
-distinguish a lost contribution from an impossible contact.
-
-The prepared score keeps the integrated time at risk and the contributions
-at jumps. Its derivatives are on the original parameter scale. Add the
-other score components for a full fit. Rebuild a standalone preparation if
-you change the history, data, coefficient inputs or parent assignments.
-Within sampling, supported parameter updates reuse these quantities after
-accepted edits. Use `replay(fit, draw)` for a fresh check.
-
-- `RateGibbs(:recovery)` draws a single Gamma rate under the linear
-  rate and independent prior assumptions. `RateGibbs(:outside, :beta)`
-  can draw two competing rates together even when their contributions
-  to an acquisition are unknown. It accounts for each possible source.
-- `RateScale(:outside, :beta, :recovery)` changes all three by the
-  same factor. Pair it with a move that changes their ratios. Retained
-  parents, prior weights and the legacy first-jump normalization can
-  change which direct draws are valid.
-- For an expensive distance function, `LocalRate(f; parameters=(:range,),
-  states=false, period=false, cache=4096)` retains up to 4,096 computed
-  values per chain until the range changes. Disabled arguments arrive
-  as `nothing`. The population and captured data must stay fixed. A cheap
-  lookup or a continuously changing range may leave little to reuse.
-- Inspect `prepared.backends`. Use `backend=:table` for a general reference
-  or try `backend=:blocks` with a dense zero-diagonal matrix. Each block
-  groups calculations at the original event times. Block size, roster size
-  and available memory all affect cost.
-
-## Two ways to summarize reproduction
-
-```julia
-r = estimate_Rt([0, 1, 3, 2, 4, 1], [0.75, 0.25];
-                imported=[2, 0, 0, 1, 0, 0], prehistory=[0, 0],
-                prior=Gamma(2.0, 0.5), window=3)
-display(r)
-```
-
-An instantaneous reproduction number describes how much onward
-transmission to expect if current conditions persist. This calculation
-uses a renewal model. A local infection contributes to the numerator.
-Both local and imported infections earlier in the series generate
-infectious pressure. The generation interval is the time between the
-infections of a source and its recipient. Here 75% of its probability
-is in lag one and 25% in lag two. Use the same time unit as the bins.
-The three-bin windows overlap. Each estimates one reproduction number.
-
-With local count `L`, total infectious pressure `P` and a Gamma prior
-with shape `a` and scale `b`, the posterior shape is `a + L` and the
-posterior scale is `1 / (1/b + P)`. This uses the conditional Poisson
-incidence model of [Cori and colleagues](https://doi.org/10.1093/aje/kwt133)
-with [imported infections](https://doi.org/10.1016/j.epidem.2019.100356).
-Look at `status` before interpreting an estimate. No infectious pressure
-and no local cases leave the prior unchanged. Local cases at zero pressure
-conflict with the model. The intervals are conditional on the specified
-generation interval and recording assumptions.
-
-For dated acquisitions, pass `estimate_Rt(rng, fit, edges, Gamma(2.0, 1.0))`
-with suitable edges and a generation distribution in the same time units.
-It uses exact infection times and integrates infectious pressure over each
-window. Supply any relevant pre-entry acquisition times via `prehistory`.
-The second-stage posterior averages over retained histories and sources.
-It leaves the fitted individual-level model unchanged. Confirm that
-external acquisitions really are introductions, or specify `external=:local`
-if all acquisitions should count as local.
-
-For a different question, `cohort_reproduction(rng, fit, edges)` groups
-episodes by acquisition date and counts their direct offspring through
-the follow-up cutoff. Include episodes with no children. This needs episode
-links or a decomposition for sampling them. A late cohort has less time
-to generate observed children. Inspect `active_at_cutoff` and `nonempty`
-before interpreting an apparent decline. A reporting delay can also hide
-recent infections. [Gostic and colleagues](https://doi.org/10.1371/journal.pcbi.1008409)
-discuss common sources of bias.
+See [how to compute rates](computation.md) for a model with uncertain
+transmission and recovery rates, and [reproduction over time](reproduction.md)
+for a summary that requires more than a table of individual questions.

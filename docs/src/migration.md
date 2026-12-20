@@ -5,6 +5,11 @@ still work for the four one-pass courses. Rebuild serialized fits and
 simulations from the original data and settings. To keep the same likelihood,
 retain the observations, bounds, initial states and process conditioning.
 
+```@contents
+Pages = ["migration.md"]
+Depth = 2
+```
+
 ## Choose the analysis
 
 | Model and data | Simulation and replay | Inference | Plots and attribution |
@@ -65,7 +70,7 @@ The following alternatives use the same Hagelloch records.
 | Average sources | `TransmissionNetworkPosterior(fit; burnin=b+1)` | `source_probabilities(fit; burnin=b+1)` |
 | Obtain one network | `chain.transmission_network[k]` | `sample_sources(rng, fit, chain, k)` |
 
-These are opt-in changes. [Hagelloch with marginal inference](../examples/1861%20Hagelloch%20Measles/hagelloch_ilm.jl)
+These are opt-in changes. [Hagelloch with marginal inference](../examples/hagelloch/hagelloch_ilm.jl)
 keeps the original distance, classroom and household covariates, delay
 bounds and risk priors. The notebook's `EventExtents{SEIR}((5.0, 14.0), 3.0, 2.0)`
 bounds the latent period and the two reporting delays. Its roster consists
@@ -83,7 +88,7 @@ For a fixed-window model that provides only a total hazard, the source
 fractions cannot be identified. Use `SourceRates` when they matter. If
 there is no other source evidence, the conditional mass of a parent is
 its contribution divided by the sum of all eligible contributions including
-external pressure. The [enumeration example](../examples/Source%20Attribution/attribution.jl)
+external pressure. The [enumeration example](../examples/attribution/attribution.jl)
 checks both orders and the sum over assignments. Average probabilities
 conditional on the target episode existing. Report the occurrence
 probability as well. Sample all the links for one retained draw to answer
@@ -109,7 +114,7 @@ process window. For a path with first and last jumps at `u` and `v`,
 the fixed-window epidemic log density equals the one-pass score plus
 `log(H0) - H0 * (u - a) - H1 * (b - v)`. With no jumps the fixed-window
 score is `-H0 * (b - a)`. The conditional source probabilities agree
-for identical paths and parameters. The [course tests](../test/legacy_courses.jl)
+for identical paths and parameters. The [course tests](https://github.com/jangevaare/Pathogen.jl/blob/bfb801bf3e4f51b19d3f9f74a03b6c2926cd74c8/test/legacy_courses.jl)
 check both identities on all four presets.
 
 Existing `observe(rng, sim, onset_delay, removal_delay; force=true)`
@@ -137,8 +142,8 @@ history with no jumps. Surveillance can start late, stop early or have
 gaps. In `DelayedReports`, `force=true` normalizes the delay distribution
 before the specified suppression transition and still applies detection
 and coverage. A missed visit is ignorable only under the specified
-attendance model. See the [worked history guide](histories.md) for the
-scoring laws and full-path moves.
+attendance model. See the [surveillance example](surveillance.md) and the
+[conditional trajectory guide](trajectories.md) for the fitted laws and moves.
 
 ## Changes to states, dates and plotting
 
@@ -148,7 +153,7 @@ scoring laws and full-path moves.
 | `UInt8(state)` or a bit-mask test | Use `state` as a dictionary key, or `state in graph.infectious` | A model can have any finite number of named states. |
 | `convert(Char, state)` | `string(state)` or `graph.labels[state]` | Labels may contain multiple characters. Julia displays an individual symbol with a leading colon. |
 | One timestamp for each person and destination in `Events{S}` | Keep `Events{S}` for a one-pass course. For recurrence, use `History(g, initial, window, occurrences)`. | Parallel causes and returns need distinct transition and occurrence identities. |
-| Selecting a fixed SEIR color by code | Use the graph's `colors` and `labels` dictionaries, or plot attributes | Default colors follow the declared order. A step changes the count at its recorded time. |
+| Selecting a fixed SEIR color by code | Use the graph's `colors` and `labels` dictionaries, or plot attributes | Named defaults and line styles distinguish states. See [plotting](plotting.md) to assign the same appearance in different studies. |
 | `MCMC(obs, ee, pop, rf, priors)` with an initial marker in `obs` | `MCMC(obs, ee, pop, states, rf, priors)` with the known entry states | The default roster starts susceptible. An initial marker must agree with the starting states. |
 | `simulate!(sim; tmax=t)` with `t` earlier than the current time | Construct a new `Simulation` to start again | Continuing a process cannot undo past jumps. |
 
@@ -196,15 +201,19 @@ two likelihood conventions equivalent.
 The existing model calls below remain valid. The examples now share
 `docs/Project.toml` and `docs/figures.jl`. Run `julia --project=docs test/examples.jl`
 in place of `julia --project=examples examples/check.jl`. Each folder
-under `examples` contains one analysis and its data or helpers. See
+under `docs/examples/` contains one analysis and its data or helpers. See
 [example setup](examples.md) for the kernel and short reruns.
 
-In a notebook, set `docs_dir = joinpath(@__DIR__, "..", "..", "docs")`.
-The setup cells changed in all four notebooks. Only the phylogeny
-notebook changed an existing analysis call.
+In a notebook under `docs/examples/<name>/`, set
+`docs_dir = joinpath(@__DIR__, "..", "..")`. Each notebook now has an
+executable section for the 0.6 interface. The four earlier notebooks
+keep their original model choices. The tree call below changed how
+sampled leaves are selected.
 
 | Earlier call | Version 0.6 | Reason |
 | --- | --- | --- |
+| `examples/SIS Simulation and Inference/sis_visits.jl` | `docs/examples/sis/sis_visits.jl` | All runnable material for the manual lives under `docs/examples/<name>/`. |
+| `joinpath(@__DIR__, "..", "..", "docs")` in early 0.6 notebooks | `joinpath(@__DIR__, "..", "..")` | Find the environment from within the relocated example. |
 | `Pkg.activate(joinpath(@__DIR__, ".."))` | `Pkg.activate(docs_dir)` | The shared environment moved out of the example folders. |
 | `include(joinpath(@__DIR__, "..", "figures.jl"))` | `include(joinpath(docs_dir, "figures.jl"))` | All seven notebooks share plotting defaults. |
 | `include(joinpath(@__DIR__, "..", "slice_risk.jl"))` | `include(joinpath(@__DIR__, "slice_risk.jl"))` | The sampler example now lives next to its notebook. |
@@ -212,15 +221,17 @@ notebook changed an existing analysis call.
 
 | Notebook | Calls and behavior retained |
 | --- | --- |
-| [SIR TN-ILM](../examples/SIR%20Simulation/SIR%20TN-ILM%20Simulation%20and%20Inference.ipynb) | `Simulation(pop, states, rf, rp)`, forced delayed observations, `SIRTimeGibbs(link_rate=1.0, reversals=100)`, adaptation freeze, source and order diagnostics. |
-| [SIR PhyloILM](../examples/PhyloILM%20SIR%20Simulation/SIR%20Phylo-ILM%20Simulation%20and%20Inference.ipynb) | `Simulation(..., JC69(0.5))`, sequence generation and tree construction, `split_parameters=true`, `risk_update`, risk and substitution traces. |
-| [Hagelloch](../examples/1861%20Hagelloch%20Measles/1861%20Hagelloch.ipynb) | Pairwise tuples, the SEIR observation constructor, fixed risk covariance, network-conditioned date batches and posterior network plots. |
-| [Tomato spotted wilt virus](../examples/Tomato%20Spotted%20Wilt%20Virus/TSWV.ipynb) | Bounded observation dates, the existing risk constructors, marginalized date proposals within a TN fit, network and parameter summaries. |
+| [SIR TN-ILM](../examples/sir/sir.ipynb) | `Simulation(pop, states, rf, rp)`, forced delayed observations, `SIRTimeGibbs(link_rate=1.0, reversals=100)`, adaptation freeze, source and order diagnostics. |
+| [SIR PhyloILM](../examples/phylo/phylo.ipynb) | `Simulation(..., JC69(0.5))`, sequence generation and tree construction, `split_parameters=true`, `risk_update`, risk and substitution traces. |
+| [Hagelloch](../examples/hagelloch/hagelloch.ipynb) | Pairwise tuples, the SEIR observation constructor, fixed risk covariance, network-conditioned date batches and posterior network plots. |
+| [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) | Bounded observation dates, the existing risk constructors, marginalized date proposals within a TN fit, network and parameter summaries. |
 
 All four continue to use `start!` with a supplied RNG, the single-chain
 `iterate!` overload, `summary`, retained event and risk fields, and
 `TransmissionNetworkPosterior`. The short reruns use 100 sweeps per chain
-to check execution. The embedded results are the original full fits.
+to check execution. The embedded results are the original full fits. New cells use the
+in-memory chains when you rerun the notebook. Figure styles may differ
+on a rerun.
 
 The optimized one-pass `SIRTimeGibbs` schedule requires SIR TNILM,
 finite nonnegative delay bounds, constant pair contributions and no

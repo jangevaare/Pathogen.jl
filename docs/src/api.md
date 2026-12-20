@@ -1,0 +1,46 @@
+# Julia reference
+
+Start with [one negative test](start.md) for a complete runnable analysis.
+Use this page to look up arguments and return values. In Julia, ask about
+a name with `?VisitSchedule` at the prompt after `using Pathogen`.
+
+## Find an operation
+
+| Task | Main calls | Explanation |
+|:--|:--|:--|
+| Describe a disease and simulate | `Population`, `DiseaseGraph`, `Transition`, `EpidemicModel`, `Simulation`, `simulate!` | [Build a process](histories.md) |
+| Inspect one realization | `History`, `Event`, `state_at`, `events_for`, `acquisitions`, `retime`, `replay` | [Follow an episode](histories.md) |
+| Model observations | `VisitSchedule`, `DelayedReports`, `IndependentObservations`, `CallbackObservation`, `observe` | [Surveillance](surveillance.md) |
+| Constrain or infer hidden histories | `MCMC`, `EventWindow`, `GuidedStart`, `start!`, `iterate!` | [Partly known histories](trajectories.md) |
+| Specify estimates | `InferenceQuestion`, `sampling_plan`, `tune_sampler`, `posterior_estimates` | [Choose an estimator](estimation.md) |
+| Read or record numeric draws | `history_draws`, `question_draws`, `question_draws!`, `move_diagnostics` | [Evaluate precision](diagnostics.md) |
+| Build a sampling schedule | `ConditionalPath`, `EventTimeGibbs`, `PairTimeMove`, `ReverseTransmission`, `UpdateParameters`, `apply_move` | [Available moves](operators.md) |
+| Represent rates | `SourceRates`, `FactorizedRates`, `LocalRate`, `RateFormula`, `prepare_rates`, `rate_gradient` | [Computation](computation.md) |
+| Recover parents | `source_probabilities`, `sample_sources`, `EpisodeID`, `Transmission` | [Source attribution](../examples/attribution/attribution.ipynb) |
+| Use dated samples | `GeneticData`, `SequenceSample`, `genealogy` | [Ancestry and sequences](genetics.md) |
+| Summarize transmission | `episode_incidence`, `estimate_Rt`, `cohort_reproduction` | [Reproduction](reproduction.md) |
+| Adapt a one-pass fit | `EventObservations`, `EventExtents`, `RiskFunctions`, `RiskParameters`, `RiskPriors`, `SIRTimeGibbs` | [Changes in 0.6](migration.md) |
+
+The exclamation mark in `start!` and `iterate!` indicates that they
+change the supplied fit. Supply a random generator as the first
+argument when you want to control a stream explicitly. In a callback,
+use the generator you receive.
+
+Pathogen also re-exports names from DataFrames, Distributions and
+PhyloModels. For example, `Gamma` is a distribution from Distributions.
+The name `next!` comes from ProgressMeter. Use [`simulate!`](@ref)
+to advance a simulation and [`iterate!`](@ref) to continue a fit.
+
+## Alphabetical index
+
+```@index
+Modules = [Pathogen]
+Pages = ["api.md"]
+```
+
+## Docstrings
+
+```@autodocs
+Modules = [Pathogen]
+Private = false
+```

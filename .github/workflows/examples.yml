@@ -49,3 +49,12 @@ jobs:
           jupyter execute --kernel_name=pathogen --timeout=1800 docs/examples/*/*.ipynb
       - name: Check the history, conventional ILM and slice examples
         run: julia --project=docs test/examples.jl
+      - name: Build the manual and check the examples in its pages
+        run: julia --project=docs docs/make.jl
+      - name: Save the manual for review
+        uses: actions/upload-artifact@v7
+        with:
+          name: Pathogen-manual
+          path: docs/build/
+          if-no-files-found: error
+          retention-days: 14

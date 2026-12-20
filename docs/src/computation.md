@@ -1,0 +1,222 @@
+# Computing rates efficiently
+
+Two features of a study determine much of the work. How many people
+can affect the rate of each infection? How often do those contributions
+change? A long chain of households with few contacts between them can
+be easier to score than a smaller classroom in which everyone mixes.
+
+## Match storage to the contacts
+
+An **eligible source** at a particular instant is infectious just
+before the acquisition, can affect that recipient and is a different
+person. A **potential source** might become eligible if the dates
+change. Reserve sparse storage for links that can be ruled out under
+every allowed history and choice of parameters.
+
+| Rates supplied to `EpidemicModel` | What Pathogen evaluates and stores |
+| --- | --- |
+| Total hazard | `ILM` uses one exit rate per applicable transition and person. It needs no distances, pair buffer or source draws. Attribution requires additional information. |
+| `SourceRates(external, pair)` with a function | Compute pairs on demand. A full evaluation can visit all eligible sources for every susceptible person. |
+| `SourceRates(external, pair; candidates=lists)` | Store lists of potential sources and index their possible recipients. Use this when the omitted pairs are always zero. |
+| A sparse matrix as `pair` | Read the stored entries of each recipient's column. A dense matrix can be faster when almost everyone can contribute. |
+| `FactorizedRates(recipient, source)` as `pair` | Pool active weights for a full product. At each jump, update the pools for constant or vector factors in the normal numerical range with disjoint donor and recipient states. Self-transmission is excluded even when infectious people can acquire another infection. |
+| A dense matrix as `pair` or precomputed pair covariates | Pay for setup once. Each dense matrix has one entry per ordered pair, even when sources are integrated out. |
+
+A pair matrix uses `pair[j,i]` for source `j` and recipient `i`.
+The equivalent function uses `pair(p, pop, i, j, states, period)`.
+Include a decomposition for every acquisition if you want to
+[recover sources](../examples/attribution/attribution.ipynb). Self-transmission is excluded.
+
+A contact between two people can be a poor candidate for one history
+and the only possible source for another. Dropping a small positive
+rate changes the model. For dense storage count the cost of every
+covariate. One matrix of 64-bit numbers takes about 8 MB for 1,000
+people and about 800 MB for 10,000, before workspaces or worker copies.
+
+Rates use `Float64`. A positive input or product of pair factors that
+rounds to zero raises a `DomainError` when evaluated. Rescale rates,
+durations and priors together if you change time units. Check calculations
+inside a custom rate function too. Once it returns zero the model cannot
+distinguish a lost contribution from an impossible contact.
+
+## Separate the unknown rate from what it multiplies
+
+In the [four-person example](software.md), the first two acquisitions
+occur with one and then two infectious people present. We know the
+person-time and pair-time from a single history. If the dates stay
+fixed, we can use them for many choices of the parameters.
+
+```@example speed
+using Pathogen, LinearAlgebra
+people = Population(DataFrame(id=1:4))
+g = DiseaseGraph(SIR)
+W = ones(4, 4) - I
+pressure = SourceRates(RateFormula(:outside), RateFormula(:beta) * W)
+rates = (infection=pressure, removal=RateFormula(:gamma))
+m = EpidemicModel(ILM, g, people, [:I,:S,:S,:S], (0,6), rates)
+h = History(g, m.initial, m.window, [
+    Event(1,2,:infection,1), Event(2,3,:infection,2),
+    Event(3,1,:removal,3), Event(4,2,:removal,4), Event(5,3,:removal,6)
+])
+p = (outside=0.1, beta=0.2, gamma=0.5)
+prepared = prepare_rates(m, h)
+@assert prepared(p) ≈ replay(m, h, p).epidemic
+prepared.backends
+```
+
+`RateFormula` supports sums, products and small nonnegative integer
+powers. This restricted algebra lets Pathogen recognize and reuse the
+parts of the likelihood that stay fixed when rates change. A
+**gradient** gives the change in the log density per small increase
+in each parameter, holding the others fixed. Here each of three
+removals contributes ``1/\gamma`` to the derivative. Ten days at risk
+of removal contribute ``{-10}``.
+
+```@example speed
+result = rate_gradient(prepared, p)
+@assert result.gradient.gamma ≈ 3/p.gamma - 10
+result
+```
+
+These derivatives are on the original parameter scale. Inputs used only
+inside a coefficient are held fixed. For a joint epidemic and source
+score, pass `sources=links` to `prepare_rates`. Supply those links in
+a genetic fit. Observation, genetic and parameter-prior terms are
+separate. See [direct draws of rates](sampling.md) for when you can
+sample without a random walk.
+
+A standalone preparation is a **snapshot**. Rebuild after changes to the
+data, graph, history, parents, network prior or coefficient inputs.
+Use strictly positive formula parameters at evaluation. For extreme
+scales, zeros in those parameters or unrestricted callbacks, use
+`replay`. Fixed zero coefficients such as the diagonal of `W` are fine.
+
+### Large matrices
+
+A dense calculation can group events for a matrix multiplication and
+then correct the contributions of jumps inside each block. Events
+retain their original continuous dates and order.
+
+- `backend=:auto` uses a heuristic. For static dense `Float64` matrices
+  it tries blocks at 256 people or more and at least one event per four
+  people. A zero diagonal permits the block calculation.
+- Try `backend=:events` for incremental pressure updates, `:blocks` for
+  blocks or `:table` for the general calculation. Inspect `prepared.backends`
+  to see which calculation ran. Ineligible terms and unsafe arithmetic
+  can trigger a fallback.
+- `blocksize=192` and `maxbytes=64*1024^2` are the defaults. The budget
+  concerns extra dense layouts and block buffers. It does not limit the
+  size of your data, all caches, saved histories or the Julia process.
+  Measure construction and repeated scoring separately on your hardware.
+
+## Reuse an expensive covariate
+
+Suppose a contribution depends on a fixed location and an uncertain
+distance scale. A **cache** keeps results of previous calculations
+for reuse. Make its dependencies explicit.
+
+```@example speed
+function distance_weight(p, pop, i, j, states, period)
+    distance = abs(pop.risks.x[i] - pop.risks.x[j])
+    exp(-distance / p.range)
+end
+weight = LocalRate(distance_weight; parameters=(:range,), states=false,
+                   period=false, cache=4096)
+spatial = Population(DataFrame(x=[1.0, 3.0, 4.0, 10.0]))
+contact = SourceRates(0.1, RateFormula(:beta) * weight)
+location_model = EpidemicModel(ILM, g, spatial, m.initial, m.window,
+                               (infection=contact, removal=0.5))
+given_range = (range=2.0, beta=0.2)
+slow = replay(location_model, h, given_range)
+fast = replay(location_model, h, given_range; incremental=true)
+@assert slow.epidemic ≈ fast.epidemic
+fast.epidemic
+```
+
+An individual `LocalRate` can read its own state. A pair `LocalRate`
+can read the two endpoints' states. For a rate depending on how many
+*other* people are currently ill, use a plain callback. With explicit
+declarations the callback receives only the listed parameters and
+`nothing` for disabled arguments. Use `parameters=()` for fixed inputs.
+Keep the population and captured data unchanged.
+
+The capacity here is 4,096 values per rate, per chain. A new simulation,
+incremental replay or call to `iterate!` starts fresh caches. A
+frequently changing range, a cheap calculation or too little capacity
+may leave little to reuse. For a tight loop over pairs, consider
+capturing a fixed vector such as `x = spatial.risks[!, :x]` once.
+Check the result against a fresh score before measuring time saved.
+
+## Verify a changed history
+
+A `HistoryScore` has epidemic, source, observation, prior and genetic
+log terms. Their sum gives a log density up to normalization. The
+probability of proposing an edit belongs in its acceptance calculation.
+`replay(fit, draw)` independently checks a saved draw using the
+observations and fixed parameters from the fit.
+
+Starting a chain checks the full history in a fresh workspace. A chain with
+local updates to hidden paths also repeats this check every 256 sweeps to
+limit accumulated rounding error. For at least 128 people and 64 jumps with
+only numerical inputs, including formulas built from arrays and numbers,
+these checks use a fresh event table. Callbacks receive the direct check.
+A fixed history needs no periodic reset because parameter updates compute
+absolute scores. The default `replay` always uses the direct calculation.
+
+For local rates, a proposed path is compared with the accepted path over
+the union of their event times. A change in one person's infectious period
+affects everyone exposed to them, even if that person caused no recorded
+infection. Between edits, a jump shared by both paths updates the difference
+in pair contributions. Changes of rate period refresh the affected hazards.
+For legacy conditioning, interior edits can reuse the initial total rate
+when the first and last times stay fixed. Changing either endpoint or
+editing a history with column-ordered ties triggers a fresh calculation.
+Source probabilities and genealogies are checked separately. A long edit
+can cost more than replaying the proposed history from the start.
+
+For many retained sweeps the largest object may be the collection of
+draws. [Record just the answers you need](estimation.md) if later
+questions will not require the individual histories and parameters.
+
+## Keep the runs reproducible
+
+A **random number generator** (RNG) supplies the stream of random
+values used in simulation and inference. A seed initializes the stream.
+Use separate seeds for generating data and fitting the model. To compare
+methods on the same data, keep the actual records alongside the seeds.
+
+- `simulate!`, `observe`, `start!` and `iterate!` accept an RNG as
+  the first argument. The generator controls event times, reports,
+  simulated sequences, proposals and accept or reject decisions.
+- For a history fit with several chains, `start!(rng,fit,4)` seeds
+  independent streams. `iterate!(fit,n)` continues those streams.
+  For one serial chain you may also supply an explicit generator.
+- The one-pass interface seeds separate initialization streams for
+  multiple chains. The first call to `iterate!` draws a seed per chain
+  in chain order. Later calls use a separate Mersenne Twister per chain.
+  A single one-pass chain uses the supplied RNG directly. Keep and
+  reuse it for continuation.
+- For `distributed=true`, load Pathogen and any callbacks on the
+  workers. Give each concurrent evaluation its own `LikelihoodWorkspace`.
+  Include the memory used by each worker's copy of the population.
+
+Use [StableRNGs.jl](https://github.com/JuliaRandom/StableRNGs.jl) for
+repeatable input streams. Julia and package versions can change how many
+values an algorithm draws. A stable sequence of random numbers alone
+cannot guarantee identical fits. Compare scores on common histories
+and check statistical agreement with uncertainty on fresh draws.
+
+### Check computing cost
+
+Run `julia --project=. benchmark/likelihood.jl 200 400 800` from the
+repository root for warmed likelihood time and allocations in the
+one-pass model. Compilation and setup are excluded. Include those
+costs when planning a complete analysis.
+
+The one-pass network and genetic fits reuse event order and pairwise
+buffers. Rate storage is quadratic in roster size. Saved one-pass
+networks use sparse Boolean matrices. Their average can be dense.
+An internal `loglikelihood` call can return rates or links owned by its
+workspace. Copy those before reusing the workspace. A partial log
+density need not bound the final answer, so the old
+`early_decision_value` argument has no effect.
