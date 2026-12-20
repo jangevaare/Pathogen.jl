@@ -138,7 +138,8 @@ function _edit_delta(m, p, current, proposed, table, edited, record=nothing)
       e = old[a]
       j = e.individual
       previous = _value(slope)
-      track = !isempty(different) && change != time && updates < 32
+      # The last jump still needs its rate, but no exits after follow-up.
+      track = time < stop && !isempty(different) && change != time && updates < 32
       if track
         slope = _incident_difference(slope, m, p, left, right, different, period, j, -1.0)
       end

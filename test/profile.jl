@@ -133,3 +133,29 @@ end
     @test profile.plan(q) ≈ replay(m,candidate,q).epidemic
   end
 end
+
+@testset "A shared last jump can change pressure but ends exposure" begin
+  g, init, window = DiseaseGraph(:SIS), [:S,:S], (0.,1.)
+  pop, x = Population(DataFrame(id=1:2)), RateFormula(:x)
+  # Person 1 first becomes eligible to transmit at the end of scoring.
+  pair = LocalRate((p,pop,i,j,s,k) -> j == 2 ? 1.0 : error("after follow-up"); parameters=())
+  rates = (acquire=SourceRates(x,x*pair),recover=1.0)
+  p, q = (x=1.,), (x=.4,)
+  for (clock,t) in ((:fixed,1.),(:legacy,.75))
+    m = EpidemicModel(ILM,g,pop,init,window,rates; conditioning=clock)
+    fit = MCMC(m; parameters=p)
+    firstjump, lastjump = Event(1,2,:acquire,.25), Event(2,1,:acquire,t)
+    h = History(g,init,window,[firstjump,lastjump])
+    alt = History(g,init,window,[firstjump,Event(3,2,:recover,.5),lastjump])
+    w = LikelihoodWorkspace(m)
+    old = HistoryDraw(h,p,nothing,replay(m,h,p))
+    next = HistoryDraw(alt,p,nothing,replay(m,alt,p))
+    # Recovery removes one exit for t - .5 and halves the final jump rate.
+    @test next.score.epidemic - old.score.epidemic ≈ (t-.5) - log(2.)
+    @test Pathogen._edit_score!(w,fit.problem,old,alt).score ≈ next.score
+    Pathogen._rate_profile(w,m,old)
+    patch = Pathogen._rate_profile(w,m,next)
+    @test patch.edits == 1
+    @test patch.plan(q) ≈ replay(m,alt,q).epidemic
+  end
+end
