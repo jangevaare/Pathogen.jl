@@ -236,6 +236,27 @@ end
   @test isinf(Pathogen._rt_quantile(pair,0.99))
 end
 
+@testset "An interval endpoint between two groups of histories" begin
+  # At the 25th percentile, the upper tail of the first component
+  # balances three lower tails. Check the integer shapes with independent
+  # Poisson tail sums. At shape 100,000 neither tail fits in a Float64.
+  for (a,lower,upper) in ((1000,1.3836548153623996,1.388013072881565),
+                          (100000,1.3862677861009581,1.3863117268861373))
+    x,y = Gamma(a,1/a),Gamma(a,2/a)
+    @test Pathogen._rt_quantile([x,y,y,y],0.25) ≈ lower
+    @test Pathogen._rt_quantile([x,y,x,x],0.75) ≈ upper
+    @test Pathogen._rt_quantile([x,x,y,y],0.25) ≈ quantile(x,0.5)
+  end
+  # Half the weight at each extreme puts the lower quartile at
+  # the median of the smaller component. With a quarter of the weight
+  # there instead, solve exp(-u) = 3*(1-exp(-u*1e-600)).
+  x,y = Gamma(1.,1e-300), Gamma(1.,1e300)
+  @test Pathogen._rt_quantile([x,y],0.25) ≈ log(2)*1e-300
+  @test Pathogen._rt_quantile([x,y,y,y],0.25) ≈ 1.3732275244023901e-297
+  # For small shape, solve 1-exp(-u) + (u*1e-600)^a / Gamma(a+1) = 0.5.
+  @test Pathogen._rt_quantile([x,Gamma(0.002,1e300)],0.25) ≈ 0.5743009222184061e-300
+end
+
 @testset "Renewal pressure on short windows and in the tail" begin
   g = DiseaseGraph(SI)
   endtime = nextfloat(1.)

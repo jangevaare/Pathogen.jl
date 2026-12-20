@@ -14,6 +14,8 @@ module Pathogen
         PhyloModels,
         Random
 
+  import Rmath
+
   # Distributions.probs is part of the public API. OnlineStats also exports probs.
   using OnlineStats: OnlineStats, value
 
