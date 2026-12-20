@@ -49,11 +49,13 @@ See [states and histories](histories.md) and [reproduction over time](reproducti
 | Imported case | Someone classified as having acquired infection outside the area or population of interest. This classification depends on the study definition and the evidence available. |
 | Individual-level model (ILM) | A model with a state and risk for each person. In Julia, `ILM` fits histories and rates using total risk. When contributions are known and no extra evidence depends on the links, it can sum over the sources. |
 | Transmission network individual-level model (TNILM) | Retains one source or outside origin for each acquisition in a draw. |
+| Odds ratio | One group's odds divided by another's. Odds are the probability of an event divided by the probability of its absence. See the [voyage example](voyages.md). |
 | Outside source or spark | A contribution to the acquisition rate from beyond the modelled roster. A missing contact within the study area can look like a spark. Calling it an import requires an additional assumption. |
 | Pin | An event required to occur at an exact time. A wider window allows the time to vary. |
 | Parent | The infection episode that caused a particular acquisition. A possible influence need not be a realized parent. |
 | PhyloILM | A model that retains transmission links and uses dated genetic samples as evidence about ancestry. |
 | Renewal model | A model in which earlier infections contribute to current incidence according to how long ago they occurred. |
+| Selection | How people, observations or entire outbreaks enter the analysis. A threshold based on reports can change a comparison between groups. |
 | Sensitivity | Probability of testing positive when in a state the test targets. |
 | Specificity | Probability of testing negative when outside those states. |
 | Substitution model | A probability model for changes in a sequence over time. A clock links the evolutionary distance to elapsed time. |

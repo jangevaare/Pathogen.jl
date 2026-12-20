@@ -13,6 +13,7 @@ helps distinguish those possibilities.
 | Repeated testing at irregular visits | [msm](https://cran.r-project.org/package=msm) | Probability of the next test result, conditional on the first [in bighorn sheep](panels.md) |
 | Two household members under observation | [expm](https://cran.r-project.org/package=expm) | Probabilities of all four pairs of results [between two swabs](panels.md) |
 | Calendar dates of admission | [incidence2](https://www.reconverse.org/incidence2/) | [Admission counts](endpoints.md) including days without admissions |
+| Reports for two groups on one voyage | `dhyper` in base R | [Probabilities before and after a posting threshold](voyages.md) |
 | Local cases and introductions | [EpiEstim](https://mrc-ide.github.io/EpiEstim/reference/estimate_R.html) | [Rolling estimates](reproduction.md) with common weights and prior, including a comparison on NSW notifications |
 | Sample days and simulated sequences | [outbreaker2](https://cran.r-project.org/package=outbreaker2) | [Support for simulated parents](reconstruction.md) under two different models |
 

@@ -13,6 +13,7 @@ explicit convention.
 | Do the other person's results change the estimate? | Two swabs for each member of a household | [Paired household observations](panels.md) |
 | What affects the number of secondary cases? | Four-person households with a single primary case | [Dutch CoKids study](cokids.md) |
 | Does contact frequency tell the same story as duration? | Encounter counts and total seconds for 15 pairs | [Kenyan proximity sensors](contacts.md) |
+| How does a threshold change the comparison of two groups? | Reports and denominators by voyage | [Passengers and crew](voyages.md) |
 | Do different outcomes occur at different times? | Days since a recorded admission | [Danish registers](endpoints.md) |
 | What can a published total tell us about individual covariates? | Two fictional contact lists with the same totals | [Flu Watch exercise](endpoints.md) |
 | Can we recover who infected whom? | Simulated sample dates and sequences, with hidden validation labels | [A reconstruction with outbreaker2](reconstruction.md) |
@@ -111,6 +112,23 @@ measures as fixed covariates. The illustration makes no claim about
 nighttime contacts or infection in these households. The source archive
 also contains between-household contacts which we leave out.
 
+### Passengers and crew
+
+The US Centers for Disease Control and Prevention (CDC) developed the
+[2024 outbreak table](https://www.cdc.gov/vessel-sanitation/cruise-ship-outbreaks/earlier-outbreaks.html).
+It is available free on the agency's website. These data and links
+imply no endorsement by CDC, ATSDR, HHS or the US Government.
+[Public domain terms](https://www.cdc.gov/other/agencymaterials.html) ·
+[Integer counts](../examples/voyages/counts.csv) · [Source notice](../examples/voyages/NOTICE.txt).
+
+Keep the 15 rows labelled norovirus in the order of the 2024 section.
+One voyage continued into January 2025. Use the two reported counts
+and group sizes. For example, in the ninth of these rows 128 of 1,959
+gives 6.53%. The table prints 5.57%. We use the integers throughout.
+The calculation concerns reported illness during listed outbreaks.
+See the [posting rules](https://www.cdc.gov/vessel-sanitation/cruise-ship-outbreaks/index.html)
+before interpreting differences between groups.
+
 ### Danish admissions
 
 Matthew Phelps, [CholeraDataDK 0.0.1.24](https://github.com/matthew-phelps/CholeraDataDK/tree/cc37128c055b50cf268915621afdbfff24abd614),
@@ -182,10 +200,30 @@ of likely source can change as investigations proceed.
 
 ## Promising sources that require a further check
 
+Dryad assigns [CC0 to its data files](https://datadryad.org/help/guides/best_practices).
+At the time of writing, it [requires sign-in to download files](https://blog.datadryad.org/2026/12/18/bots-force-dryad-to-require-log-in-to-download-open-data/).
+The following three Dryad entries are leads for a new analysis. We
+checked the descriptions but could not inspect the data files.
+
+- In a [study of plant disease on 31 Swedish islands](https://doi.org/10.1111/1365-2745.12720),
+  [annual surveys](https://doi.org/10.5061/dryad.s5700) span 28 years.
+  Treat an island as the observational unit. Compare the chance of
+  disease appearing after an absence with the chance of disappearance
+  after detection. Keep the proportion of plants affected separate
+  from the fraction of islands affected. Annual visits can miss both
+  changes in the same year.
+- In a [Swedish red fox study](https://doi.org/10.1002/wlb3.01014),
+  [mark and recovery histories](https://doi.org/10.5061/dryad.jdfn2z3cb)
+  could support a comparison of survival by age before and during a
+  mange outbreak. A marked animal can die without being found. The
+  separate prevalence series describes harvested animals.
 - The [Hong Kong influenza household study](https://doi.org/10.1371/journal.pone.0154418)
   includes symptom histories and repeat testing. The [Dryad record](https://doi.org/10.5061/dryad.1p3kn)
-  lists CC0. The data file required sign-in when checked. Verify the
-  member keys and follow-up fields before linking records.
+  lists CC0. Verify the member keys and follow-up fields before
+  linking records.
+
+Other restrictions need a separate check.
+
 - The [PHIRST cohort data statement](https://www.nature.com/articles/s41467-026-76037-x)
   describes a proposal and ethics review for participant-level records.
   Journal access alone does not grant access to those data.

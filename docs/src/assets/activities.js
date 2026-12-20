@@ -1666,8 +1666,82 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     animateCursor(root,draw,94)
   }
 
+  function voyages(root){
+    const {passengers,crew,observed,total,before}=figures.voyages
+    root.innerHTML=title("78 reports · Two groups","Whose reported proportion looks higher?")+
+      '<div class="pg-form">'+select("Odds of reporting for passengers, relative to crew","odds",[
+        [0,"Half as high"],[1,"Equal odds",true],[2,"1.5 times as high"],[3,"Twice as high"],[4,"Three times as high"]
+      ])+'</div>'+
+      wrap("subtitle","pg-small")+wrap("plot","pg-figure")+
+      legend([["┃","blue","All allocations"],["▮","rust","After selection"],["┄","muted","72 observed"],["▧","muted","Excluded by the rule"]])+
+      scrub(root,0,40,30,"Threshold for listing in either group")+
+      '<div class="pg-actions">'+button("low","Set 2%")+button("high","Set 3%")+button("reset","Reset example")+'</div>'+
+      wrap("values","pg-stats")+wrap("note","pg-stage")+
+      details("table","See the possible counts and their probabilities")
+    function draw(){
+      const idx=+val(root,"odds"), w=before[idx], step=+val(root,"cursor")
+      const threshold=(step/10).toFixed(1)+"%"
+      const lo=Math.ceil(passengers*step/1000), hi=total-Math.ceil(crew*step/1000)
+      const keep=i=>i>=lo||i<=hi
+      const p=lo<=hi+1 ? 1 : w.reduce((a,v,i)=>a+(keep(i)?v:0),0)
+      const post=w.map((x,i)=>keep(i)?x/p:0)
+      const higher=v=>v.reduce((a,f,i)=>a+(i*crew>(total-i)*passengers?f:0),0)
+      const pct=x=>x===0?"0%":x<.0001?"Below 0.01%":x===1?"100%":x>.9999?"Above 99.99%":frac(x,x<.01||x>.99?2:1)
+      const fine=x=>x===0?"0%":x<1e-5?"Below 0.001%":x>.99999?"Above 99.999%":frac(x,3)
+      set(root,"readout",threshold)
+      el(root,"cursor").setAttribute("aria-valuetext",threshold)
+      set(root,"subtitle","2,264 passengers and 943 crew. For each possible passenger count, the remaining reports belong to crew.")
+      const W=wChart(root), span=(W-66)/(total+1)
+      const X=i=>48+span*(i+.5)
+      const peak=Math.ceil(20*Math.max(...w,...post))/20
+      let ink=""
+      for(const [k,data,color,label] of [[0,w,"blue","All allocations"],[1,post,"rust","After selection"]]){
+        const floor=115+122*k, y=x=>floor-80*x/peak
+        ink+=text(3,floor-96,label,"start","label")
+        if(lo>hi+1){
+          const first=X(hi+.5),last=X(Math.min(lo-.5,total+.5))
+          ink+=rect(first,y(peak),last-first,80,"muted",'fill-opacity=".16"')+
+            line(first,y(peak),first,floor,"muted",1)+line(last,y(peak),last,floor,"muted",1)
+        }
+        for(const value of [0,peak/2,peak]){
+          ink+=line(X(-.5),y(value),X(total+.5),y(value),"rule")+
+            text(42,y(value)+4,frac(value,Math.round(value*1000)%10 ? 1 : 0),"end","note")
+        }
+        for(let i=0;i<=total;i++){
+          ink+=rect(X(i)-span*.42,y(data[i]),span*.84,floor-y(data[i]),color)
+        }
+        ink+=line(X(observed),y(peak)-6,X(observed),floor,"ink",1.6,'stroke-dasharray="4 3"')
+      }
+      for(let i of [0,15,30,45,60,78])ink+=text(X(i),257,i,"middle","note")
+      ink+=text((X(0)+X(total))/2,279,"Passenger reports out of 78","middle","label")
+      const text1=pct(higher(w)), text2=pct(higher(post))
+      set(root,"plot",svg(W,288,"Probability of each passenger count before and after the "+threshold+" rule. The chance of a higher passenger proportion goes from "+text1+" to "+text2+".",ink))
+      set(root,"values",stats([
+        ["Passengers higher",text1,"Before selection"],
+        ["Passengers higher",text2,"Among listed voyages","rust"],
+        ["Meet the rule",pct(p),"Given 78 reports","teal"]
+      ]))
+      const limit=total-hi
+      let msg="At "+threshold+", listing requires at least "+lo+" passenger reports or "+limit+" crew reports. "
+      if(!keep(observed))msg+="The actual counts of 72 and 6 would fail this rule. An analysis of this record under that rule alone would be inconsistent."
+      else if(lo<=hi+1)msg+="With 78 reports, every allocation qualifies. The two distributions match."
+      else msg+="The rule removes all allocations with "+(lo===hi+2?(hi+1):(hi+1)+" to "+(Math.min(total,lo-1)))+" passenger reports. We rescale the remaining probabilities to sum to one."
+      set(root,"note",msg)
+      set(root,"table",table("Reports given the combined count",["Passengers","Crew","Meets rule","Before","After"],
+        w.map((v,i)=>[i,total-i,keep(i)?"Yes":"No",fine(v),fine(post[i])]),observed))
+    }
+    function jump(n){
+      el(root,"cursor").value=n
+      el(root,"cursor").dispatchEvent(new Event("input",{bubbles:true}))
+    }
+    el(root,"low").onclick=()=>jump(20)
+    el(root,"high").onclick=()=>jump(30)
+    el(root,"reset").onclick=()=>{el(root,"odds").value=1; jump(30)}
+    animateCursor(root,draw,250)
+  }
+
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")
@@ -1676,7 +1750,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
       if(root.dataset.ready) return
       const build=activities[root.dataset.activity]
       if(!build) return
-      if(!figures&&["moves","renewal","planner","household","notifications","contacts","ward"].includes(root.dataset.activity)){
+      if(!figures&&["moves","renewal","planner","household","notifications","contacts","ward","voyages"].includes(root.dataset.activity)){
         root.textContent="The example data are unavailable. Rebuild the manual or use the self-contained presentation."
         return
       }

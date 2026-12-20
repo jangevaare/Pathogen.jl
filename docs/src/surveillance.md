@@ -19,6 +19,10 @@ fitting, alongside the [process that generates infections](histories.md).
 A gap in surveillance leaves the disease process running. Dates of
 observations do not ordinarily tell us the exact dates of infection.
 
+Sometimes an entire outbreak only enters a dataset after enough
+people report. That is another level of observation. See what happens
+when [a reporting threshold applies to either of two groups](voyages.md).
+
 ## Scheduled tests
 
 Consider a two-person study. Person 1 misses the first test. Person 2

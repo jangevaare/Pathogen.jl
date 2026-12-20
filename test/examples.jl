@@ -16,6 +16,7 @@ include("../docs/examples/households/pairs.jl")
 include("../docs/examples/contacts/weights.jl")
 include("../docs/examples/reproduction/uncertain.jl")
 include("../docs/examples/reproduction/curves.jl")
+include("../docs/examples/voyages/voyages.jl")
 include("../docs/examples/admissions/outcomes.jl")
 
 function check_examples()
@@ -122,6 +123,10 @@ function check_examples()
         d = only(ward.markov_chains).current
         @assert d.score ≈ replay(ward, d)
     end
+    voyage = VoyageReports.voyages()[10,:]
+    @assert VoyageReports.compare(voyage; threshold=2).eligible ≈ 1
+    @assert VoyageReports.compare(voyage).after ≈ 0.004993782818634012
+    @assert VoyageReports.compare(voyage; odds_ratio=1.5).after ≈ 0.95536119
     println("Short example checks passed")
 end
 

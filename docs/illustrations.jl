@@ -8,6 +8,7 @@ include("examples/plans/questions.jl")
 include("examples/cokids/households.jl")
 include("examples/contacts/weights.jl")
 include("examples/admissions/outcomes.jl")
+include("examples/voyages/voyages.jl")
 
 function growth()
   sim, entry = ChangingContacts.outbreak()
@@ -206,10 +207,19 @@ function ward_checks()
   return (; all, later)
 end
 
+function passenger_counts()
+  r = VoyageReports.voyages()[10,:]
+  before = [VoyageReports.allocations(r; odds_ratio=q).before for q in (0.5,1,1.5,2,3)]
+  @assert first(VoyageReports.compare(r)) ≈ 0.4629274721042886
+  @assert VoyageReports.compare(r).after ≈ 0.004993782818634012
+  return (; passengers=r.passengers, crew=r.crew, observed=r.passenger_reports,
+          total=r.passenger_reports+r.crew_reports, before)
+end
+
 function write_data(file)
   data = (growth=growth(), paths=examples(), plans=Plans.choices(),
           households=household_sizes(), notifications=notifications(), contacts=contact_pairs(),
-          wards=ward_checks())
+          wards=ward_checks(), voyages=passenger_counts())
   open(file, "w") do io
     print(io, "window.PathogenFigures = ", JSON.json(data), ";\n")
   end

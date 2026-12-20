@@ -96,6 +96,7 @@ run from local data. R and its packages are optional and run separately.
 | [Four people in an SIR outbreak](software.md) | [likelihood/sir.jl](../examples/likelihood/sir.jl) | Eight log likelihoods and a hand calculation |
 | [Bighorn sheep](panels.md) | [sheep/visits.jl](../examples/sheep/visits.jl) | Infection and clearance between irregular tests |
 | [Household pairs](panels.md) | [households/pairs.jl](../examples/households/pairs.jl) | Interacting paths against a small transition matrix |
+| [Selecting outbreaks](voyages.md) | [voyages/voyages.jl](../examples/voyages/voyages.jl) | Compare two groups when publication depends on their counts |
 | [Recorded hospital outcomes](endpoints.md) | [admissions/outcomes.jl](../examples/admissions/outcomes.jl) | Daily windows, competing exits and a check for changes with time in hospital |
 | [Contact sensors](contacts.md) | [contacts/weights.jl](../examples/contacts/weights.jl) | How two plausible measures can change which source is most likely |
 | [Household outbreak size](cokids.md) | [cokids/households.jl](../examples/cokids/households.jl) | How the duration of infectiousness affects final counts |
