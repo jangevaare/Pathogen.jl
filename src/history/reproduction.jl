@@ -323,19 +323,72 @@ function _renewal_prior(prior)
   return Float64(a), Float64(b)
 end
 
+# A percentile can fall in the gap between two groups of histories.
+# Keep small tails separate from whole units of probability so that
+# 1 - a small tail cannot round to 1 before the comparison.
+function _rt_below(laws, p, x)
+  units = 0
+  tails = _RateSum()
+  for d in laws
+    t = _rt_tail(d,x,false)
+    if t > 0.5
+      units += 1
+      t = -_rt_tail(d,x,true)
+    end
+    tails = _add_rate(tails,t)
+  end
+  gap = fma(p, Float64(length(laws)), -Float64(units))
+  if gap == 0 && abs(_value(tails)) < floatmin(Float64)
+    # Even the smaller tails can underflow. Compare their sums on a
+    # log scale, counting each distribution on the same side as above.
+    left = right = -Inf
+    for d in laws
+      if _rt_tail(d,x,false) > 0.5
+        right = _report_logadd(right, _rt_logtail(d,x,true))
+      else
+        left = _report_logadd(left, _rt_logtail(d,x,false))
+      end
+    end
+    return left < right
+  end
+  return _value(tails) < gap
+end
+
+function _rt_tail(d, x, upper)
+  # With a small shape the lower tail may be substantial even when
+  # dividing x by the scale gives zero.
+  if x/last(Distributions.params(d)) < floatmin(Float64)
+    logF = _rt_logtail(d,x,false)
+    return upper ? -expm1(logF) : exp(logF)
+  end
+  return upper ? ccdf(d,x) : cdf(d,x)
+end
+
+# Some versions of logccdf for Gamma throw for an extreme upper tail
+# at large shape. Ask Rmath for the log probability directly.
+function _rt_logtail(d, x, upper)
+  a,scale = Distributions.params(d)
+  if x/scale < floatmin(Float64)
+    # When even x/scale underflows, the lower tail is (x/scale)^a
+    # divided by Gamma(a+1), with a relative error at most x/scale.
+    logF = a*(log(x)-log(scale)) + (1 + logpdf(Gamma(a+1,1.0),1.0))
+    return upper ? log(-expm1(logF)) : logF
+  end
+  return Rmath.pgamma(x,a,scale,!upper,true)
+end
+
 function _rt_quantile(laws,p)
   length(laws) == 1 && return quantile(first(laws),p)
   # Invert the average CDF. Averaging the component quantiles would
   # miss uncertainty in the underlying incidence and classifications.
   lo,hi = 0.0,maximum(d -> quantile(d,p),laws)
-  below(x) = p <= 0.5 ? sum(d -> cdf(d,x),laws) < p*length(laws) :
-                        sum(d -> ccdf(d,x),laws) > (1-p)*length(laws)
+  below(x) = _rt_below(laws,p,x)
   # A single component can overflow before the mixture's percentile.
   if isinf(hi)
     hi = floatmax(Float64)
     below(hi) && return Inf
   end
-  for _ in 1:1100
+  while true
     # Component scales can be many orders of magnitude apart. Stop when
     # the bracket reaches machine precision, including close to zero.
     mid = lo+(hi-lo)/2
