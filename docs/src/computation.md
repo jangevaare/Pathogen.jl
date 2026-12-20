@@ -189,8 +189,10 @@ methods on the same data, keep the actual records alongside the seeds.
   the first argument. The generator controls event times, reports,
   simulated sequences, proposals and accept or reject decisions.
 - For a history fit with several chains, `start!(rng,fit,4)` seeds
-  independent streams. `iterate!(fit,n)` continues those streams.
-  For one serial chain you may also supply an explicit generator.
+  independent streams. `iterate!(fit,n)` continues those streams. An
+  extra generator passed to `iterate!` cannot reseed these chains.
+  For one serial chain you may also supply an explicit generator
+  to drive each call. Keep that generator for continuation.
 - The one-pass interface seeds separate initialization streams for
   multiple chains. The first call to `iterate!` draws a seed per chain
   in chain order. Later calls use a separate Mersenne Twister per chain.

@@ -66,7 +66,7 @@ influence.
 uncertain = MCMC(model, schedule, tests; parameters=p,
                  priors=(sensitivity=Beta(17, 3),))
 start!(rng, uncertain, 4; initializer=GuidedStart())
-iterate!(rng, uncertain, 20; moves=(ConditionalPath(), UpdateParameters()))
+iterate!(uncertain, 20; moves=(ConditionalPath(), UpdateParameters()))
 draw = last(first(uncertain.markov_chains).draws)
 @assert sum(replay(uncertain, draw)) ≈ sum(draw.score)
 draw.parameters

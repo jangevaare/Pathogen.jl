@@ -75,7 +75,7 @@ function fit_rates(a=1., b=1.; draws=1000, seed=1634)
     end
     plan = sampling_plan(fit,InferenceQuestion(:source,1,5))
     @assert only(plan.moves) isa RateGibbs
-    iterate!(rng,fit,draws,plan)
+    iterate!(fit,draws,plan)
     return fit,plan
 end
 

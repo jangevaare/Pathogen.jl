@@ -162,7 +162,9 @@ pilot.timing
 ```
 
 A pilot is a short preliminary run. Each candidate starts on private
-copies of your chains. The pilot tests complete sweeps and estimates
+copies of your chains. The generator passed to `tune_sampler` supplies
+the pilot seeds. Production continues the streams saved with the four
+chains. The pilot tests complete sweeps and estimates
 Monte Carlo error, the variation caused by finite sampling time.
 It compares the largest scaled error across the questions, accounting for
 computation time. It can use a sampled indicator for one question and
@@ -266,7 +268,7 @@ clock. Inspect these separately.
 
 ## Limit memory in longer runs
 
-After warmup, use `rows = question_draws!(rng, fit, 1000, pilot.plan)`
+After warmup, use `rows = question_draws!(fit, 1000, pilot.plan)`
 to advance your chains and keep just the requested answers. The rows
 contain the chain and sweep numbers. The model retains its restart
 state and any histories saved before this call. You can repeat the
@@ -279,7 +281,7 @@ reconstruct sources later or estimate reproduction from histories, keep
 enough complete states. Numeric answers alone cannot recover a network.
 
 ```@example estimate
-rows = question_draws!(rng, fit, 100, pilot.plan; every=2, save_every=50)
+rows = question_draws!(fit, 100, pilot.plan; every=2, save_every=50)
 @assert nrow(rows) == 50 * 4 * length(questions)
 first(rows, 4)
 ```

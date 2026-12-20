@@ -27,9 +27,11 @@ a name with `?VisitSchedule` at the prompt after `using Pathogen`.
 | Adapt a one-pass fit | `EventObservations`, `EventExtents`, `RiskFunctions`, `RiskParameters`, `RiskPriors`, `SIRTimeGibbs` | [Changes in 0.6](migration.md) |
 
 The exclamation mark in `start!` and `iterate!` indicates that they
-change the supplied fit. Supply a random generator as the first
-argument when you want to control a stream explicitly. In a callback,
-use the generator you receive.
+change the supplied fit. For graph fits, supply a random generator
+to `start!` to seed the chains. With several chains, `iterate!` continues
+each chain's own stream. The [reproducibility guide](computation.md)
+explains one-pass and single-chain calls. In a callback, use the
+generator you receive.
 
 Pathogen also re-exports names from DataFrames, Distributions and
 PhyloModels. For example, `Gamma` is a distribution from Distributions.
