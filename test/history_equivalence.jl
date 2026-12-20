@@ -275,6 +275,14 @@ end
   @test isfinite(score.epidemic)
   @test replay(m, h; incremental=true) ≈ score
 
+  # Parameterizing a single factor leaves the same individual products.
+  scaled = (infection=SourceRates(unit, FactorizedRates(RateFormula(:scale), weights)),)
+  fitted = EpidemicModel(ILM, SI, pop, initial, m.window, scaled)
+  p = (scale=top,)
+  @test Pathogen._rates!(LikelihoodWorkspace(fitted), fitted, p, 1) == prevfloat(top)
+  @test replay(fitted, h, p) ≈ score
+  @test replay(fitted, h, p; incremental=true) ≈ score
+
   # A genuinely unrepresentable total must still fail.
   excessive = (infection=SourceRates(3unit, FactorizedRates(top, weights)),)
   @test_throws DomainError replay(EpidemicModel(ILM, SI, pop, initial, m.window, excessive), h)

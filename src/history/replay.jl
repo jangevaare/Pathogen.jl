@@ -46,7 +46,14 @@ function _add_pair_exit(total, w::RateFormula, p, pop, i, j, states, period, sig
   return total
 end
 
+# A factor made of several terms can lose an additive change. Otherwise
+# use the same rounded pair product as the source probability calculation,
+# including when the pooled hazard overflows and we sum pairs individually.
+_has_sum(r) = r isa RateFormula && length(r.terms) > 1
+_has_sum(w::FactorizedRates) = _has_sum(w.recipient) || _has_sum(w.source)
+
 function _add_pair_exit(total::_ExactRate, w::FactorizedRates, p, pop, i, j, states, period, sign)
+  _has_sum(w) || return _add_rate(total, sign * _pair_rate(w, p, pop, i, j, states, period))
   a = _add_individual_exit(zero(total), w.recipient, p, pop, i, states, period, sign)
   b = _add_individual_exit(zero(total), w.source, p, pop, j, states, period, 1.0)
   return total + a*b
@@ -55,7 +62,7 @@ end
 function _add_pair_exit(total::_RateSum, w::FactorizedRates, p, pop, i, j, states, period, sign)
   rate = sign * _pair_rate(w, p, pop, i, j, states, period)
   result = _add_rate(total,rate)
-  _wide_replay(rate) && _has_formula(w) || return result
+  _wide_replay(rate) && _has_sum(w) || return result
   exact = _add_pair_exit(zero(_ExactRate), w, p, pop, i, j, states, period, sign)
   return _add_rate(result,Float64(exact - _ExactRate(rate)))
 end
