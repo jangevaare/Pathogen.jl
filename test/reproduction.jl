@@ -130,12 +130,32 @@ end
   g = DiseaseGraph(SI)
   a = History(g,fill(:S,3),(0.,.5),[Event(1,1,:infection,.1),Event(2,2,:infection,.2),
                                    Event(3,3,:infection,.29)])
-  # Only earlier, inferred bin boundaries receive a rounding allowance.
+  # The inferred calendar should match explicit decimal bins.
   for (lag,count) in enumerate([1.,1.,1.])
     w = [Float64(i==lag) for i in 1:3]
     r = estimate_Rt(a,.3:.1:.5,w;external=:local)
     @test r.pressure[1] == count
   end
+  # A jump exactly on the left edge is excluded. The very next
+  # representable time belongs to the bin, even on a shifted calendar.
+  for start in (0.,1.e15)
+    t = start+1
+    h = History(g,[:S,:S],(start,start+3),
+                [Event(1,1,:infection,t),Event(2,2,:infection,nextfloat(t))])
+    r = estimate_Rt(h,[start+2,start+3],[1.];external=:local)
+    @test r.pressure == [1.]
+    @test r.status == [:ok]
+  end
+  for mass in (big"1e-400",-big"1e-400")
+    @test_throws ArgumentError estimate_Rt([1],[mass,1];prehistory=[0,1])
+  end
+  offset = 1.7e9
+  edges = [offset + j/10 for j in 0:10]
+  grid = estimate_Rt(ones(Int,10),[1.];edges=edges,prehistory=[1])
+  @test grid.left == edges[1:end-1] && grid.right == edges[2:end]
+  @test grid.pressure == ones(10)
+  edges[4] += 0.0001
+  @test_throws ArgumentError estimate_Rt(ones(Int,10),[1.];edges=edges)
   h = History(g,[:I,:S],(0.,1001.),[Event(1,2,:infection,1000.)])
   z = [Transmission(EpisodeID(2,1),EpisodeID(1,0))]
   expired = estimate_Rt(h,[1.,2.,4.],Uniform(0.,1.);sources=z)

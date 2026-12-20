@@ -5,8 +5,15 @@ function _bin_edges(edges; equal=false)
   length(cuts) >= 2 && all(isfinite,cuts) && all(dt -> 0 < dt < Inf,diff(cuts)) ||
     throw(ArgumentError("Supply at least two strictly increasing finite bin edges"))
   if equal
-    all(dt -> isapprox(dt,cuts[2]-cuts[1]),diff(cuts)) ||
-      throw(ArgumentError("Discrete lag weights require equal bin widths"))
+    # Large calendar offsets can lose the last few bits of a width
+    # computed by subtraction. Check the grid without changing dates.
+    grid = range(first(cuts);stop=last(cuts),length=length(cuts))
+    dt = step(grid)
+    for i in 2:length(cuts)
+      tol = min(dt/8, 2*max(eps(cuts[i-1]),eps(cuts[i])))
+      isapprox(cuts[i]-cuts[i-1],dt;atol=tol,rtol=sqrt(eps(Float64))) ||
+        throw(ArgumentError("Discrete lag weights require equal bin widths"))
+    end
   end
   return cuts
 end
@@ -141,9 +148,17 @@ end
 
 function _lag_windows(cases,imports,weights,previous,width)
   length(imports) == length(cases) || throw(DimensionMismatch("Align local and imported counts"))
-  w = Float64[v for v in weights]
-  all(v -> 0 <= v < Inf,w) && isapprox(sum(w),1.0) ||
-    throw(ArgumentError("Supply nonnegative generation interval masses summing to one at lags 1, 2, …"))
+  w = Float64[]
+  for value in weights
+    value isa Real && value >= 0 ||
+      throw(ArgumentError("Generation interval masses must be nonnegative"))
+    mass = Float64(value)
+    isfinite(mass) && (mass > 0 || iszero(value)) ||
+      throw(ArgumentError("Use generation interval masses representable as Float64"))
+    push!(w,mass)
+  end
+  isapprox(sum(w),1.0) ||
+    throw(ArgumentError("Supply generation interval masses summing to one at lags 1, 2, …"))
   w ./= sum(w)
   history = _case_counts(previous)
   n = length(history)
@@ -169,20 +184,22 @@ function _renewal_history(h,cuts,weights::AbstractVector,counts,prehistory,width
   if prehistory === nothing
     # Use only fully covered earlier bins. Never add the entry prevalence
     # to the incident cases or impute zero incidence before observation.
-    dt = (last(cuts)-first(cuts))/(length(cuts)-1)
-    # Reconstructing decimal dates by subtraction can miss an entire
-    # earlier bin. Allow a few ulps only at inferred boundaries.
-    tol(j) = min(dt/8,8*eps(max(abs(first(cuts)),j*dt)))
+    # Extend the calendar using the same spacing as a Julia range.
+    # A tolerance on case times would move infections just after a
+    # boundary into the previous bin.
+    dt = step(range(first(cuts);stop=last(cuts),length=length(cuts)))
+    previous = range(first(cuts);step=-dt,length=length(weights)+1)
     n = 0
-    while n < length(weights) && first(cuts)-(n+1)*dt >= h.window[1]-tol(n+1)
+    while n < length(weights) && previous[n+2] >= h.window[1]
+      previous[n+2] < previous[n+1] ||
+        throw(ArgumentError("Earlier bin boundaries are indistinguishable. Supply prehistory."))
       n += 1
     end
-    earlier = [first(cuts)-j*dt for j in n:-1:0]
+    earlier = [_time_key(previous[j]) for j in n+1:-1:1]
     prehistory = zeros(Int,n)
     for u in counts.times
       u > first(cuts) && break
       k = searchsortedfirst(earlier,u)-1
-      k > 0 && u-earlier[k] <= tol(n+1-k) && (k -= 1)
       k > 0 && (prehistory[k] += 1)
     end
   end
@@ -358,7 +375,8 @@ deviation and equal-tail interval. Overlapping windows share observations.
 
 Use a vector of nonnegative lag probabilities summing to one, starting
 at lag **one**. Each lag is one bin wide. `prehistory` gives total counts
-before the first bin in chronological order. Incomplete windows have
+before the first bin in chronological order. Without it, a dated history
+uses fully observed earlier bins with the same spacing. Incomplete windows have
 missing estimates. A local event at zero pressure is incompatible. With
 no pressure and no cases, the posterior equals the prior. A continuous
 exposure too small to represent yields `:underflow` and missing estimates.
