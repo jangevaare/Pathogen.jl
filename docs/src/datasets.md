@@ -125,7 +125,7 @@ contacts without symptoms.
 
 ### Simulated dates and parents
 
-Thibaut Jombart (2016), [`fake_outbreak`](https://www.repidemicsconsortium.org/outbreaker2/reference/fake_outbreak.html)
+Thibaut Jombart (2016), [`fake_outbreak`](https://cran.r-project.org/web/packages/outbreaker2/refman/outbreaker2.html#fake_outbreak)
 in [outbreaker2 1.1.4](https://cran.r-project.org/package=outbreaker2).
 The [MIT notice](../examples/dates-and-parents/NOTICE.txt) applies to the
 three derived CSVs. Keep it with any copies.

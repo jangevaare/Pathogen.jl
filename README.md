@@ -1,5 +1,5 @@
 # Pathogen.jl
-[![DOI](https://zenodo.org/badge/35234698.svg)](https://zenodo.org/badge/latestdoi/35234698)
+[![Zenodo archive, v0.4.13](https://zenodo.org/badge/DOI/10.5281/zenodo.5542627.svg)](https://zenodo.org/records/5542627)
 [![Latest Release](https://img.shields.io/github/release/jangevaare/Pathogen.jl.svg)](https://github.com/jangevaare/Pathogen.jl/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE.md)
 

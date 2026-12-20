@@ -77,8 +77,8 @@ pair can miss those changes.
 
 ## A reconstruction with 30 simulated cases
 
-The R package [outbreaker2](https://www.repidemicsconsortium.org/outbreaker2/)
-supplies a [simulated outbreak](https://www.repidemicsconsortium.org/outbreaker2/reference/fake_outbreak.html)
+The R package [outbreaker2](https://cran.r-project.org/package=outbreaker2)
+supplies a [simulated outbreak](https://cran.r-project.org/web/packages/outbreaker2/refman/outbreaker2.html#fake_outbreak)
 with one dated sample from each of 30 people. We know what happened in
 that simulation. We can hide the answers and assess two ways of using
 the same records.

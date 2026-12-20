@@ -13,7 +13,7 @@ helps distinguish those possibilities.
 | Two household members under observation | [expm](https://cran.r-project.org/package=expm) | Probabilities of all four pairs of results [between two swabs](panels.md) |
 | Calendar dates of admission | [incidence2](https://www.reconverse.org/incidence2/) | [Admission counts](endpoints.md) including days without admissions |
 | Local cases and introductions | [EpiEstim](https://mrc-ide.github.io/EpiEstim/reference/estimate_R.html) | [Rolling estimates](reproduction.md) with common weights and prior, including a comparison on NSW notifications |
-| Sample days and simulated sequences | [outbreaker2](https://www.repidemicsconsortium.org/outbreaker2/) | [Support for simulated parents](reconstruction.md) under two different models |
+| Sample days and simulated sequences | [outbreaker2](https://cran.r-project.org/package=outbreaker2) | [Support for simulated parents](reconstruction.md) under two different models |
 
 ## The same SIR likelihood in Julia and R
 
