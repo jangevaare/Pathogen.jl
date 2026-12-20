@@ -196,8 +196,10 @@ methods on the same data, keep the actual records alongside the seeds.
 - The one-pass interface seeds separate initialization streams for
   multiple chains. The first call to `iterate!` draws a seed per chain
   in chain order. Later calls use a separate Mersenne Twister per chain.
-  A single one-pass chain uses the supplied RNG directly. Keep and
-  reuse it for continuation.
+  A single serial one-pass chain uses the supplied RNG directly.
+  Omit it and the chain uses Julia's default RNG, which the fit does
+  not store. This also applies to `question_draws!`. For reproducible
+  continuation, keep and reuse an explicit generator.
 - For `distributed=true`, load Pathogen and any callbacks on the
   workers. Give each concurrent evaluation its own `LikelihoodWorkspace`.
   Include the memory used by each worker's copy of the population.
