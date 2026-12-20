@@ -63,12 +63,89 @@ end
   @test (State_S, State_E, State_I, State_R) == (:S, :E, :I, :R)
   @test DiseaseState === Symbol
   for S in (SI, SIR, SEI, SEIR)
-    for (index, state) in enumerate(convert(Tuple, S))
-      @test Pathogen._state_color(S, state) == index
+    styles = [Pathogen._state_style(S, state) for state in convert(Tuple, S)]
+    @test length(unique([s.shape for s in styles])) == length(styles)
+    @test length(unique([s.line for s in styles])) == length(styles)
+    @test length(unique([s.color for s in styles])) == length(styles)
+    for state in convert(Tuple, S)
+      @test Pathogen._state_style(S, state) == Pathogen._state_style(DiseaseGraph(S), state)
     end
   end
 
   # Confirm dispatch without requiring a plotting backend.
   recipe = Pathogen.RecipesBase.apply_recipe
   @test which(recipe, (Dict{Symbol, Any}, TNDistribution, Population)).module === Pathogen
+end
+
+@testset "Plots for recurrent infections" begin
+  g = DiseaseGraph(:SIS)
+  h = History(g, [:S, :S, :S], (0,6), [Event(1,1,:acquire,1.0), Event(2,2,:acquire,2.0),
+                                       Event(3,1,:recover,3.0), Event(4,1,:acquire,4.0)])
+  a, b, c = EpisodeID(1,1), EpisodeID(2,2), EpisodeID(1,4)
+  links = [Transmission(a,nothing), Transmission(b,a), Transmission(c,b)]
+  spells, edges, markers = Pathogen._timeline(h, [2,1], links)
+  @test markers[:outside] == ([1.0],[2.0])
+  @test markers[:source] == ([2.0,4.0],[2.0,1.0])
+  @test markers[:acquired] == ([2.0,4.0],[1.0,2.0])
+  @test isequal(edges, ([2.,2.,NaN,4.,4.,NaN], [2.,1.,NaN,1.,2.,NaN]))
+  @test isequal(spells[:I][1], [2.,6.,NaN,1.,3.,NaN,4.,6.,NaN])
+  @test Pathogen._timeline(h, [1], links)[3][:other] == ([4.],[1.])
+  @test isempty(Pathogen._timeline(h, [3], nothing)[2][1])
+  @test_throws ArgumentError Pathogen._timeline(h, [1,1], nothing)
+  @test_throws ArgumentError Pathogen._timeline(h, [1], links[1:2])
+  @test_throws ArgumentError Pathogen._timeline(h, Int[], links)
+  @test_throws ArgumentError Pathogen._timeline(h, trues(3), links)
+
+  # Someone infected on entry can transmit, with no acquisition marker
+  # of their own. A later recipient can also transmit at a tied date.
+  tied = History(DiseaseGraph(SI), [:I,:S,:S], (0.,3.),
+                 [Event(1,2,:infection,1.), Event(2,3,:infection,1.)]; ties=:course)
+  parents = [Transmission(EpisodeID(2,1),EpisodeID(1,0)),
+             Transmission(EpisodeID(3,2),EpisodeID(2,1))]
+  _, _, points_at_tie = Pathogen._timeline(tied, 1:3, parents)
+  @test points_at_tie[:source] == ([1.,1.],[1.,2.])
+  @test points_at_tie[:acquired] == ([1.,1.],[2.,3.])
+  @test isempty(points_at_tie[:outside][1])
+  @test Pathogen._epidemic_curve(tied, :I) == ([0.,1.,3.], [1,3,3])
+  # A same-day infection and removal can leave the total unchanged.
+  same = History(DiseaseGraph(SIR), [:I,:S], (0.,3.),
+                 [Event(1,2,:infection,1.), Event(2,1,:removal,1.)]; ties=:course)
+  @test Pathogen._epidemic_curve(same, :I) == ([0.,1.,3.], [1,1,1])
+  dates = Events{SIR}([-Inf,1.],[1.,NaN])
+  @test Pathogen._epidemic_curve(dates, :I, 0., 3.) == ([0.,1.,3.], [1,1,1])
+
+  pop = Population(DataFrame(x=[0,1,2],y=[1,1,1]))
+  recipe = Pathogen.RecipesBase.apply_recipe
+  points = recipe(Dict{Symbol, Any}(), pop, h, 3)
+  @test points[1].args[1] == [0.,2.]
+  @test points[2].args[1] == [1.]
+  @test points[2].plotattributes[:ylims] == (0.5,1.5)
+  @test points[2].plotattributes[:markershape] != points[1].plotattributes[:markershape]
+  @test_throws DimensionMismatch recipe(Dict{Symbol, Any}(), Population(DataFrame(id=1:2)), h, 3)
+  @test_throws ArgumentError recipe(Dict{Symbol, Any}(), pop, h, 7)
+
+  names = [:susceptible, :I, :ward, :admitted, :R, :clinic, :home, :unsure, :recovered]
+  styles = [Pathogen._style(Pathogen._style_index(names, s)) for s in names]
+  @test length(unique(styles)) == length(names)
+  @test length(unique([x.shape for x in styles])) == length(names)
+  @test_throws ArgumentError Pathogen._style_index(names, :absent)
+  @test_throws ArgumentError recipe(Dict{Symbol, Any}(), h, :absent)
+  curve = first(recipe(Dict{Symbol,Any}(:seriescolor => :gray, :linestyle => :solid), h, :S))
+  @test curve.plotattributes[:linecolor] === :gray
+  @test curve.plotattributes[:linestyle] === :solid
+end
+
+@testset "Named traces use completed sweeps" begin
+  g = DiseaseGraph(:SIS)
+  m = EpidemicModel(ILM, g, Population(DataFrame(id=[1])), [:S], (0.,1.),
+                    (acquire=RateFormula(:beta), recover=1.0))
+  fit = MCMC(m; parameters=(beta=0.1,), priors=(beta=Gamma(1,1),), hidden=Int[])
+  rng = StableRNG(438)
+  start!(rng, fit, 2; history=History(g,m.initial,m.window))
+  iterate!(rng, fit, 6; moves=(RateGibbs(:beta),), save_every=2)
+  paths = Pathogen._parameter_traces(fit, :beta, 1, 2)
+  @test length(paths) == 2
+  @test paths[1][1] == [2,6]
+  @test paths[2][2] == history_draws(fit,1;thin=2).beta[3:4]
+  @test_throws ArgumentError Pathogen._parameter_traces(fit, :unknown, 1, 1)
 end

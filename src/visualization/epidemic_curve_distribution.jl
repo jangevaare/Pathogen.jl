@@ -29,11 +29,12 @@ end
   burnin=0)  where {
     S <: DiseaseStateSequence}
   xguide --> "Time"
-  yguide --> "N"
+  yguide --> "Individuals"
   label --> string(state)
   legend --> :topright
-  fillcolor --> _state_color(S, state)
-  linecolor --> _state_color(S, state)
+  fillcolor --> get(plotattributes, :seriescolor, _state_color(S, state))
+  linecolor --> get(plotattributes, :seriescolor, _state_color(S, state))
+  linestyle --> _state_style(S, state).line
   fillalpha --> 0.5
   linealpha --> 0.7
   seriestype := :shape
@@ -72,11 +73,12 @@ end
     end
     @series begin
       xguide --> "Time"
-      yguide --> "N"
+      yguide --> "Individuals"
       legend --> :topright
       label --> string(state)
-      fillcolor --> _state_color(S, state)
-      linecolor --> _state_color(S, state)
+      fillcolor --> get(plotattributes, :seriescolor, _state_color(S, state))
+      linecolor --> get(plotattributes, :seriescolor, _state_color(S, state))
+      linestyle --> _state_style(S, state).line
       fillalpha --> 0.5
       linealpha --> 0.7
       seriestype := :shape

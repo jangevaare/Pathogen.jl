@@ -116,8 +116,10 @@ module Pathogen
   include("inference/replay.jl")
 
   # Visualization
+  include("visualization/styles.jl")
   include("visualization/epidemic_curve.jl")
   include("visualization/history.jl")
+  include("visualization/timeline.jl")
   include("visualization/epidemic_curve_distribution.jl")
   include("visualization/observations.jl")
   include("visualization/population.jl")

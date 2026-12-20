@@ -7,8 +7,13 @@ function _epidemic_curve(h::History, state::Symbol)
     delta = (edge.to == state) - (edge.from == state)
     iszero(delta) && continue
     n += delta
-    push!(times, e.time)
-    push!(counts, n)
+    if last(times) == e.time
+      # Only the state after all tied jumps has positive duration.
+      counts[end] = n
+    else
+      push!(times, e.time)
+      push!(counts, n)
+    end
   end
   if last(times) < h.window[2]
     push!(times, h.window[2])
@@ -20,8 +25,11 @@ end
 @recipe function f(h::History, state::Symbol)
   xguide --> "Time"
   yguide --> "Individuals"
+  style = _state_style(h.graph, state)
   label --> h.graph.labels[state]
-  linecolor --> get(h.graph.colors, state, findfirst(==(state), h.graph.states))
+  linecolor --> get(plotattributes, :seriescolor, style.color)
+  linestyle --> style.line
+  linewidth --> 2.0
   seriestype --> :steppost
   _epidemic_curve(h, state)
 end
@@ -51,7 +59,9 @@ end
                    burnin=1, thin=1, credibleinterval=0.95)
   g = fit.problem.model.graph
   histories = History[d.history for (_, _, d) in _retained(fit, burnin, thin)]
-  color = get(g.colors, state, findfirst(==(state), g.states))
+  style = _state_style(g, state)
+  color = get(plotattributes, :seriescolor, style.color)
+  linestyle --> style.line
   xguide --> "Time"
   yguide --> "Individuals"
   fillcolor --> color
