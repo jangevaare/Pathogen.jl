@@ -200,6 +200,19 @@
     <p>Grouped from household L in the <a href="https://sociopatterns.org/datasets/kenyan-households-contact-network/">SocioPatterns Kenyan household data</a>, <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>. Please credit <a href="https://doi.org/10.1140/epjds/s13688-016-0084-2">Kiti and colleagues (2016)</a>.</p>
   </details>
 </section>
+<section data-lesson="panels" hidden>
+  <h2 tabindex="-1">Can the wrong model look easier to fit?</h2>
+  <p>In a simulated study of 24 people, a scheduled test has a 10% chance of being missed. Every seventh person has no tests at all. We know what happened in the simulation. When fitting the model we see only the starting states and test records.</p>
+  <p>Each sweep attempts six path updates, choosing a person at random each time, and then updates the rates. A <strong>forward</strong> proposal uses the person’s exposure. A <strong>conditional</strong> proposal also uses tests and the effects on others when drawing a path. Both account for all this evidence in the fit.</p>
+  <p><strong>Try this.</strong> Compare the contact rate with the number of episodes. Then select “Stages, size and duration” to see what happened with 96 people.</p>
+  <div class="pg-lab" data-activity="panels"></div>
+  <details>
+    <summary>What did each chain have to do?</summary>
+    <p>We checked each quantity separately. The four chains had to agree reasonably well. We required R̂, a comparison of differences within and between chains, to be at most 1.01. We also required at least 400 effective draws, the amount of information in roughly 400 independent draws, in the main part of the distribution and in the tails. We skipped the tail check for yes-or-no answers.</p>
+    <p>We compared schedules over limited runs. Allowances varied with study size and seed. Passing these checks says little about whether the assumed test sensitivity, contact pattern or duration of infection is realistic. Check the study design and vary poorly known assumptions.</p>
+    <p>Unless specified, visits were three days apart for 18 days and sensitivity was 94%. A person infectious for four days on average made 2.4 potentially infectious contacts on average. Recovery restored susceptibility. Columns use outbreak seeds 815301, 915301, 1015301 and 1115301. <a href="https://github.com/jangevaare/Pathogen.jl/pull/63">Study design and limitations</a>.</p>
+  </details>
+</section>
 <footer>
   <p>Use the lesson menu or left and right arrow keys to navigate. Animations start on request. Press Escape to pause.</p>
   <details><summary>Reproduce these figures and read further</summary>

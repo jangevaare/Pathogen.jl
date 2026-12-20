@@ -11,6 +11,7 @@ include("../docs/examples/phylo/slice_risk.jl")
 include("../docs/examples/dates-and-parents/two_sources.jl")
 include("../docs/examples/dates-and-parents/reconstruct.jl")
 include("../docs/examples/plans/questions.jl")
+include("../docs/examples/plans/panels.jl")
 include("../docs/examples/households/pairs.jl")
 include("../docs/examples/contacts/weights.jl")
 include("../docs/examples/reproduction/uncertain.jl")
@@ -77,6 +78,21 @@ function check_examples()
     panel = posterior_estimates(pairs_fit, sampling_plan(pairs_fit, questions...))
     @assert 0 < panel.estimate[2] <= panel.estimate[1] < 1
     @assert ismissing(panel.estimate[3]) == iszero(panel.occurrence[3])
+
+    records = PanelStudy.panel(n=8, days=3).records
+    for strategy in (:forward, :conditional)
+        fit = PanelStudy.initialize(records)
+        moves = PanelStudy.schedule(fit, strategy)
+        rng = StableRNG(8203)
+        iterate!(rng, fit, 1; moves, save_every=0)
+        iterate!(rng, fit, 12; moves)
+        x = PanelStudy.series(fit)
+        @assert size(x.ever) == (12,4)
+        @assert vec(x.ever) == history_draws(fit,7).acquired
+        @assert vec(x.episodes) == sum(history_draws(fit,i).episodes for i in 1:8)
+        @assert vec(x.prevalence) == sum(history_draws(fit,i).infectious for i in 1:8) ./ 8
+        @assert length(PanelStudy.diagnostics(fit).estimate) == 5
+    end
 
     @assert ContactMeasures.exact() ≈ 0.48109274229872107
     sensors, rates = ContactMeasures.fit_rates(; draws=3)

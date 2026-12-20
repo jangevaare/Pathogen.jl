@@ -1423,9 +1423,89 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     }
     animateCursor(root,draw,120)
   }
+  function panels(root){
+    // One letter per simulated outbreak, in seed order. The five groups
+    // follow the five questions below. See the comparison at revision 770e6b4.
+    const questions=["Any infection for person 7","Outside rate","Contact rate",
+                     "Infectious fraction at the end","Number of episodes"]
+    const runs={
+      "slow": "bbbb bbbb bbbb bccc ccbc",
+      "fast": "bbbb bbbb c--c cccc ----",
+      "prevalent": "bbbb bbbb ---- c--- ----",
+      "introductions": "bfbb bbbb c--- c-cc ----",
+      "fewer": "bbbb bbbb ---- f-b- ----",
+      "less_sensitive": "bbfb bbbb c--- ---- ----",
+      "overstated": "bbbb bbbb cccc c-cc c---",
+      "sparse": "bbbf bbbb ---- ---- ----",
+      "household": "bccb bcbc ---c c--c ----",
+      "omitted": "bbbb bbbb c--c cc-c c--c",
+      "latent": "bbbf bcbb c-b- ccbc c---",
+      "longer": "bcbb c-cc ---- cc-c ----",
+      "larger": "f- cc -- -c --"
+    }
+    const conditions={
+      slow:"0.85 attempts per case", fast:"2.4 attempts per case",
+      prevalent:"Half infectious at entry", introductions:"More introductions",
+      fewer:"9 days, 94% sensitive", less_sensitive:"3 days, 70% sensitive",
+      overstated:"3 days, 70% fitted as 99%", sparse:"9 days, 70% sensitive",
+      household:"Household effect included",omitted:"Household effect ignored",
+      latent:"24 people, 18 days",longer:"24 people, 36 days",larger:"96 people, 18 days"
+    }
+    const groups=[
+      ["Tests and visits",["fast","fewer","less_sensitive","overstated","sparse"],
+        "The same simulated infections are viewed through different visit schedules and test sensitivities. The two fits with three-day gaps and 70% test sensitivity use identical test records. In one fit we wrongly assume 99% sensitivity."],
+      ["Spread and entry",["slow","fast","prevalent","introductions"],
+        "The first two rows vary the average number of potentially infectious contacts per case. Contacts can repeat. In the last two rows we keep the average at 2.4, then change either the number already infectious from 2 to 12 out of 24 or the outside rate from 0.008 to 0.04 per day."],
+      ["Household exposure",["household","omitted"],
+        "In both fits we used the same tests. In the simulation, 70% of contacts were reserved for three housemates. The second fit gives all pairs the same weight."],
+      ["Stages, size and duration",["latent","longer","larger"],
+        "People pass through a latent period before they become infectious. Protection wanes after recovery. We lengthen observation or increase the roster. We allowed extra computing time for the two simulations with 96 people."],
+      ["All 50 comparisons",Object.keys(runs),
+        "The final three rows include a latent period and waning protection. Some other rows share the same outbreak and some use intentionally wrong assumptions. Treat the counts as a description of these runs."]
+    ]
+    const symbols={
+      b:["B","teal","Both"],f:["F","blue","Forward only"],
+      c:["C","purple","Conditional only"],"-":["×","rust","Neither"]
+    }
+    const badge=code=>{
+      if(!code)return '<span role="img" aria-label="No run" title="No run">·</span>'
+      const [letter,colour,label]=symbols[code]
+      return '<span class="pg-outcome" role="img" aria-label="'+label+'" title="'+label+
+             '" style="color:var(--'+colour+')">'+letter+'</span>'
+    }
+    root.innerHTML=title("Four chains per method","Which fits cleared the checks?")+
+      '<div class="pg-form">'+select("What varies?","group",groups.map(([name],i)=>[i,name]))+
+      select("What do you want to estimate?","question",questions.map((name,i)=>[i,name,i===2]))+'</div>'+
+      wrap("scenario","pg-small")+legend(Object.values(symbols))+
+      '<div class="pg-comparisons" data-part="rows"></div>'+
+      '<div class="pg-stage" data-part="counts" role="status"></div>'+
+      '<p class="pg-small">Each column is a simulation seed. A dot means no run. Crosses mark comparisons where both schedules need further checks. Clearing a check cannot establish that the model fits the observations.</p>'
+    function draw(){
+      const group=+val(root,"group"),q=+val(root,"question")
+      const [,cases,hint]=groups[group]
+      const codes=cases.map(c=>runs[c].split(" ")[q])
+      const pooled=codes.join("")
+      const count=k=>Array.from(pooled).filter(x=>k.includes(x)).length
+      const rows=cases.map((c,i)=>{
+        const label=group===0&&c==="fast"?"3 days, 94% sensitive":conditions[c]
+        return [label,...range(0,3).map(k=>badge(codes[i][k]))]
+      })
+      set(root,"scenario",hint)
+      set(root,"rows",table(questions[q],["Setting","1","2","3","4"],rows))
+      let s='<b>Forward</b> passed in '+count("bf")+' of '+pooled.length+' runs. '+
+        '<b>Conditional</b> passed in '+count("bc")+' of '+pooled.length+'.'
+      if(group===0&&q===2)s+=" The conditional sampler passed in one of four runs at the correct 70% sensitivity and in all four under the wrong assumption."
+      if(group===3&&q===2)s+=" Neither schedule passed for the contact rate in either 96-person comparison."
+      if(group===4&&q===4)s+=" Both cleared the check in just one comparison."
+      set(root,"counts",s)
+    }
+    el(root,"group").onchange=draw
+    el(root,"question").onchange=draw
+    draw()
+  }
 
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")

@@ -208,3 +208,16 @@ html.theme--documenter-dark #documenter-page .hljs-literal {color:#95d39b}
   display:inline-block; min-height:1.65rem; margin-top:.35em;
   text-decoration:underline; text-underline-offset:.16em; font-size:.9em;
 }
+
+/* Give the four simulated outbreaks fixed columns. Allow the labels
+   to wrap when the table is viewed on a phone or at high zoom. */
+.pg-comparisons .pg-table table {table-layout:fixed; min-width:15.8em}
+.pg-comparisons .pg-table th[scope="row"] {overflow-wrap:anywhere; white-space:normal}
+.pg-comparisons .pg-table th[scope="col"]:not(:first-child) {width:12%}
+.pg-comparisons .pg-table :is(td,th[scope="col"]:not(:first-child)) {
+  padding:.2em 0; text-align:center;
+}
+.pg-comparisons .pg-outcome {
+  display:inline-block; width:1.85em; line-height:1.85em; text-align:center;
+  font-weight:740; border-radius:4px; background:var(--paper);
+}

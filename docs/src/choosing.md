@@ -283,6 +283,32 @@ calculation. All candidates use the same schedule of visits. See
 short run, the pilot may be unable to rank the options. Check for
 agreement in longer independent runs.
 
+To try the schedule used in the longer comparison below, take the path
+update and the rate update from a plan. Repeat the path update six
+times per sweep. In this example all the histories can change. Each
+attempt picks one person independently, so the same person may be
+selected more than once.
+
+```julia
+using Pathogen, StableRNGs
+fit = PanelStudy.initialize(x.records)
+moves = PanelStudy.schedule(fit, :conditional)
+rng = StableRNG(825303)
+iterate!(rng, fit, 100; moves, save_every=0)
+iterate!(rng, fit, 500; moves)
+display(move_diagnostics(fit))
+display(PanelStudy.diagnostics(fit))
+```
+
+Use a fresh fit and `PanelStudy.schedule(fit, :forward)` to compare with forward
+replacement. These short runs only check execution. Warmup was never
+saved, so the helper drops only the initial state. Use
+`PanelStudy.series(fit).contact` to get a matrix of the contact rate
+with one column per chain. A flat series leaves the diagnostics
+undefined. The tail statistic is also omitted for the binary indicator
+of infection. [Read the diagnostic columns](diagnostics.md) before
+choosing a longer run.
+
 ### Change one assumption
 
 | Try this inside `PanelStudy.panel(...)` | What you are asking |
@@ -329,6 +355,22 @@ For the yes-or-no outcome we checked R̂ and bulk effective draws.
 | Contact rate | 5 | 17 | 5 |
 | Fraction infectious at the end | 4 | 29 | 3 |
 | Number of new infection episodes | 1 | 8 | 1 |
+
+Look at the individual settings below. Each column uses a different
+random seed to generate an outbreak. Rows in a column can share the
+same data. Begin with the two three-day schedules where the true test
+sensitivity was 70%. Compare the runs that used the correct value
+with the runs that assumed a sensitivity of 99%.
+
+```@raw html
+<div class="pg-lab" data-activity="panels"></div>
+```
+
+**The wrong sensitivity looked easier to fit.** In this small comparison,
+the conditional sampler passed the contact-rate check more often when we
+assumed 99% sensitivity. The same observations were used in both fits.
+The checks measure the quality of the calculation for the assumed model.
+Choose test properties from evidence about the test.
 
 In all 41 comparisons where both schedules cleared the check for
 person 7, the forward schedule gave more effective draws per second

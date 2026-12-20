@@ -1,6 +1,7 @@
 module PanelStudy
 
-using Pathogen, StableRNGs
+using Pathogen, StableRNGs, Statistics
+import MCMCDiagnosticTools as Diagnostics
 
 # Each source shares a fraction of its contacts among three housemates.
 # The remaining contacts are spread across everyone else.
@@ -64,6 +65,57 @@ function compare(records; seed=815404, warmup=100, sweeps=500)
     pilot = tune_sampler(StableRNG(seed), fit, q...; warmup, sweeps,
                          strategies=(:forward,:conditional))
     (; fit,pilot)
+end
+
+# Six independently chosen paths per rate update for this panel.
+function schedule(fit, strategy)
+    q = (InferenceQuestion(:parameter,:beta), InferenceQuestion(:ever,7))
+    plan = sampling_plan(fit, q...; strategy)
+    @assert length(plan.moves) == 2
+    path, rates = plan.moves
+    @assert path isa Union{ConditionalPath,ResamplePath} && rates isa RateGibbs
+    (ntuple(_ -> path, 6)..., rates)
+end
+
+# Warmup was unrecorded. Row one in each chain is its starting history.
+function series(fit)
+    chains = fit.markov_chains
+    sweeps = first(chains).saved_sweeps
+    all(c -> c.saved_sweeps == sweeps, chains) || error("Match saved sweeps across chains")
+    array() = zeros(length(sweeps)-1, length(chains))
+    x = (ever=array(), outside=array(), contact=array(), prevalence=array(), episodes=array())
+    for (j,chain) in enumerate(chains), k in axes(x.ever,1)
+        draw = chain.draws[k+1]
+        h = draw.history
+        people = eachindex(h.initial)
+        x.ever[k,j] = any(e -> e.individual == 7, acquisitions(h))
+        x.outside[k,j] = draw.parameters.outside
+        x.contact[k,j] = draw.parameters.beta
+        x.prevalence[k,j] = count(i -> state_at(h,i,last(h.window)) == :I, people)/length(people)
+        x.episodes[k,j] = count(_ -> true, acquisitions(h))
+    end
+    x
+end
+
+function diagnostics(fit)
+    rows = DataFrame()
+    for (key,x) in pairs(series(fit))
+        n = size(x,1)
+        n >= 10 || error("Save at least ten draws per chain to calculate diagnostics")
+        lag = min(2500, n ÷ 2 - 1)
+        binary = key == :ever
+        if maximum(x) - minimum(x) <= 5e-14 * max(1, abs(mean(x)))
+            rhat = bulk = tail = se = NaN
+        else
+            d = Diagnostics.ess_rhat(x; kind=binary ? :bulk : :rank, maxlag=lag)
+            rhat, bulk = d.rhat, d.ess
+            tail = binary ? NaN : Diagnostics.ess(x; kind=:tail, maxlag=lag)
+            se = Diagnostics.mcse(x; kind=mean, maxlag=lag)
+        end
+        passed = rhat <= 1.01 && bulk >= 400 && (binary || tail >= 400)
+        push!(rows, (; quantity=key, estimate=mean(x), mcse=se, rhat, bulk, tail, passed); cols=:union)
+    end
+    rows
 end
 
 end
