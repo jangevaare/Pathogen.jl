@@ -400,7 +400,7 @@ end
 
 function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, until,
                           regularization, progress=false, channel=nothing, monitor=nothing,
-                          automatic=false)
+                          automatic=false, path_attempts=1)
   problem = _with_rate_cache(original)
   work = LikelihoodWorkspace(problem.model)
   steps = map(enumerate(moves)) do pair
@@ -412,7 +412,13 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
     state = mc.current
     for (i,proposal) in enumerate(steps)
       step = _history_step(mc,problem,proposal,i,state.history,limit)
-      state = _apply_step(rng, step, problem, state, work, interval)
+      # Keep one proposal slot, tuning index and diagnostic counter even
+      # for a large roster. Each draw conditions on the last complete state.
+      move = step.move
+      random_path = move isa ResamplePath || (move isa ConditionalPath && move.individual == 0)
+      for _ in 1:(random_path ? path_attempts : 1)
+        state = _apply_step(rng, step, problem, state, work, interval)
+      end
     end
     # Limit rounding drift from local differences. Use the absolute sweep
     # so splitting a run never changes its numerical path. On a fully
@@ -477,7 +483,7 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, dist
                            progress::Bool=false,
                            save_every::Integer=1, adapt_cov::Int=100, adapt_until::Int=0,
                            regularization::Real=1e-6, split_parameters::Bool=false,
-                           _automatic::Bool=false, _recorder=nothing)
+                           _automatic::Bool=false, _path_attempts::Int=1, _recorder=nothing)
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
   n >= 0 || throw(ArgumentError("Negative number of sweeps"))
   adapt_cov >= 0 && adapt_until >= 0 || throw(ArgumentError("Invalid adaptation interval or cutoff"))
@@ -488,7 +494,7 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, dist
   steps = moves === nothing ? _default_moves(problem, risk_update, split_parameters) : moves
   return _advance_chains!(rng, fit, n, distributed, progress, _recorder) do stream, mc, show, channel, monitor
     _history_sweeps!(stream, mc, problem, n, steps, save_every, adapt_cov, adapt_until,
-                     Float64(regularization), show, channel, monitor, _automatic)
+                     Float64(regularization), show, channel, monitor, _automatic, _path_attempts)
   end
 end
 

@@ -101,6 +101,23 @@ Inspect `pilot.timing.expected_unattempted_fraction`, the actual number of
 changes and the precision of all important answers. See
 [choosing moves](operators.md) for manual schedules.
 
+For a fixed follow-up window with hidden paths, set `path_attempts=6`
+in `sampling_plan` to try six path updates before the other moves in each
+sweep. Or compare one and six with the same questions.
+
+```julia
+choices = tune_sampler(rng, fit, questions...; path_attempts=(1, 6))
+display(choices.timing)
+display(choices.plan.path_attempts)
+```
+
+Each attempt selects one hidden person uniformly, with replacement.
+Here only person 1 has a hidden history, so every attempt selects them.
+More attempts cost more per sweep. They can help when a costly rate
+update keeps using nearly the same collection of histories.
+Check both rate and status estimates. Use the whole plan in
+`iterate!(fit, n, choices.plan)` so the count takes effect.
+
 ### How many dates change together?
 
 A one-pass fit conditions on a known list of cases. A random walk proposes
@@ -148,7 +165,7 @@ clock. Inspect these separately.
 
 ## Limit memory in longer runs
 
-After warmup, use `rows = question_draws!(rng, fit, 1000, pilot.plan)`
+After warmup, use `rows = question_draws!(fit, 1000, pilot.plan)`
 to advance your chains and keep just the requested answers. The rows
 contain the chain and sweep numbers. The model retains its restart
 state and any histories saved before this call. You can repeat the

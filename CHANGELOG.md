@@ -29,7 +29,8 @@
   Check any saved draw against full replay. Keep separate score components,
   adaptation and move diagnostics, and use `save_every` to limit storage.
 - Use `InferenceQuestion` and `sampling_plan` to select compatible moves and
-  estimates. Compare schedules on separate pilot chains with `tune_sampler`.
+  estimates. Compare schedules on separate pilot chains with `tune_sampler`,
+  including how many random path attempts to make per rate update.
   Use `question_draws!` to record numeric answers without storing every history.
   Integrate over a person's possible paths with `conditional_status` when
   the model and observation process allow it.
