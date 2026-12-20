@@ -1868,7 +1868,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
           s.hidden=current!==i
           if(!s.hidden) all(s,".pg-lab").forEach(mount)
         })
-        set(reader,"position",(current+1)+" of "+lessons.length+" · "+name(current))
+        set(reader,"position","Lesson "+(current+1)+" of "+lessons.length+" · "+lessons[current].dataset.topic)
         document.title=name(current)+" | Pathogen.jl"
       }
       window.addEventListener("hashchange",()=>{

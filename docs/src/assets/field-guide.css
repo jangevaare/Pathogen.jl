@@ -143,6 +143,10 @@ body.pg-reader {margin:0; background:var(--paper)}
 .pg-reader code {overflow-wrap:anywhere}
 .pg-reader footer {font-size:.9rem; color:var(--muted); margin:1.5rem auto; border-top:1px solid var(--rule)}
 .pg-reader .pg-lab {margin-top:1rem}
+.pg-reader .pg-routes {margin-top:.85rem}
+.pg-reader .pg-routes summary {font-weight:650}
+.pg-reader .pg-routes ul {padding-left:1.35em; max-width:72ch}
+.pg-reader .pg-routes li {margin:.4em 0}
 .pg-reader h1 {font-size:clamp(1.75rem,3.8vw,2.9rem); font-weight:730; letter-spacing:-.04em; line-height:1.13; margin:.45em 0}
 .pg-reader .pg-lede {color:var(--muted); max-width:65ch; font-size:1.13rem; margin:0}
 .pg-reader .pg-nav {border-top:1px solid var(--rule); border-bottom:1px solid var(--rule); padding:.8rem 0; margin-top:1.3rem}
