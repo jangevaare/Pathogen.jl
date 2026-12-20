@@ -109,6 +109,26 @@ end
   @test updated.parameters.x ≈ rand(StableRNG(39),Gamma(2.,1/4))
   @test !Pathogen._profile_fits(Pathogen._rate_basis(prob.model),typemax(Int))
 end
+@testset "Keep brief exposure when the first infection moves near entry" begin
+  g = DiseaseGraph(SI)
+  window, initial = (0.,1.), [:S]
+  m = EpidemicModel(ILM,g,Population(DataFrame(id=[1])),initial,window,
+                    (infection=RateFormula(:rate),))
+  path(t) = History(g,initial,window,[Event(1,1,:infection,t)])
+  p = (rate=1.,)
+  near = 2.0^(-55)
+  old = Pathogen._build_profile(nothing,m,path(0.75),p)
+  current = Pathogen._build_profile(old,m,path(near),p)
+  # Subtracting the change from 0.75 gives zero in Float64.
+  # A large trial rate makes that lost waiting time visible.
+  @test current.edits == 0
+  @test current.statistics.exposure[1] == near
+  q = (rate=1/near,)
+  @test current.plan(q) ≈ log(q.rate)-1
+  @test current.plan(q) ≈ replay(m,path(near),q).epidemic
+  @test old.plan(p) == -0.75
+end
+
 @testset "Interior edits preserve the conditioning on the first jump" begin
   g, initial, window = DiseaseGraph(:SIS), [:I,:S,:S], (0., 9.)
   pop = Population(DataFrame(id=1:3))
