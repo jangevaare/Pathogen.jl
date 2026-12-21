@@ -157,10 +157,12 @@ function _course_schedule(fit::MCMC{S,M}, mc, moves) where {S,M}
   for move in moves
     move isa WithSources && M !== ILM &&
       throw(ArgumentError("WithSources needs a conventional ILM"))
-    (move isa Union{LinkedShift,ReverseTransmission,SubtreeMove,ResampleSources} ||
+    (move isa Union{LinkedShift,ReverseTransmission,SubtreeMove,ResampleSources,JointIntroductions} ||
      move isa PairTimeMove && move.linked) && M === ILM &&
       throw(ArgumentError("This move needs retained links or WithSources"))
     inner = move isa WithSources ? move.move : move
+    inner isa ClockShift && M !== PhyloILM &&
+      throw(ArgumentError("ClockShift needs a PhyloILM with an estimated clock"))
     inner isa SIRTimeGibbs &&
       throw(ArgumentError("Use SIRTimeGibbs in place of the time standard deviation on a one-pass SIR fit"))
     inner isa Union{ResamplePath,ConditionalPath,UpdateParameters,RateScale,RateGibbs} &&
@@ -189,11 +191,12 @@ function _apply_course_moves(rng, mc::MarkovChain{S,M}, result, schedule) where 
   links = M === ILM ? nothing : _episode_links(h, getfield(draw, :sources))
   state = HistoryDraw(h, draw.parameters, links, draw.score)
   for step in schedule.steps
+    previous = state.parameters
     state = _apply_step(rng, step, problem, state, schedule.work, 0)
+    state.parameters === previous || step.move isa ClockShift ||
+      throw(ArgumentError("Only ClockShift may update one-pass parameters in extra_moves"))
   end
-  state.parameters === draw.parameters ||
-    throw(ArgumentError("Additional one-pass moves must leave the parameters fixed"))
-  state.history === h && state.sources == links && return result
+  state.history === h && state.parameters === draw.parameters && state.sources == links && return result
   _same_marks(h, state.history) || throw(ArgumentError("One-pass moves must preserve the case set"))
   # Restore the conditional probabilities used by the next compact
   # transition. Retiming can change the weights even for fixed links.
