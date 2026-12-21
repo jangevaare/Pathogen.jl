@@ -210,10 +210,14 @@ the clock, dates, directions of transmission and genetic log likelihood
 across chains. See [the worked phylogenetic analysis](../examples/phylo/phylo.ipynb)
 and [sampling strategies](choosing.md).
 
- For a fixed clock, use
+For a fixed clock, use
 `GeneticData(JC69(0.3), samples)` and omit the clock parameter and prior.
 A substitution callback receives the same named tuple as the hazards
-and can return `nothing` for unsupported parameters.
+and can return `nothing` for unsupported parameters. For example, use
+`p -> p.λ > 0 ? JC69(p.λ) : nothing` if a proposal can cross zero.
+Choose a prior on positive rates. A one-pass fit gives an invalid
+built-in rate zero probability even if its prior extends below zero.
+This check still applies at zero sequence weight.
 
 For a single history, `source_probabilities(model, h, p; sources=links)`
 conditions on all other parents in each row. `ResampleSources()` selects
