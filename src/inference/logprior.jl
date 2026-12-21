@@ -46,6 +46,7 @@ end
 function logprior(
   sm::NucleicAcidSubstitutionModel,
   sm_priors::Vector{UnivariateDistribution})
+  _supported_substitution(sm) || return -Inf
   lprior = 0.0
   for i in zip([getproperty(sm, θ) for θ in [propertynames(sm)...]], sm_priors)
     lprior += _prior_logpdf(i[2], i[1])

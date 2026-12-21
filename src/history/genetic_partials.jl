@@ -55,9 +55,9 @@ end
 
 # Restrict model identity to immutable values supplied by SubstitutionModels.
 # Custom models can have mutable fields or depend on other state.
-_builtin_substitution(model) =
-  model isa Union{JC69,K80,F81,F84,HKY85,TN93,GTR} &&
-  parentmodule(typeof(model)) === PhyloModels.SubstitutionModels
+_builtin_family(T) = T <: Union{JC69,K80,F81,F84,HKY85,TN93,GTR} &&
+                     parentmodule(T) === PhyloModels.SubstitutionModels
+_builtin_substitution(model) = _builtin_family(typeof(model))
 _cacheable_substitution(model) = _builtin_substitution(model) && isbitstype(typeof(model))
 
 # Retain at most one key per distinct pattern in the current block.

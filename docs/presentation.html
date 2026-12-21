@@ -24,7 +24,7 @@
       <li><strong>We tested people intermittently.</strong> Compare <a href="#tests">one test</a>, <a href="#neighbours">another person’s infection</a> and <a href="#duration">the time between tests</a>.</li>
       <li><strong>We are tracing a cluster.</strong> Try a <a href="#histories">different transmission</a>. See what <a href="#contacts">contact records</a> or <a href="#genetics">sequence data</a> add. Trace <a href="#lineage">three samples from one person</a>.</li>
       <li><strong>We have counts and dates.</strong> Check <a href="#households">household totals</a>, <a href="#notifications">introductions</a>, <a href="#reproduction">reproduction over time</a> and <a href="#voyages">reporting thresholds</a>.</li>
-      <li><strong>We need to choose a sampler.</strong> Use the <a href="#plans">planner</a>, compare <a href="#panels">different studies</a> and read <a href="#traces">four chain traces</a>.</li>
+      <li><strong>We need to choose a sampler.</strong> Use the <a href="#plans">planner</a>, compare <a href="#panels">different studies</a> and read <a href="#traces">four chain traces</a>. Check <a href="#introductions">how many introductions</a> they support.</li>
     </ul>
   </details>
 </header>
@@ -287,6 +287,16 @@
   <details><summary>Why does the chance change so much?</summary>
     <p>Under equal odds, allocating 78 reports is like drawing 78 names without replacement. The smaller crew group has a more variable proportion. It is more likely to reach 3% by chance. At that threshold a voyage with 78 reports qualifies if at most 49 of the reports are from passengers or at least 68 are.</p>
     <p>This example isolates the threshold. The actual <a href="https://www.cdc.gov/vessel-sanitation/cruise-ship-outbreaks/index.html">posting criteria</a> include jurisdiction and possible exceptions. The reports describe gastrointestinal illness. They cannot reveal all infections, who transmitted to whom or the risk over all voyages.</p>
+  </details>
+</section>
+<section data-lesson="introductions" id="introductions" data-topic="Comparing chains">
+  <h2 tabindex="-1">Could two introductions be hiding in an average?</h2>
+  <p>A acquired infection outside the study group. B and C could each have acquired infection from A or from outside. Each column is a possible transmission history for these three people. Read the two sources down the column and count A as one introduction.</p>
+  <p><strong>Try this.</strong> Play the illustration to change which two sources occur together in the second chain. Follow the introduction counts. How much can change while the individual probabilities stay the same?</p>
+  <div class="pg-lab" data-activity="overlap"></div>
+  <details><summary>What does overlap measure?</summary>
+    <p>For each possible introduction count, take the smaller of the two fractions. Add those fractions. The answer runs from zero when there are no counts in common to one when the two distributions agree exactly.</p>
+    <p>These are constructed examples. In a fit, use <code>transmission_diagnostics(fit)</code> on the saved networks. A small overlap can reveal competing explanations. A large one can also arise if all chains are stuck in the same explanation. Check dates, the clock and individual links as well.</p>
   </details>
 </section>
 <section data-lesson="origins" id="origins" data-topic="Joint proposals">

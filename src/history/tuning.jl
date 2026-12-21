@@ -48,7 +48,9 @@ function _freeze_steps(problem::InferenceProblem,plan,steps,chains)
   # positive definite matrices once, independently of retained sampling.
   return ntuple(length(steps)) do j
     move = steps[j]
-    if move isa UpdateParameters && move.covariance !== nothing
+    # A manual schedule can retain a parameter step after the user
+    # fixes all its parameters. Such a step has no covariance to freeze.
+    if move isa UpdateParameters && haskey(first(chains).tuning, j)
       cov = copy(first(chains).tuning[j].covariance)
       for i in 2:length(chains)
         cov .+= chains[i].tuning[j].covariance
@@ -76,7 +78,7 @@ end
 function _pilot_sweep!(rng,mc,problem::InferenceProblem,n,plan,moves,adapt,monitor)
   interval = adapt ? max(1,div(n,3)) : 0
   return _history_sweeps!(rng,mc,problem,n,moves,0,interval,adapt ? n : 0,
-                          1.e-6,false,nothing,monitor,true,plan.path_attempts)
+                          1.e-6,false,nothing,monitor,plan.strategy !== :manual,plan.path_attempts)
 end
 
 function _pilot_sweep!(rng,mc,fit::MCMC,n,plan,moves,adapt,monitor)

@@ -13,6 +13,7 @@ Pathogen.question_draws
 Pathogen.question_draws!
 Pathogen.posterior_estimates
 Pathogen.move_diagnostics
+Pathogen.transmission_diagnostics
 ```
 
 ## Transmission over time

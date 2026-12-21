@@ -152,33 +152,39 @@ function _report_windows(fit, events::Events{S}) where S
   return span, windows
 end
 
-function _course_schedule(fit::MCMC{S,M}, mc, moves) where {S,M}
-  isempty(moves) && return nothing
-  for move in moves
-    move isa WithSources && M !== ILM &&
-      throw(ArgumentError("WithSources needs a conventional ILM"))
-    (move isa Union{LinkedShift,ReverseTransmission,SubtreeMove,ResampleSources} ||
-     move isa PairTimeMove && move.linked) && M === ILM &&
-      throw(ArgumentError("This move needs retained links or WithSources"))
-    inner = move isa WithSources ? move.move : move
-    inner isa SIRTimeGibbs &&
-      throw(ArgumentError("Use SIRTimeGibbs in place of the time standard deviation on a one-pass SIR fit"))
-    inner isa Union{ResamplePath,ConditionalPath,UpdateParameters,RateScale,RateGibbs} &&
-      throw(ArgumentError("Use extra_moves for dates and sources only. One-pass reports fix the case set."))
-  end
+function _course_problem(fit, mc)
   events = getfield(mc.current, :history)
   span, windows = _report_windows(fit, events)
   h = History(events, span)
   # Read the current clock at every proposal, including after a split
   # parameter transition. The sampling dates remain the report dates.
   model = _course_model(fit, h, (substitution=p -> p.substitution,))
-  problem = InferenceProblem(model, fit.problem, nothing,
+  return InferenceProblem(model, fit.problem, nothing,
     mc.current.parameters, fit.problem, collect(eachindex(h.initial)), typemax(Int),
     windows, (), nothing)
+end
+
+function _course_schedule(fit::MCMC{S,M}, mc, moves) where {S,M}
+  isempty(moves) && return nothing
+  for move in moves
+    move isa WithSources && M !== ILM &&
+      throw(ArgumentError("WithSources needs a conventional ILM"))
+    (move isa Union{LinkedShift,ReverseTransmission,SubtreeMove,ResampleSources,JointIntroductions} ||
+     move isa PairTimeMove && move.linked) && M === ILM &&
+      throw(ArgumentError("This move needs retained links or WithSources"))
+    inner = move isa WithSources ? move.move : move
+    inner isa ClockShift && M !== PhyloILM &&
+      throw(ArgumentError("ClockShift needs a PhyloILM with an estimated clock"))
+    inner isa SIRTimeGibbs &&
+      throw(ArgumentError("Use SIRTimeGibbs in place of the time standard deviation on a one-pass SIR fit"))
+    inner isa Union{ResamplePath,ConditionalPath,UpdateParameters,RateScale,RateGibbs} &&
+      throw(ArgumentError("Use extra_moves for dates and sources only. One-pass reports fix the case set."))
+  end
+  problem = _course_problem(fit, mc)
   steps = map(enumerate(moves)) do item
     _prepare_move(mc, problem, last(item), first(item))
   end
-  return (problem=problem, steps=steps, work=LikelihoodWorkspace(model))
+  return (problem=problem, steps=steps, work=LikelihoodWorkspace(problem.model))
 end
 
 function _apply_course_moves(rng, mc::MarkovChain{S,M}, result, schedule) where {S,M}
@@ -189,11 +195,12 @@ function _apply_course_moves(rng, mc::MarkovChain{S,M}, result, schedule) where 
   links = M === ILM ? nothing : _episode_links(h, getfield(draw, :sources))
   state = HistoryDraw(h, draw.parameters, links, draw.score)
   for step in schedule.steps
+    previous = state.parameters
     state = _apply_step(rng, step, problem, state, schedule.work, 0)
+    state.parameters === previous || step.move isa ClockShift ||
+      throw(ArgumentError("Only ClockShift may update one-pass parameters in extra_moves"))
   end
-  state.parameters === draw.parameters ||
-    throw(ArgumentError("Additional one-pass moves must leave the parameters fixed"))
-  state.history === h && state.sources == links && return result
+  state.history === h && state.parameters === draw.parameters && state.sources == links && return result
   _same_marks(h, state.history) || throw(ArgumentError("One-pass moves must preserve the case set"))
   # Restore the conditional probabilities used by the next compact
   # transition. Retiming can change the weights even for fixed links.

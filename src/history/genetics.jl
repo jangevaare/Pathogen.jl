@@ -291,12 +291,28 @@ function _checked_genealogy(h, links, samples, root)
   return result
 end
 
-_substitution(model::NASM, p) = model
+# A Gaussian step can leave the model's support even when its prior
+# density is positive. The built-in models have positive rates and,
+# except for JC69 and K80, end with four stationary base frequencies.
+function _supported_substitution(family, values)
+  all(x -> 0 < x < Inf, values) || return false
+  family <: Union{JC69,K80} && return true
+  length(values) >= 4 || throw(ArgumentError("Include all four base frequencies"))
+  return sum([values[end-i] for i in 3:-1:0]) == 1.
+end
+
+function _supported_substitution(model)
+  _builtin_substitution(model) || return true
+  values = ntuple(i -> getfield(model, i), fieldcount(typeof(model)))
+  return _supported_substitution(typeof(model), values)
+end
+
+_substitution(model::NASM, p) = _supported_substitution(model) ? model : nothing
 function _substitution(f, p)
   model = f(p)
   model isa NASM || model === nothing ||
     throw(ArgumentError("The substitution callback must return a nucleotide model or nothing"))
-  return model
+  return _supported_substitution(model) ? model : nothing
 end
 
 function _leaf_sequences(part, sequences::Dict{Int,T}) where T
@@ -474,7 +490,7 @@ end
 
 function _course_genetic_score!(cache, part, model, sequences)
   _start_genetic_proposal!(cache)
-  part === nothing && return -Inf
+  (part === nothing || !_supported_substitution(model)) && return -Inf
   return _forest_genetic_score((part,), model, sequences, cache)
 end
 
@@ -566,7 +582,8 @@ observe(sim::Simulation{DiseaseGraph}, samples::AbstractVector{SequenceSample}; 
 
 # At fixed dates and parameters, all other source probabilities cancel
 # between candidate parents. The genetic score need not factor by child.
-function _genetic_source_logs(m, h, p, links, child, logs, cache=nothing)
+function _genetic_source_logs(m, h, p, links, child, logs, cache=nothing,
+                              target=GeneticTarget())
   proposed = copy(links)
   index = findfirst(l -> l.child == child, links)
   index === nothing && throw(ArgumentError("Missing source for $child"))
@@ -579,7 +596,7 @@ function _genetic_source_logs(m, h, p, links, child, logs, cache=nothing)
   for (k, (source, weight)) in enumerate(logs)
     proposed[index] = Transmission(child, source)
     score = _genetic_score(m, h, p, proposed, cache)
-    terms[k] = _SourceLog(source, weight + score)
+    terms[k] = _SourceLog(source, weight + _sequence_term(target, score))
     private && _finish_genetic_proposal!(cache,isfinite(score))
   end
   peak = maximum(last, terms)
@@ -617,12 +634,10 @@ function source_probabilities(m::EpidemicModel{PhyloILM}, h::History, p=NamedTup
   return probabilities
 end
 
-# Random-scan Gibbs. The uniform choice of child is independent of the
-# parent assignments. Redraw a single parent and keep every other edge.
-function _resample_parent(rng, m, draw, cache=nothing)
-  isempty(draw.sources) && return draw
+# Selection must be independent of the current parent assignments.
+# Hold every other edge fixed when evaluating the conditional weights.
+function _resample_parent(rng, m, draw, cache, target, k)
   h, p = draw.history, draw.parameters
-  k = rand(rng, eachindex(draw.sources))
   child = draw.sources[k].child
   i = child.individual
   ordinal = 0
@@ -634,9 +649,10 @@ function _resample_parent(rng, m, draw, cache=nothing)
   links = copy(draw.sources)
   _each_source(m, h, p, request) do episode, logs
     length(logs) == 1 && return true
-    terms = _genetic_source_logs(m, h, p, links, episode, logs, cache)
-    index = sample(rng, eachindex(terms), Weights([exp(last(term)) for term in terms]))
-    links[k] = Transmission(episode, first(terms[index]))
+    terms = m isa EpidemicModel{PhyloILM} ?
+            _genetic_source_logs(m, h, p, links, episode, logs, cache, target) : logs
+    origin, _ = _draw_origin(rng, terms)
+    links[k] = Transmission(episode, origin)
     return true
   end
   if links[k] == draw.sources[k]
@@ -645,6 +661,6 @@ function _resample_parent(rng, m, draw, cache=nothing)
   end
   s = draw.score
   score = HistoryScore(s.epidemic, _source_score(m, h, p, links), s.observation,
-                       s.prior, _genetic_score(m, h, p, links, cache))
+                       s.prior, m isa EpidemicModel{PhyloILM} ? _genetic_score(m, h, p, links, cache) : 0.0)
   return HistoryDraw(h, p, links, score)
 end

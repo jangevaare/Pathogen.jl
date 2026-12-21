@@ -43,6 +43,10 @@
 - Move paired acquisition dates together or change their order with
   `PairTimeMove`. Reuse unchanged genetic likelihood terms and bound the
   memory used for large sequence alignments.
+- Check agreement on introductions and sources with `transmission_diagnostics`.
+  Use `tune_transmission` to choose extra moves on separate pilot chains.
+  Try two parent changes together with `JointIntroductions` or shift
+  acquisition dates and a sequence clock with `ClockShift`.
 - Count acquisitions and imports with `episode_incidence`. Estimate an
   instantaneous reproduction number with `estimate_Rt` or count the
   transmissions caused by each cohort with `cohort_reproduction`.

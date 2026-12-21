@@ -1745,6 +1745,57 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     el(root,"reset").onclick=()=>{el(root,"odds").value=1; jump(30)}
     animateCursor(root,draw,250)
   }
+  function overlap(root){
+    root.innerHTML=title("Eight example histories per chain","Do the chains agree on introductions?")+
+      legend([["●","blue","A infected this person"],["□","rust","Infection from outside"]])+
+      wrap("plot","pg-figure")+
+      '<div class="pg-legend">Draws where B and C have the same origin in chain 2</div>'+
+      scrub(root,0,4,0,"Number of pairs of draws with matching origins")+
+      wrap("numbers","pg-stats")+
+      '<div data-part="explain" aria-live="polite" class="pg-stage"></div>'+
+      details("table","Read the histories and count probabilities")
+    function draw(){
+      const same=2*Number(val(root,"cursor"))
+      set(root,"readout",same+" of 8")
+      el(root,"cursor").setAttribute("aria-valuetext",same+" of 8 histories")
+      const w=wChart(root), step=(w-76)/8
+      const xpos=j=>68+(j+.5)*step
+      const mark=(x,y,external)=>external ?
+        rect(x-5,y-5,10,10,"paper",'style="fill:none;stroke:var(--rust);stroke-width:2.7"') :
+        dot(x,y,6,"blue")
+      let art="", rows=[], counts=[]
+      for(let c=0;c<2;c++){
+        const y=18+122*c
+        let frequency=[0,0,0]
+        art+=text(4,y,"Chain "+(c+1),"start","label")+
+          text(4,y+27,"B")+text(4,y+50,"C")+text(4,y+84,"Count","start","label")+
+          line(0,y+64,w,y+64)
+        for(let j=0;j<8;j++){
+          const b=j%2===1, other=c===0||j<same ? b : !b, k=1+Number(b)+Number(other)
+          frequency[k-1]++
+          rows.push([(c+1)+" / "+(j+1),b?"Outside":"A",other?"Outside":"A",k])
+          const x=xpos(j)
+          art+=text(x,y,j+1,"middle","note")+mark(x,y+22,b)+mark(x,y+45,other)+
+               text(x,y+84,k,"middle","label")
+        }
+        counts.push(frequency.map(n=>n/8))
+      }
+      const mass=counts[0].reduce((sum,n,i)=>sum+Math.min(n,counts[1][i]),0)
+      const label="Chain 1 alternates between one and three introductions. Chain 2 has two introductions in "+(8-same)+" of eight draws."
+      set(root,"plot",svg(w,236,label,art))
+      set(root,"numbers",stats([["Outside for each","50%","B and C separately"],
+        ["Mean count","2","Both chains","teal"],["Count overlap",frac(mass,0),"Between the two chains","rust"]]))
+      set(root,"explain",same===0 ?
+        "One chain alternates between one and three introductions. The other always has two. Their averages agree even though no count occurs in both chains." :
+        same===8 ? "The two chains now have identical distributions. We still need to check whether they explored all the possibilities." :
+        "Chain 2 has one introduction in "+same/2+" draws, two in "+(8-same)+" and three in "+same/2+". Only the first and last groups overlap with chain 1.")
+      set(root,"table",table("How often does each count occur?",["Count","Chain 1","Chain 2"],
+        [0,1,2].map(i=>[i+1,frac(counts[0][i]),frac(counts[1][i])]))+
+        table("Sources in each history",["Chain / draw","B","C","Count"],rows))
+    }
+    animateCursor(root,draw,1700)
+  }
+
   function origins(root){
     root.innerHTML=title("Two introductions or one shared source?","How often can the sampler switch?")+
       '<div class="pg-form">'+slider("Outside rate per person per day","risk",10,100,56)+
@@ -1915,7 +1966,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
   }
 
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, origins, lineage}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, overlap, origins, lineage}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")

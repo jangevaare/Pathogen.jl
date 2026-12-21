@@ -71,6 +71,7 @@ module Pathogen
   include("history/genetic_partials.jl")
   include("inference/LikelihoodWorkspace.jl")
   include("inference/MarkovChain.jl")
+  include("history/target.jl")
   include("inference/MCMC.jl")
   include("inference/_bounds.jl")
   include("inference/network_logprobability.jl")
@@ -109,11 +110,15 @@ module Pathogen
   include("history/time_moves.jl")
   include("history/network_moves.jl")
   include("history/pair_times.jl")
+  include("history/introductions.jl")
+  include("history/clock_shift.jl")
   include("history/sir_times.jl")
   include("history/summary.jl")
   include("history/questions.jl")
   include("history/planning.jl")
   include("history/tuning.jl")
+  include("history/transmission_diagnostics.jl")
+  include("history/transmission_tuning.jl")
   include("history/reproduction.jl")
   include("inference/replay.jl")
 
@@ -146,17 +151,19 @@ module Pathogen
     State_S, State_E, State_I, State_R,
     EpidemicModel, LocalRate, SourceRates, FactorizedRates, RateFormula,
     prepare_rates, rate_gradient, RateGibbs, RateScale,
-    InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates, tune_sampler,
+    InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates,
+    tune_sampler, tune_transmission,
     episode_incidence, estimate_Rt, cohort_reproduction,
-    LikelihoodWorkspace, HistoryScore, HistoryObservations, replay,
+    LikelihoodWorkspace, HistoryScore, HistoryObservations, replay, GeneticTarget, logtarget,
     VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,
     observation_loglikelihood, EventWindow,
     SequenceSample, GeneticData, genealogy,
     EpisodeID, Transmission, source_probabilities, sample_sources,
-    HistoryDraw, history_draws, conditional_status, move_diagnostics, apply_move, ResamplePath, UpdateParameters,
+    HistoryDraw, history_draws, conditional_status, move_diagnostics, transmission_diagnostics,
+    apply_move, ResamplePath, UpdateParameters,
     ShiftEventTime, SwapPaths, ResampleSources, WithSources,
     GuidedStart, ConditionalPath, EventTimeGibbs, LinkedShift, ReverseTransmission, SubtreeMove,
-    PairTimeMove,
+    PairTimeMove, JointIntroductions, ClockShift,
     RiskFunctions, RiskParameters, RiskPriors,
     Population,
     AbstractTransmissionNetwork,

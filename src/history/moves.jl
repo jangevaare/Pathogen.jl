@@ -85,12 +85,29 @@ end
 
 """
     ResampleSources()
+    ResampleSources(person; episode=1)
 
 Draw all parents in a TNILM. With sequence evidence select one child
 uniformly, score all its possible parents and draw from their conditional
 distribution holding the other links fixed.
+
+Specify a person and acquisition number to redraw that parent alone
+in either model. Skip the move when this acquisition is absent. Keep
+regular updates for the rest of the roster.
 """
-struct ResampleSources end
+struct ResampleSources
+  child::Union{Nothing,Tuple{Int,Int}}
+  ResampleSources() = new(nothing)
+  function ResampleSources(person::Integer; episode::Integer=1)
+    person > 0 && episode > 0 || throw(ArgumentError("Use positive person and episode indices"))
+    return new((Int(person), Int(episode)))
+  end
+end
+
+function _move_name(move::ResampleSources)
+  move.child === nothing && return "ResampleSources"
+  return "ResampleSources($(move.child[1]), episode=$(move.child[2]))"
+end
 
 """
     WithSources(move)
@@ -140,8 +157,8 @@ function _joint_edit(work, problem, draw, h, links)
   m = problem.model
   joint = _joint_score(m, h, p, links, change.score, _genetic_cache(work, m, draw))
   isfinite(sum(joint)) || return nothing
-  ratio = (change.epidemic + change.observation) +
-          (joint.source - draw.score.source) + (joint.genetic - draw.score.genetic)
+  ratio = _target_difference(problem, joint, draw.score; epidemic=change.epidemic,
+                             observation=change.observation)
   return HistoryDraw(h, p, links, joint), ratio
 end
 
@@ -187,7 +204,7 @@ function _path_accept(rng, work, problem, draw, proposed, logcorrection; conditi
   else
     ratio = change.epidemic + correction + change.observation
   end
-  ratio += score.genetic - old.genetic
+  ratio += _genetic_difference(problem, score.genetic, old.genetic)
   if log(rand(rng)) < ratio
     state = m isa EpidemicModel{PhyloILM} ? candidate : _complete(rng, m, proposed, p, score)
     return _accepted(work, state)
@@ -270,7 +287,7 @@ function apply_move(rng, move::UpdateParameters, problem, draw, work)
     ratio += _observation_change(problem, draw, draw.history, q, score.observation)
     move.covariance === nothing || (ratio += score.prior - old.prior)
     if m isa EpidemicModel{PhyloILM}
-      ratio += (score.source - old.source) + (score.genetic - old.genetic)
+      ratio += (score.source - old.source) + _genetic_difference(problem, score.genetic, old.genetic)
     end
     log(rand(rng)) < ratio || return _rejected(work, _restore(rng, m, draw))
   else
@@ -278,13 +295,13 @@ function apply_move(rng, move::UpdateParameters, problem, draw, work)
       q, score = evaluate(x)
       score === nothing && return -Inf
       (_wide_replay(draw.score.epidemic) || _wide_replay(draw.score.observation)) ||
-        return sum(score)
+        return logtarget(problem, score)
       # Subtract a fixed reference throughout the callback, including
       # its evaluation of the current parameter vector.
       change = _epidemic_difference(work, m, draw.history, p, draw.score.epidemic,
                                     draw.history, q, score.epidemic)
       change += _observation_change(problem, draw, draw.history, q, score.observation)
-      return change + score.prior + score.source + score.genetic
+      return change + score.prior + score.source + _sequence_term(problem.target, score.genetic)
     end
     x = move.update(rng, target, _parameter_vector(p, priors))
     # The returned point can differ from the callback's last probe.
@@ -317,11 +334,22 @@ function apply_move(rng, move::ShiftEventTime, problem, draw, work)
   return _accept_edit(rng, work, problem, draw, hnew, draw.sources, 0.0)
 end
 
-function apply_move(rng, ::ResampleSources, problem, draw, work)
+function apply_move(rng, move::ResampleSources, problem, draw, work)
   draw.sources === nothing && throw(ArgumentError("ResampleSources requires TNILM or PhyloILM"))
   m = problem.model
-  state = if m isa EpidemicModel{PhyloILM}
-    _resample_parent(rng, m, draw, _genetic_cache(work, m, draw))
+  state = if move.child !== nothing || m isa EpidemicModel{PhyloILM}
+    index = if move.child === nothing
+      isempty(draw.sources) && return _infeasible(work, draw)
+      rand(rng, eachindex(draw.sources))
+    else
+      i, ordinal = move.child
+      i <= individuals(draw.history) || throw(ArgumentError("Child index outside the roster"))
+      e = _acquired_event(draw.history, i, ordinal)
+      e === nothing && return _infeasible(work, draw)
+      findfirst(t -> t.child.id == e.id, draw.sources)
+    end
+    cache = m isa EpidemicModel{PhyloILM} ? _genetic_cache(work, m, draw) : nothing
+    _resample_parent(rng, m, draw, cache, problem.target, index)
   else
     _restore(rng, m, draw)
   end

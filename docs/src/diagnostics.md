@@ -345,6 +345,8 @@ different runs.
 
 ### Check your own chains
 
+For retained networks, also [compare introductions and parent assignments](transmission-pilots.md).
+
 After running the network notebook, use its `order_plan`. In the
 sequence notebook use `pair_plan` instead. Both put the order question
 first. This code reads the histories you have saved. To change **how**

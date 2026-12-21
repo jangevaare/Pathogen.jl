@@ -19,6 +19,7 @@ a name with `?VisitSchedule` at the prompt after `using Pathogen`.
 | Constrain or infer hidden histories | `MCMC`, `EventWindow`, `GuidedStart`, `start!`, `iterate!` | [Partly known histories](trajectories.md) |
 | Specify estimates | `InferenceQuestion`, `sampling_plan`, `tune_sampler`, `posterior_estimates` | [Choose an estimator](estimation.md) |
 | Read or record numeric draws | `history_draws`, `question_draws`, `question_draws!`, `move_diagnostics` | [Evaluate precision](diagnostics.md) |
+| Compare chains on transmissions | `transmission_diagnostics`, `tune_transmission`, `JointIntroductions`, `ClockShift` | [Compare histories](transmission-pilots.md) |
 | Build a sampling schedule | `ConditionalPath`, `EventTimeGibbs`, `PairTimeMove`, `ReverseTransmission`, `UpdateParameters`, `apply_move` | [Available moves](operators.md) |
 | Represent rates | `SourceRates`, `FactorizedRates`, `LocalRate`, `RateFormula`, `prepare_rates`, `rate_gradient` | [Computation](computation.md) |
 | Recover parents | `source_probabilities`, `sample_sources`, `EpisodeID`, `Transmission` | [Source attribution](../examples/attribution/attribution.ipynb) |
