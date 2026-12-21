@@ -1802,6 +1802,156 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     animateCursor(root,draw,70)
   }
 
+  function particles(root){
+    root.innerHTML=title("Eight starting particles","Which histories survive resampling?")+
+      '<div class="pg-form">'+select("Two possible sources","origin",[
+        ["outside","A or outside exposure"],["local","A or B, equally likely"]])+
+      select("Resampling","copy",[
+        ["yes","If effective size falls below 4.8"],["no","Keep the weights"]])+'</div>'+
+      wrap("key","pg-legend")+wrap("plot","pg-figure")+wrap("numbers","pg-stats")+
+      steps()+details("table","Read the weights and copy counts")
+    const factor=(1+3*Math.exp(-.02*3.5))**8
+    const pct=p=>p>0&&p<.001 ? (100*p).toPrecision(2)+"%" : frac(p)
+    const reset=walk(root,6,step=>{
+      const outside=val(root,"origin")==="outside", copy=val(root,"copy")==="yes"
+      const alt=outside?"X":"B", boost=outside?Math.sqrt(factor):1
+      const names=["AA","A"+alt,alt+"A",alt+alt]
+      const prior=[1,boost,boost,boost*boost]
+      const genetic=[factor,1,1,outside?1:factor]
+      const initial=range(0,7).map(i=>({id:i,k:Math.floor(i/2),w:1/8}))
+      const power=[0,0,0,.5,.5,1][step]
+      const exact=prior.map((v,i)=>v*genetic[i]**power)
+      function weigh(rows,factors){
+        const sum=rows.reduce((a,r)=>a+r.w*factors[r.k],0)
+        return rows.map(r=>({...r,w:r.w*factors[r.k]/sum}))
+      }
+      const ess=rows=>1/rows.reduce((a,r)=>a+r.w*r.w,0)
+      let copied=false
+      function resample(rows){
+        copied=copy&&ess(rows)<4.8
+        if(!copied)return rows
+        // The same offset keeps the classroom comparison reproducible.
+        let j=0, cdf=rows[0].w
+        return rows.map((_,i)=>{
+          while(j<7&&(i+.4)/8>=cdf)cdf+=rows[++j].w
+          return {...rows[j],w:1/8}
+        })
+      }
+      let rows=initial
+      if(step>0)rows=weigh(rows,prior)
+      if(step>1)rows=resample(rows)
+      if(step>2)rows=weigh(rows,genetic.map(Math.sqrt))
+      if(step>3)rows=resample(rows)
+      if(step>4)rows=weigh(rows,genetic.map(Math.sqrt))
+      const count=new Set(rows.map(r=>r.id)).size
+      const prob=rows.reduce((a,r)=>a+(r.k===0?r.w:0),0)
+      const truth=step ? exact[0]/exact.reduce((a,b)=>a+b,0) : .25
+      const w=wChart(root), x=58, end=Math.max(104,.38*w), start=end+54, width=w-start-66
+      const y=i=>44+30*i
+      const shade=k=>k===0?"blue":k===3?"rust":"teal"
+      let art=text(2,16,"Start","start","label")+text(end,16,"Now","start","label")+
+              text(w-2,16,"Weight","end","label")
+      initial.forEach(r=>{
+        art+=text(2,y(r.id)+4,(r.id+1)+"  "+names[r.k])
+        if(!rows.some(s=>s.id===r.id))art+=line(1,y(r.id),x-9,y(r.id),"ink",1.5)
+      })
+      rows.forEach((r,i)=>{
+        const ink=shade(r.k)
+        art+=line(x,y(r.id),end-7,y(i),ink,2)+dot(x,y(r.id),3,ink)+
+             text(end,y(i)+4,(r.id+1)+"  "+names[r.k])+
+             line(start,y(i),start+width,y(i),"rule",1.5)+
+             rect(start,y(i)-5,width*r.w,10,ink)+text(w-2,y(i)+4,pct(r.w),"end")
+      })
+      set(root,"key","Letters give the sources for C and D in order. "+
+        (outside?"X means an outside introduction.":"AB means A infected C and B infected D.")+
+        " Each number identifies a starting history.")
+      set(root,"plot",svg(w,274,"Eight histories and their current weights. Lines connect copies to each original. "+count+" originals remain.",art))
+      set(root,"numbers",stats([["Originals left",count+" of 8","Follow the numbered lines"],
+        ["Effective size",show(ess(rows),1),"From the current weights","teal"],
+        ["Both from A",pct(prob),(step?"Exact at this stage ":"Starting share ")+pct(truth),"rust"]]))
+      const decision=copied ? "Copy the histories with more weight. Reset every copy to one eighth. The effective size returns to eight, but we have only "+count+" distinct starting histories." :
+        !copy ? "Keep every history with its current weight. No one is lost from the comparison." :
+        "The effective size is above the threshold, so keep these histories and their current weights."
+      const parts=[
+        ["Start with a balanced set","We put two histories at each of the four possible assignments. Equal starting weights let us see each correction separately."],
+        ["Account for exposure",outside?"Before seeing the sequences, an outside introduction is about 208 times as likely as infection from A for each case. Most of the weight now sits on XX.":"The four source assignments have equal support before seeing the sequences."],
+        ["Check the weights",decision],
+        ["Add half the sequence evidence","Multiply each weight by the square root of its sequence likelihood, then make the weights sum to one."],
+        ["Check the weights again",decision],
+        ["Add the remaining evidence",outside&&copy ?
+          "The shared local parent has disappeared. The eight copies agree, yet the exact chance of AA is nearly 50%. Keep the weights and replay to see why this happened." :
+          "Compare the weighted result with the exact probability. Change the exposure or resampling rule and try again. Here we have left out the moves that could bring a lost source back."]]
+      stage(root,step,parts.length,...parts[step])
+      set(root,"table",table("Contribution of each original history",["Original","Sources","Copies","Total weight"],
+        initial.map(r=>{
+          const descendants=rows.filter(s=>s.id===r.id)
+          return [r.id+1,names[r.k],descendants.length,pct(descendants.reduce((a,s)=>a+s.w,0))]
+        })))
+    },4600)
+    root.addEventListener("change",reset)
+  }
+
+  function intermediary(root){
+    root.innerHTML=title("Two negative tests · One missed visit","Could A have passed infection from C to B?")+
+      '<div class="pg-form">'+select("Sequence information","evidence",[
+        ["one","Only B sampled"],["match","C and B match at one site",true],
+        ["different","C and B differ at one site"]])+'</div>'+
+      legend([["○","blue","B and C"],["◌","teal","A, no sequence"],["□","rust","X, outside exposure"]])+
+      wrap("plot","pg-figure")+
+      '<div class="pg-legend">Test sensitivity when A is infectious</div>'+
+      scrub(root,40,100,80,"Sensitivity in percent")+wrap("numbers","pg-stats")+
+      '<div class="pg-stage" data-part="explain" aria-live="polite"></div>'+
+      details("table","Compare the three sampling situations")
+    function draw(){
+      const evidence=val(root,"evidence"),s=+val(root,"cursor")
+      const answers=key=>figures.intermediary[key][s-40]
+      const {ever,infectious,from_A,from_C,intermediary:via}=answers(evidence)
+      const w=wChart(root),x=126,bar=w-x-58
+      const other=1-from_A-from_C
+      const paths=["CB","CAB","XAB","XB"]
+      const probs=[from_C,via,from_A-via,other]
+      let art=""
+      paths.forEach((path,k)=>{
+        const y=24+51*k
+        const highlight=path==="CAB", ink=highlight?"teal":path[0]==="X"?"rust":"blue"
+        const nodes=path.length===3?[16,59,102]:[16,102]
+        nodes.forEach((at,i)=>{
+          const name=path[i], edge=name==="X"?"rust":name==="A"?"teal":"blue"
+          if(i){
+            const tip=at-16
+            art+=line(nodes[i-1]+14,y,tip,y,"ink",1.5)+
+              curve([[tip-5,y-4],[tip,y],[tip-5,y+4]],"ink",1.5)
+          }
+          const outline='stroke="var(--'+edge+')" stroke-width="2.3"'
+          art+=(name==="X"?rect(at-13,y-13,26,26,"paper",outline):
+            dot(at,y,13,"paper",outline+(name==="A"?' stroke-dasharray="4 2"':"")))+
+            text(at,y+5,name,"middle","label")
+        })
+        art+=line(x,y,x+bar,y,"rule",2)+rect(x,y-6,bar*probs[k],12,ink)+
+          text(w-3,y+4,frac(probs[k]),"end",highlight?"label":"")
+      })
+      const label=paths.map((p,i)=>p.split("").join(" to ")+" "+frac(probs[i])).join(". ")
+      set(root,"plot",svg(w,204,label,art))
+      set(root,"readout",s+"%")
+      el(root,"cursor").setAttribute("aria-valuetext",s+" percent sensitivity")
+      set(root,"numbers",stats([["A ever infected",frac(ever),"Before the end"],
+        ["A infectious",frac(infectious),"At the final visit","rust"],
+        ["C → A → B",frac(via),"The episode linked to B","teal"]]))
+      const start=answers("one")
+      set(root,"explain",evidence==="one"?
+        "With one sample there is no comparison of bases. The timing, the two test results and the time B remained susceptible still provide evidence.":
+        "The chance that C infected B directly changes from "+frac(start.from_C)+" to "+frac(from_C)+
+        ". The chance of transmission through A changes from "+frac(start.intermediary)+" to "+frac(via)+
+        ". A could have recovered in time for a negative test.")
+      set(root,"table",table("Exact probabilities at "+s+"% sensitivity",["Route","Only B","Match","Differ"],
+        paths.map((path,i)=>[path.split("").join(" → "),...["one","match","different"].map(key=>{
+          const a=answers(key)
+          return frac([a.from_C,a.intermediary,a.from_A-a.intermediary,1-a.from_C-a.from_A][i])
+        })])))
+    }
+    animateCursor(root,draw,180)
+  }
+
   function overlap(root){
     root.innerHTML=title("Eight example histories per chain","Do the chains agree on introductions?")+
       legend([["●","blue","A infected this person"],["□","rust","Infection from outside"]])+
@@ -2023,7 +2173,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
   }
 
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, overlap, origins, temper, lineage}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, overlap, origins, temper, particles, intermediary, lineage}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")
@@ -2032,7 +2182,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
       if(root.dataset.ready) return
       const build=activities[root.dataset.activity]
       if(!build) return
-      if(!figures&&["moves","renewal","planner","household","notifications","contacts","ward","voyages"].includes(root.dataset.activity)){
+      if(!figures&&["moves","renewal","planner","household","notifications","contacts","ward","voyages","intermediary"].includes(root.dataset.activity)){
         root.textContent="The example data are unavailable. Rebuild the manual or use the self-contained presentation."
         return
       }

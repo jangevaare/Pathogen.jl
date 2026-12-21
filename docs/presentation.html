@@ -24,7 +24,7 @@
       <li><strong>We tested people intermittently.</strong> Compare <a href="#tests">one test</a>, <a href="#neighbours">another person’s infection</a> and <a href="#duration">the time between tests</a>.</li>
       <li><strong>We are tracing a cluster.</strong> Try a <a href="#histories">different transmission</a>. See what <a href="#contacts">contact records</a> or <a href="#genetics">sequence data</a> add. Trace <a href="#lineage">three samples from one person</a>.</li>
       <li><strong>We have counts and dates.</strong> Check <a href="#households">household totals</a>, <a href="#notifications">introductions</a>, <a href="#reproduction">reproduction over time</a> and <a href="#voyages">reporting thresholds</a>.</li>
-      <li><strong>We need to choose a sampler.</strong> Use the <a href="#plans">planner</a>, compare <a href="#panels">different studies</a> and read <a href="#traces">four chain traces</a>. Check <a href="#introductions">how many introductions</a> they support or try <a href="#tempering">genetic tempering</a>.</li>
+      <li><strong>We need to choose a sampler.</strong> Use the <a href="#plans">planner</a>, compare <a href="#panels">different studies</a> and read <a href="#traces">four chain traces</a>. Check <a href="#introductions">how many introductions</a> they support or try <a href="#tempering">genetic tempering</a>. Watch <a href="#particles">weighted histories</a> and trace <a href="#intermediary">an unsampled contact</a>.</li>
     </ul>
   </details>
 </header>
@@ -326,6 +326,32 @@
   <details><summary>Which exchange does the figure show?</summary>
     <p>Both cases acquired infection from A in the full chain. In the auxiliary chain they both came from the alternative. These two local sources fit the match equally well. Independent outside introductions have a lower sequence likelihood, so a direct exchange with a much warmer chain can be rare. In an analysis, add intermediate weights and check for trips in both directions.</p>
     <p>Each sample is collected from a different person. The distance along the two branches is 3.5 days for a shared parent. With the <a href="#genetics">JC69 model</a> and clock 0.02 per day, the eight matching sites are about 43,220 times as likely with a shared parent as with independent roots. Each bar gives a calculated probability. No simulation is required.</p>
+  </details>
+</section>
+<section data-lesson="particles" id="particles" data-topic="Weighted histories">
+  <h2 tabindex="-1">How can eight particles miss a likely source?</h2>
+  <p>A <strong>particle</strong> is a possible outbreak history with sources, parameters and a weight. <strong>Resampling</strong> gives more copies to histories with more weight. Copies have the same starting history. Watch the lines from left to right.</p>
+  <p>C and D have the eight matching bases from the <a href="#tempering">tempering example</a>. Try outside exposure with and without resampling. Can a rare but important contact disappear before we see what the sequences tell us?</p>
+  <div class="pg-lab" data-activity="particles"></div>
+  <details><summary>What the calculation assumes</summary>
+    <p>We start with two histories at each assignment and correct for exposure. Sites evolve independently given the tree. Separate introductions have independent ancestral bases. The <strong>effective size</strong> is one divided by the sum of squared normalized weights. Eight equal weights give eight. This measure ignores shared ancestry.</p>
+    <p>If resampling is on, we check for an effective size below 60% of eight before sequences and again at half weight. We pick copies from the cumulative weights at 0.4/8, 1.4/8 and so on. An analysis draws this offset at random. We keep all final weights.</p>
+  </details>
+  <details><summary>Can a lost source come back?</summary>
+    <p>Yes. This lesson leaves out the MCMC updates so you can see how resampling alone works. In Pathogen, <code>annealed_smc</code> normally updates each particle at each stage. A joint change of both links may also help. Compare independent runs. <a href="https://doi.org/10.1093/sysbio/syz028">Wang and colleagues</a> describe this approach to adding evidence in phylogenetics.</p>
+  </details>
+</section>
+<section data-lesson="intermediary" id="intermediary" data-topic="An unsampled contact">
+  <h2 tabindex="-1">Was there an unsampled intermediary?</h2>
+  <p>C was infectious at entry. B acquired infection during follow-up. A had two negative tests and missed a visit. A could have recovered and become susceptible again. There is no sequence from A.</p>
+  <p>Compare a match with a difference at one DNA site. Each arrow means one person infected the next, or that infection came from outside. Move test sensitivity, the chance of a positive test when infectious. These probabilities come from a calculation over all possible histories.</p>
+  <div class="pg-lab" data-activity="intermediary"></div>
+  <details><summary>Why are there four routes?</summary>
+    <p>B could have acquired from C, A or outside. If A infected B, the episode that led to transmission was acquired either from C or from outside. A later episode in A could have come from B. We do not count it as the source of B.</p>
+  </details>
+  <details><summary>What else do we assume?</summary>
+    <p>C never recovers. A and B start susceptible and have recovery rate 0.5. Each gets pressure 0.25 from C, 0.25 from outside and 1 from the other while that person is infectious. B acquires at time 0.6763 and stays infectious to the end at log(4). Visits occur at thirds of follow-up. The tests are independent given A’s states. The missed second visit gives no information about illness. Test specificity is 90%.</p>
+    <p>Samples from B and C are taken at the end. Introductions have independent ancestral bases. We use JC69 with clock 0.25 per unit time. These are invented rates for a small example. A match alone cannot establish who infected whom.</p>
   </details>
 </section>
 <section data-lesson="lineage" id="lineage" data-topic="Sample dates">

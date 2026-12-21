@@ -37,10 +37,10 @@ function check_examples()
     @assert one.infectious ≈ 0.2796013244347453
     @assert one.from_A ≈ 0.1355384784237799
     @assert one.intermediary ≈ one.from_A / 2
-    match = ContactSequences.estimate(:match; particles=12)
-    @assert ContactSequences.exact(:different).intermediary < one.intermediary < match.reference.intermediary
-    @assert sum(match.run.weights) ≈ 1
-    @assert all(d -> d.score ≈ replay(match.run.fit,d),match.run.draws)
+    matching = ContactSequences.estimate(:match; particles=12)
+    @assert ContactSequences.exact(:different).intermediary < one.intermediary < matching.reference.intermediary
+    @assert sum(matching.run.weights) ≈ 1
+    @assert all(d -> d.score ≈ replay(matching.run.fit,d),matching.run.draws)
 
     reports = severity_reports(; sweeps=100)
     @assert hasproperty(first(reports.uncertain.markov_chains).current.parameters, :severe)

@@ -30,6 +30,14 @@ Pathogen.tempering_diagnostics
 Pathogen.supports_tempering
 ```
 
+## Weighting histories in stages
+
+```@docs
+Pathogen.ParticleFit
+Pathogen.annealed_smc
+Pathogen.particle_estimate
+```
+
 ## Allowing the number of events to change
 
 ```@docs

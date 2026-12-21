@@ -243,6 +243,23 @@ assessing convergence from a rapidly changing cold chain. Pathogen's
 alone. Its optional pilot chooses intermediate weights on separate
 chains before the analysis.
 
+## Add information to weighted histories
+
+[Del Moral, Doucet and Jasra (2006)](https://www.stats.ox.ac.uk/~doucet/delmoral_doucet_jasra_sequentialmontecarlosamplersJRSSB.pdf)
+gave a general method for using a population of weighted draws to
+explore a sequence of distributions. [Zhou, Johansen and Aston (2016)](https://doi.org/10.1080/10618600.2015.1060885)
+used a conditional effective sample size to decide how far to advance.
+
+In phylogenetics, [Wang, Wang and Bouchard-Côté (online 2019)](https://doi.org/10.1093/sysbio/syz028)
+increased the influence of sequence data gradually. Their
+[annealedSMC software](https://github.com/liangliangwangsfu/annealedSMC)
+explores phylogenetic trees. For epidemic monitoring,
+[Birrell and colleagues (2020)](https://doi.org/10.1214/19-AOAS1278)
+gradually added new observations to an age-structured model of influenza.
+Pathogen's [weighted histories](annealing.md) represent a whole outbreak
+on a known roster. Each includes individual dates and sources. The
+sequence likelihood alone increases in weight.
+
 ## Learn the rates
 
 An epidemic model with known dates can reduce a rate update to two

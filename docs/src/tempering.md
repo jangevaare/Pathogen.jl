@@ -32,6 +32,8 @@ Reducing the weight on sequences leaves that difference in exposure
 intact. The auxiliary chains favour outside infection. A proposal to
 move those introductions into the cold chain can still be very unlikely.
 Try [changing two sources together](transmission-pilots.md) as well.
+You can also [compare several weighted histories](annealing.md) and watch
+what happens when an important route disappears early.
 
 ## Fit the two local sources
 

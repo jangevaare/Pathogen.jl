@@ -110,6 +110,7 @@ run from local data. R and its packages are optional and run separately.
 | [Same introductions](reconstruction.md) | [dates-and-parents/link_check.jl](../examples/dates-and-parents/link_check.jl) | Average support for the simulated parents among trees with the same introductions |
 | [One genealogy in two programs](genetics.md) | [dates-and-parents/trees.jl](../examples/dates-and-parents/trees.jl) | Write sample trees for a likelihood check in phangorn |
 | [Two shared sources](tempering.md) | [dates-and-parents/competing_sources.jl](../examples/dates-and-parents/competing_sources.jl) | Compare four networks under two different exposure models |
+| [An unsampled contact](annealing.md) | [sis/sequence_visits.jl](../examples/sis/sequence_visits.jl) | Check a transmission route with repeat infection against an independent calculation |
 | [Multiple introductions](introductions.md) | [dates-and-parents/origins.jl](../examples/dates-and-parents/origins.jl) | Change two links and the clock. Check six trees by hand. |
 
 For example, run `julia --project=docs docs/examples/sheep/visits.jl`.

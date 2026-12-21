@@ -9,6 +9,7 @@ include("examples/cokids/households.jl")
 include("examples/contacts/weights.jl")
 include("examples/admissions/outcomes.jl")
 include("examples/voyages/voyages.jl")
+include("examples/sis/sequence_visits.jl")
 
 function growth()
   sim, entry = ChangingContacts.outbreak()
@@ -216,10 +217,17 @@ function passenger_counts()
           total=r.passenger_reports+r.crew_reports, before)
 end
 
+# Evaluate the same continuous-time calculation as the Julia example.
+# Only the sensitivity control has discrete percentage points.
+function intermediary()
+  rows(key) = [ContactSequences.exact(key; sensitivity=i/100) for i in 40:100]
+  return (one=rows(:one), match=rows(:match), different=rows(:different))
+end
+
 function write_data(file)
   data = (growth=growth(), paths=examples(), plans=Plans.choices(),
           households=household_sizes(), notifications=notifications(), contacts=contact_pairs(),
-          wards=ward_checks(), voyages=passenger_counts())
+          wards=ward_checks(), voyages=passenger_counts(), intermediary=intermediary())
   open(file, "w") do io
     print(io, "window.PathogenFigures = ", JSON.json(data), ";\n")
   end

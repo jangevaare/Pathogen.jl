@@ -78,7 +78,7 @@ end
 
 function estimate(evidence=:match; seed=524, particles=256, sensitivity=0.8)
     ex = example(evidence;sensitivity)
-    run = annealed_smc(StableRNG(seed),ex.fit,ex.plan;history=ex.observed,particles)
+    run = annealed_smc(StableRNG(seed),ex.fit,ex.plan;history=ex.observed,particles,sweeps=2)
     return (;run,questions=posterior_estimates(run),
             path=particle_estimate(intermediary,run),reference=exact(evidence;sensitivity))
 end
