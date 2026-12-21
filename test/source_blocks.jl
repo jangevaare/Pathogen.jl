@@ -1,13 +1,13 @@
 # C and D have identical samples at eight independent sites. If they
 # share a parent, the total branch length between samples is 3.5 days.
-function source_block_fixture(; outside=true)
-  both = (1+3exp(-3.5 * 0.02))^8
+function source_block_fixture(; outside=true, sites=8)
+  both = (1+3exp(-3.5 * 0.02))^sites
   ratio = sqrt(both)
   pair = zeros(4,4)
   pair[1,3:4] .= 1.
   outside || (pair[2,3:4] .= 1.)
-  samples = [SequenceSample(11,3,3.,DNASeq("AAAAAAAA")),
-             SequenceSample(12,4,3.5,DNASeq("AAAAAAAA"))]
+  samples = [SequenceSample(11,3,3.,DNASeq(repeat("A",sites))),
+             SequenceSample(12,4,3.5,DNASeq(repeat("A",sites)))]
   rates = (infection=SourceRates(outside ? ratio : 0.,pair),)
   model = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:4)),[:I,:I,:S,:S],(0,4),
                         rates; genetics=GeneticData(JC69(0.02),samples))
@@ -77,4 +77,149 @@ end
   @test_throws ArgumentError ResampleSources((2,3);max_assignments=0)
   @test_throws ArgumentError ResampleSources(:unknown)
   @test_throws ArgumentError apply_move(StableRNG(31),ResampleSources((1,8)),fit.problem,d,work)
+end
+
+@testset "Sum over rare parents even when the initial network misses them" begin
+  fit,d,factor = source_block_fixture()
+  block = ResampleSources((3,4))
+  both(t) = all(link -> link.source == EpisodeID(1,0),t.sources)
+  function if_local(t)
+    links = Dict(e.child.individual => e.source for e in t.sources)
+    return links[3] === nothing ? missing : links[4] !== nothing
+  end
+  r = sqrt(factor)
+  reference = factor/(2factor+2r)
+  evidence = d.score.epidemic - 8log(16) + log((2factor+2r)/(1+r)^2)
+  for mix in (0.,0.4,1.), powers in (nothing,(0.,0.2,0.9,1.))
+    run = annealed_smc(ParticleTape(fill(0.,8)),fit;history=d.history,particles=1,sweeps=0,
+                       source_mix=mix,powers=powers,source_block=block)
+    @test !both(first(run.draws))
+    @test first(run.draws).score ≈ replay(fit,first(run.draws))
+    @test all(==(1),run.stages.summed)
+    @test first(run.stages.log_increment) ≈ d.score.epidemic
+    @test run.log_normalizer ≈ evidence
+    @test particle_estimate(both,run).estimate == 0
+    ans = particle_estimate(both,run;source_block=block)
+    @test ans.estimate ≈ reference
+    @test ans.occurrence ≈ 1 && ans.effective_particles ≈ 1
+    when = particle_estimate(if_local,run;source_block=block)
+    @test when.occurrence ≈ 0.5
+    @test when.estimate ≈ factor/(factor+r)
+  end
+  # Restore opposite assignments in two copies after a failed proposal.
+  function half(rng,problem,p,h)
+    rand(rng) < 0.5 ? (history=h,logdensity=-log(2)) : nothing
+  end
+  tape = ParticleTape([0.7,0.2,0.,0.,0.,0.4,0.2,0.8])
+  run = annealed_smc(tape,fit;history=d.history,particles=2,sweeps=0,proposal=half,
+                     source_block=block,resample_threshold=0.8)
+  @test run.stages.summed == [1,2]
+  @test run.ancestors == [2,2] && run.stages.resampled == [true,false]
+  @test both.(run.draws) == [false,true]
+  @test run.log_normalizer ≈ evidence
+  # Only sum the first acquisition. The unselected parent's proposal
+  # still contributes the ratio of its hazard probability to one half.
+  partial = annealed_smc(ParticleTape(fill(0.,4)),fit;history=d.history,particles=1,sweeps=0,
+                         source_mix=1.,source_block=ResampleSources(3))
+  @test partial.log_normalizer ≈ d.score.epidemic - 8log(16) + log(2r/(1+r))
+  @test_throws ArgumentError annealed_smc(fit;history=d.history,source_block=ResampleSources())
+  @test_throws ArgumentError particle_estimate(both,partial;source_block=(3,4))
+end
+
+@testset "Assignment support at power zero" begin
+  seq = [SequenceSample(1,1,1.,DNASeq("A")), SequenceSample(2,3,1.,DNASeq("C"))]
+  m = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:3)),[:I,:I,:S],(0,2),
+                    (infection=SourceRates(0.,ones(3,3)),); genetics=GeneticData(JC69(0.2),seq))
+  h = History(m.graph,m.initial,m.window,[Event(6,3,:infection,1.)])
+  fit = MCMC(m; hidden=Int[])
+  for u in (0.,0.9)
+    run = annealed_smc(ParticleTape([u,0.,0.]),fit; history=h,source_block=ResampleSources(:all),
+                       particles=1,sweeps=0)
+    @test run.draws[1].sources[1].source == EpisodeID(2,0)
+    @test run.stages.log_increment ≈ [-2.,-log(16)]
+    @test run.log_normalizer ≈ -2-log(16)
+    @test run.draws[1].score ≈ replay(fit,run.draws[1])
+  end
+end
+
+@testset "Conditional weights vary by clock, with bounded work" begin
+  fit,h,_,_ = powered_fixture(estimate=true)
+  group = ResampleSources(:all)
+  run = annealed_smc(StableRNG(4325),fit;history=h,source_block=group,particles=16,
+                     source_mix=0.83,resample_threshold=0.,conditional_ess=0.997,sweeps=0)
+  # The mismatch probability changes with each proposed clock.
+  ll = [-expm1(-2*d.parameters.clock) for d in run.draws]
+  @test size(run.stages,1) > 2
+  @test all(x -> x ≈ 0.997,run.stages.conditional_ess[2:end-1])
+  expected = (1 .+ 2 .* ll) ./ 48
+  @test run.weights ≈ expected ./ sum(expected)
+  @test run.log_normalizer ≈ log(sum(expected)/16) + log(1.5) - 2.25
+  @test all(d -> d.score ≈ replay(fit,d),run.draws)
+  # When a table would exceed the cap, no candidate is pruned.
+  limited = ResampleSources(:all;max_assignments=1)
+  runs = [annealed_smc(StableRNG(652),fit;history=h,source_block=b,particles=12,
+                        powers=(0.,0.4,1.),sweeps=0) for b in (limited,nothing)]
+  @test all(iszero,runs[1].stages.summed)
+  @test runs[1].weights ≈ runs[2].weights
+  @test runs[1].log_normalizer ≈ runs[2].log_normalizer
+
+  compact = compact_clock_fixture()
+  compact.transmission_network_prior = TNPrior([1.,0.,0.],ones(3,3))
+  a = annealed_smc(StableRNG(354),compact;particles=4,source_block=group,sweeps=1)
+  @test all(x -> x == 4,a.stages.summed)
+  @test all(d -> d.score ≈ replay(compact,d),a.draws)
+end
+
+@testset "Retain small conditional masses and check the whole roster" begin
+  fit,d,_ = source_block_fixture(;outside=false,sites=600)
+  group = ResampleSources(:all)
+  run = annealed_smc(StableRNG(113),fit;history=d.history,particles=1,sweeps=0,source_block=group)
+  split(t) = t.sources[1].source == t.sources[2].source ? missing : 1.
+  p = particle_estimate(split,run;source_block=group)
+  @test p.occurrence == 0.
+  @test p.log_occurrence ≈ -600log1p(3exp(-3.5 * 0.02))
+  @test p.used == 1 && p.estimate == 1 && p.effective_particles == 1
+  for bad in (ResampleSources((1,5)),ResampleSources((5,1)))
+    @test_throws ArgumentError apply_move(StableRNG(13),bad,fit.problem,d,LikelihoodWorkspace(fit.problem.model))
+    @test_throws ArgumentError annealed_smc(fit;history=d.history,source_block=bad)
+    @test_throws ArgumentError particle_estimate(split,run;source_block=bad)
+  end
+end
+
+@testset "Resampling copies a mixture of eligible and oversized tables" begin
+  samples = [SequenceSample(1,3,3.,DNASeq("A")),SequenceSample(2,2,3.,DNASeq("A"))]
+  rates = (infection=SourceRates([0.,1.,0.],[0. 1. 0.; 0. 0. 0.; 1. 1. 0.]),)
+  m = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:3)),[:S,:S,:I],(0,4),
+                    rates;genetics=GeneticData(JC69(0.2),samples))
+  fit = MCMC(m;hidden=[1])
+  b = Event(21,2,:infection,2.)
+  child = Transmission(EpisodeID(2,21),nothing)
+  small = operator_draw(fit,History(m.graph,m.initial,m.window,[b]),[child])
+  large = operator_draw(fit,History(m.graph,m.initial,m.window,[Event(42,1,:infection,1.),b]),
+                        [Transmission(EpisodeID(1,42),EpisodeID(3,0)),child])
+  # If A acquires before B, B has a third possible source.
+  group = ResampleSources(:all;max_assignments=2)
+  particles = [small,large,small,large]
+  tables = Pathogen._particle_tables(group,fit,particles)
+  @test (tables .=== nothing) == [false,true,false,true]
+  lw = log.([0.44,0.54,0.01,0.01])
+  setting = (powers=[0.,0.5,1.],)
+  next,_,increment = Pathogen._integrated_step!(lw,particles,tables,setting,1,0.)
+  r = (1 + sqrt(1+3exp(-0.4)))/2
+  expected = [0.44r,0.54,0.01r,0.01] ./ 4
+  @test exp(increment) ≈ sum(expected)
+  @test exp.(lw) ≈ expected ./ sum(expected)
+  ids = Pathogen._systematic_indices(ParticleTape([0.6]),exp.(lw),4)
+  @test ids == [1,1,2,2]
+  copies = deepcopy.(particles[ids])
+  Pathogen._restore_blocks!(ParticleTape([0.,0.99]),fit,copies,tables,ids,next)
+  @test copies[1].sources[1].source === nothing
+  @test copies[2].sources[1].source == EpisodeID(3,0)
+  @test all(d -> d.sources == large.sources,copies[3:4])
+  @test all(d -> d.score ≈ replay(fit,d),copies)
+  # A change of A's path in one copy must affect the next projection.
+  copies[1] = large
+  copies[4] = small
+  updated = Pathogen._particle_tables(group,fit,copies)
+  @test (updated .=== nothing) == [true,false,true,false]
 end

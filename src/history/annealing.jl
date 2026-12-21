@@ -23,13 +23,16 @@ function _relative_cess(logw, likelihood, step)
   return min(1.,exp(2a-b))
 end
 
-function _next_power(logw,likelihood,power,fraction)
-  _relative_cess(logw,likelihood,1.0-power) >= fraction && return 1.
+_next_power(logw,likelihood,power,fraction) =
+  _choose_power(next -> _relative_cess(logw,likelihood,next-power),power,fraction)
+
+function _choose_power(check,power,fraction)
+  check(1.) >= fraction && return 1.
   lo,hi = power,1.
   while true
     mid = lo + (hi-lo)/2
     lo < mid < hi || break
-    if _relative_cess(logw,likelihood,mid-power) >= fraction
+    if check(mid) >= fraction
       lo = mid
     else
       hi = mid
@@ -100,22 +103,79 @@ function _rejuvenate!(rng,fit,particles,schedule,power,sweeps)
   return changed
 end
 
+function _check_source_block(block, fit)
+  block === nothing || (block isa ResampleSources && block.children !== nothing) ||
+    throw(ArgumentError("Choose a named acquisition, a group or :all in source_block=ResampleSources(...)"))
+  block === nothing || _check_source_indices(block,length(_roster(fit)))
+end
+
+# Hold each particle's dates, parameters and other parents fixed.
+# The incremental weight is a ratio of two sums over assignments.
+# The power-zero sum includes only genealogies with positive likelihood.
+function _particle_tables(block, fit, particles)
+  rows = Union{Nothing,_SourceTable}[]
+  for d in particles
+    model = _draw_model(fit,d.history,d.parameters)
+    push!(rows,_source_table(block,model,d))
+  end
+  return rows
+end
+
+function _integrated_step!(logw,particles,tables,config,stage,power)
+  old = [t === nothing ? 0. : _source_logmass(t,power) for t in tables]
+  peaks = [t === nothing ? d.score.genetic : t.peak for (t,d) in zip(tables,particles)]
+  peak = maximum(peaks)
+  increments = similar(logw)
+  function trial(next)
+    for i in eachindex(logw)
+      t = tables[i]
+      ratio = t === nothing ? 0. : _source_logmass(t,next) - old[i]
+      increments[i] = ratio + (next-power)*(peaks[i]-peak)
+    end
+    return _relative_cess(logw,increments,1.)
+  end
+  # With sums over assignments this curve need not be monotone.
+  # Bisection keeps a feasible lower endpoint, with no optimality claim.
+  next = config.powers === nothing ? _choose_power(trial,power,config.conditional_ess) :
+                                    config.powers[stage+1]
+  fraction = trial(next)
+  logw .+= increments
+  return next, fraction, _normalize_particles!(logw) + (next-power)*peak
+end
+
+# Restore the conditional sources independently in each copy. A
+# subsequent MCMC transition can safely read the entire joint state.
+function _restore_blocks!(rng,fit,particles,tables,indices,power)
+  for i in eachindex(particles)
+    block = tables[indices[i]]
+    block === nothing && continue
+    d = particles[i]
+    model = _draw_model(fit,d.history,d.parameters)
+    particles[i] = _draw_assignment(rng,block,d,model,power)
+  end
+end
+
 function _particle_stages()
   return DataFrame(power=Float64[], conditional_ess=Union{Missing,Float64}[],
-                   particles=Int[], ess=Float64[], largest_weight=Float64[],
+                   particles=Int[], summed=Int[], ess=Float64[], largest_weight=Float64[],
                    resampled=Bool[], ancestors=Int[], moved=Int[],
                    mean_loglikelihood=Float64[], log_increment=Float64[])
 end
 
-function _anneal(rng,fit,schedule,particles,logw,ancestors,initial_offset,config)
+function _anneal(rng,fit,schedule,particles,logw,ancestors,initial_offset,summed,config)
   n = config.particles
   stages = _particle_stages()
   power, logz = 0.0, 0.0
   for stage in 0:config.max_stages
+    tables = nothing
     if stage == 0
       # Failed proposals have zero mass. Include them in the divisor.
       increment = initial_offset + (_normalize_particles!(logw) - log(n))
       fraction = missing
+    elseif config.block !== nothing
+      tables = _particle_tables(config.block,fit,particles)
+      summed = count(t -> t !== nothing,tables)
+      power, fraction, increment = _integrated_step!(logw,particles,tables,config,stage,power)
     else
       likelihood = [d.score.genetic for d in particles]
       next = config.powers === nothing ?
@@ -133,18 +193,19 @@ function _anneal(rng,fit,schedule,particles,logw,ancestors,initial_offset,config
     ess, largest = inv(sum(abs2,weights)), maximum(weights)
     # Keep the final weighted sample to avoid an extra resampling error.
     resample = power < 1 && ess < config.resample_threshold*n
+    idx = resample ? _systematic_indices(rng,weights,n) : eachindex(particles)
     if resample
-      idx = _systematic_indices(rng,weights,n)
       particles = [_snapshot(particles[j]) for j in idx]
       ancestors = ancestors[idx]
       logw = fill(-log(n),n)
       weights = fill(1/n,n)
     end
+    tables === nothing || _restore_blocks!(rng,fit,particles,tables,idx,power)
     moved = _rejuvenate!(rng,fit,particles,schedule,power,config.sweeps)
     average = sum(weights[j]*particles[j].score.genetic for j in eachindex(weights))
-    push!(stages,(power,fraction,before,ess,largest,resample,length(unique(ancestors)),
+    push!(stages,(power,fraction,before,summed,ess,largest,resample,length(unique(ancestors)),
                   moved,average,increment))
-    power == 1 && return (particles,weights,ancestors,stages,logz)
+    power == 1 && return (particles,weights,logw,ancestors,stages,logz)
   end
   throw(ArgumentError("Reached max_stages at power $power. Check weight collapse, increase the limit or lower conditional_ess."))
 end
@@ -156,7 +217,8 @@ Weighted posterior histories from [`annealed_smc`](@ref). `weights[i]`
 belongs to `draws[i]`. `ancestors[i]` identifies the initial proposal
 that produced this lineage. Read `stages` to check for concentration and
 loss of diversity. `particles`, `ess` and `largest_weight` are measured
-before resampling. `ancestors` counts retained initial lineages and
+before resampling. `summed` counts the particles for which the update
+integrated a group of sources. `ancestors` counts retained initial lineages and
 `moved` counts particles changed by rejuvenation at that power.
 
 Use [`posterior_estimates`](@ref) or [`particle_estimate`](@ref) for
@@ -170,6 +232,7 @@ struct ParticleFit{F,P,D}
   proposals::Int
   draws::Vector{D}
   weights::Vector{Float64}
+  logweights::Vector{Float64}
   ancestors::Vector{Int}
   stages::DataFrame
   log_normalizer::Float64
@@ -190,7 +253,7 @@ Random.rand(result::ParticleFit) = rand(_default_rng(),result)
 """
     annealed_smc([rng,] fit, [plan]; particles=128, sweeps=1, powers=nothing,
                  conditional_ess=0.8, resample_threshold=0.5, max_stages=128,
-                 history=nothing, proposal=nothing, source_mix=0.0)
+                 history=nothing, proposal=nothing, source_mix=0.0, source_block=nothing)
 
 Fit a PhyloILM with sequential Monte Carlo. Draw parameters from their
 priors. Weight proposed histories, then increase the weight of sequence
@@ -222,6 +285,14 @@ epidemic source probabilities (including any network prior) with weight
 weights correct for this choice. Zero-weight proposals count towards
 the initial sample size. If every proposal fails, the run raises an error.
 
+Use `source_block=ResampleSources((i,j))` to sum over the parents of
+two cases, or `ResampleSources(:all)` for a small network. At each stage
+weight by a ratio of sums over assignments and restore the conditional
+parents before any MCMC moves. Missing episodes or a product of source
+counts above the block's `max_assignments` use the ordinary weight for
+that particle. Check `summed` in the stage table. Choosing the block
+using a pilot requires a separate run and a fixed choice here.
+
 Returns a [`ParticleFit`](@ref). Its `log_normalizer` estimates the log
 integral in the model's chosen time units and conditioning convention.
 Hard bounds can omit constants, fixed dates are conditioned upon, and
@@ -232,7 +303,7 @@ function annealed_smc(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampl
                       particles::Integer=128, sweeps::Integer=1, powers=nothing,
                       conditional_ess::Real=0.8, resample_threshold::Real=0.5,
                       max_stages::Integer=128, history=nothing, proposal=nothing,
-                      source_mix::Real=0.) where {S,M}
+                      source_mix::Real=0., source_block=nothing) where {S,M}
   M === PhyloILM || throw(ArgumentError("Annealing sequence evidence requires a PhyloILM"))
   particles > 0 && max_stages > 0 && sweeps >= 0 ||
     throw(ArgumentError("Use positive particles and max_stages and nonnegative sweeps"))
@@ -240,14 +311,15 @@ function annealed_smc(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampl
     throw(ArgumentError("Use fractions in [0,1], and conditional_ess strictly between zero and one"))
   S === DiseaseGraph || proposal === nothing ||
     throw(ArgumentError("A custom path proposal needs a graph fit"))
-  settings = (particles=Int(particles), sweeps=Int(sweeps), max_stages=Int(max_stages),
+  _check_source_block(source_block,fit)
+  settings = (particles=Int(particles), sweeps=Int(sweeps), max_stages=Int(max_stages), block=source_block,
               powers=_annealing_powers(powers,max_stages), conditional_ess=Float64(conditional_ess),
               resample_threshold=Float64(resample_threshold))
   reference = _particle_template(fit,history)
   model, private = _private_plan(fit,plan)
   schedule = _powered_schedule(model,private)
-  states,logw,labels,offset = _initial_particles(rng,model,reference,proposal,Float64(source_mix),settings.particles)
-  result = _anneal(rng,model,schedule,states,logw,labels,offset,settings)
+  initial = _initial_particles(rng,model,reference,proposal,Float64(source_mix),settings.particles,source_block)
+  result = _anneal(rng,model,schedule,initial...,settings)
   return ParticleFit(model,private,settings.particles,result...)
 end
 
@@ -255,38 +327,72 @@ annealed_smc(fit::MCMC, plan::SamplingPlan=sampling_plan(fit); kwargs...) =
   annealed_smc(_default_rng(),fit,plan;kwargs...)
 
 """
-    particle_estimate(f, result::ParticleFit)
+    particle_estimate(f, result::ParticleFit; source_block=nothing)
 
 Average a number or indicator computed on each complete particle.
 Return `missing` from `f` when the question does not apply. `occurrence`
 is the total weight of particles for which the question is defined.
+`log_occurrence` preserves very small probabilities on the log scale.
 `estimate` conditions on those particles. `effective_particles`
 measures weight concentration. `effective_lineages` first pools the
 weight of particles descended from the same initial proposal. Neither
 quantity is a count of independent posterior draws.
+
+To average over a small group of possible parents within each particle,
+set `source_block=ResampleSources((i,j))` or `ResampleSources(:all)`.
+A missing group or an oversized table uses the retained assignment.
 """
-function particle_estimate(f, result::ParticleFit)
-  return _particle_average((f(d) for d in result.draws), result)
+function particle_estimate(f, result::ParticleFit; source_block=nothing)
+  source_block === nothing && return _particle_average([f(d) for d in result.draws], result)
+  _check_source_block(source_block,result.fit)
+  answers = [_source_average(f,result.fit,d,source_block) for d in result.draws]
+  return _particle_average(first.(answers),result,last.(answers) .+ result.logweights)
 end
 
-function _particle_average(values,result)
-  lineages = zeros(result.proposals)
-  mass, mean, concentration, used = 0.0, 0.0, 0.0, 0
-  for (x,w,label) in zip(values,result.weights,result.ancestors)
-    (ismissing(x) || iszero(w)) && continue
+# Pool conditional mass within the particle before measuring its
+# contribution to ESS. Alternative assignments are not new particles.
+function _source_average(f,fit,d,block)
+  m = _draw_model(fit,d.history,d.parameters)
+  table = _source_table(block,m,d)
+  table === nothing && return (f(d),0.)
+  logs = [_row_logweight(table,1.,i) for i in eachindex(table.logprob)]
+  logs .-= _source_logmass(table,1.)
+  values = [logs[i] == -Inf ? missing : f(_assignment(table,i,d,m)) for i in eachindex(logs)]
+  value, mass = _conditional_average(values,logs)
+  return value, mass
+end
+
+# A rare conditioning event can have a finite log probability below
+# log(floatmin(Float64)). Center *after* dropping undefined answers.
+function _conditional_average(values,logs)
+  weights = [ismissing(x) ? -Inf : w for (x,w) in zip(values,logs)]
+  used = count(isfinite,weights)
+  used == 0 && return (missing,-Inf,0,weights)
+  logmass = _normalize_particles!(weights)
+  weights .= exp.(weights)
+  mass, mean = 0., 0.
+  for (x,w) in zip(values,weights)
+    iszero(w) && continue
     isfinite(x) || throw(ArgumentError("Return a finite number or missing for each particle"))
-    old = mass
+    delta, step = x - mean, w/(w+mass)
+    mean = isfinite(delta) ? mean + step*delta : (mass/(mass+w))*mean + step*x
     mass += w
-    lineages[label] += w
-    step = w / mass
-    delta = x - mean
-    mean = isfinite(delta) ? mean + step*delta : (old/mass)*mean + step*x
-    concentration = (old/mass)^2*concentration + step^2
-    used += 1
   end
-  return (estimate=used == 0 ? missing : mean, occurrence=min(1.,mass), used=used,
-          effective_particles=used == 0 ? 0.0 : inv(concentration),
-          effective_lineages=used == 0 ? 0.0 : inv(sum(x -> (x/mass)^2,lineages)))
+  return mean, min(0.,logmass), used, weights
+end
+
+function _particle_average(values,result,logs=result.logweights)
+  mean, logmass, used, weights = _conditional_average(values,logs)
+  particles, families = 0., 0.
+  if used > 0
+    lineages = zeros(result.proposals)
+    for (w,label) in zip(weights,result.ancestors)
+      lineages[label] += w
+    end
+    particles, families = inv(sum(abs2,weights)), inv(sum(abs2,lineages))
+  end
+  return (estimate=mean, occurrence=exp(logmass), log_occurrence=logmass, used=used,
+          effective_particles=particles, effective_lineages=families)
 end
 
 """
@@ -304,9 +410,10 @@ function posterior_estimates(result::ParticleFit, plan::SamplingPlan=result.plan
   reader = _answer_reader(result.fit,plan.questions,plan.estimators)
   answers = [copy(reader(d)) for d in result.draws]
   rows = DataFrame(question=String[],estimator=Symbol[],estimate=Union{Missing,Float64}[],
-                   occurrence=Float64[],used=Int[],effective_particles=Float64[],effective_lineages=Float64[])
+                   occurrence=Float64[],log_occurrence=Float64[],used=Int[],
+                   effective_particles=Float64[],effective_lineages=Float64[])
   for j in eachindex(plan.questions)
-    stats = _particle_average((a[j] for a in answers), result)
+    stats = _particle_average([a[j] for a in answers], result)
     push!(rows,(_question_label(plan.questions[j]),plan.estimators[j],values(stats)...))
   end
   return rows

@@ -9,10 +9,14 @@ struct _SourceTable
   peak::Float64
 end
 
+function _check_source_indices(move,n)
+  all(key -> first(key) <= n,move.children) || throw(ArgumentError("Child index outside the roster"))
+end
+
 function _source_block_indices(move, h)
+  _check_source_indices(move,individuals(h))
   children = Set{Int}()
   for (i,k) in move.children
-    i <= individuals(h) || throw(ArgumentError("Child index outside the roster"))
     e = _acquired_event(h,i,k)
     e === nothing && return nothing
     push!(children,e.id)

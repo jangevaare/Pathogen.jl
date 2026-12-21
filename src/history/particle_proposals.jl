@@ -205,6 +205,8 @@ function _particle_parameters(rng, fit::MCMC{S}) where S<:DiseaseStateSequence
   return sm === nothing ? nothing : (risk=risk,substitution=sm)
 end
 
+_mixed_origin(value,choices,mix) = _report_logadd(log(mix)-log(choices),log1p(-mix)+value)
+
 # Draw independently for each acquisition before adding sequences.
 # Mixing in a uniform component can expose rare parents. Use the
 # probability under the entire mixture, regardless of which parent wins.
@@ -215,10 +217,9 @@ function _particle_origins(rng,m,h,p,mix)
   end
   links, logq = Transmission[], 0.0
   ok = _each_source(m,h,p) do child, logs
-    uniform, offset = log(mix)-log(length(logs)), log1p(-mix)
     for k in eachindex(logs)
       source, value = logs[k]
-      logs[k] = source => _report_logadd(uniform,offset+value)
+      logs[k] = source => _mixed_origin(value,length(logs),mix)
     end
     origin, lp = _draw_origin(rng,logs)
     push!(links,Transmission(child,origin))
@@ -228,7 +229,27 @@ function _particle_origins(rng,m,h,p,mix)
   return ok ? (links,logq) : nothing
 end
 
-function _initial_particle(rng, fit, reference, proposal, mix, work)
+# Before sequences enter, assignments with a zero sequence likelihood
+# are still impossible. Integrate this support indicator and draw a
+# compatible assignment rather than losing an otherwise valid history.
+function _initial_block(rng, model, draw, t, mix)
+  adjustment = _source_logmass(t,0.)
+  if mix > 0
+    # Remove the block's original source/proposal ratio. The sampled
+    # parents in this block are discarded. The remaining ones stay fixed.
+    links = draw.sources
+    for j in eachindex(t.positions)
+      logs = t.options[j]
+      current = links[t.positions[j]].source
+      value = last(logs[findfirst(pair -> first(pair) == current, logs)])
+      adjustment += _mixed_origin(value,length(logs),mix) - value
+    end
+  end
+  updated = _draw_assignment(rng,t,draw,model,0.)
+  return updated, adjustment
+end
+
+function _initial_particle(rng, fit, reference, proposal, mix, work, block=nothing)
   p = _particle_parameters(rng,fit)
   p === nothing && return nothing
   dates = _particle_dates(rng,fit,p,reference,proposal,work)
@@ -241,6 +262,17 @@ function _initial_particle(rng, fit, reference, proposal, mix, work)
   links, logq = origins
   z = path isa Events ? TransmissionNetwork(h,links) : links
   score = replay(fit,HistoryDraw(path,p,z,HistoryScore(0,0,0,0,0)); workspace=work)
+  state = HistoryDraw(path,p,z,score)
+  correction = score.source - logq
+  table = nothing
+  if block !== nothing && all(isfinite,(score.epidemic,score.prior,score.observation,score.source))
+    table = _source_table(block,m,state)
+    if table !== nothing
+      state, adjustment = _initial_block(rng,m,state,table,mix)
+      correction += adjustment
+      score = state.score
+    end
+  end
   logtarget(GeneticTarget(0),score) == -Inf && return nothing
   isfinite(sum(score)) || throw(ArgumentError("A particle has an undefined score"))
   # Parameters came from the prior. Genetic evidence enters later.
@@ -252,23 +284,24 @@ function _initial_particle(rng, fit, reference, proposal, mix, work)
     buffer = work === nothing ? LikelihoodWorkspace(m) : work
     epidemic = q === nothing ? zero(_ExactRate) :
       _path_logdensity!(buffer,m,h,p;accumulator=_ExactRate) - _ExactRate(q)
-    logw = epidemic + _ExactRate(score.observation) + _ExactRate(score.source-logq)
+    logw = epidemic + _ExactRate(score.observation) + _ExactRate(correction)
   else
     epidemic = q === nothing ? 0.0 : score.epidemic - q
-    logw = epidemic + score.observation + (score.source-logq)
+    logw = epidemic + score.observation + correction
   end
   isfinite(logw) || throw(ArgumentError("A particle has an undefined importance weight"))
-  return HistoryDraw(path,p,z,score), logw
+  return state, logw, table !== nothing
 end
 
-function _initial_particles(rng, fit, reference, proposal, mix, n)
+function _initial_particles(rng, fit, reference, proposal, mix, n, block)
   work = fit isa MCMC{DiseaseGraph} ? LikelihoodWorkspace(fit.problem.model) : nothing
-  particles = nothing
+  particles, summed = nothing, 0
   logweights, ancestors = Union{Float64,_ExactRate}[], Int[]
   for i in 1:n
-    first_draw = _initial_particle(rng,fit,reference,proposal,mix,work)
+    first_draw = _initial_particle(rng,fit,reference,proposal,mix,work,block)
     first_draw === nothing && continue
-    state, logw = first_draw
+    state, logw, used = first_draw
+    summed += used
     particles === nothing && (particles = typeof(state)[])
     push!(particles,state)
     push!(logweights,logw)
@@ -280,7 +313,7 @@ function _initial_particles(rng, fit, reference, proposal, mix, n)
     # Center first, then convert relative log weights to machine precision.
     offset = maximum(_ExactRate,logweights)
     relative = [Float64(_ExactRate(w)-offset) for w in logweights]
-    return particles, relative, ancestors, Float64(offset)
+    return particles, relative, ancestors, Float64(offset), summed
   end
-  return particles, collect(Float64,logweights), ancestors, 0.0
+  return particles, collect(Float64,logweights), ancestors, 0.0, summed
 end
