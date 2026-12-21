@@ -48,7 +48,7 @@ end
   @test all(ismissing,tempering_diagnostics(run).exchanges.rate)
   @test run === iterate!(run,0)
   iterate!(run,15;save_every=2)
-  iterate!(split,3;save_every=2)
+  iterate!(split,3;save_every=2,distributed=true)
   iterate!(split,12;save_every=2)
   @test all(mc -> mc.iterations == 0 && length(mc.draws) == 1, fit.markov_chains)
   for (a,b) in zip(run.cold.markov_chains,split.cold.markov_chains)
@@ -146,7 +146,14 @@ end
   for strategy in (:course,:joint,:coupled)
     plan = sampling_plan(fit;strategy=strategy)
     run = TemperedMCMC(rng,fit,plan; powers=(1.,0.3,0.),swap_every=2)
+    @test run.cold.problem !== fit.problem
+    @test run.cold.population === fit.population
+    @test run.cold.problem === run.plan.problem
+    previous = fit.substitution_model_prior
+    fit.substitution_model_prior = UnivariateDistribution[Uniform(8.,9.)]
     iterate!(run,6)
+    @test run.cold.substitution_model_prior === previous
+    fit.substitution_model_prior = previous
     for mc in first(run.ladders).replicas
       @test replay(fit,mc.current) ≈ mc.current.score
       @test all(d -> d.score ≈ replay(fit,d), mc.draws)
@@ -169,4 +176,47 @@ end
   @test all(mc -> mc.iterations == 0, fit.markov_chains)
   @test_throws ArgumentError tune_tempering(fit;swap_every=3,sweeps=4)
   @test_throws ArgumentError tune_tempering(fit;passes=1)
+end
+
+# Make a fixed symmetric clock proposal so that the rejection threshold
+# can be computed independently from the two dated bases.
+struct ClockProposalRNG <: AbstractRNG
+  probability::Float64
+end
+Random.rand(rng::ClockProposalRNG) = rng.probability
+Pathogen.generate(::ClockProposalRNG, ::Type{JC69}, old::JC69, Σ::Matrix{Float64}) = JC69(0.35)
+
+Pathogen._date_order(::ClockProposalRNG, events::Events{SI}, extents::EventExtents{SI}) = Int[]
+Pathogen.generate(::ClockProposalRNG, ::Type{RiskParameters{SI}}, old::RiskParameters{SI},
+                  Σ::Matrix{Float64}) = old
+
+@testset "Joint and split clock transitions screen against the chosen power" begin
+  fit = compact_clock_fixture()
+  events = Events{SI}([-Inf,1.,2.])
+  h = History(events)
+  network = TransmissionNetwork(h,[Transmission(EpisodeID(2,2),EpisodeID(1,0)),
+                                   Transmission(EpisodeID(3,3),EpisodeID(2,2))])
+  p = (risk=RiskParameters{SI}([0.2],Float64[],Float64[],Float64[]), substitution=JC69(1.))
+  seed = HistoryDraw(events,p,network,HistoryScore(0,0,0,0,0))
+  score = replay(fit,seed)
+  # B is sampled first, and C one day later. For their two different
+  # bases the JC69 likelihood ratio is (1-exp(-0.35))/(1-exp(-1)).
+  ratio = expm1(-0.35)/expm1(-1.)
+  for power in (0.,0.4,0.6,1.)
+    clock, base, genetic, accepted, possible = Pathogen._update_substitution(
+      ClockProposalRNG(sqrt(ratio)),fit,events,network,p.substitution,ones(1,1),
+      Pathogen._marginal(score),Pathogen._GeneticCache(),GeneticTarget(power))
+    @test possible
+    @test accepted == (power < 0.5)
+    @test clock.λ == (accepted ? 0.35 : 1.)
+    @test genetic ≈ score.genetic + (accepted ? log(ratio) : 0.)
+    @test base ≈ Pathogen._marginal(score) + (accepted ? log(ratio) : 0.)
+    # Isolate one joint risk and clock proposal with risk held constant.
+    mc = MarkovChain{SI,PhyloILM}(events, network, p.risk, p.substitution, Pathogen._marginal(score))
+    next, _ = Pathogen._course_transition(ClockProposalRNG(sqrt(ratio)),mc,fit,
+       ones(1,1),ones(1,1),0.1,GeneticTarget(power); event_batches=0,DA_couple=true)
+    @test next.parameters.substitution.λ == clock.λ
+    @test next.score.genetic ≈ genetic
+    @test next.score ≈ replay(fit,next)
+  end
 end

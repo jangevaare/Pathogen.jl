@@ -83,7 +83,10 @@ Supply a [`sampling_plan`](@ref), optionally from a private pilot. Its
 proposal settings stay fixed. Pass the initial random stream to this
 constructor. The input fit stays unchanged. Use `iterate!(run, n)` to
 advance all replicas and `run.cold` as an ordinary fit for posterior
-summaries. Do not advance that fit separately while continuing the run.
+summaries. Use `run.plan` with this fit. Do not advance the cold fit
+separately while continuing the run. Model data such as covariates and
+observations are shared read-only. Callbacks must use the supplied
+random generator and keep no external mutable state.
 
 Each group records initialization at sweep zero. Only the cold chain
 saves histories. The other replicas keep a restart state, random stream
@@ -108,20 +111,31 @@ function _ladder_powers(powers)
 end
 
 function _replica_ladder(rng, fit, mc, levels)
-  replicas = [_pilot_copy(mc) for _ in 1:levels]
+  start = _pilot_copy(mc)
+  if start.tuning isa _CourseTuning
+    # A one-pass fit can have had settings replaced since initialization.
+    start.tuning.needs_replay = true
+    _ensure_course_score!(start, fit)
+  else
+    d = start.current
+    score = _fresh_history_score(fit.problem,d)
+    isfinite(sum(score)) || throw(ArgumentError("The initial state needs a finite score"))
+    start.current = HistoryDraw(d.history,d.parameters,d.sources,score)
+  end
+  replicas = [_checkpoint(start) for _ in 1:levels]
   for replica in replicas
     replica.chain_rng = MersenneTwister(rand(rng,UInt64))
-    if replica.tuning isa _CourseTuning
-      _ensure_course_score!(replica, fit)
-    end
-    isfinite(sum(replica.current.score)) ||
-      throw(ArgumentError("The initial state needs a finite score"))
   end
   first_replica = first(replicas)
   push!(first_replica.draws, _snapshot(first_replica.current))
   push!(first_replica.saved_sweeps, 0)
   return _ReplicaLadder(replicas, MersenneTwister(rand(rng,UInt64)), _ExchangeStats(levels))
 end
+
+# A compact fit supports replacement of its model properties. Take a
+# private copy of the bindings without duplicating its population arrays.
+_replica_problem(p::InferenceProblem) = p
+_replica_problem(p::_CourseProblem) = typeof(p)((getfield(p,k) for k in fieldnames(typeof(p)))...)
 
 function TemperedMCMC(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampling_plan(fit);
                       powers=(1,0.5,0.2,0), swap_every::Integer=5) where {S,M}
@@ -130,12 +144,16 @@ function TemperedMCMC(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampl
   swap_every > 0 || throw(ArgumentError("Use a positive number of sweeps between exchanges"))
   betas = _ladder_powers(powers)
   _powered_schedule(fit, plan)
-  cold = typeof(fit)(fit.problem, similar(fit.markov_chains,0))
-  ladders = [_replica_ladder(rng,fit,mc,length(betas)) for mc in fit.markov_chains]
+  problem = _replica_problem(fit.problem)
+  cold = typeof(fit)(problem, similar(fit.markov_chains,0))
+  schedule = SamplingPlan(problem,plan.strategy,plan.path_attempts,deepcopy(plan.moves),
+                          deepcopy(plan.options),copy(plan.questions),copy(plan.estimators),
+                          copy(plan.notes),plan.frozen)
+  ladders = [_replica_ladder(rng,cold,mc,length(betas)) for mc in fit.markov_chains]
   for ladder in ladders
     push!(cold.markov_chains, first(ladder.replicas))
   end
-  return TemperedMCMC(cold, plan, betas, Int(swap_every), ladders)
+  return TemperedMCMC(cold, schedule, betas, Int(swap_every), ladders)
 end
 TemperedMCMC(fit::MCMC, plan::SamplingPlan=sampling_plan(fit); kwargs...) =
   TemperedMCMC(_default_rng(),fit,plan;kwargs...)
