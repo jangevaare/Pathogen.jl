@@ -3,6 +3,7 @@
 using Pathogen, Random, Plots, StableRNGs
 
 include("../docs/examples/sis/sis_visits.jl")
+include("../docs/examples/sis/sequence_visits.jl")
 include("../docs/examples/progression/severity_reports.jl")
 include("../docs/examples/attribution/attribution.jl")
 include("../docs/examples/progression/custom_course.jl")
@@ -30,6 +31,16 @@ function check_examples()
     times = range(0, log(4); length=21)
     @assert length(plot(sis.interaction, times; burnin=26).series_list) == 2
     @assert length(plot(sis.interaction, :I, times; burnin=26, thin=5).series_list) == 1
+
+    one = ContactSequences.exact(:one)
+    @assert one.ever ≈ 0.5230703689981233
+    @assert one.infectious ≈ 0.2796013244347453
+    @assert one.from_A ≈ 0.1355384784237799
+    @assert one.intermediary ≈ one.from_A / 2
+    match = ContactSequences.estimate(:match; particles=12)
+    @assert ContactSequences.exact(:different).intermediary < one.intermediary < match.reference.intermediary
+    @assert sum(match.run.weights) ≈ 1
+    @assert all(d -> d.score ≈ replay(match.run.fit,d),match.run.draws)
 
     reports = severity_reports(; sweeps=100)
     @assert hasproperty(first(reports.uncertain.markov_chains).current.parameters, :severe)
