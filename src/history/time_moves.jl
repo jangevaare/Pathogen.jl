@@ -235,7 +235,7 @@ function apply_move(rng, ::EventTimeGibbs, problem, draw, work)
   proposed = _rescore(work, problem, draw, retime(h, e.id, time))
   proposed === nothing && return _infeasible(work, draw)
   if _move_kind(EventTimeGibbs(), problem) === :mh
-    ratio = proposed.score.genetic - draw.score.genetic
+    ratio = _genetic_difference(problem, proposed.score.genetic, draw.score.genetic)
     ratio += _observation_difference(problem, h, draw.parameters, proposed.history,
                                      proposed.parameters; skip_visits=true)
     log(rand(rng)) < ratio || return _rejected(work, draw)

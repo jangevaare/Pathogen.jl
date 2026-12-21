@@ -806,6 +806,7 @@ include("sir_times.jl")
 include("tree_invariants.jl")
 include("genetics.jl")
 include("genetic_cache.jl")
+include("target.jl")
 
 include("history.jl")
 include("legacy_courses.jl")

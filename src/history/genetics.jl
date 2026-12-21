@@ -566,7 +566,8 @@ observe(sim::Simulation{DiseaseGraph}, samples::AbstractVector{SequenceSample}; 
 
 # At fixed dates and parameters, all other source probabilities cancel
 # between candidate parents. The genetic score need not factor by child.
-function _genetic_source_logs(m, h, p, links, child, logs, cache=nothing)
+function _genetic_source_logs(m, h, p, links, child, logs, cache=nothing,
+                              target=GeneticTarget())
   proposed = copy(links)
   index = findfirst(l -> l.child == child, links)
   index === nothing && throw(ArgumentError("Missing source for $child"))
@@ -579,7 +580,7 @@ function _genetic_source_logs(m, h, p, links, child, logs, cache=nothing)
   for (k, (source, weight)) in enumerate(logs)
     proposed[index] = Transmission(child, source)
     score = _genetic_score(m, h, p, proposed, cache)
-    terms[k] = _SourceLog(source, weight + score)
+    terms[k] = _SourceLog(source, weight + _sequence_term(target, score))
     private && _finish_genetic_proposal!(cache,isfinite(score))
   end
   peak = maximum(last, terms)
@@ -619,7 +620,7 @@ end
 
 # Random-scan Gibbs. The uniform choice of child is independent of the
 # parent assignments. Redraw a single parent and keep every other edge.
-function _resample_parent(rng, m, draw, cache=nothing)
+function _resample_parent(rng, m, draw, cache=nothing, target=GeneticTarget())
   isempty(draw.sources) && return draw
   h, p = draw.history, draw.parameters
   k = rand(rng, eachindex(draw.sources))
@@ -634,7 +635,7 @@ function _resample_parent(rng, m, draw, cache=nothing)
   links = copy(draw.sources)
   _each_source(m, h, p, request) do episode, logs
     length(logs) == 1 && return true
-    terms = _genetic_source_logs(m, h, p, links, episode, logs, cache)
+    terms = _genetic_source_logs(m, h, p, links, episode, logs, cache, target)
     index = sample(rng, eachindex(terms), Weights([exp(last(term)) for term in terms]))
     links[k] = Transmission(episode, first(terms[index]))
     return true

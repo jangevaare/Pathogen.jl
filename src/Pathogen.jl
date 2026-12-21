@@ -71,6 +71,7 @@ module Pathogen
   include("history/genetic_partials.jl")
   include("inference/LikelihoodWorkspace.jl")
   include("inference/MarkovChain.jl")
+  include("history/target.jl")
   include("inference/MCMC.jl")
   include("inference/_bounds.jl")
   include("inference/network_logprobability.jl")
@@ -148,7 +149,7 @@ module Pathogen
     prepare_rates, rate_gradient, RateGibbs, RateScale,
     InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates, tune_sampler,
     episode_incidence, estimate_Rt, cohort_reproduction,
-    LikelihoodWorkspace, HistoryScore, HistoryObservations, replay,
+    LikelihoodWorkspace, HistoryScore, HistoryObservations, replay, GeneticTarget, logtarget,
     VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,
     observation_loglikelihood, EventWindow,
     SequenceSample, GeneticData, genealogy,

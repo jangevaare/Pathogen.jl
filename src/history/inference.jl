@@ -10,6 +10,23 @@ struct InferenceProblem{M,L,D,P,R,B,I}
   constraints::Vector{EventWindow}
   substitution_parameters::B
   observation_index::I
+  target::GeneticTarget
+end
+
+function InferenceProblem(m, law, data, parameters, priors, hidden, nmax, constraints, block, index)
+  return InferenceProblem(m, law, data, parameters, priors, hidden, nmax, constraints, block,
+                          index, GeneticTarget())
+end
+
+logtarget(problem::InferenceProblem, score::HistoryScore) = logtarget(problem.target, score)
+
+function _with_target(problem::InferenceProblem, target::GeneticTarget)
+  target === problem.target && return problem
+  problem.model isa EpidemicModel{PhyloILM} ||
+    throw(ArgumentError("A powered sequence likelihood requires a PhyloILM"))
+  return InferenceProblem(problem.model, problem.law, problem.data, problem.parameters,
+                          problem.priors, problem.hidden, problem.nmax, problem.constraints,
+                          problem.substitution_parameters, problem.observation_index, target)
 end
 
 # Each adaptive block has private moments and an absolute sweep counter.
@@ -30,7 +47,8 @@ function _with_rate_cache(prob::InferenceProblem)
   m = _with_rate_cache(prob.model)
   m === prob.model && return prob
   return InferenceProblem(m, prob.law, prob.data, prob.parameters, prob.priors, prob.hidden,
-                          prob.nmax, prob.constraints, prob.substitution_parameters, prob.observation_index)
+                          prob.nmax, prob.constraints, prob.substitution_parameters, prob.observation_index,
+                          prob.target)
 end
 
 function Base.show(io::IO, fit::MCMC{DiseaseGraph})

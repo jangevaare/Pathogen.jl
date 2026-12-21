@@ -140,8 +140,8 @@ function _joint_edit(work, problem, draw, h, links)
   m = problem.model
   joint = _joint_score(m, h, p, links, change.score, _genetic_cache(work, m, draw))
   isfinite(sum(joint)) || return nothing
-  ratio = (change.epidemic + change.observation) +
-          (joint.source - draw.score.source) + (joint.genetic - draw.score.genetic)
+  ratio = _target_difference(problem, joint, draw.score; epidemic=change.epidemic,
+                             observation=change.observation)
   return HistoryDraw(h, p, links, joint), ratio
 end
 
@@ -187,7 +187,7 @@ function _path_accept(rng, work, problem, draw, proposed, logcorrection; conditi
   else
     ratio = change.epidemic + correction + change.observation
   end
-  ratio += score.genetic - old.genetic
+  ratio += _genetic_difference(problem, score.genetic, old.genetic)
   if log(rand(rng)) < ratio
     state = m isa EpidemicModel{PhyloILM} ? candidate : _complete(rng, m, proposed, p, score)
     return _accepted(work, state)
@@ -270,7 +270,7 @@ function apply_move(rng, move::UpdateParameters, problem, draw, work)
     ratio += _observation_change(problem, draw, draw.history, q, score.observation)
     move.covariance === nothing || (ratio += score.prior - old.prior)
     if m isa EpidemicModel{PhyloILM}
-      ratio += (score.source - old.source) + (score.genetic - old.genetic)
+      ratio += (score.source - old.source) + _genetic_difference(problem, score.genetic, old.genetic)
     end
     log(rand(rng)) < ratio || return _rejected(work, _restore(rng, m, draw))
   else
@@ -278,13 +278,13 @@ function apply_move(rng, move::UpdateParameters, problem, draw, work)
       q, score = evaluate(x)
       score === nothing && return -Inf
       (_wide_replay(draw.score.epidemic) || _wide_replay(draw.score.observation)) ||
-        return sum(score)
+        return logtarget(problem, score)
       # Subtract a fixed reference throughout the callback, including
       # its evaluation of the current parameter vector.
       change = _epidemic_difference(work, m, draw.history, p, draw.score.epidemic,
                                     draw.history, q, score.epidemic)
       change += _observation_change(problem, draw, draw.history, q, score.observation)
-      return change + score.prior + score.source + score.genetic
+      return change + score.prior + score.source + _sequence_term(problem.target, score.genetic)
     end
     x = move.update(rng, target, _parameter_vector(p, priors))
     # The returned point can differ from the callback's last probe.
@@ -321,7 +321,7 @@ function apply_move(rng, ::ResampleSources, problem, draw, work)
   draw.sources === nothing && throw(ArgumentError("ResampleSources requires TNILM or PhyloILM"))
   m = problem.model
   state = if m isa EpidemicModel{PhyloILM}
-    _resample_parent(rng, m, draw, _genetic_cache(work, m, draw))
+    _resample_parent(rng, m, draw, _genetic_cache(work, m, draw), problem.target)
   else
     _restore(rng, m, draw)
   end
