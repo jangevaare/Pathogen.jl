@@ -1,0 +1,90 @@
+module CompetingSources
+
+using Pathogen, StableRNGs
+
+# C and D are sampled 1.5 and 2 days after their lineages split if they
+# share a parent. Otherwise their ancestral bases are independent.
+function example(scenario=:local; sites=8, clock=0.02, chains=4, seed=861)
+    sites > 0 && clock > 0 || throw(ArgumentError("Choose positive sites and clock"))
+    factor = (1 + 3exp(-3.5clock))^sites
+    isfinite(factor) || throw(ArgumentError("Use fewer matching sites"))
+    if scenario === :local
+        # A and B are two equally plausible sources present at entry.
+        people = ["A", "B", "C", "D"]
+        initial = [:I, :I, :S, :S]
+        pair = zeros(4, 4)
+        pair[1:2,3:4] .= 1
+        spark = 0.
+        parent_a = EpisodeID(1,0)
+        alternative = EpisodeID(2,0)
+        events = Event[]
+        probability = factor/(2*(factor + 1))
+    elseif scenario === :outside
+        # We choose the local pressure to give the two explanations
+        # equal posterior weight. This is a stress test for a sampler.
+        people = ["A", "C", "D"]
+        initial = [:S, :S, :S]
+        pair = zeros(3, 3)
+        pair[1,2:3] .= 1/sqrt(factor)
+        spark = 1.
+        parent_a = EpisodeID(1,1)
+        alternative = nothing
+        events = [Event(1,1,:infection,0.5)]
+        probability = 1/(2 + 2/sqrt(factor))
+    else
+        throw(ArgumentError("Choose :local or :outside"))
+    end
+
+    c, d = length(initial)-1, length(initial)
+    push!(events, Event(c,c,:infection,1.5), Event(d,d,:infection,2.5))
+    bases = DNASeq(repeat("A",sites))
+    samples = [SequenceSample(11,c,3.,bases), SequenceSample(22,d,3.5,bases)]
+    model = EpidemicModel(PhyloILM,SI,Population(DataFrame(name=people)),initial,(0.,4.),
+                          (infection=SourceRates(spark,pair),);
+                          genetics=GeneticData(JC69(clock),samples))
+    history = History(model.graph,initial,model.window,events)
+    fit = MCMC(model;hidden=Int[])
+    rng = StableRNG(seed)
+    for i in 1:chains
+        source = isodd(i) ? parent_a : alternative
+        links = [Transmission(EpisodeID(e.individual,e.id), e.individual == 1 ? nothing : source)
+                 for e in history]
+        start!(rng, fit; history, sources=links)
+    end
+    return (; fit, history, c, d, parent_a, alternative, factor, probability)
+end
+
+function both_from_a(draw)
+    return count(t -> t.source !== nothing && t.source.individual == 1, draw.sources) == 2
+end
+
+# A separate check using full replay on all four assignments. All dates
+# and risks are fixed here, so those terms are common to all four trees.
+function check(ex)
+    scores = Float64[]
+    for a in (ex.parent_a, ex.alternative), b in (ex.parent_a, ex.alternative)
+        links = [Transmission(EpisodeID(e.individual,e.id),
+                              e.individual == ex.c ? a : e.individual == ex.d ? b : nothing)
+                 for e in ex.history]
+        push!(scores, sum(replay(ex.fit.problem.model, ex.history; sources=links)))
+    end
+    weights = exp.(scores .- maximum(scores))
+    @assert isapprox(weights[1]/sum(weights),ex.probability)
+    return weights ./ sum(weights)
+end
+
+end
+
+if abspath(PROGRAM_FILE) == @__FILE__
+    using .CompetingSources, Pathogen, StableRNGs
+    for scenario in (:local,:outside)
+        ex = CompetingSources.example(scenario)
+        println(scenario, "   ", CompetingSources.check(ex))
+        pilot = tune_transmission(StableRNG(861), ex.fit; warmup=16, sweeps=32)
+        run = TemperedMCMC(StableRNG(862),ex.fit,pilot.plan;swap_every=2)
+        iterate!(run,50;save_every=0)
+        iterate!(run,200)
+        println(tempering_diagnostics(run).exchanges)
+        println(transmission_diagnostics(run.cold).chains)
+    end
+end
