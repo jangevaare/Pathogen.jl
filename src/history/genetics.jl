@@ -291,12 +291,28 @@ function _checked_genealogy(h, links, samples, root)
   return result
 end
 
-_substitution(model::NASM, p) = model
+# A Gaussian step can leave the model's support even when its prior
+# density is positive. The built-in models have positive rates and,
+# except for JC69 and K80, end with four stationary base frequencies.
+function _supported_substitution(family, values)
+  all(x -> 0 < x < Inf, values) || return false
+  family <: Union{JC69,K80} && return true
+  length(values) >= 4 || throw(ArgumentError("Include all four base frequencies"))
+  return sum([values[end-i] for i in 3:-1:0]) == 1.
+end
+
+function _supported_substitution(model)
+  _builtin_substitution(model) || return true
+  values = ntuple(i -> getfield(model, i), fieldcount(typeof(model)))
+  return _supported_substitution(typeof(model), values)
+end
+
+_substitution(model::NASM, p) = _supported_substitution(model) ? model : nothing
 function _substitution(f, p)
   model = f(p)
   model isa NASM || model === nothing ||
     throw(ArgumentError("The substitution callback must return a nucleotide model or nothing"))
-  return model
+  return _supported_substitution(model) ? model : nothing
 end
 
 function _leaf_sequences(part, sequences::Dict{Int,T}) where T
@@ -474,7 +490,7 @@ end
 
 function _course_genetic_score!(cache, part, model, sequences)
   _start_genetic_proposal!(cache)
-  part === nothing && return -Inf
+  (part === nothing || !_supported_substitution(model)) && return -Inf
   return _forest_genetic_score((part,), model, sequences, cache)
 end
 
@@ -635,8 +651,8 @@ function _resample_parent(rng, m, draw, cache, target, k)
     length(logs) == 1 && return true
     terms = m isa EpidemicModel{PhyloILM} ?
             _genetic_source_logs(m, h, p, links, episode, logs, cache, target) : logs
-    index = sample(rng, eachindex(terms), Weights([exp(last(term)) for term in terms]))
-    links[k] = Transmission(episode, first(terms[index]))
+    origin, _ = _draw_origin(rng, terms)
+    links[k] = Transmission(episode, origin)
     return true
   end
   if links[k] == draw.sources[k]

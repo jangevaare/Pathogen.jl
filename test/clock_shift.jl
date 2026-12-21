@@ -174,3 +174,45 @@ end
   @test next.score ≈ replay(fit, next)
   @test_throws ArgumentError Pathogen._course_schedule(fit, chain, (ClockShift(:λ; slope=1),))
 end
+
+# Keep risks and dates fixed and force an invalid proposal that has
+# positive prior density. The random threshold would otherwise accept it.
+struct NegativeClockRNG <: AbstractRNG end
+Random.rand(::NegativeClockRNG) = 0.0
+Pathogen.generate(::NegativeClockRNG, ::Type{JC69}, old::JC69, cov::Matrix{Float64}) =
+  JC69(-0.25; safe=false)
+Pathogen._date_order(::NegativeClockRNG, h::Events{SI}, ext::EventExtents{SI}) = Int[]
+Pathogen.generate(::NegativeClockRNG, ::Type{RiskParameters{SI}}, old::RiskParameters{SI},
+                  cov::Matrix{Float64}) = old
+
+@testset "A prior covering invalid clock rates cannot admit them" begin
+  rng = NegativeClockRNG()
+  fit = compact_clock_fixture()
+  fit.substitution_model_prior[1] = Uniform(-2.,2.)
+  @test Pathogen._supported_substitution(JC69())
+  @test Pathogen._supported_substitution(K80(0.2,0.4))
+  @test !Pathogen._supported_substitution(K80(0.2,0.; safe=false))
+  @test Pathogen._supported_substitution(F81(0.25,0.25,0.25,0.25))
+  @test !Pathogen._supported_substitution(F81(0.25,0.25,0.25,0.4; safe=false))
+  @test Pathogen._substitution(p -> JC69(-1.; safe=false), NamedTuple()) === nothing
+  @test Pathogen._substitution(JC69(Inf; safe=false), NamedTuple()) === nothing
+  fit.substitution_model_prior[1] = Uniform(-2.,-1.)
+  @test Pathogen._initialization_attempt(StableRNG(33),fit,-Inf) === nothing
+  fit.substitution_model_prior[1] = Uniform(-2.,2.)
+  events = Events{SI}([-Inf,1.,2.])
+  net = TransmissionNetwork(History(events),[Transmission(EpisodeID(2,2),EpisodeID(1,0)),
+                      Transmission(EpisodeID(3,3),EpisodeID(2,2))])
+  p = (risk=RiskParameters{SI}([0.2],Float64[],Float64[],Float64[]), substitution=JC69(1.))
+  for base in ("C","A"), power in (0.,0.5,1.), split in (true,false)
+    fit.event_observations.seq[3] = RNASeq(base)
+    score = replay(fit,HistoryDraw(events,p,net,HistoryScore(0,0,0,0,0)))
+    bad = (risk=p.risk, substitution=JC69(-0.25; safe=false))
+    unsupported = replay(fit,HistoryDraw(events,bad,net,score))
+    @test unsupported.prior == -Inf && unsupported.genetic == -Inf
+    mc = MarkovChain{SI,PhyloILM}(events,net,p.risk,p.substitution,Pathogen._marginal(score))
+    next, _ = Pathogen._course_transition(rng,mc,fit,ones(1,1),ones(1,1),0.1,GeneticTarget(power);
+                         event_batches=0,DA_couple=true,split_parameters=split)
+    @test next.parameters.substitution.λ == 1.
+    @test next.score ≈ score
+  end
+end

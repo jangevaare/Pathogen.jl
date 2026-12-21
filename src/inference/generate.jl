@@ -8,10 +8,23 @@ function generate(rng::AbstractRNG, ::Type{Transmission}, tr::TransmissionRates,
   end
   # Preserve the two-stage draw used by the notebook simulations.
   internal = view(tr.internal, :, id)
-  totals = Weights([tr.external[id], sum(internal)])
-  iszero(sum(totals)) && return nothing
-  sample(rng, [true, false], totals) && return ExogenousTransmission(id)
-  return EndogenousTransmission(id, sample(rng, 1:individuals(tr), Weights(internal)))
+  outside, inside = tr.external[id], sum(internal)
+  total = outside + inside
+  iszero(total) && return nothing
+  # Use half-open intervals. An exact zero cannot select an impossible
+  # introduction or a leading inactive source.
+  u = rand(rng) * total
+  (u < outside || iszero(inside)) && return ExogenousTransmission(id)
+  u = rand(rng) * inside
+  mass = 0.
+  last_source = 0
+  for j in eachindex(internal)
+    iszero(internal[j]) && continue
+    last_source = j
+    mass += internal[j]
+    u < mass && break
+  end
+  return EndogenousTransmission(id, last_source)
 end
 
 function generate(
@@ -312,6 +325,16 @@ function generate(
   priors::Vector{UnivariateDistribution}) where {
   SM <: NucleicAcidSubstitutionModel}
   return SM([rand(rng, x) for x in priors])
+end
+
+# Prior mass outside a substitution model's support gives an unsuccessful
+# attempt. Do not redraw here or silently renormalize the prior.
+function _prior_substitution(rng, fit)
+  family, priors = fit.substitution_model, fit.substitution_model_prior
+  _builtin_family(family) || return generate(rng, family, priors)
+  values = [rand(rng, d) for d in priors]
+  _supported_substitution(family, values) || return nothing
+  return family(values)
 end
 
 function generate(

@@ -42,60 +42,65 @@ Random.rand(rng::IntroductionTestRNG, parents::Vector{EpisodeID}) =
   end
   q = [proposal(z, w) for z in assignments, w in assignments]
   @test maximum(sum(q, dims=2)) <= 1 + eps()
-  density = exp.([sum(d.score) for d in draws] .- maximum(sum(d.score) for d in draws))
-  density ./= sum(density)
-  kernel = zeros(size(q))
-  rejected = 0
-  changed_genealogy = 0
-  move = JointIntroductions()
-  for x in eachindex(draws)
-    draw, z = draws[x], assignments[x]
-    pairs = shared(z)
-    if isempty(pairs)
-      work = LikelihoodWorkspace(m)
-      @test apply_move(IntroductionTestRNG(0, nothing, 0.0), move, fit.problem, draw, work) === draw
-      @test work.outcome === :infeasible
-    end
-    for (rank, (i,j)) in enumerate(pairs)
-      a, b = order[i], order[j]
-      if isempty(setdiff(intersect(options[a], options[b]), [0]))
+  for power in (0., 0.3, 1.)
+    problem = Pathogen._with_target(fit.problem, GeneticTarget(power))
+    scores = [s.epidemic + s.source + s.observation + s.prior + power*s.genetic
+              for s in (d.score for d in draws)]
+    density = exp.(scores .- maximum(scores))
+    density ./= sum(density)
+    kernel = zeros(size(q))
+    rejected = 0
+    changed_genealogy = 0
+    move = JointIntroductions()
+    for x in eachindex(draws)
+      draw, z = draws[x], assignments[x]
+      pairs = shared(z)
+      if isempty(pairs)
         work = LikelihoodWorkspace(m)
-        @test apply_move(IntroductionTestRNG(rank, nothing, 0.0), move, fit.problem, draw, work) === draw
+        @test apply_move(IntroductionTestRNG(0, nothing, 0.0), move, problem, draw, work) === draw
         @test work.outcome === :infeasible
       end
-    end
-    for y in findall(>(0), q[x,:])
-      target, w = draws[y], assignments[y]
-      @test q[y,x] > 0
-      i, j = findall(k -> z[order[k]] != w[order[k]], 1:4)
-      rank = findfirst(==((i,j)), pairs)
-      source = w[order[i]] == 0 ? nothing : episode(w[order[i]])
-      acceptance = min(1.0, density[y] * q[y,x] / (density[x] * q[x,y]))
-      kernel[x,y] = q[x,y] * acceptance
-      work = LikelihoodWorkspace(m)
-      if acceptance < 1 - 1e-8
-        rejected += 1
-        cache = Pathogen._genetic_cache(work, m, draw)
-        frame = cache.accepted
-        rng = IntroductionTestRNG(rank, source, acceptance + (1 - acceptance)*1e-4)
-        @test apply_move(rng, move, fit.problem, draw, work) === draw
-        @test work.outcome === :rejected
-        @test cache.accepted === frame && cache.proposed === nothing
+      for (rank, (i,j)) in enumerate(pairs)
+        a, b = order[i], order[j]
+        if isempty(setdiff(intersect(options[a], options[b]), [0]))
+          work = LikelihoodWorkspace(m)
+          @test apply_move(IntroductionTestRNG(rank, nothing, 0.0), move, problem, draw, work) === draw
+          @test work.outcome === :infeasible
+        end
       end
-      rng = IntroductionTestRNG(rank, source, acceptance * (1 - 1e-4))
-      next = apply_move(rng, move, fit.problem, draw, work)
-      @test work.outcome === :accepted
-      @test next.history === h && next.sources == target.sources
-      @test operator_scores_match(next.score, replay(fit, next))
-      @test draw.sources == links(z)
-      changed_genealogy += next.score.genetic != draw.score.genetic
+      for y in findall(>(0), q[x,:])
+        target, w = draws[y], assignments[y]
+        @test q[y,x] > 0
+        i, j = findall(k -> z[order[k]] != w[order[k]], 1:4)
+        rank = findfirst(==((i,j)), pairs)
+        source = w[order[i]] == 0 ? nothing : episode(w[order[i]])
+        acceptance = min(1.0, density[y] * q[y,x] / (density[x] * q[x,y]))
+        kernel[x,y] = q[x,y] * acceptance
+        work = LikelihoodWorkspace(m)
+        if acceptance < 1 - 1e-8
+          rejected += 1
+          cache = Pathogen._genetic_cache(work, m, draw)
+          frame = cache.accepted
+          rng = IntroductionTestRNG(rank, source, acceptance + (1 - acceptance)*1e-4)
+          @test apply_move(rng, move, problem, draw, work) === draw
+          @test work.outcome === :rejected
+          @test cache.accepted === frame && cache.proposed === nothing
+        end
+        rng = IntroductionTestRNG(rank, source, acceptance * (1 - 1e-4))
+        next = apply_move(rng, move, problem, draw, work)
+        @test work.outcome === :accepted
+        @test next.history === h && next.sources == target.sources
+        @test operator_scores_match(next.score, replay(fit, next))
+        @test draw.sources == links(z)
+        changed_genealogy += next.score.genetic != draw.score.genetic
+      end
+      kernel[x,x] = 1 - sum(kernel[x,:])
     end
-    kernel[x,x] = 1 - sum(kernel[x,:])
+    @test rejected > 0 && changed_genealogy > 0
+    @test kernel' * density ≈ density
+    flow = density .* kernel
+    @test flow ≈ transpose(flow)
   end
-  @test rejected > 0 && changed_genealogy > 0
-  @test kernel' * density ≈ density
-  flow = density .* kernel
-  @test flow ≈ transpose(flow)
 end
 
 function introduction_recurrence(; spark5=0.4, outside6=1.0)

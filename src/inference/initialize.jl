@@ -6,7 +6,8 @@ function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
   rparams = generate(rng, RiskParameters, mcmc)
   lprior = logprior(rparams, mcmc.risk_priors)
   if M <: PhyloILM
-    sm = generate(rng, mcmc.substitution_model, mcmc.substitution_model_prior)
+    sm = _prior_substitution(rng, mcmc)
+    sm === nothing && return nothing
     lprior += logprior(sm, mcmc.substitution_model_prior)
   end
   workspace === nothing && (workspace = LikelihoodWorkspace(S, individuals(mcmc.population), M))

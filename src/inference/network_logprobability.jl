@@ -28,11 +28,17 @@ end
 
 function _draw_origin(rng, logs)
   u = rand(rng)
+  fallback = first(logs)
   for option in logs
-    u -= exp(last(option))
+    mass = exp(last(option))
+    iszero(mass) && continue
+    fallback = option
+    u -= mass
     u < 0 && return option
   end
-  return last(logs)
+  # Rounding can put u just above the cumulative sum. Trailing
+  # assignments may have zero probability under the sequences.
+  return fallback
 end
 
 function _course_origins(tr, prior, id)
