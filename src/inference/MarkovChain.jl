@@ -110,8 +110,9 @@ mutable struct MarkovChain{S,M<:AbstractILM,D,A}
   stats::Dict{String,_MoveStats}
 end
 
-function _chain(::Type{S}, ::Type{M}, state::D, rng, tuning::A) where {S,M,D,A}
-  return MarkovChain{S,M,D,A}(state, D[_snapshot(state)], [0], 0, rng, tuning,
+function _chain(::Type{S}, ::Type{M}, state::D, rng, tuning::A; save_initial=true) where {S,M,D,A}
+  draws = save_initial ? D[_snapshot(state)] : D[]
+  return MarkovChain{S,M,D,A}(state, draws, save_initial ? [0] : Int[], 0, rng, tuning,
                                Dict{String,_MoveStats}())
 end
 
@@ -193,6 +194,11 @@ function Base.propertynames(mc::MarkovChain{S}, private::Bool=false) where S
           :log_base_posterior, fieldnames(_CourseTuning)...)
 end
 
+function _course_tuning(terms,sm,needs_replay)
+  return _CourseTuning(terms, OnlineStats.CovMatrix(),
+                       sm === nothing ? nothing : OnlineStats.CovMatrix(), nothing, nothing, needs_replay)
+end
+
 function _course_chain(::Type{M}, e::Events{S}, net, rp, sm, base, terms, prior, genetic) where {S,M}
   needs_replay = prior === nothing || genetic === nothing || (M !== ILM && isempty(terms))
   prior = something(prior, 0.0)
@@ -200,8 +206,7 @@ function _course_chain(::Type{M}, e::Events{S}, net, rp, sm, base, terms, prior,
   score = HistoryScore(base - prior - genetic, terms === nothing ? 0.0 : sum(terms),
                        0.0, prior, genetic)
   draw = HistoryDraw(e, (risk=rp, substitution=sm), net, score)
-  tuning = _CourseTuning(terms, OnlineStats.CovMatrix(),
-                         sm === nothing ? nothing : OnlineStats.CovMatrix(), nothing, nothing, needs_replay)
+  tuning = _course_tuning(terms,sm,needs_replay)
   return _chain(S, M, draw, nothing, tuning)
 end
 

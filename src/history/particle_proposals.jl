@@ -232,7 +232,8 @@ function _initial_particle(rng, fit, reference, proposal, mix, work)
   dates === nothing && return nothing
   path = dates.history
   h = path isa Events ? History(path) : path
-  origins = _particle_origins(rng,_draw_model(fit,h,p),h,p,mix)
+  m = _draw_model(fit,h,p)
+  origins = _particle_origins(rng,m,h,p,mix)
   origins === nothing && return nothing
   links, logq = origins
   z = path isa Events ? TransmissionNetwork(h,links) : links
@@ -240,8 +241,19 @@ function _initial_particle(rng, fit, reference, proposal, mix, work)
   logtarget(GeneticTarget(0),score) == -Inf && return nothing
   isfinite(sum(score)) || throw(ArgumentError("A particle has an undefined score"))
   # Parameters came from the prior. Genetic evidence enters later.
-  epidemic = dates.logdensity === nothing ? 0.0 : score.epidemic - dates.logdensity
-  logw = epidemic + score.observation + (score.source - logq)
+  q = dates.logdensity
+  if (q !== nothing && (_wide_replay(score.epidemic) || _wide_replay(q))) ||
+     _wide_replay(score.observation)
+    # A common survival term can be so large that adding the observation
+    # likelihood to it rounds away every difference between particles.
+    buffer = work === nothing ? LikelihoodWorkspace(m) : work
+    epidemic = q === nothing ? zero(_ExactRate) :
+      _path_logdensity!(buffer,m,h,p;accumulator=_ExactRate) - _ExactRate(q)
+    logw = epidemic + _ExactRate(score.observation) + _ExactRate(score.source-logq)
+  else
+    epidemic = q === nothing ? 0.0 : score.epidemic - q
+    logw = epidemic + score.observation + (score.source-logq)
+  end
   isfinite(logw) || throw(ArgumentError("A particle has an undefined importance weight"))
   return HistoryDraw(path,p,z,score), logw
 end
@@ -249,7 +261,7 @@ end
 function _initial_particles(rng, fit, reference, proposal, mix, n)
   work = fit isa MCMC{DiseaseGraph} ? LikelihoodWorkspace(fit.problem.model) : nothing
   particles = nothing
-  logweights, ancestors = Float64[], Int[]
+  logweights, ancestors = Union{Float64,_ExactRate}[], Int[]
   for i in 1:n
     first_draw = _initial_particle(rng,fit,reference,proposal,mix,work)
     first_draw === nothing && continue
@@ -261,5 +273,11 @@ function _initial_particles(rng, fit, reference, proposal, mix, n)
   end
   particles === nothing && throw(ArgumentError(
     "None of the $n initial particles had support. Check date bounds, missing paths, parents and sample associations or change the proposal."))
-  return particles, logweights, ancestors
+  if any(x -> x isa _ExactRate,logweights)
+    # Center first, then convert relative log weights to machine precision.
+    offset = maximum(_ExactRate,logweights)
+    relative = [Float64(_ExactRate(w)-offset) for w in logweights]
+    return particles, relative, ancestors, Float64(offset)
+  end
+  return particles, collect(Float64,logweights), ancestors, 0.0
 end
