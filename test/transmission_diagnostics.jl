@@ -32,6 +32,10 @@
   @test report.pairs.person2 == [6] && report.pairs.episode2 == [1]
   @test report.pairs.shared_n == [4] && report.pairs.external_n == [5]
   @test report.pairs.contrast ≈ [0.55]
+  selected = Pathogen._targeted_links(report,0.5,1,1)
+  @test first(selected) === JointIntroductions(pair=(5,6), episodes=(2,1))
+  @test last(selected) === ResampleSources(5; episode=2)
+  @test isempty(Pathogen._targeted_links(report,0.9,1,1))
   origins = filter(r -> r.person == 5 && r.episode == 2 && r.chain == 1, report.parents)
   @test origins.source == [1,2] && origins.source_episode == [1,0]
   @test origins.probability ≈ [0.25,0.75]

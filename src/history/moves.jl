@@ -85,12 +85,29 @@ end
 
 """
     ResampleSources()
+    ResampleSources(person; episode=1)
 
 Draw all parents in a TNILM. With sequence evidence select one child
 uniformly, score all its possible parents and draw from their conditional
 distribution holding the other links fixed.
+
+Specify a person and acquisition number to redraw that parent alone
+in either model. Skip the move when this acquisition is absent. Keep
+regular updates for the rest of the roster.
 """
-struct ResampleSources end
+struct ResampleSources
+  child::Union{Nothing,Tuple{Int,Int}}
+  ResampleSources() = new(nothing)
+  function ResampleSources(person::Integer; episode::Integer=1)
+    person > 0 && episode > 0 || throw(ArgumentError("Use positive person and episode indices"))
+    return new((Int(person), Int(episode)))
+  end
+end
+
+function _move_name(move::ResampleSources)
+  move.child === nothing && return "ResampleSources"
+  return "ResampleSources($(move.child[1]), episode=$(move.child[2]))"
+end
 
 """
     WithSources(move)
@@ -317,11 +334,22 @@ function apply_move(rng, move::ShiftEventTime, problem, draw, work)
   return _accept_edit(rng, work, problem, draw, hnew, draw.sources, 0.0)
 end
 
-function apply_move(rng, ::ResampleSources, problem, draw, work)
+function apply_move(rng, move::ResampleSources, problem, draw, work)
   draw.sources === nothing && throw(ArgumentError("ResampleSources requires TNILM or PhyloILM"))
   m = problem.model
-  state = if m isa EpidemicModel{PhyloILM}
-    _resample_parent(rng, m, draw, _genetic_cache(work, m, draw), problem.target)
+  state = if move.child !== nothing || m isa EpidemicModel{PhyloILM}
+    index = if move.child === nothing
+      isempty(draw.sources) && return _infeasible(work, draw)
+      rand(rng, eachindex(draw.sources))
+    else
+      i, ordinal = move.child
+      i <= individuals(draw.history) || throw(ArgumentError("Child index outside the roster"))
+      e = _acquired_event(draw.history, i, ordinal)
+      e === nothing && return _infeasible(work, draw)
+      findfirst(t -> t.child.id == e.id, draw.sources)
+    end
+    cache = m isa EpidemicModel{PhyloILM} ? _genetic_cache(work, m, draw) : nothing
+    _resample_parent(rng, m, draw, cache, problem.target, index)
   else
     _restore(rng, m, draw)
   end

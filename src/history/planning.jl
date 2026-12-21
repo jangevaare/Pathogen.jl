@@ -370,6 +370,7 @@ end
 """
     sampling_plan(fit, questions...; strategy=:auto, risk_update=nothing,
                   max_grid=100000, path_attempts=nothing)
+    sampling_plan(fit, moves::Tuple, questions...)
     sampling_plan(one_pass_fit, questions...; strategy=:auto, event_batches=nothing,
                   link_rate=nothing, reversals=nothing, risk_update=nothing)
     iterate!([rng,] fit, n, plan; kwargs...)
@@ -380,8 +381,12 @@ model, evidence and questions. It makes no claim about convergence.
 Plans keep proposal covariances fixed by default. For an untuned plan,
 set `adapt_until` to the number of warmup sweeps if desired. The one-pass
 default initializes from the prior variance or, for a heavy-tailed prior,
-its interquartile range. You can still supply a manual tuple of moves to
-[`iterate!`](@ref).
+its interquartile range.
+
+For a graph, supply a tuple of moves to use a manual schedule with the
+same estimators and pilot tools. Each listed move runs once in order.
+As with an explicit tuple in [`iterate!`](@ref), ensure it reaches all
+possible histories, including changes to episode counts if uncertain.
 
 For graphs, `:forward` and `:conditional` pick whole-person updates.
 With hidden paths on a fixed window, `path_attempts=k` makes `k` attempts
@@ -393,8 +398,8 @@ plan to `iterate!`. Its `moves` tuple lists the path move just once.
 
 `:paired` adds paired translations and gap changes. `:linked` uses parents
 to pick groups and attempt reversals. Linked ILM moves temporarily draw
-sources and require a decomposition. All schedules for hidden paths on a
-fixed window include an event-count update. `:dates` applies to the legacy
+sources and require a decomposition. All automatic schedules for hidden paths
+on a fixed window include an event-count update. `:dates` applies to the legacy
 fixed event set. With an empty hidden roster use `:fixed`. The safety limit
 `max_grid` counts fixed boundaries, path events and auxiliary points. The
 planner checks rate changes, the end of follow-up, visits, sample dates and
@@ -450,6 +455,15 @@ function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
   end
   isempty(steps) && push!(notes,"No quantities require sampling. Summarize initialization with burnin=0.")
   return SamplingPlan(problem,choice,attempts,steps,NamedTuple(),questions,estimators,notes,false)
+end
+
+function sampling_plan(fit::MCMC{DiseaseGraph}, moves::Tuple, qs::InferenceQuestion...)
+  isempty(moves) && throw(ArgumentError("Supply a nonempty schedule of complete moves"))
+  notes = ["Manual schedule. Check coverage of dates, links, parameters and episode counts."]
+  questions = InferenceQuestion[qs...]
+  estimators = _plan_estimates(fit,questions,notes)
+  random = any(m -> m isa ResamplePath || (m isa ConditionalPath && m.individual == 0), moves)
+  return SamplingPlan(fit.problem,:manual,Int(random),moves,NamedTuple(),questions,estimators,notes,false)
 end
 
 function _course_pairs(fit)
@@ -579,7 +593,7 @@ end
 function _run_plan!(rng,fit,n,plan,kwargs)
   options = _plan_options(fit,plan,kwargs)
   haskey(options,:moves) && throw(ArgumentError("Pass either a plan or a tuple of moves"))
-  return _iterate_history!(rng,fit,n;moves=plan.moves,_automatic=true,
+  return _iterate_history!(rng,fit,n;moves=plan.moves,_automatic=plan.strategy !== :manual,
                            _path_attempts=plan.path_attempts,options...)
 end
 iterate!(rng::AbstractRNG,fit::MCMC{DiseaseGraph},n::Integer,plan::SamplingPlan;kwargs...) =

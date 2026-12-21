@@ -152,6 +152,18 @@ function _report_windows(fit, events::Events{S}) where S
   return span, windows
 end
 
+function _course_problem(fit, mc)
+  events = getfield(mc.current, :history)
+  span, windows = _report_windows(fit, events)
+  h = History(events, span)
+  # Read the current clock at every proposal, including after a split
+  # parameter transition. The sampling dates remain the report dates.
+  model = _course_model(fit, h, (substitution=p -> p.substitution,))
+  return InferenceProblem(model, fit.problem, nothing,
+    mc.current.parameters, fit.problem, collect(eachindex(h.initial)), typemax(Int),
+    windows, (), nothing)
+end
+
 function _course_schedule(fit::MCMC{S,M}, mc, moves) where {S,M}
   isempty(moves) && return nothing
   for move in moves
@@ -168,19 +180,11 @@ function _course_schedule(fit::MCMC{S,M}, mc, moves) where {S,M}
     inner isa Union{ResamplePath,ConditionalPath,UpdateParameters,RateScale,RateGibbs} &&
       throw(ArgumentError("Use extra_moves for dates and sources only. One-pass reports fix the case set."))
   end
-  events = getfield(mc.current, :history)
-  span, windows = _report_windows(fit, events)
-  h = History(events, span)
-  # Read the current clock at every proposal, including after a split
-  # parameter transition. The sampling dates remain the report dates.
-  model = _course_model(fit, h, (substitution=p -> p.substitution,))
-  problem = InferenceProblem(model, fit.problem, nothing,
-    mc.current.parameters, fit.problem, collect(eachindex(h.initial)), typemax(Int),
-    windows, (), nothing)
+  problem = _course_problem(fit, mc)
   steps = map(enumerate(moves)) do item
     _prepare_move(mc, problem, last(item), first(item))
   end
-  return (problem=problem, steps=steps, work=LikelihoodWorkspace(model))
+  return (problem=problem, steps=steps, work=LikelihoodWorkspace(problem.model))
 end
 
 function _apply_course_moves(rng, mc::MarkovChain{S,M}, result, schedule) where {S,M}

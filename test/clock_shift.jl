@@ -137,7 +137,7 @@ end
   @test work.outcome === :infeasible
 end
 
-@testset "One-pass ClockShift with an absolute JC69 rate" begin
+function compact_clock_fixture()
   pop = Population(DataFrame(id=1:3))
   initial = [State_I, State_S, State_S]
   seq = Union{Nothing,RNASeq}[nothing, RNASeq("A"), RNASeq("C")]
@@ -148,6 +148,11 @@ end
   priors = RiskPriors{SI}(UnivariateDistribution[Uniform(0.1, 0.3)], none, none, none)
   fit = MCMC(obs, EventExtents{SI}(1.0), pop, initial, rf, priors, JC69,
              UnivariateDistribution[Uniform(0.25, 4.0)])
+  return fit
+end
+
+@testset "One-pass ClockShift with an absolute JC69 rate" begin
+  fit = compact_clock_fixture()
   events = Events{SI}([-Inf, 1., 2.])
   h = History(events)
   links = [Transmission(EpisodeID(2, 2), EpisodeID(1, 0)),

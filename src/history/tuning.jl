@@ -76,7 +76,7 @@ end
 function _pilot_sweep!(rng,mc,problem::InferenceProblem,n,plan,moves,adapt,monitor)
   interval = adapt ? max(1,div(n,3)) : 0
   return _history_sweeps!(rng,mc,problem,n,moves,0,interval,adapt ? n : 0,
-                          1.e-6,false,nothing,monitor,true,plan.path_attempts)
+                          1.e-6,false,nothing,monitor,plan.strategy !== :manual,plan.path_attempts)
 end
 
 function _pilot_sweep!(rng,mc,fit::MCMC,n,plan,moves,adapt,monitor)

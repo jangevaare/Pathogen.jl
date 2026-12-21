@@ -118,6 +118,7 @@ module Pathogen
   include("history/planning.jl")
   include("history/tuning.jl")
   include("history/transmission_diagnostics.jl")
+  include("history/transmission_tuning.jl")
   include("history/reproduction.jl")
   include("inference/replay.jl")
 
@@ -150,7 +151,8 @@ module Pathogen
     State_S, State_E, State_I, State_R,
     EpidemicModel, LocalRate, SourceRates, FactorizedRates, RateFormula,
     prepare_rates, rate_gradient, RateGibbs, RateScale,
-    InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates, tune_sampler,
+    InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates,
+    tune_sampler, tune_transmission,
     episode_incidence, estimate_Rt, cohort_reproduction,
     LikelihoodWorkspace, HistoryScore, HistoryObservations, replay, GeneticTarget, logtarget,
     VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,

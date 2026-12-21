@@ -40,6 +40,11 @@ struct ClockShift
   end
 end
 
+function _move_name(move::ClockShift)
+  group = move.people === nothing ? "" : ", people=$(move.people)"
+  return "ClockShift(:$(move.clock), slope=$(move.slope), width=$(move.width)$group)"
+end
+
 function _clock_people(move, problem)
   move.people === nothing && return problem.hidden
   all(i -> i in problem.hidden, move.people) ||
@@ -55,11 +60,15 @@ function _clock_value(move, problem, p, priors::NamedTuple)
   return getproperty(p, name)
 end
 
+function _absolute_clock(model, priors)
+  return model isa JC69 && _builtin_substitution(model) &&
+         fieldnames(typeof(model)) == (:λ,) && length(priors.substitution_model_prior) == 1 &&
+         first(priors.substitution_model_prior) isa ContinuousUnivariateDistribution
+end
+
 function _clock_value(move, problem, p, priors::_CourseProblem)
   model = p.substitution
-  move.clock === :clock && model isa JC69 && _builtin_substitution(model) &&
-    fieldnames(typeof(model)) == (:λ,) && length(priors.substitution_model_prior) == 1 &&
-    first(priors.substitution_model_prior) isa ContinuousUnivariateDistribution ||
+  move.clock === :clock && _absolute_clock(model, priors) ||
     throw(ArgumentError("One-pass ClockShift requires :clock and an absolute JC69 rate with a continuous prior"))
   return model.λ
 end

@@ -618,12 +618,10 @@ function source_probabilities(m::EpidemicModel{PhyloILM}, h::History, p=NamedTup
   return probabilities
 end
 
-# Random-scan Gibbs. The uniform choice of child is independent of the
-# parent assignments. Redraw a single parent and keep every other edge.
-function _resample_parent(rng, m, draw, cache=nothing, target=GeneticTarget())
-  isempty(draw.sources) && return draw
+# Selection must be independent of the current parent assignments.
+# Hold every other edge fixed when evaluating the conditional weights.
+function _resample_parent(rng, m, draw, cache, target, k)
   h, p = draw.history, draw.parameters
-  k = rand(rng, eachindex(draw.sources))
   child = draw.sources[k].child
   i = child.individual
   ordinal = 0
@@ -635,7 +633,8 @@ function _resample_parent(rng, m, draw, cache=nothing, target=GeneticTarget())
   links = copy(draw.sources)
   _each_source(m, h, p, request) do episode, logs
     length(logs) == 1 && return true
-    terms = _genetic_source_logs(m, h, p, links, episode, logs, cache, target)
+    terms = m isa EpidemicModel{PhyloILM} ?
+            _genetic_source_logs(m, h, p, links, episode, logs, cache, target) : logs
     index = sample(rng, eachindex(terms), Weights([exp(last(term)) for term in terms]))
     links[k] = Transmission(episode, first(terms[index]))
     return true
@@ -646,6 +645,6 @@ function _resample_parent(rng, m, draw, cache=nothing, target=GeneticTarget())
   end
   s = draw.score
   score = HistoryScore(s.epidemic, _source_score(m, h, p, links), s.observation,
-                       s.prior, _genetic_score(m, h, p, links, cache))
+                       s.prior, m isa EpidemicModel{PhyloILM} ? _genetic_score(m, h, p, links, cache) : 0.0)
   return HistoryDraw(h, p, links, score)
 end
