@@ -86,27 +86,62 @@ end
 """
     ResampleSources()
     ResampleSources(person; episode=1)
+    ResampleSources((i,j,...); episodes=(1,1,...), max_assignments=64)
+    ResampleSources(:all; max_assignments=64)
 
 Draw all parents in a TNILM. With sequence evidence select one child
 uniformly, score all its possible parents and draw from their conditional
 distribution holding the other links fixed.
 
-Specify a person and acquisition number to redraw that parent alone
-in either model. Skip the move when this acquisition is absent. Keep
-regular updates for the rest of the roster.
+Specify a person and acquisition number to redraw that parent alone.
+For a small group, give a tuple of people and optionally their follow-up
+acquisition numbers. The group can include two episodes of the same
+person. Use `:all` for all acquisitions. Draw the selected sources
+jointly by summing over their possible assignments at the current
+dates and parameters. With sequences this can move a whole cluster
+between alternative parents.
+
+A missing acquisition or more than `max_assignments` combinations
+leaves the state unchanged. Keep regular updates for the rest of
+the roster and for histories where the group update cannot run.
+The limit never removes a positive rate. A group can also be used
+as the `source_block` in [`annealed_smc`](@ref).
 """
 struct ResampleSources
-  child::Union{Nothing,Tuple{Int,Int}}
-  ResampleSources() = new(nothing)
+  children::Union{Nothing,Tuple{Vararg{Tuple{Int,Int}}}}
+  max_assignments::Int
+
+  ResampleSources() = new(nothing,0)
   function ResampleSources(person::Integer; episode::Integer=1)
     person > 0 && episode > 0 || throw(ArgumentError("Use positive person and episode indices"))
-    return new((Int(person), Int(episode)))
+    return new(((Int(person),Int(episode)),),typemax(Int))
+  end
+  function ResampleSources(people::Tuple; episodes=ntuple(i -> 1,length(people)),
+                           max_assignments::Integer=64)
+    length(people) >= 2 && episodes isa Tuple && length(episodes) == length(people) &&
+      all(i -> i isa Integer && i > 0,people) && all(i -> i isa Integer && i > 0,episodes) ||
+      throw(ArgumentError("Supply two or more people and a positive acquisition number for each"))
+    children = Tuple(zip(Int.(people),Int.(episodes)))
+    allunique(children) || throw(ArgumentError("Choose distinct acquisitions"))
+    max_assignments > 0 || throw(ArgumentError("Use a positive limit on assignments"))
+    return new(children,Int(max_assignments))
+  end
+  function ResampleSources(group::Symbol; max_assignments::Integer=64)
+    group === :all && max_assignments > 0 ||
+      throw(ArgumentError("Use :all and a positive limit on assignments"))
+    return new((),Int(max_assignments))
   end
 end
 
 function _move_name(move::ResampleSources)
-  move.child === nothing && return "ResampleSources"
-  return "ResampleSources($(move.child[1]), episode=$(move.child[2]))"
+  children = move.children
+  children === nothing && return "ResampleSources"
+  if length(children) == 1
+    i, k = first(children)
+    return "ResampleSources($i, episode=$k)"
+  end
+  label = isempty(children) ? ":all" : "$(first.(children)), episodes=$(last.(children))"
+  return "ResampleSources($label, max_assignments=$(move.max_assignments))"
 end
 
 """
@@ -337,22 +372,24 @@ end
 function apply_move(rng, move::ResampleSources, problem, draw, work)
   draw.sources === nothing && throw(ArgumentError("ResampleSources requires TNILM or PhyloILM"))
   m = problem.model
-  state = if move.child !== nothing || m isa EpidemicModel{PhyloILM}
-    index = if move.child === nothing
-      isempty(draw.sources) && return _infeasible(work, draw)
-      rand(rng, eachindex(draw.sources))
-    else
-      i, ordinal = move.child
-      i <= individuals(draw.history) || throw(ArgumentError("Child index outside the roster"))
-      e = _acquired_event(draw.history, i, ordinal)
-      e === nothing && return _infeasible(work, draw)
-      findfirst(t -> t.child.id == e.id, draw.sources)
-    end
-    cache = m isa EpidemicModel{PhyloILM} ? _genetic_cache(work, m, draw) : nothing
-    _resample_parent(rng, m, draw, cache, problem.target, index)
+  if move.children === nothing
+    m isa EpidemicModel{TNILM} && return _accepted(work, _restore(rng, m, draw))
+    isempty(draw.sources) && return _infeasible(work, draw)
+    index = rand(rng, eachindex(draw.sources))
+  elseif length(move.children) == 1
+    i, ordinal = first(move.children)
+    i <= individuals(draw.history) || throw(ArgumentError("Child index outside the roster"))
+    e = _acquired_event(draw.history, i, ordinal)
+    e === nothing && return _infeasible(work, draw)
+    index = findfirst(t -> t.child.id == e.id, draw.sources)
   else
-    _restore(rng, m, draw)
+    cache = _genetic_cache(work, m, draw)
+    block = _source_table(move, m, draw, cache)
+    block === nothing && return _infeasible(work, draw)
+    return _accepted(work, _draw_assignment(rng, block, draw, m, problem.target.power, cache))
   end
+  cache = _genetic_cache(work, m, draw)
+  state = _resample_parent(rng, m, draw, cache, problem.target, index)
   return _accepted(work, state)
 end
 

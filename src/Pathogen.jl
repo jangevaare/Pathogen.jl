@@ -104,6 +104,7 @@ module Pathogen
   include("history/inference.jl")
   include("history/rate_gibbs.jl")
   include("history/genetics.jl")
+  include("history/source_blocks.jl")
   include("history/conditional.jl")
   include("history/conditional_status.jl")
   include("history/guided.jl")
