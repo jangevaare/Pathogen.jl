@@ -331,11 +331,12 @@
 <section data-lesson="particles" id="particles" data-topic="Weighted histories">
   <h2 tabindex="-1">How can eight particles miss a likely source?</h2>
   <p>A <strong>particle</strong> is a possible outbreak history with sources, parameters and a weight. <strong>Resampling</strong> gives more copies to histories with more weight. Copies have the same starting history. Watch the lines from left to right.</p>
-  <p>C and D have the eight matching bases from the <a href="#tempering">tempering example</a>. Try outside exposure with and without resampling. Can a rare but important contact disappear before we see what the sequences tell us?</p>
+  <p>C and D have the eight matching bases from the <a href="#tempering">tempering example</a>. Try outside exposure with and without resampling. Can a rare but important contact disappear before we see what the sequences tell us? Then try <strong>Sum over all four pairs</strong> and compare the bars with the eight draws.</p>
   <div class="pg-lab" data-activity="particles"></div>
   <details><summary>What the calculation assumes</summary>
     <p>We start with two histories at each assignment and correct for exposure. Sites evolve independently given the tree. Separate introductions have independent ancestral bases. The <strong>effective size</strong> is one divided by the sum of squared normalized weights. Eight equal weights give eight. This measure ignores shared ancestry.</p>
     <p>If resampling is on, we check for an effective size below 60% of eight before sequences and again at half weight. We pick copies from the cumulative weights at 0.4/8, 1.4/8 and so on. An analysis draws this offset at random. We keep all final weights.</p>
+    <p>In the last option, dates and parameters stay fixed. Each particle can use all four assignments. The bars show the probability of each assignment. The lower row shows a possible draw from each particle. We reuse the same random numbers each time you play.</p>
   </details>
   <details><summary>Can a lost source come back?</summary>
     <p>Yes. This lesson leaves out the MCMC updates so you can see how resampling alone works. In Pathogen, <code>annealed_smc</code> normally updates each particle at each stage. A joint change of both links may also help. Compare independent runs. <a href="https://doi.org/10.1093/sysbio/syz028">Wang and colleagues</a> describe this approach to adding evidence in phylogenetics.</p>

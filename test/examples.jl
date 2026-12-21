@@ -72,6 +72,7 @@ function check_examples()
     for scenario in (:local,:outside)
         example = CompetingSources.example(scenario;chains=1)
         @assert first(CompetingSources.check(example)) ≈ example.probability
+        @assert CompetingSources.summed(example;particles=1).estimate ≈ example.probability
     end
     @assert TwoSources.compare().posterior ≈ 0.90462869627458
     @assert TwoSources.compare(; differences=6).posterior < 0.15

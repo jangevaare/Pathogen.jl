@@ -136,7 +136,7 @@ a bottleneck when no chain has visited the other explanation.
 
 | Field situation | What to try first |
 | --- | --- |
-| Several infectious contacts around the same time and a strong sequence match within a cluster | Tempering can help move an entire cluster between plausible sources. Look for changes to the sources in the cold chains. |
+| Several infectious contacts around the same time and a strong sequence match within a cluster | For a small number of possible parents, [draw them together](genetics.md). Tempering can help move a larger cluster between plausible sources. Look for changes to the sources in the cold chains. |
 | The dates or covariates strongly favour one explanation while the sequences favour another | Compare a joint change of sources, dates or clock. Tempering only the sequence evidence leaves strong exposure differences in place. |
 | Few sequenced cases or little genetic variation between plausible sources | Start with an ordinary fit. Extra replicas can spend most of their time on nearly the same distribution. |
 | A long epidemic, recurrent infection, many infectious people or a large alignment | Time a pilot. Consider fewer levels or more sweeps per exchange. Track each acquisition separately. Check memory before adding workers. |

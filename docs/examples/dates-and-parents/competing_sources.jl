@@ -73,6 +73,15 @@ function check(ex)
     return weights ./ sum(weights)
 end
 
+# Sum the four possibilities both when weighting each particle and
+# when estimating whether the two recipients share a source.
+function summed(ex; seed=443, particles=32)
+    group = ResampleSources((ex.c,ex.d))
+    result = annealed_smc(StableRNG(seed), ex.fit; history=ex.history,
+                          particles, sweeps=0, source_block=group)
+    return particle_estimate(both_from_a, result; source_block=group)
+end
+
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
@@ -80,6 +89,7 @@ if abspath(PROGRAM_FILE) == @__FILE__
     for scenario in (:local,:outside)
         ex = CompetingSources.example(scenario)
         println(scenario, "   ", CompetingSources.check(ex))
+        println("Both infected by A   ", CompetingSources.summed(ex).estimate)
         pilot = tune_transmission(StableRNG(861), ex.fit; warmup=16, sweeps=32)
         run = TemperedMCMC(StableRNG(862),ex.fit,pilot.plan;swap_every=2)
         iterate!(run,50;save_every=0)

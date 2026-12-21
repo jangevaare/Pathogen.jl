@@ -1802,14 +1802,61 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     animateCursor(root,draw,70)
   }
 
+  function summedParents(root,step,initial,names,truth,outside,pct){
+    const w=wChart(root), left=34, width=w-left-74
+    const colour=k=>k===0?"blue":k===3?"rust":"teal"
+    // Freeze the uniforms so that changing only the exposure is meaningful.
+    const offsets=step<=2 ? [.22,.92,.52,.64,.07,.98,.82,.35] :
+                  step<=4 ? [.21,.94,.63,.19,.80,.12,.51,.74] :
+                            [.68,.50,.77,.06,.54,.98,.35,.44]
+    function choice(u){
+      for(let k=0;k<3;k++){
+        u-=truth[k]
+        if(u<0)return k
+      }
+      return 3
+    }
+    const drawn=step ? offsets.map(choice) : initial.map(r=>r.k)
+    const counts=names.map((_,i)=>drawn.filter(k=>i===k).length)
+    let art=text(2,16,step?"All possible sources":"Initial proposals","start","label")
+    names.forEach((label,k)=>{
+      const y=42+33*k
+      art+=text(2,y+4,label)+line(left,y,w-74,y,"rule",1.5)+
+        rect(left,y-6,width*truth[k],12,colour(k))+text(w-1,y+4,pct(truth[k]),"end")
+    })
+    art+=line(0,163,w,163)+text(2,189,step?"One draw per particle":"Eight starting particles","start","label")
+    drawn.forEach((v,j)=>{
+      const x=w*(j+.5)/8
+      art+=text(x,220,names[v],"middle")+line(x-w/22,232,x+w/22,232,colour(v),4)+text(x,258,j+1,"middle","label")
+    })
+    set(root,"key","Letters give the sources for C and D in order. "+
+      (outside?"X means an outside introduction.":"AB means A infected C and B infected D.")+
+      " Here every particle has the same dates and rates.")
+    set(root,"plot",svg(w,274,"Assignment probabilities above, eight draws below. "+
+      names.map((n,i)=>n+" "+pct(truth[i])+", drawn "+counts[i]+" times").join(". "),art))
+    set(root,"numbers",stats([["Effective size","8.0","Eight equal weights"],
+      ["Both from A",counts[0]+" of 8","In these draws","teal"],
+      ["Both from A",pct(truth[0]),step?"Summing all four options":"Starting share","rust"]]))
+    const parts=[
+      ["Begin with the same eight histories","Each starts with one assignment. We can also ask what the other three assignments would imply for that particle."],
+      ["Include all four assignments",outside?"Exposure gives nearly all the weight to XX. All eight draws below happen to be XX. The sum above still includes AA, even at this low probability.":"The field evidence gives the four possibilities equal weight. All four enter each particle’s calculation even if they appear in different numbers below."],
+      ["Check the particle weights","Every particle has the same four options here. Their sums agree, so the particles keep equal weights. There is no need to make copies."],
+      ["Add half the sequence evidence","Multiply the exposure weight of each option by the square root of its sequence likelihood. Sum over all four options. The bars show each option’s share of that sum."],
+      ["Keep the complete histories","At each new weight we draw a pair of parents for each history. These draws can feed other updates. For the next sum, we still consider every possible pair."],
+      ["Report the probability","With all the sequence evidence, the sample gives "+counts[0]+" out of eight. Averaging over all four options gives "+pct(truth[0])+". This is exact here because only the parents are unknown."]]
+    stage(root,step,parts.length,...parts[step])
+    set(root,"table",table("Four possible assignments and eight draws",["Sources","Probability","Draws"],
+      names.map((k,i)=>[k,pct(truth[i]),counts[i]])))
+  }
+
   function particles(root){
     root.innerHTML=title("Eight starting particles","Which histories survive resampling?")+
       '<div class="pg-form">'+select("Two possible sources","origin",[
         ["outside","A or outside exposure"],["local","A or B, equally likely"]])+
-      select("Resampling","copy",[
-        ["yes","If effective size falls below 4.8"],["no","Keep the weights"]])+'</div>'+
+      select("How to handle the sources","copy",[
+        ["yes","Resample below 4.8"],["no","Keep the weights"],["sum","Sum over all four pairs"]])+'</div>'+
       wrap("key","pg-legend")+wrap("plot","pg-figure")+wrap("numbers","pg-stats")+
-      steps()+details("table","Read the weights and copy counts")
+      steps()+details("table","Read the numbers")
     const factor=(1+3*Math.exp(-.02*3.5))**8
     const pct=p=>p>0&&p<.001 ? (100*p).toPrecision(2)+"%" : frac(p)
     const reset=walk(root,6,step=>{
@@ -1821,6 +1868,10 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
       const initial=range(0,7).map(i=>({id:i,k:Math.floor(i/2),w:1/8}))
       const power=[0,0,0,.5,.5,1][step]
       const exact=prior.map((v,i)=>v*genetic[i]**power)
+      if(val(root,"copy")==="sum"){
+        const total=exact.reduce((a,b)=>a+b,0)
+        return summedParents(root,step,initial,names,exact.map(x=>step ? x/total : .25),outside,pct)
+      }
       function weigh(rows,factors){
         const sum=rows.reduce((a,r)=>a+r.w*factors[r.k],0)
         return rows.map(r=>({...r,w:r.w*factors[r.k]/sum}))

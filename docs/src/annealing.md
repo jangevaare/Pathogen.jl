@@ -157,12 +157,60 @@ This time the initial source draws are random. The exact balance of the
 animation is a teaching device. More equal proposals can be wasteful
 when most possible parents have little support even after sequencing.
 
+## Can we include every possible parent?
+
+Try “Sum over all four pairs” in the animation. Compare the bars with
+the eight draws below them. If each of two people has two possible sources,
+there are just four ways to assign the pair. We can score all four for
+each history. This costs extra tree calculations but keeps a plausible
+explanation in the comparison even when no particle happened to draw it.
+
+```@example particles
+group = ResampleSources((rare.c, rare.d))
+summed = annealed_smc(StableRNG(443), rare.fit; history=rare.history,
+                      particles=32, sweeps=0, source_block=group)
+answer = particle_estimate(CompetingSources.both_from_a, summed;
+                           source_block=group)
+@assert answer.estimate ≈ rare.probability
+(; estimated=answer.estimate, reference=rare.probability, summed=summed.stages.summed)
+```
+
+The two uses of `source_block` have different jobs.
+
+- In `annealed_smc` each particle gets credit for **all** the supported
+  assignments in the group at the current dates and parameters. At the
+  new power, draw one assignment for each copy before running other updates.
+  Inspect `stages.summed` for the number of particles that used the sum.
+- In `particle_estimate` the **answer** averages over these assignments
+  within each retained particle. This also works on a previous run.
+  It cannot replace missing dates or clock rates. A question can return
+  `missing` on some assignments. Then `occurrence` is the total probability
+  of assignments where it applies. `log_occurrence` keeps even very small
+  probabilities on the log scale.
+
+Here the dates and risks are fixed and the group covers every uncertain
+source. Even one particle gives the exact answer **when we average over
+the assignments**. With uncertain histories, a given source can be
+infectious in some histories and ineligible in others. Repeat the fit.
+
+For a recurrent infection, `ResampleSources((i,j); episodes=(2,1))`
+selects person `i`'s second acquisition during follow-up and `j`'s first.
+Use `ResampleSources(:all)` to try the whole network. By default the
+limit for a group is 64 assignments. Two recipients with ten possible
+parents each would already exceed it. If a selected episode is absent,
+there is only one possible assignment, or the group exceeds
+`max_assignments`, the calculation uses the particle's current parents.
+No low-probability parent gets cut from the model.
+
+For ordinary MCMC you can also [redraw the group together](genetics.md).
+Use that move alongside updates that cover everyone else.
+
 ## Should I try particles?
 
 | What you know about the outbreak | Practical check |
 |:--|:--|
 | Several small clusters have plausible alternative sources. Dates or short windows are known. | Try particles alongside [tempered chains](tempering.md). Compare introductions and important links in independent runs. |
-| A few rare household links could explain striking matches. | Compare initial source proposals. Try [changing two sources together](transmission-pilots.md). A smaller increase in sequence weight cannot recover a missing explanation by itself. |
+| A few rare household links could explain striking matches. | Try summing over a few parents or [changing two sources together](transmission-pilots.md). A smaller increase in sequence weight cannot recover a missing explanation by itself. |
 | Many people were infectious at once and contacts differ greatly by distance or setting. | Uniform choices across sources can waste most particles. Check the first effective size and the final number of lineages. |
 | A long epidemic, recurrent episodes or many tightly dated samples leave few plausible paths. | Check how many proposals have positive weight. Supply known paths and date windows. Consider a tailored proposal or [guided starts](trajectories.md) for MCMC. |
 | Little sequence variation and clear transmission windows already identify likely sources. | Try ordinary MCMC. Weigh the cost of maintaining many histories against precision on dates and sources. |
@@ -207,10 +255,12 @@ initial log weight is
 
 For an increase ``δ`` in power and log sequence likelihood ``L_i``,
 multiply each weight by ``r_i=\exp(δ L_i)`` and normalize. By default
-the next power is the largest that keeps the **relative conditional
-effective size** ``(\sum_i w_i r_i)^2 / \sum_i w_i r_i^2`` at least
+the sampler tries to increase the power while keeping the **relative
+conditional effective size** ``(\sum_i w_i r_i)^2 / \sum_i w_i r_i^2`` at least
 `conditional_ess`. This measures the effect of the new step alone. You
-can also supply fixed increasing `powers` from zero to one.
+can also supply fixed increasing `powers` from zero to one. With groups
+of sources this criterion need not change monotonically. The search
+keeps a step that passes the check. A larger step might also pass.
 
 Resampling uses one random offset on a grid of evenly spaced points
 along cumulative weight. It occurs below `resample_threshold * particles`
@@ -219,6 +269,27 @@ except at the final step. At every power each particle then takes
 These updates preserve the distribution at that power, so the weights
 stay with the updated particles. Keep the same requirements for custom
 moves as in [tempering](tempering.md).
+
+### Summing over a small group
+
+Fix the dates, parameters and all other parents. Call their collective
+value ``x``. For the selected assignments ``z`` write ``p(z\mid x)``
+for the product of their conditional source probabilities before
+sequence data, and ``L(x,z)`` for the **log** sequence likelihood of
+the entire forest. The group's contribution at power ``β`` is
+
+```math
+M_β(x) = \sum_{z:\, L(x,z)>-\infty} p(z\mid x)\,\exp\{β\,L(x,z)\}.
+```
+
+At power zero replace the selected parents' contribution to the initial
+importance weight with ``M_0(x)``. This keeps only compatible trees,
+even if the first parent draw was incompatible. When increasing the
+power from ``β`` to ``β'``, multiply the particle weight by
+``M_{β'}(x)/M_β(x)``. Draw the new parents in proportion to the terms
+of ``M_{β'}(x)``. This restores a complete tree with the right conditional
+distribution. The formula applies separately to each particle. Outside
+the group the source proposal and its correction are unchanged.
 
 !!! warning "Comparing models"
     `log_normalizer` accumulates the log of the estimated integral for the

@@ -52,7 +52,8 @@
   the intermediate weights with a separate pilot.
 - Fit weighted PhyloILM histories with `annealed_smc`. Check how many
   starting histories remain and use `particle_estimate` to trace routes
-  through people without samples.
+  through people without samples. `ResampleSources((i,j))` can draw two
+  parents together in MCMC or sum over them in a weighted fit.
 - Count acquisitions and imports with `episode_incidence`. Estimate an
   instantaneous reproduction number with `estimate_Rt` or count the
   transmissions caused by each cohort with `cohort_reproduction`.

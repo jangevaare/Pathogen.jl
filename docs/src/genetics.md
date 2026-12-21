@@ -228,6 +228,23 @@ questions about a cluster. The fit summary averages conditional source
 probabilities over draws containing the requested acquisition and
 reports its occurrence probability separately.
 
+### When two parents need to change together
+
+If two people have matching sequences, changing the parent of just
+one can make their match very unlikely. In a small household you can
+try `ResampleSources((i,j))`. This Gibbs update draws both parents
+together, holding all other links, dates and parameters fixed. The
+probability of each pair is proportional to its two source probabilities
+times the sequence likelihood of the resulting tree. A pair of people
+with three and four eligible sources needs twelve tree evaluations.
+That cost can be prohibitive near peak prevalence.
+
+For group updates the default `max_assignments=64` counts combinations.
+If an episode is absent or there are too many combinations, the move
+leaves the state unchanged. Keep other moves in the schedule. For a
+[weighted fit](annealing.md), you can also sum over the group when
+calculating particle weights or reporting the final answer.
+
 ## Reusing parts of a tree
 
 Moving a date or changing a parent can change the genealogy. Pathogen
