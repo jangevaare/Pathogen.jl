@@ -152,3 +152,15 @@ end
   @test w ≈ -log(3.) - 0.75
   @test d.score ≈ replay(fit,d)
 end
+
+@testset "Count an unsupported substitution rate as a failed particle" begin
+  fit = particle_course(0.)
+  fit.substitution_model_prior[1] = Uniform(-1.,1.)
+  # First particle has a negative rate. Second has a positive rate and
+  # one possible parent. Include both attempts in the normalizer.
+  rng = ParticleTape([0.1,0.75,0.25])
+  run = annealed_smc(rng,fit;particles=2,sweeps=0,resample_threshold=0)
+  @test run.ancestors == [2]
+  @test run.draws[1].parameters.substitution.λ == 0.5
+  @test run.log_normalizer ≈ -log(16.)
+end

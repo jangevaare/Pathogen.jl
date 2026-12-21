@@ -199,9 +199,11 @@ _particle_dates(rng, fit::MCMC{S}, p, reference, ::Nothing, work) where S<:Disea
 
 _particle_parameters(rng, fit::MCMC{DiseaseGraph}) =
   _start_parameters(rng,fit.problem,nothing,true)
-_particle_parameters(rng, fit::MCMC{S}) where S<:DiseaseStateSequence =
-  (risk=generate(rng,RiskParameters,fit),
-   substitution=generate(rng,fit.substitution_model,fit.substitution_model_prior))
+function _particle_parameters(rng, fit::MCMC{S}) where S<:DiseaseStateSequence
+  risk = generate(rng,RiskParameters,fit)
+  sm = _prior_substitution(rng,fit)
+  return sm === nothing ? nothing : (risk=risk,substitution=sm)
+end
 
 # Draw independently for each acquisition before adding sequences.
 # Mixing in a uniform component can expose rare parents. Use the
@@ -228,6 +230,7 @@ end
 
 function _initial_particle(rng, fit, reference, proposal, mix, work)
   p = _particle_parameters(rng,fit)
+  p === nothing && return nothing
   dates = _particle_dates(rng,fit,p,reference,proposal,work)
   dates === nothing && return nothing
   path = dates.history
