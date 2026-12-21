@@ -120,6 +120,7 @@ module Pathogen
   include("history/transmission_diagnostics.jl")
   include("history/transmission_tuning.jl")
   include("history/tempering.jl")
+  include("history/particle_proposals.jl")
   include("history/reproduction.jl")
   include("inference/replay.jl")
 
