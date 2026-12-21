@@ -18,6 +18,7 @@ Pathogen.iterate!
 Pathogen.InferenceQuestion
 Pathogen.sampling_plan
 Pathogen.tune_sampler
+Pathogen.tune_transmission
 ```
 
 ## Allowing the number of events to change
@@ -37,6 +38,8 @@ Pathogen.LinkedShift
 Pathogen.ReverseTransmission
 Pathogen.SubtreeMove
 Pathogen.PairTimeMove
+Pathogen.JointIntroductions
+Pathogen.ClockShift
 Pathogen.ResampleSources
 Pathogen.WithSources
 Pathogen.SIRTimeGibbs
@@ -54,4 +57,6 @@ Pathogen.RateScale
 
 ```@docs
 Pathogen.apply_move
+Pathogen.GeneticTarget
+Pathogen.logtarget
 ```

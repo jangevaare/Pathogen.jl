@@ -55,6 +55,7 @@ const pages = [
         "Choosing updates" => "choosing.md",
         "Sampler animations" => "sampling.md",
         "Checking the results" => "diagnostics.md",
+        "Comparing transmission histories" => "transmission-pilots.md",
         "Unobserved histories" => "trajectories.md",
         "Dates and links" => "operators.md",
         "Origins of the methods" => "sampler-history.md",

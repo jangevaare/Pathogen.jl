@@ -33,7 +33,9 @@ is uncertain. A time move can update dates and durations between path moves.
 | `EventTimeGibbs()` | One event time, with labels and any retained links fixed | Untied histories under either follow-up convention. Uses the epidemic, scheduled visit and retained source terms to propose the date. |
 | `ShiftEventTime(width)` | One existing event time | Proposes a Gaussian displacement with standard deviation `width`, preserves within-person order and retained links, and corrects for the full target. Works with legacy conditioning. |
 | `SwapPaths()` | The paths assigned to two people | Exchanges paths of hidden people with the same initial state. Can change who acquired first while preserving the unordered dates. Observations and covariates stay with their original people. |
-| `ResampleSources()` | Parents in a joint fit | Redraws all parents for a TNILM. With sequences it draws one child's parent conditional on the other parents and the induced genealogy. |
+| `ClockShift(slope=0.1)` | Acquisition dates and a positive clock rate | Use with sequences when dates and clock move together. [Estimate a slope during warmup](transmission-pilots.md). |
+| `JointIntroductions()` | Two sources together | Try a common local source versus two external sources. Use with other parent updates. |
+| `ResampleSources()` | Parents in a joint fit | Redraws all parents for a TNILM. With sequences it draws one child's parent conditional on the other parents and the induced genealogy. Supply a person and episode to update that parent alone. |
 
 With only scheduled visits or no observation law,
 `EventTimeGibbs()` is a Gibbs step for an ILM or TNILM. It can use a TNILM

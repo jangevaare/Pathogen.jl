@@ -13,7 +13,9 @@ We will build a small example where we can check every answer. Then
 we will add one step to an existing schedule using [`apply_move`](operators.md).
 The [Julia code](../examples/dates-and-parents/origins.jl) lives with
 the example. This particular step assumes one acquisition per person
-and a positive, unknown clock.
+and a positive, unknown clock. For a built-in move that selects pairs
+from the current history and can handle repeated episodes, see
+[comparing transmission histories](transmission-pilots.md).
 
 ## Which trees can explain the samples?
 
