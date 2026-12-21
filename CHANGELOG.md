@@ -47,6 +47,9 @@
   Use `tune_transmission` to choose extra moves on separate pilot chains.
   Try two parent changes together with `JointIntroductions` or shift
   acquisition dates and a sequence clock with `ClockShift`.
+- Run PhyloILM replicas with different weights on sequence evidence using
+  `TemperedMCMC`. Inspect exchanges and round trips, and optionally choose
+  the intermediate weights with a separate pilot.
 - Count acquisitions and imports with `episode_incidence`. Estimate an
   instantaneous reproduction number with `estimate_Rt` or count the
   transmissions caused by each cohort with `cohort_reproduction`.

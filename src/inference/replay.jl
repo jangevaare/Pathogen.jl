@@ -164,7 +164,7 @@ function _course_problem(fit, mc)
     windows, (), nothing)
 end
 
-function _course_schedule(fit::MCMC{S,M}, mc, moves) where {S,M}
+function _course_schedule(fit::MCMC{S,M}, mc, moves, target=GeneticTarget()) where {S,M}
   isempty(moves) && return nothing
   for move in moves
     move isa WithSources && M !== ILM &&
@@ -180,7 +180,7 @@ function _course_schedule(fit::MCMC{S,M}, mc, moves) where {S,M}
     inner isa Union{ResamplePath,ConditionalPath,UpdateParameters,RateScale,RateGibbs} &&
       throw(ArgumentError("Use extra_moves for dates and sources only. One-pass reports fix the case set."))
   end
-  problem = _course_problem(fit, mc)
+  problem = _with_target(_course_problem(fit, mc), target)
   steps = map(enumerate(moves)) do item
     _prepare_move(mc, problem, last(item), first(item))
   end

@@ -56,6 +56,7 @@ const pages = [
         "Sampler animations" => "sampling.md",
         "Checking the results" => "diagnostics.md",
         "Comparing transmission histories" => "transmission-pilots.md",
+        "Genetic tempering" => "tempering.md",
         "Unobserved histories" => "trajectories.md",
         "Dates and links" => "operators.md",
         "Origins of the methods" => "sampler-history.md",

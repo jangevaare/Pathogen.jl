@@ -9,6 +9,7 @@ include("../docs/examples/progression/custom_course.jl")
 include("../docs/examples/hagelloch/hagelloch_ilm.jl")
 include("../docs/examples/phylo/slice_risk.jl")
 include("../docs/examples/dates-and-parents/two_sources.jl")
+include("../docs/examples/dates-and-parents/competing_sources.jl")
 include("../docs/examples/dates-and-parents/reconstruct.jl")
 include("../docs/examples/dates-and-parents/link_check.jl")
 include("../docs/examples/dates-and-parents/trees.jl")
@@ -57,6 +58,10 @@ function check_examples()
     @assert last(chain.log_posterior) ≈ sum(replay(legacy, chain))
     @assert last(chain.transmission_network) isa TransmissionNetwork
 
+    for scenario in (:local,:outside)
+        example = CompetingSources.example(scenario;chains=1)
+        @assert first(CompetingSources.check(example)) ≈ example.probability
+    end
     @assert TwoSources.compare().posterior ≈ 0.90462869627458
     @assert TwoSources.compare(; differences=6).posterior < 0.15
     genetics = DatesAndParents.run_fit(; warmup=1, sweeps=3, every=1, chains=1)

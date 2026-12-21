@@ -225,6 +225,24 @@ and a [2020 paper](https://doi.org/10.1515/sagmb-2019-0026).
 episodes. It can also change dates. Descendants in a transmission tree
 need not form one exclusive group on the [genealogy](genetics.md).
 
+## Exchange complete histories
+
+[MrBayes in 2001](https://doi.org/10.1093/bioinformatics/17.8.754)
+described Metropolis-coupled Markov chains for phylogenetic trees,
+crediting Geyer’s 1991 work on coupled sampling. Chains with different
+weights on evidence occasionally exchange states. For an infectious
+disease application, a [2014 analysis of influenza A/H3N2](https://doi.org/10.1186/s12862-014-0272-2)
+used coupled sampling for migration parameters and trees. Its questions
+concerned movement of viral lineages between regions. It did not
+estimate individual infection episodes.
+
+[Müller and Bouckaert (2020)](https://doi.org/10.7717/peerj.9473)
+describe adaptive coupling in BEAST 2, including the difficulty of
+assessing convergence from a rapidly changing cold chain. Pathogen's
+[genetic tempering](tempering.md) changes the weight on sequence data
+alone. Its optional pilot chooses intermediate weights on separate
+chains before the analysis.
+
 ## Learn the rates
 
 An epidemic model with known dates can reduce a rate update to two

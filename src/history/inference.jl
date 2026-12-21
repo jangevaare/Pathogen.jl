@@ -370,6 +370,15 @@ function _adapt_block!(block, draw, refresh, regularization)
   end
 end
 
+# One-pass replicas own separate vectors even when all the numbers
+# agree. Compare the contents before counting movement in an exchange.
+function _state_changed(a::HistoryDraw{P,L,H}, b::HistoryDraw{P,L,H}) where {P,L,H<:Events}
+  return _changed_risks(a.parameters.risk,b.parameters.risk) ||
+         !isequal(a.parameters.substitution,b.parameters.substitution) ||
+         _changed_dates(getfield(a,:history),getfield(b,:history)) ||
+         _changed_links(getfield(a,:sources),getfield(b,:sources))
+end
+
 function _state_changed(a, b)
   a === b && return false
   isequal(a.parameters, b.parameters) || return true

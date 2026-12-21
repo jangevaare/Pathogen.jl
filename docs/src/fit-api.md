@@ -21,6 +21,15 @@ Pathogen.tune_sampler
 Pathogen.tune_transmission
 ```
 
+## Exchanging histories between replicas
+
+```@docs
+Pathogen.TemperedMCMC
+Pathogen.tune_tempering
+Pathogen.tempering_diagnostics
+Pathogen.supports_tempering
+```
+
 ## Allowing the number of events to change
 
 ```@docs

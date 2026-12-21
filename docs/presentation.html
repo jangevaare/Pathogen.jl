@@ -24,7 +24,7 @@
       <li><strong>We tested people intermittently.</strong> Compare <a href="#tests">one test</a>, <a href="#neighbours">another person’s infection</a> and <a href="#duration">the time between tests</a>.</li>
       <li><strong>We are tracing a cluster.</strong> Try a <a href="#histories">different transmission</a>. See what <a href="#contacts">contact records</a> or <a href="#genetics">sequence data</a> add. Trace <a href="#lineage">three samples from one person</a>.</li>
       <li><strong>We have counts and dates.</strong> Check <a href="#households">household totals</a>, <a href="#notifications">introductions</a>, <a href="#reproduction">reproduction over time</a> and <a href="#voyages">reporting thresholds</a>.</li>
-      <li><strong>We need to choose a sampler.</strong> Use the <a href="#plans">planner</a>, compare <a href="#panels">different studies</a> and read <a href="#traces">four chain traces</a>. Check <a href="#introductions">how many introductions</a> they support.</li>
+      <li><strong>We need to choose a sampler.</strong> Use the <a href="#plans">planner</a>, compare <a href="#panels">different studies</a> and read <a href="#traces">four chain traces</a>. Check <a href="#introductions">how many introductions</a> they support or try <a href="#tempering">genetic tempering</a>.</li>
     </ul>
   </details>
 </header>
@@ -313,6 +313,19 @@
   </details>
   <details><summary>What if two changes compensate for each other?</summary>
     <p>In 1998, <a href="https://doi.org/10.1093/oxfordjournals.molbev.a025892">Thorne, Kishino and Painter</a> changed evolutionary rates and node times in opposite directions. <a href="https://revbayes.github.io/documentation/mvUpDownScale.html">RevBayes</a> offers a related proposal. A similar idea appears in the epidemic model of <a href="https://staff.math.su.se/tom.britton/papers/J14.pdf#page=7">Britton and O’Neill (2002)</a>, where several dates and rates change together. Here we change two parent assignments and the clock. The illustrated move is specific to this example.</p>
+  </details>
+</section>
+<section data-lesson="tempering" id="tempering" data-topic="Genetic tempering">
+  <h2 tabindex="-1">Can two chains trade histories?</h2>
+  <p>C and D have the same eight DNA bases. One explanation is that A infected both. A different source could also explain the match. Changing one link at a time can get stuck because an intermediate history with different sources fits the match poorly.</p>
+  <p><strong>Tempering</strong> runs extra chains that give less weight to the sequences. Chains sometimes propose exchanging their complete histories and parameters. Only the chain at full weight supplies posterior estimates.</p>
+  <div class="pg-lab" data-activity="temper"></div>
+  <details><summary>Why does the outside source change the picture?</summary>
+    <p>In the first model A and B contribute equally. In the second, the outside pressure is about 208 times the local pressure. We chose this difference so that a local cluster and two introductions have equal support at full sequence weight. Softening sequence evidence preserves that large difference in pressure. With many possible introductions, try changing two links together too.</p>
+  </details>
+  <details><summary>Which exchange does the figure show?</summary>
+    <p>Both cases acquired infection from A in the full chain. In the auxiliary chain they both came from the alternative. These two local sources fit the match equally well. Independent outside introductions have a lower sequence likelihood, so a direct exchange with a much warmer chain can be rare. In an analysis, add intermediate weights and check for trips in both directions.</p>
+    <p>Each sample is collected from a different person. The distance along the two branches is 3.5 days for a shared parent. With the <a href="#genetics">JC69 model</a> and clock 0.02 per day, the eight matching sites are about 43,220 times as likely with a shared parent as with independent roots. Each bar gives a calculated probability. No simulation is required.</p>
   </details>
 </section>
 <section data-lesson="lineage" id="lineage" data-topic="Sample dates">

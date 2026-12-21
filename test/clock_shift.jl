@@ -203,14 +203,14 @@ Pathogen.generate(::NegativeClockRNG, ::Type{RiskParameters{SI}}, old::RiskParam
   net = TransmissionNetwork(History(events),[Transmission(EpisodeID(2,2),EpisodeID(1,0)),
                       Transmission(EpisodeID(3,3),EpisodeID(2,2))])
   p = (risk=RiskParameters{SI}([0.2],Float64[],Float64[],Float64[]), substitution=JC69(1.))
-  for base in ("C","A"), split in (true,false)
+  for base in ("C","A"), power in (0.,0.5,1.), split in (true,false)
     fit.event_observations.seq[3] = RNASeq(base)
     score = replay(fit,HistoryDraw(events,p,net,HistoryScore(0,0,0,0,0)))
     bad = (risk=p.risk, substitution=JC69(-0.25; safe=false))
     unsupported = replay(fit,HistoryDraw(events,bad,net,score))
     @test unsupported.prior == -Inf && unsupported.genetic == -Inf
     mc = MarkovChain{SI,PhyloILM}(events,net,p.risk,p.substitution,Pathogen._marginal(score))
-    next, _ = Pathogen._course_transition(rng,mc,fit,ones(1,1),ones(1,1),0.1;
+    next, _ = Pathogen._course_transition(rng,mc,fit,ones(1,1),ones(1,1),0.1,GeneticTarget(power);
                          event_batches=0,DA_couple=true,split_parameters=split)
     @test next.parameters.substitution.λ == 1.
     @test next.score ≈ score

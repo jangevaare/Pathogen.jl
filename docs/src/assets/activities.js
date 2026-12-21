@@ -1745,6 +1745,63 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     el(root,"reset").onclick=()=>{el(root,"odds").value=1; jump(30)}
     animateCursor(root,draw,250)
   }
+  function temper(root){
+    root.innerHTML=title("Two indistinguishable samples","Can a change of source reach the full fit?")+
+      '<div class="pg-form">'+select("Possible origins of C and D","origins",[
+        ["local","Two equally likely local sources, A and B"],
+        ["outside","A or an outside source"]])+'</div>'+
+      legend([["━","blue","Full sequence weight"],["┄","rust","Auxiliary chain"]])+
+      wrap("plot","pg-figure")+
+      '<div class="pg-legend">Reduce the weight given to the sequence match</div>'+
+      scrub(root,0,100,0,"Reduction in sequence weight, in percent")+
+      wrap("numbers","pg-stats")+
+      '<div class="pg-stage" data-part="explain" aria-live="polite"></div>'+
+      details("table","Check the four transmission probabilities")
+    const factor=(1+3*Math.exp(-.02*3.5))**8
+    function percent(p){
+      return p>0&&p<.001?(p*100).toPrecision(2)+"%":p<1&&p>.999?">99.9%":frac(p,1)
+    }
+    function draw(){
+      const local=val(root,"origins")==="local", beta=1-Number(val(root,"cursor"))/100
+      const other=local?"B":"outside", boost=local?1:Math.sqrt(factor)
+      const probabilities=t=>{
+        const raw=[factor**t,boost,boost,local?factor**t:boost**2]
+        const sum=raw.reduce((x,y)=>x+y,0)
+        return raw.map(n=>n/sum)
+      }
+      const cold=probabilities(1), warm=probabilities(beta)
+      const w=wChart(root), x=3, width=w-83
+      const labels=["Both from A","One from each",local?"Both from B":"Both from outside"]
+      let art=""
+      labels.forEach((label,i)=>{
+        const y=18+78*i
+        art+=text(x,y,label,"start","label")
+        ;[cold,warm].forEach((p,j)=>{
+          const f=i===0?p[0]:i===1?p[1]+p[2]:p[3]
+          const h=y+17+j*20
+          art+=line(x,h,x+width,h,"rule",2)+
+            line(x,h,x+width*f,h,j?"rust":"blue",7,j?'stroke-dasharray="7 3"':"")+
+            text(w-3,h+4,percent(f),"end")
+        })
+      })
+      const swap=local?1:factor**(beta-1)
+      const split=boost/(factor**beta+boost)
+      const rate=frac(beta,0)
+      set(root,"plot",svg(w,231,"Full and auxiliary probabilities for three explanations. Exact values are in the table below.",art))
+      set(root,"readout",rate)
+      el(root,"cursor").setAttribute("aria-valuetext",rate+" sequence weight")
+      set(root,"numbers",stats([["Sequence weight",rate,"Auxiliary chain"],
+        ["Split the pair",percent(split),"Redraw one parent when both come from A","rust"],
+        ["Accept a swap",percent(swap),"Both from A for both from "+other,"teal"]]))
+      set(root,"explain",local?
+        "A and B are equally plausible sources. Either can explain why C and D match. With less sequence weight a single link can change more easily. Swapping two shared sources always succeeds here.":
+        "The outside pressure is much stronger than the pressure from A. Giving the match less weight favours two introductions. Sending that history straight to the full fit becomes harder when the full chain has both cases from A.")
+      set(root,"table",table("Probabilities under the model at each weight",["Source for C","Source for D","Full","Auxiliary"],
+        cold.map((v,k)=>[k<2?"A":other,k%2?other:"A",percent(v),percent(warm[k])])))
+    }
+    animateCursor(root,draw,70)
+  }
+
   function overlap(root){
     root.innerHTML=title("Eight example histories per chain","Do the chains agree on introductions?")+
       legend([["●","blue","A infected this person"],["□","rust","Infection from outside"]])+
@@ -1966,7 +2023,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
   }
 
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, overlap, origins, lineage}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, overlap, origins, temper, lineage}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")
