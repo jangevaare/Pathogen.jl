@@ -196,7 +196,7 @@ end
 # Given the dates and parents, changing the substitution parameters only
 # affects their prior and the sequence likelihood. The risk step below
 # can reuse the resulting sequence score while those dates and parents hold.
-function _update_substitution(rng, m, events, network, sm, Σsm, base, genetics)
+function _update_substitution(rng, m, events, network, sm, Σsm, base, genetics, target=GeneticTarget())
   part, sequences = _legacy_sequence_part(events, m.event_observations, network)
   sequence = _course_genetic_score!(genetics, part, sm, sequences)
   _finish_genetic_proposal!(genetics, true)
@@ -204,10 +204,11 @@ function _update_substitution(rng, m, events, network, sm, Σsm, base, genetics)
   prior_ratio = logprior(candidate, m.substitution_model_prior) -
                 logprior(sm, m.substitution_model_prior)
   log_uniform = log(rand(rng))
-  if isfinite(prior_ratio) && log_uniform <= prior_ratio - sequence
+  if isfinite(prior_ratio) && log_uniform <= prior_ratio - _sequence_term(target, sequence)
     proposed = _course_genetic_score!(genetics, part, candidate, sequences)
     change = prior_ratio + (proposed - sequence)
-    if isfinite(base + change) && log_uniform <= change
+    ratio = prior_ratio + _sequence_term(target, proposed - sequence)
+    if isfinite(base + change) && log_uniform <= ratio
       _finish_genetic_proposal!(genetics, true)
       return candidate, base + change, proposed, true, true
     end
@@ -217,7 +218,8 @@ function _update_substitution(rng, m, events, network, sm, Σsm, base, genetics)
 end
 
 function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
-                 mcmc::MCMC{T, M}, Σrp::Array{Float64, 2}, Σsm::Array{Float64, 2}, σ::Float64;
+                 mcmc::MCMC{T, M}, Σrp::Array{Float64, 2}, Σsm::Array{Float64, 2}, σ::Float64,
+                 target::GeneticTarget=GeneticTarget();
                  event_batches::Int64=1,
                  transmission_rate_cache::Union{Nothing, TransmissionRateCache}=nothing,
                  DA_couple::Bool=false,
@@ -242,7 +244,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
     started = time_ns()
     before_sm = new_sm
     new_sm, new_base, sequence, accepted, feasible =
-      _update_substitution(rng, mcmc, new_events, new_network, new_sm, Σsm, new_base, genetics)
+      _update_substitution(rng, mcmc, new_events, new_network, new_sm, Σsm, new_base, genetics, target)
     _tally!(mc, "Substitution", :mh, accepted, !isequal(before_sm, new_sm), started; feasible=feasible)
     if risk_update !== nothing
       started = time_ns()
@@ -309,9 +311,13 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
           # Source probabilities cancel only for parents actually redrawn. This
           # includes the reverse network proposal under the old event history.
           correction = _retained_network_logratio(proposed_terms, new_terms, redrawn) + log_proposal_ratio
-          log_acceptance = _course_difference(work, mcmc, new_base, new_rp, new_events,
+          # Keep new_base and the saved draw on the original scale. Only
+          # the acceptance decision uses the replica's sequence weight.
+          current_sequence = _sequence_term(target, sequence)
+          current_base = target.power == 1 ? new_base : (new_base - sequence) + current_sequence
+          log_acceptance = _course_difference(work, mcmc, current_base, new_rp, new_events,
                                               proposed_base, proposed_rp, proposed_events,
-                                              new_sm, proposed_sm, sequence) + correction
+                                              new_sm, proposed_sm, current_sequence) + correction
           feasible = isfinite(log_acceptance)
           # Sequence log probabilities are nonpositive, so this is an upper bound.
           if isfinite(log_acceptance) && log_uniform <= log_acceptance
@@ -323,7 +329,7 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
             end
             feasible = isfinite(proposed_sequence)
             proposed_base += proposed_sequence
-            log_acceptance += proposed_sequence
+            log_acceptance += _sequence_term(target, proposed_sequence)
           else
             proposed_base = -Inf
           end

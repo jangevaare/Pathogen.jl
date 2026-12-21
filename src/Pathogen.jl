@@ -119,6 +119,7 @@ module Pathogen
   include("history/tuning.jl")
   include("history/transmission_diagnostics.jl")
   include("history/transmission_tuning.jl")
+  include("history/tempering.jl")
   include("history/reproduction.jl")
   include("inference/replay.jl")
 
@@ -153,6 +154,7 @@ module Pathogen
     prepare_rates, rate_gradient, RateGibbs, RateScale,
     InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates,
     tune_sampler, tune_transmission,
+    TemperedMCMC, tempering_diagnostics, tune_tempering, supports_tempering,
     episode_incidence, estimate_Rt, cohort_reproduction,
     LikelihoodWorkspace, HistoryScore, HistoryObservations, replay, GeneticTarget, logtarget,
     VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,

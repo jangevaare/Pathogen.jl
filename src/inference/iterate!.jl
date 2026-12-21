@@ -156,7 +156,8 @@ function _sweeps!(transition, adapt, mc, n, save_every, interval, until, progres
   return mc
 end
 
-function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
+function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ,
+                     target::GeneticTarget=GeneticTarget();
                      adapt_cov::Int=100, adapt_until::Int=typemax(Int),
                      regularization::Real=1e-6, progress::Bool=true,
                      progress_channel=nothing, risk_update=nothing, save_every::Integer=1,
@@ -176,10 +177,11 @@ function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ;
   n == 0 && return mc
   cache = M == ILM ? nothing : TransmissionRateCache(individuals(mcmc.population))
   work = LikelihoodWorkspace(S, individuals(mcmc.population), M)
-  schedule = _course_schedule(mcmc, mc, extra_moves)
+  schedule = _course_schedule(mcmc, mc, extra_moves, target)
+  weights = M === PhyloILM ? (target,) : ()
   function transition()
     proposal = _proposal_covariances(mc, initial, adapt_cov)
-    state = _course_transition(rng, mc, mcmc, proposal..., σ; transmission_rate_cache=cache,
+    state = _course_transition(rng, mc, mcmc, proposal..., σ, weights...; transmission_rate_cache=cache,
                                likelihood_workspace=work, risk_update=risk_update, kwargs...)
     result = _apply_course_moves(rng, mc, state, schedule)
     monitor === nothing || monitor(first(result))
