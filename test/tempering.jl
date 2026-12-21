@@ -149,6 +149,14 @@ end
     @test run.cold.problem !== fit.problem
     @test run.cold.population === fit.population
     @test run.cold.problem === run.plan.problem
+    ladder = first(run.ladders)
+    Pathogen._exchange_round!(ladder,run.powers)
+    @test ladder.stats.changed == [0,0]
+    @test ladder.stats.accepted == [1,0]
+    d = first(ladder.replicas).current
+    shifted = Pathogen._snapshot(d)
+    shifted.parameters.risk.sparks[1] += 0.01
+    @test Pathogen._state_changed(d,shifted)
     previous = fit.substitution_model_prior
     fit.substitution_model_prior = UnivariateDistribution[Uniform(8.,9.)]
     iterate!(run,6)
