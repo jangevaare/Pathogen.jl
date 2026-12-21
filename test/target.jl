@@ -66,3 +66,29 @@ end
     end
   end
 end
+
+struct OriginEndpointRNG <: AbstractRNG
+  u::Float64
+end
+Random.rand(rng::OriginEndpointRNG) = rng.u
+
+@testset "A zero random variate cannot select an impossible parent" begin
+  # Parent 1 and the child have incompatible bases at the exact split.
+  seq = [SequenceSample(1,1,1.,DNASeq("A")), SequenceSample(2,3,1.,DNASeq("C"))]
+  m = EpidemicModel(PhyloILM, SI, Population(DataFrame(id=1:3)), [:I,:I,:S], (0,2),
+                    (infection=SourceRates(0.,ones(3,3)),); genetics=GeneticData(JC69(0.2),seq))
+  h = History(m.graph,m.initial,m.window,[Event(6,3,:infection,1.)])
+  fit = MCMC(m;hidden=Int[])
+  links = [Transmission(EpisodeID(3,6),EpisodeID(2,0))]
+  d = HistoryDraw(h,NamedTuple(),links,replay(m,h;sources=links))
+  @test isfinite(d.score.genetic)
+  @test source_probabilities(m,h;sources=links)[EpisodeID(3,6)][EpisodeID(1,0)] == 0
+  for power in (0.,0.5,1.), u in (0.,prevfloat(1.))
+    p = Pathogen._with_target(fit.problem,GeneticTarget(power))
+    @test apply_move(OriginEndpointRNG(u),ResampleSources(3),p,d,LikelihoodWorkspace(m)) === d
+  end
+  rates = Pathogen.TransmissionRates(zeros(3), [0. 0. 0.; 0. 0. 1.; 0. 0. 0.])
+  @test generate(OriginEndpointRNG(0.),Transmission,rates,nothing,3) == EndogenousTransmission(3,2)
+  rounded = [1 => log(prevfloat(1.)), 2 => -Inf]
+  @test first(Pathogen._draw_origin(OriginEndpointRNG(prevfloat(1.)),rounded)) == 1
+end
