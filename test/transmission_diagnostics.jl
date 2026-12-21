@@ -22,6 +22,9 @@
   report = transmission_diagnostics(fit)
   @test report.trace.introductions == [1,1,1,1,1,3,3,3,3,1]
   @test report.chains.decreases == [0,1]
+  @test report.introductions.draws == [5,1,4]
+  @test report.overlap.shared_mass ≈ [0.2]
+  @test report.overlap.distance ≈ [0.8]
   @test report.chains.parent_switches == [1,2]
   @test report.chains.occurrence_switches == [2,0]
   row = filter(r -> r.person == 5 && r.episode == 2, report.conflicts)
@@ -65,4 +68,20 @@ end
   @test ismissing(report.episodes.external[1])
   @test report.conflicts.occurrence_gap == [1.]
   @test ismissing(report.conflicts.source_gap[1])
+end
+
+@testset "Agreement on marginal sources can conceal incompatible networks" begin
+  fit, draw, (a,b,c,renewed,entry) = introduction_recurrence()
+  start!(StableRNG(84),fit,2;history=draw.history,sources=draw.sources)
+  for (i,patterns) in enumerate((((),(b,c)), ((b,),(c,))))
+    for outside in patterns
+      links = [Transmission(t.child,t.child in outside ? nothing : t.source) for t in draw.sources]
+      d = operator_draw(fit,draw.history,links)
+      Pathogen._advance!(fit.markov_chains[i],d,1)
+    end
+  end
+  results = transmission_diagnostics(fit)
+  @test all(iszero, results.conflicts.source_gap)
+  @test results.overlap.distance == [1.]
+  @test results.overlap.shared_mass == [0.]
 end

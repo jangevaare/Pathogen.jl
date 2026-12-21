@@ -67,19 +67,23 @@ function _parent_counts(trace, child)
   return (counts=counts, present=present, switches=switches, changes=changes)
 end
 
+function _distribution_gap(x, y)
+  diff = 0.0
+  for k in union(keys(x.counts), keys(y.counts))
+    diff += abs(get(x.counts,k,0)/x.present - get(y.counts,k,0)/y.present)
+  end
+  return min(1.0, diff/2)
+end
+
 function _source_conflict(results, threshold)
   here = filter(r -> r.present >= threshold, results)
   length(here) >= 2 || return missing, missing
   distance = gap = 0.0
   for i in 1:length(here), j in 1:(i-1)
     x, y = here[i], here[j]
-    diff = 0.0
-    for k in union(keys(x.counts), keys(y.counts))
-      d = abs(get(x.counts,k,0)/x.present - get(y.counts,k,0)/y.present)
-      diff += d
-      k == _outside && (gap = max(gap, d))
-    end
-    distance = max(distance, min(1.0, diff/2))
+    d = abs(get(x.counts,_outside,0)/x.present - get(y.counts,_outside,0)/y.present)
+    gap = max(gap, d)
+    distance = max(distance, _distribution_gap(x,y))
   end
   return distance, gap
 end
@@ -90,11 +94,13 @@ function _pair_counts(trace, a, b)
   x = get(trace.runs, a, _ParentRun[])
   y = get(trace.runs, b, _ParentRun[])
   i = j = 1
-  present = shared = external = 0
+  present = shared = external = forward = reverse = 0
   while i <= length(x) && j <= length(y)
     u, v = x[i], y[j]
     n = max(0, min(u.last,v.last) - max(u.first,v.first) + 1)
     present += n
+    forward += v.source == a ? n : 0
+    reverse += u.source == b ? n : 0
     if u.source == v.source
       external += u.source == _outside ? n : 0
       shared += u.source == _outside ? 0 : n
@@ -102,24 +108,30 @@ function _pair_counts(trace, a, b)
     i += u.last <= v.last
     j += v.last <= u.last
   end
-  return (present=present, shared=shared, external=external)
+  return (present=present, shared=shared, external=external, forward=forward, reverse=reverse)
 end
 
-function _pair_screen(traces, candidates, threshold)
-  pairs = DataFrame(person1=Int[], episode1=Int[], person2=Int[], episode2=Int[],
-                    shared_chain=Int[], external_chain=Int[], shared_n=Int[], external_n=Int[],
-                    shared_gap=Float64[], external_gap=Float64[], contrast=Float64[])
+function _pair_screen(traces, candidates, threshold, direction)
+  pairs = if direction
+    DataFrame(person1=Int[], episode1=Int[], person2=Int[], episode2=Int[],
+              forward_chain=Int[], reverse_chain=Int[], forward_n=Int[], reverse_n=Int[],
+              forward_gap=Float64[], reverse_gap=Float64[], contrast=Float64[])
+  else
+    DataFrame(person1=Int[], episode1=Int[], person2=Int[], episode2=Int[],
+              shared_chain=Int[], external_chain=Int[], shared_n=Int[], external_n=Int[],
+              shared_gap=Float64[], external_gap=Float64[], contrast=Float64[])
+  end
   for i in 1:length(candidates), j in 1:(i-1)
     a, b = minmax(candidates[i], candidates[j])
     counts = [_pair_counts(t, a, b) for t in traces]
     best, row = 0.0, nothing
     for (c,x) in enumerate(counts), (d,y) in enumerate(counts)
       min(x.present,y.present) >= threshold || continue
-      shared = x.shared/x.present - y.shared/y.present
-      external = y.external/y.present - x.external/x.present
-      delta = min(shared, external)
+      left = direction ? x.forward/x.present - y.forward/y.present : x.shared/x.present - y.shared/y.present
+      right = direction ? y.reverse/y.present - x.reverse/x.present : y.external/y.present - x.external/x.present
+      delta = min(left, right)
       if delta > best
-        row = (a..., b..., c, d, x.present, y.present, shared, external, delta)
+        row = (a..., b..., c, d, x.present, y.present, left, right, delta)
         best = delta
       end
     end
@@ -134,6 +146,9 @@ function _link_tables(traces, max_cases, min_present)
   trace = DataFrame(chain=Int[], sweep=Int[], acquisitions=Int[], introductions=Int[])
   chains = DataFrame(chain=Int[], draws=Int[], minimum=Int[], maximum=Int[], increases=Int[],
                      decreases=Int[], parent_switches=Int[], occurrence_switches=Int[])
+  introductions = DataFrame(chain=Int[], introductions=Int[], draws=Int[], probability=Float64[])
+  overlap = DataFrame(chain1=Int[], chain2=Int[], shared_mass=Float64[], distance=Float64[])
+  histograms = [(counts=countmap(t.introductions), present=length(t.sweeps)) for t in traces]
   episodes = DataFrame(chain=Int[], person=Int[], episode=Int[], present=Int[],
                         occurrence=Float64[], external=Union{Float64,Missing}[],
                         parent_switches=Int[], occurrence_switches=Int[])
@@ -146,6 +161,14 @@ function _link_tables(traces, max_cases, min_present)
     for j in eachindex(t.sweeps)
       push!(trace, (c, t.sweeps[j], t.acquisitions[j], t.introductions[j]))
     end
+    for k in sort!(collect(keys(histograms[c].counts)))
+      frequency = histograms[c].counts[k]
+      push!(introductions, (c,k,frequency,frequency/length(t.sweeps)))
+    end
+    for j in 1:(c-1)
+      tv = _distribution_gap(histograms[j],histograms[c])
+      push!(overlap, (j,c,1-tv,tv))
+    end
     steps = diff(t.introductions)
     push!(chains, (c, length(t.sweeps), extrema(t.introductions)...,
                    count(s -> s > 0, steps), count(s -> s < 0, steps), 0, 0))
@@ -155,6 +178,7 @@ function _link_tables(traces, max_cases, min_present)
     union!(children, keys(t.runs))
   end
   shortlist = Tuple{Float64,_EpisodeKey}[]
+  origins = similar(shortlist)
   for child in sort!(collect(children))
     counts = [_parent_counts(t, child) for t in traces]
     occurrence = [r.present/length(t.sweeps) for (r,t) in zip(counts,traces)]
@@ -172,12 +196,13 @@ function _link_tables(traces, max_cases, min_present)
     tv, outside = _source_conflict(counts, min_present)
     push!(conflicts, (child..., comparable, gap, tv, outside))
     ismissing(outside) || push!(shortlist, (-outside, child))
+    ismissing(tv) || push!(origins, (-tv, child))
   end
-  sort!(shortlist)
-  candidates = last.(shortlist[1:min(max_cases,length(shortlist))])
-  pairs = _pair_screen(traces, candidates, min_present)
-  return (trace=trace, chains=chains, episodes=episodes, parents=parents,
-          conflicts=conflicts, pairs=pairs)
+  candidates(x) = last.(sort!(x)[1:min(max_cases,length(x))])
+  pairs = _pair_screen(traces, candidates(shortlist), min_present, false)
+  directions = _pair_screen(traces, candidates(origins), min_present, true)
+  return (trace=trace, chains=chains, introductions=introductions, overlap=overlap,
+          episodes=episodes, parents=parents, conflicts=conflicts, pairs=pairs, directions=directions)
 end
 
 """
@@ -190,6 +215,10 @@ A child or source is indexed by person and acquisition number. Source
 
 * `trace` and `chains` track the number of introductions and its increases
   and decreases between consecutive retained draws.
+* `introductions` gives a histogram of these counts by chain. `overlap`
+  compares each pair of histograms. Their shared probability mass runs
+  from zero for disjoint counts to one for identical distributions.
+  Its complement is the total variation distance.
 * `episodes` separates occurrence from external probability given occurrence.
   `parents` lists observed origins conditional on occurrence. Parent switches
   require an episode in both adjacent draws. Disappearance and reappearance
@@ -204,6 +233,9 @@ A child or source is indexed by person and acquisition number. Source
   occurring at least `min_present` times together. Keep opposing differences
   in the fractions sharing a local parent and both being introductions.
   `contrast` is the smaller difference for the strongest such comparison.
+* `directions` instead ranks episodes by `source_gap` and checks opposing
+  transmission directions on up to `max_cases` of them. Forward means
+  person 1 infected person 2, reverse means person 2 infected person 1.
 
 These are descriptive checks. Short chains, rare episodes and many possible
 parents can give large differences by chance. Chains stuck in the same

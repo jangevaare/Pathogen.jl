@@ -14,9 +14,13 @@
     @test d.score ≈ replay(fit,d)
   end
   pilot = tune_transmission(StableRNG(2132),fit; warmup=0, sweeps=6)
-  @test any(m -> m isa JointIntroductions, pilot.plan.moves)
+  @test pilot.plan.moves === (ResampleSources(),)
   @test isempty(pilot.diagnostics.pairs) && pilot.clock === nothing
   @test_throws ArgumentError tune_transmission(fit; clock=:clock)
+  manual = sampling_plan(fit, (ResampleSources(), UpdateParameters(covariance=:prior)))
+  fixed = tune_transmission(StableRNG(2133), fit, manual; warmup=1, sweeps=2)
+  @test fixed.plan.moves[2].covariance === :prior
+  @test fixed.moves.infeasible[2] == 2
 end
 
 @testset "Estimate a joint direction using within-chain variation" begin
@@ -30,6 +34,8 @@ end
   @test learned.move === ClockShift(slope=-0.5, width=2., people=(2,))
   flat = Pathogen._learn_clock([Pathogen._ClockMoments()], ClockShift(slope=1), 0.)
   @test ismissing(flat.correlation) && flat.move === nothing
+  @test Pathogen._positive_clock(Gamma(2,0.1))
+  @test !Pathogen._positive_clock(Normal())
 end
 
 @testset "Transmission pilots are private and their schedules freeze" begin
@@ -77,4 +83,42 @@ end
   iterate!(rng,fit,4,result.plan;progress=false,distributed=false)
   @test all(d.score ≈ replay(fit,d) for mc in fit.markov_chains for d in mc.draws)
   @test transmission_diagnostics(fit).trace.sweep == [1,2,3,4,1,2,3,4]
+end
+
+@testset "Preserve one-pass pilots with tied reports" begin
+  pop = Population(DataFrame(id=1:2))
+  unit(p,pop,i) = 1.
+  rf = RiskFunctions{SIR}((p,pop,i) -> p[1],unit,(p,pop,i,j) -> 0.,unit,unit)
+  priors = RiskPriors{SIR}(UnivariateDistribution[Uniform(.75,1.25)],
+                            (UnivariateDistribution[] for _ in 1:4)...)
+  fit = MCMC(EventObservations{SIR}([2.,2.],[4.,4.]), EventExtents{SIR}(1.,0.), pop, rf, priors)
+  rng = StableRNG(96)
+  start!(rng,fit;attempts=4,progress=false)
+  pilot = tune_transmission(rng,fit,sampling_plan(fit;strategy=:course);warmup=1,sweeps=2)
+  @test pilot.diagnostics.trace.introductions == [2,2]
+  @test !haskey(pilot.plan.options,:extra_moves)
+  @test any(note -> occursin("Keep one-pass",note), pilot.plan.notes)
+  iterate!(rng,fit,2,pilot.plan;progress=false,distributed=false)
+  @test all(d -> replay(fit,d) ≈ d.score, first(fit.markov_chains).draws)
+end
+
+@testset "Target disagreeing directions, preserving a broad schedule" begin
+  risk = [0. 99. 0.; 99. 0. 0.; 1. 1. 0.]
+  pop = Population(DataFrame(id=1:3))
+  m = EpidemicModel(TNILM, SI, pop, [:S,:S,:I], (0.,3.), (infection=SourceRates(0.,risk),))
+  fit = MCMC(m)
+  for (i,j) in ((1,2),(2,1))
+    h = History(m.graph,m.initial,m.window,[Event(i,i,:infection,1.), Event(j,j,:infection,2.)])
+    links = [Transmission(EpisodeID(i,i),EpisodeID(3,0)), Transmission(EpisodeID(j,j),EpisodeID(i,i))]
+    start!(StableRNG(53),fit;history=h,sources=links)
+  end
+  report = transmission_diagnostics(fit;burnin=0)
+  @test report.overlap.shared_mass == [1.]
+  @test report.directions.contrast == [1.]
+  @test report.directions.forward_chain == [1]
+  @test report.directions.reverse_chain == [2]
+  target = ReverseTransmission(pair=(1,2))
+  @test Pathogen._direction_moves(report.directions,[1,2],0.2,1) === (target,)
+  @test isempty(Pathogen._direction_moves(report.directions,[2],0.2,1))
+  @test isempty(Pathogen._direction_moves(report.directions,[1,2],0.2,0))
 end

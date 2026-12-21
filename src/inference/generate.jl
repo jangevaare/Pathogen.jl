@@ -323,11 +323,10 @@ function generate(
   if size(Σ) == (0,0)
     return last_sm
   else
-    # A family such as JC69 chooses its concrete form from the prior
-    # vector at initialization. Keep that form throughout the chain.
-    model = typeof(last_sm)
-    center = [getproperty(last_sm, θ) for θ in fieldnames(model)]
-    return model(rand(rng, MvNormal(center, Σ)), safe=false)
+    # A family such as JC69 chooses its concrete form at initialization.
+    # Read its fields there and let the supplied family build the proposal.
+    center = [getproperty(last_sm, θ) for θ in fieldnames(typeof(last_sm))]
+    return SM(rand(rng, MvNormal(center, Σ)), safe=false)
   end
 end
 

@@ -9,7 +9,8 @@ or use the default to consider all hidden people.
 
 The common displacement `d` is uniform within `±width`, event windows and
 within-person order. Multiply the clock by `exp(slope*d)`, where `slope` is
-the fixed nonzero change in log clock rate per unit of time. Keep transmission
+the fixed nonzero change in log clock rate per unit of time. A nonpositive
+rate encountered after another update skips this step. Keep transmission
 links and sequence collection dates fixed. The acceptance ratio includes
 the forward and reverse displacement densities, clock Jacobian and the
 complete joint score. A proposal needs a reversible date shift and a
@@ -77,8 +78,7 @@ function _clock_value(move, problem, p)
   problem.model isa EpidemicModel{PhyloILM} ||
     throw(ArgumentError("ClockShift requires a PhyloILM"))
   clock = Float64(_clock_value(move, problem, p, problem.priors))
-  0 < clock < Inf || throw(ArgumentError("ClockShift requires a finite positive clock rate"))
-  return clock
+  return isfinite(clock) ? clock : NaN
 end
 
 _clock_parameters(move, p, clock, ::NamedTuple) =
@@ -86,7 +86,8 @@ _clock_parameters(move, p, clock, ::NamedTuple) =
 _clock_parameters(move, p, clock, ::_CourseProblem) = merge(p, (substitution=JC69(clock),))
 
 function _move_kind(move::ClockShift, problem)
-  _clock_value(move, problem, problem.parameters)
+  _clock_value(move, problem, problem.parameters) > 0 ||
+    throw(ArgumentError("ClockShift requires a finite positive starting clock rate"))
   _clock_people(move, problem)
   return :mh
 end
@@ -174,6 +175,7 @@ end
 
 function apply_move(rng, move::ClockShift, problem, draw, work)
   clock = _clock_value(move, problem, draw.parameters)
+  clock > 0 || return _infeasible(work, draw)
   h, links = draw.history, _joint_links(draw)
   selected = _clock_events(problem, h, _clock_people(move, problem))
   isempty(selected) && return _infeasible(work, draw)

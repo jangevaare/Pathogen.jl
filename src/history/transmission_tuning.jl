@@ -20,6 +20,17 @@ function _clock_observation!(m, date, lograte)
   m.cross += dx*(lograte - m.mean_rate)
 end
 
+function _positive_clock(prior)
+  # A signed parameter called clock may be a log rate. Require evidence
+  # of the scale before choosing a multiplicative proposal automatically.
+  try
+    return minimum(prior) >= 0
+  catch err
+    err isa MethodError || rethrow()
+    return false
+  end
+end
+
 function _clock_pilot(problem, clock, people)
   clock === nothing && return nothing
   clock isa Symbol || throw(ArgumentError("Give the clock parameter name or nothing"))
@@ -27,9 +38,11 @@ function _clock_pilot(problem, clock, people)
     problem.model isa EpidemicModel{PhyloILM} || return nothing
     priors = problem.priors
     if priors isa NamedTuple
-      haskey(priors,:clock) && !(problem.model.genetics.substitution isa NASM) || return nothing
+      haskey(priors,:clock) && !(problem.model.genetics.substitution isa NASM) &&
+        _positive_clock(priors.clock) && 0 < problem.parameters.clock < Inf || return nothing
     else
-      _absolute_clock(problem.parameters.substitution, priors) || return nothing
+      _absolute_clock(problem.parameters.substitution, priors) &&
+        problem.parameters.substitution.λ > 0 || return nothing
     end
     clock = :clock
   end
@@ -44,6 +57,7 @@ function _record_clock!(moments, move, problem, draw)
   selected = _clock_events(problem, h, _clock_people(move, problem))
   isempty(selected) && return
   rate = _clock_value(move, problem, draw.parameters)
+  rate > 0 || return
   dates = [e.time for e in acquisitions(h) if haskey(selected,e.id)]
   _clock_observation!(moments, mean(dates), log(rate))
 end
@@ -62,6 +76,18 @@ function _learn_clock(moments, move, threshold)
   step = use ? ClockShift(move.clock; slope=slope, width=width, people=move.people) : nothing
   return (name=move.clock, observations=sum(m -> m.n, moments), correlation=rho,
           slope=slope, width=width, move=step)
+end
+
+function _direction_moves(rows, hidden, threshold, max_pairs)
+  pairs = Tuple{Int,Int}[]
+  for row in eachrow(rows)
+    length(pairs) < max_pairs && row.contrast >= threshold || break
+    pair = (row.person1,row.person2)
+    all(i -> i in hidden, pair) && !(pair in pairs) && push!(pairs, pair)
+  end
+  # Choose people once. At runtime, let the regular reversible proposal
+  # select episodes. It can fail when one of the episodes is absent.
+  return Tuple(ReverseTransmission(pair=p) for p in pairs)
 end
 
 function _targeted_links(tables, threshold, max_pairs, max_sources)
@@ -84,11 +110,22 @@ function _targeted_links(tables, threshold, max_pairs, max_sources)
   return Tuple(extra)
 end
 
+# A one-pass analysis may allow tied latent dates or an unbounded
+# report lag. Keep its original transitions and still measure disagreement.
+function _pilot_problem(fit::MCMC, pilots)
+  bounds = fit.event_extents
+  all(b -> b === nothing || 0 <= b[1] <= b[2] < Inf,
+      (bounds.infection,bounds.exposure,bounds.removal)) || return nothing
+  all(mc -> allunique([e.time for e in mc.current.history]), pilots) || return nothing
+  return _course_problem(fit, first(pilots))
+end
+_pilot_problem(p::InferenceProblem, pilots) = p
+
 function _transmission_plan(plan, steps, extras, notes)
   options = plan.options
   if plan.problem isa InferenceProblem
     steps = (steps..., extras...)
-  else
+  elseif !isempty(extras)
     previous = haskey(options,:extra_moves) ? options.extra_moves : ()
     options = merge(options, (extra_moves=(previous...,extras...),))
   end
@@ -118,20 +155,25 @@ pilot for each initialized chain. Return a frozen `plan`, the pilot
 `diagnostics`, `moves`, `clock` regression and `seeds`. Production
 chains, saved draws and their adaptation statistics stay untouched.
 
-Keep broad moves, add a proposal for shared parents versus two introductions
-where structurally possible, and use [`transmission_diagnostics`](@ref)
-to select up to `max_pairs` fixed pairs and `max_sources` individual
-parents. The pilot requires a contrast or source gap of at least
+Keep broad moves and try reversing transmissions for up to `max_pairs`
+pairs of people whose direction differs between chains. In a PhyloILM
+also try shared parents versus two introductions where structurally
+possible. Use [`transmission_diagnostics`](@ref) to select up to
+`max_pairs` fixed pairs for this move and `max_sources` individual
+parents. A TNILM can already draw all parents independently given dates
+and parameters. The pilot requires a contrast or source gap of at least
 `threshold` and at least `min_present` occurrences per compared chain
 (default 10% of sweeps, minimum two). These rules screen for disagreement.
 Use dispersed starts and check fresh chains.
 
-For a graph clock named `clock` or a one-pass absolute JC69 rate, try a
+For a graph clock named `clock` with a nonnegative prior support or
+an absolute JC69 rate in a one-pass fit, try a
 joint shift if the within-chain correlation between the log clock and the
 mean movable acquisition date reaches `min_correlation` in magnitude.
 Specify another positive clock parameter by name or use `clock=nothing`
 to disable this. Optionally restrict clock shifts to selected `people`.
-One-pass fits need distinct dates and finite report windows for graph moves.
+For tied one-pass dates or unbounded report windows the pilot reports
+diagnostics and keeps the one-pass moves without adding graph proposals.
 """
 function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampling_plan(fit);
                            warmup::Integer=64, sweeps::Integer=128, max_pairs::Integer=2,
@@ -148,8 +190,10 @@ function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=
     throw(ArgumentError("Check the screening limits and minimum number of draws"))
   model = _model_only(fit)
   pilots = _pilot_copy.(fit.markov_chains)
-  problem = S === DiseaseGraph ? model : _course_problem(model, first(pilots))
-  pilot = _clock_pilot(problem, clock, people)
+  problem = _pilot_problem(model, pilots)
+  problem === nothing && !(clock in (:auto,nothing)) &&
+    throw(ArgumentError("Clock shifts require finite report windows and distinct dates"))
+  pilot = problem === nothing ? nothing : _clock_pilot(problem, clock, people)
   people !== nothing && pilot === nothing && throw(ArgumentError("Selecting people requires an estimated clock"))
   initial = plan.frozen ? plan.moves : _pilot_steps(model, plan)
   seeds = [rand(rng, UInt64) for _ in pilots]
@@ -172,9 +216,20 @@ function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=
   tables = _link_tables(traces, max_cases, min_present)
   notes = copy(plan.notes)
   length(pilots) == 1 && push!(notes,"One pilot chain cannot identify disagreements between starts.")
-  extra = _targeted_links(tables, threshold, max_pairs, max_sources)
-  if _possible_introductions(problem.model) && maximum(tables.trace.acquisitions) >= 2
-    extra = (JointIntroductions(), extra...)
+  extra = ()
+  if problem === nothing
+    push!(notes,"Keep one-pass updates. Graph moves require finite report windows and distinct dates.")
+  else
+    extra = _direction_moves(tables.directions, problem.hidden, threshold, max_pairs)
+    if M === PhyloILM
+      targets = _targeted_links(tables, threshold, max_pairs, max_sources)
+      extra = (extra..., targets...)
+      if _possible_introductions(problem.model) && maximum(tables.trace.acquisitions) >= 2
+        extra = (JointIntroductions(), extra...)
+      end
+    else
+      push!(notes,"With no sequences a full source draw already samples all parents given the history.")
+    end
   end
   clock_fit = pilot === nothing ? nothing : _learn_clock(moments, pilot, min_correlation)
   if clock_fit !== nothing

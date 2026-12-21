@@ -48,7 +48,9 @@ function _freeze_steps(problem::InferenceProblem,plan,steps,chains)
   # positive definite matrices once, independently of retained sampling.
   return ntuple(length(steps)) do j
     move = steps[j]
-    if move isa UpdateParameters && move.covariance !== nothing
+    # A manual schedule can retain a parameter step after the user
+    # fixes all its parameters. Such a step has no covariance to freeze.
+    if move isa UpdateParameters && haskey(first(chains).tuning, j)
       cov = copy(first(chains).tuning[j].covariance)
       for i in 2:length(chains)
         cov .+= chains[i].tuning[j].covariance
