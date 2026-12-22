@@ -34,14 +34,19 @@ episode infected person 17's first follow-up episode, which then infected
 person 12's first follow-up episode. The estimate checks both links within
 the same history and conditions on all three episodes existing. Set
 `introduced=true` when the first episode was acquired during follow-up and
-the route also requires its source to be outside the roster.
+the route also requires its source to be outside the roster. When a
+one-pass fit permits tied dates, a link can follow the recorded event
+order even though `Before` returns zero for that pair.
 
 `ReproductionNumber(from=10.0, to=30.0, cutoff=45.0)` averages realized
 direct child acquisitions through day 45 across all episodes acquired in
 `(10, 30]`. The denominator includes episodes with zero children. The
 posterior estimate averages these per-history ratios among nonempty
 cohorts. The cutoff can truncate offspring from episodes still active
-then. [`estimate_Rt`](@ref) fits an instantaneous renewal-model quantity.
+then. For a one-pass fit the answer describes only events included in
+the fitted case series. [`cohort_reproduction`](@ref) summarizes dated
+cohorts with their sizes, remaining active episodes and intervals.
+[`estimate_Rt`](@ref) fits an instantaneous renewal-model quantity.
 
 Questions about sources require decomposed rates. By default a decomposed
 ILM integrates over source assignments within each saved history. A
@@ -56,10 +61,20 @@ histories unchanged.
 ## Read uncertainty and precision
 
 `occurrence` is the posterior fraction or weight for which a question is
-defined. `estimate` averages over those states. A missing date or route
-due to absent episodes contributes to the occurrence calculation. For a
-route that could be evaluated and did not occur, the answer is zero.
-Report occurrence alongside the estimate for conditional questions.
+defined. `estimate` averages over those states.
+
+| Question | When an answer is defined |
+|:--|:--|
+| Acquisition date or `InfectedBy` | The specified follow-up acquisition took place |
+| `Before` or `TransmissionRoute` | Every requested episode exists |
+| `ReproductionNumber` | The acquisition cohort contains at least one episode |
+| Status, episode count, introduction count or parameter | Every supported draw |
+
+Report `occurrence` alongside the estimate for conditional questions. For
+`InfectedBy` and `TransmissionRoute`, a defined answer can be zero. The
+product of `occurrence` and a defined `estimate` gives the posterior
+probability that the required episodes and the proposed transmission
+both occurred. Zero conditioning mass gives zero joint probability.
 
 `question_draws(tempered)` and `posterior_estimates(tempered)` use the stored
 plan on the cold chains. Use `chain`, `sweep` and `index` to inspect traces
@@ -123,11 +138,15 @@ display(comparison.by_fit)
 display(comparison.summary)
 ```
 
-`by_fit` includes `log_occurrence` for very rare events and shows which
-fits have undefined estimates. `mcse_of_run_average` describes the average
-of the independent fit estimates when every fit has a defined answer.
-If some fits have no contributing particles, the comparison retains all
-fits and leaves that average and its MCSE undefined.
+`by_fit` shows how much mass each fit assigns to the conditioning event,
+including `log_occurrence` for very rare events. The pooled estimate gives
+each fit equal total weight before conditioning, so its conditional
+estimate contributes in proportion to that fit's occurrence. A fit with
+zero occurrence contributes zero to both the numerator and denominator.
+`pooled_mcse` uses the independent fits' influence on this ratio and is
+unavailable with fewer than two contributing fits. Compare it with the
+per-fit results. `log_mean_occurrence` and `relative_occurrence_mcse`
+keep their scale even when the pooled occurrence rounds to zero.
 
 Run the small check from the repository root.
 

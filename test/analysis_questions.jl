@@ -71,6 +71,45 @@
   @test_throws ArgumentError sampling_plan(total,route)
 end
 
+@testset "A tied link follows recorded event order while Before stays strict" begin
+  g = DiseaseGraph(SI)
+  pop = Population(DataFrame(id=1:2))
+  initial,window = [:S,:S],(0.,3.)
+  model = EpidemicModel(TNILM,g,pop,initial,window,
+                        (infection=SourceRates(1.,ones(2,2)),);conditioning=:legacy)
+  h = History(g,initial,window,[Event(2,2,:infection,1.),Event(1,1,:infection,1.)];ties=:course)
+  links = [Transmission(EpisodeID(1,1),nothing),Transmission(EpisodeID(2,2),EpisodeID(1,1))]
+  fit = MCMC(model;hidden=Int[])
+  questions = (Before(1,2),Before(2,1),TransmissionRoute(1,2),
+               ReproductionNumber(from=0.,to=1.),ReproductionNumber(from=1.))
+  plan = sampling_plan(fit,(ResampleSources(),),questions...)
+  d = HistoryDraw(h,NamedTuple(),links,HistoryScore(0.,0.,0.,0.,0.))
+  result = ParticleFit(fit,plan,1,[d],[1.],[0.],[1],DataFrame(),0.)
+  @test isequal(question_draws(result).value,[0.,0.,1.,0.5,missing])
+  @test posterior_estimates(result).occurrence == [1.,1.,1.,1.,0.]
+end
+
+@testset "Named parameters come from saved one-pass particle states" begin
+  pop = Population(DataFrame(id=1:2))
+  obs = EventObservations{SI}([-Inf,1.5],Union{Nothing,RNASeq}[nothing,RNASeq("A")])
+  unit(p,pop,i) = 1.
+  rates = RiskFunctions{SI}((p,pop,i) -> p[1],unit,(p,pop,i,j) -> 0.3,unit)
+  none = UnivariateDistribution[]
+  priors = RiskPriors{SI}(UnivariateDistribution[Gamma(2,0.2)],none,none,none)
+  fit = MCMC(obs,EventExtents{SI}(1.),pop,[State_I,State_S],rates,priors,JC69,
+             UnivariateDistribution[Gamma(2,0.2)])
+  events = Events{SI}([-Inf,1.])
+  p = (risk=RiskParameters{SI}([0.2],Float64[],Float64[],Float64[]),substitution=JC69(0.6))
+  network = TransmissionNetwork(History(events),[Transmission(EpisodeID(2,2),EpisodeID(1,0))])
+  d = HistoryDraw(events,p,network,HistoryScore(0.,0.,0.,0.,0.))
+  plan = sampling_plan(fit)
+  result = ParticleFit(fit,plan,1,[d],[1.],[0.],[1],DataFrame(),0.)
+  questions = (ParameterValue(:ϵ₁),ClockRate(:λ))
+  @test question_draws(result,questions).value ≈ [0.2,0.6]
+  @test posterior_estimates(result,questions).estimate ≈ [0.2,0.6]
+  @test_throws ArgumentError posterior_estimates(result,ParameterValue(:unknown))
+end
+
 @testset "Question results use the cold draw of a tempered run" begin
   rng = StableRNG(904)
   g = DiseaseGraph(SI)

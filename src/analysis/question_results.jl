@@ -1,16 +1,21 @@
-function _question_spec(fit,plan::SamplingPlan)
+function _question_spec(fit::MCMC,plan::SamplingPlan,parameters=nothing)
   _check_plan(fit,plan)
   isempty(plan.questions) && throw(ArgumentError("Select at least one question"))
   return plan.questions,plan.estimators
 end
 
-_question_spec(fit,q::InferenceQuestion) = _question_spec(fit,(q,))
-function _question_spec(fit,request::Union{Tuple,AbstractVector})
+_question_spec(fit::MCMC,q::InferenceQuestion,parameters=nothing) = _question_spec(fit,(q,),parameters)
+function _question_spec(fit::MCMC,request::Union{Tuple,AbstractVector},parameters=nothing)
   isempty(request) && throw(ArgumentError("Select at least one question"))
   all(q -> q isa InferenceQuestion,request) || throw(ArgumentError("Supply epidemiological questions"))
   questions = InferenceQuestion[request...]
-  return questions,Symbol[_estimator(fit,q) for q in questions]
+  return questions,Symbol[_estimator(fit,q;parameters=parameters) for q in questions]
 end
+
+# The private particle fit has no chains. Use a saved state's parameter
+# names, including those of concrete one-pass substitution models.
+_question_spec(result::ParticleFit,request) =
+  _question_spec(result.fit,request,first(result.draws).parameters)
 
 """
     question_draws(fit, questions; burnin=1, thin=1)
@@ -59,7 +64,7 @@ function _particle_question_values(result,questions,estimators)
 end
 
 function question_draws(result::ParticleFit,request=result.plan)
-  questions,estimators = _question_spec(result.fit,request)
+  questions,estimators = _question_spec(result,request)
   values = _particle_question_values(result,questions,estimators)
   index = repeat(axes(values,1);outer=size(values,2))
   particle = repeat(axes(values,2);inner=size(values,1))
@@ -76,9 +81,11 @@ end
 Average the answers to [`question_draws`](@ref) over states where each
 question is defined. `occurrence` is the fraction of retained chain draws
 or the total particle weight with a defined answer. The conditional
-estimate is missing when that mass is zero. For particles `log_occurrence`
-preserves very small probabilities, and `effective_particles` and
-`effective_lineages` describe concentration within the conditioning event.
+estimate is missing when that mass is zero. `used` counts the retained
+draws with defined answers, restricted to positive-mass particles for a
+particle result. For particles `log_occurrence` preserves very small
+probabilities, and `effective_particles` and `effective_lineages`
+describe concentration within the conditioning event.
 These are weight diagnostics. Compare independent fits for Monte Carlo
 error. A flat chain trace can be a known probability, a fixed path or a
 warning that a chain is stuck. Inspect traces and agreement across chains.
@@ -112,7 +119,7 @@ posterior_estimates(result::TemperedMCMC,request=result.plan;kwargs...) =
   posterior_estimates(result.cold,request;kwargs...)
 
 function posterior_estimates(result::ParticleFit,request=result.plan)
-  questions,estimators = _question_spec(result.fit,request)
+  questions,estimators = _question_spec(result,request)
   answers = _particle_question_values(result,questions,estimators)
   rows = DataFrame(question=String[],estimator=Symbol[],estimate=Union{Missing,Float64}[],
                    occurrence=Float64[],log_occurrence=Float64[],used=Int[],

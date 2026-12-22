@@ -134,7 +134,8 @@ Realized direct child acquisitions through `cutoff` per episode acquired
 in `(from, to]`, averaging equally over episodes in each nonempty cohort.
 Omitting `from` includes all follow-up acquisitions. `to` defaults to
 `cutoff`. The default cutoff is the end of fixed follow-up or, for a
-one-pass fit, the final recorded event in each history.
+one-pass fit, the final recorded event in each history. A one-pass fit
+counts only the acquisitions represented in the fitted case series.
 Entry episodes are excluded from the cohort. Episodes still active at the
 cutoff can have later children. A draw with an empty cohort is undefined.
 For a renewal-model reproduction number, see [`estimate_Rt`](@ref).
@@ -278,6 +279,13 @@ end
 function _offspring_answer(fit,d,q,method)
   h = d.history
   from,to,cutoff = _cohort_question_limits(fit,q)
+  if method === :draw
+    lower = from === nothing ? first(h.window) : from
+    upper = min(to,last(h.window))
+    lower < upper || return missing
+    count = only(_offspring(h,d.sources,[lower,upper],min(cutoff,last(h.window)),h.inferred_window))
+    return count.episodes == 0 ? missing : count.offspring/count.episodes
+  end
   cohort = Set{EpisodeID}()
   children = Set{Int}()
   for e in acquisitions(h)
@@ -288,10 +296,6 @@ function _offspring_answer(fit,d,q,method)
     end
   end
   isempty(cohort) && return missing
-  if method === :draw
-    total = count(link -> link.child.id in children && link.source in cohort,d.sources)
-    return total/length(cohort)
-  end
   return _conditional_source_count(fit,d,h,cohort;ids=children)/length(cohort)
 end
 
@@ -343,11 +347,11 @@ function _sampled_answer(fit,d,q)
   return Float64(e.time < other.time)
 end
 
-function _check_question(fit::MCMC{S,M}, q) where {S,M}
+function _check_question(fit::MCMC{S,M}, q; parameters=nothing) where {S,M}
   q.kind === :callback && return
   if q.kind === :parameter
-    if S === DiseaseGraph
-      names = keys(fit.problem.priors)
+    if S === DiseaseGraph || parameters !== nothing
+      names = _draw_names(fit,parameters)
     else
       if isempty(fit.markov_chains)
         names = Symbol.(_parameters(fit.risk_priors))
@@ -391,8 +395,8 @@ function _check_question(fit::MCMC{S,M}, q) where {S,M}
   end
 end
 
-function _estimator(fit::MCMC{S,M}, q, prefer_draw=false) where {S,M}
-  _check_question(fit,q)
+function _estimator(fit::MCMC{S,M}, q, prefer_draw=false; parameters=nothing) where {S,M}
+  _check_question(fit,q;parameters=parameters)
   if q.kind in _MULTI_SOURCE_QUESTIONS
     if q.estimator === :conditional && M === PhyloILM
       throw(ArgumentError("Sequence evidence couples source assignments. Use retained links for this question"))

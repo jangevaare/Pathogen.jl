@@ -11,7 +11,7 @@ function elapsed_time(seconds)
     return Float64(seconds)
 end
 
-diagnostic_value(x) = isnan(x) ? missing : x
+diagnostic_value(x) = ismissing(x) || isnan(x) ? missing : x
 
 function series_precision(x; binary=false, tail=false, sparse=false)
     status = all(==(first(x)),x) ? :constant : size(x,1) < 6 ? :short :
@@ -25,7 +25,7 @@ function series_precision(x; binary=false, tail=false, sparse=false)
     diagnostic = Diagnostics.ess_rhat(x; kind=binary ? :bulk : :rank, maxlag)
     rhat = if size(x,2) < 2
         missing
-    elseif !binary && isnan(diagnostic.rhat)
+    elseif !binary && ismissing(diagnostic_value(diagnostic.rhat))
         diagnostic_value(Diagnostics.rhat(x;kind=:bulk))
     else
         diagnostic_value(diagnostic.rhat)
@@ -124,11 +124,12 @@ end
 """
     particle_precision(runs, questions; seconds=nothing)
 
-Compare independent particle fits. Return each fit's weighted results and
-the spread of its estimates across comparable fits. A fit with no defined
-answer stays in the comparison. No particle is treated as an independent
-replicate. `seconds` gives production sampling times, one per fit. The
-helper times extraction and adds it to the supplied production time.
+Compare independent particle fits to the same model and data. Give each
+fit the same total weight and pool its defined mass and the corresponding
+weighted answers. A fit with no defined answer contributes zero to both.
+Estimate MCSE using the fit-level influence on this conditional ratio.
+`seconds` gives the production sampling time for each fit. The helper
+times extraction and adds it to the supplied time.
 """
 function particle_precision(runs::AbstractVector{<:ParticleFit},questions; seconds=nothing)
     isempty(runs) && throw(ArgumentError("Supply at least one particle fit"))
@@ -145,18 +146,38 @@ function particle_precision(runs::AbstractVector{<:ParticleFit},questions; secon
     end
     summary = DataFrame()
     for q in groupby(by_fit,:index)
-        defined_fits = count(!ismissing,q.estimate)
-        complete = defined_fits == length(runs)
-        estimate = complete ? mean(q.estimate) : missing
-        estimate_sd = complete && length(runs) > 1 && !allequal(q.estimate) ? std(q.estimate) : missing
-        occurrence_sd = length(runs) > 1 && !allequal(q.occurrence) ? std(q.occurrence) : missing
+        pooled = pool_particle_answers(q.estimate,q.log_occurrence)
         push!(summary,(; index=first(q.index), question=first(q.question), fits=length(runs),
-                        defined_fits, mean_estimate=estimate, between_fit_sd=estimate_sd,
-                        mcse_of_run_average=estimate_sd/sqrt(length(runs)),
-                        mean_occurrence=mean(q.occurrence), between_fit_occurrence_sd=occurrence_sd);
+                        pooled...);
               cols=:union, promote=true)
     end
     return (; summary, by_fit)
+end
+
+function replicate_mcse(x)
+    return length(x) > 1 && !allequal(x) ? std(x)/sqrt(length(x)) : missing
+end
+
+function pool_particle_answers(estimates,logs)
+    defined_fits = count(isfinite,logs)
+    defined_fits == 0 && return (; defined_fits, pooled_estimate=missing, pooled_mcse=missing,
+                                 mean_occurrence=0., log_mean_occurrence=-Inf,
+                                 relative_occurrence_mcse=missing)
+    peak = maximum(logs)
+    mass = exp.(logs .- peak)
+    average_mass = mean(mass)
+    log_mean_occurrence = peak + log(average_mass)
+    relative_occurrence_mcse = replicate_mcse(mass)/average_mass
+    values = coalesce.(estimates,0.)
+    scale = max(1.,maximum(abs,values))
+    scaled = values ./ scale
+    center = clamp(sum(mass .* scaled)/sum(mass),-1.,1.)
+    pooled_estimate = center*scale
+    # Only fits carry independent information for this error calculation.
+    influence = mass .* (scaled .- center) ./ average_mass
+    pooled_mcse = count(>(0.),mass) > 1 ? replicate_mcse(influence)*scale : missing
+    return (; defined_fits, pooled_estimate, pooled_mcse, mean_occurrence=exp(log_mean_occurrence),
+            log_mean_occurrence, relative_occurrence_mcse)
 end
 
 end
