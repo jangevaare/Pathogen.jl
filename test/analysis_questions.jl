@@ -108,6 +108,54 @@ end
   @test question_draws(result,questions).value ≈ [0.2,0.6]
   @test posterior_estimates(result,questions).estimate ≈ [0.2,0.6]
   @test_throws ArgumentError posterior_estimates(result,ParameterValue(:unknown))
+
+  values = reshape([0.,0.,1.,0.,0.,1.,1.,1.],8,1)
+  examine(q) = Pathogen._pilot_error(fit,q,:draw,values,2,1.)
+  @test examine(TransmissionRoute((1,0),2)).flag === :varying
+  @test examine(ReproductionNumber()).flag === :varying
+  @test examine(ReproductionNumber(to=0.25)).flag === :insufficient
+
+  # One-pass base frequencies are represented by priors, but the
+  # proposal covariance deliberately contains only the free rates.
+  substitution_priors = UnivariateDistribution[Gamma(2,0.2);
+      [DiscreteNonParametric([x],[1.]) for x in (1/16,2/16,5/16,8/16)]]
+  freq_fit = MCMC(obs,EventExtents{SI}(1.),pop,[State_I,State_S],rates,priors,F81,substitution_priors)
+  sm = Pathogen.generate(StableRNG(905),F81,substitution_priors)
+  parameters = (risk=p.risk,substitution=sm)
+  state = HistoryDraw(events,parameters,network,d.score)
+  push!(freq_fit.markov_chains,Pathogen._chain(SI,PhyloILM,state,nothing,nothing))
+  name = last(propertynames(sm))
+  frequency = Pathogen._pilot_error(freq_fit,ParameterValue(name),:draw,
+                                    fill(getproperty(sm,name),8,1),2,1.)
+  @test frequency.flag === :fixed && iszero(frequency.error)
+end
+
+@testset "Pilot denominators use fixed episodes and cohort bounds" begin
+  g = DiseaseGraph(:SIS)
+  initial,window = [:I,:S,:S],(0.,5.)
+  model = EpidemicModel(TNILM,g,Population(DataFrame(id=1:3)),initial,window,
+                        (acquire=SourceRates(1.,ones(3,3)),recover=1.))
+  h = History(g,initial,window,[Event(1,2,:acquire,1.),Event(2,3,:acquire,2.)])
+  links = [Transmission(EpisodeID(2,1),EpisodeID(1,0)),Transmission(EpisodeID(3,2),EpisodeID(2,1))]
+  rng = StableRNG(906)
+  fixed = MCMC(model;hidden=Int[])
+  uncertain = MCMC(model)
+  for fit in (fixed,uncertain)
+    start!(rng,fit;history=h,sources=links)
+  end
+  bounded = MCMC(model;constraints=[EventWindow(2,:acquire,1.),EventWindow(3,:acquire,2.)])
+  route = TransmissionRoute((1,0),2,3)
+  cohort = ReproductionNumber(from=0.5,to=1.)
+  values = reshape([0.,0.,1.,0.,0.,1.,1.,1.],8,1)
+  score(fit,q) = Pathogen._pilot_error(fit,q,:draw,values,2,1.)
+  for q in (route,cohort)
+    @test score(fixed,q).flag === :varying
+    @test score(bounded,q).flag === :varying
+    @test score(uncertain,q).flag === :insufficient
+    known = Pathogen._pilot_error(fixed,q,:conditional,fill(0.5,8,1),2,1.)
+    @test known.flag === :fixed && iszero(known.error)
+  end
+  @test score(bounded,ReproductionNumber(from=1.,to=1.5)).flag === :insufficient
 end
 
 @testset "Question results use the cold draw of a tempered run" begin

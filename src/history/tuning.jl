@@ -216,6 +216,24 @@ function _question_scale(fit::MCMC{DiseaseGraph},q)
   return 1.0
 end
 
+function _course_question_prior(fit,q)
+  p = first(fit.markov_chains).current.parameters
+  j = findfirst(==(q.parameter),_draw_names(fit,p))
+  n = length(fit.risk_priors)
+  return j <= n ? fit.risk_priors[j] : fit.substitution_model_prior[j-n]
+end
+
+function _point_prior(d)
+  d isa ContinuousUnivariateDistribution && return false
+  return try
+    lo,hi = minimum(d),maximum(d)
+    isfinite(lo) && lo == hi
+  catch err
+    err isa MethodError || rethrow()
+    false
+  end
+end
+
 function _question_scale(fit::MCMC{S},q) where S<:DiseaseStateSequence
   if q.kind === :date
     bounds = fit.event_extents
@@ -226,11 +244,8 @@ function _question_scale(fit::MCMC{S},q) where S<:DiseaseStateSequence
     return 0 < span < Inf ? span : 1.0
   end
   if q.kind === :parameter
-    p = first(fit.markov_chains).current.parameters
-    j = findfirst(==(q.parameter),_draw_names(fit,p))
-    n = length(fit.risk_priors)
-    prior = j <= n ? fit.risk_priors[j] : fit.substitution_model_prior[j-n]
-    return sqrt(_proposal_variance(prior))
+    prior = _course_question_prior(fit,q)
+    return _point_prior(prior) ? 1.0 : sqrt(_proposal_variance(prior))
   end
   return 1.0
 end
@@ -318,6 +333,68 @@ function _known_denominator(problem::InferenceProblem, q)
   return fixed(q.person,q.episode) && (q.kind !== :order || fixed(q.other,q.other_episode))
 end
 
+_pilot_reference(fit) = isempty(fit.markov_chains) ? nothing : first(fit.markov_chains).current.history
+
+function _pilot_episode_present(fit::MCMC{DiseaseGraph},reference,i,episode)
+  p = fit.problem
+  episode == 0 && return p.model.initial[i] in p.model.graph.episode_states
+  if reference !== nothing && (p.model.conditioning === :legacy || !(i in p.hidden))
+    return _acquired_event(reference,i,episode) !== nothing
+  end
+  return _acquisition_required(p,i,episode)
+end
+
+function _pilot_episode_present(fit::MCMC{<:DiseaseStateSequence},reference,i,episode)
+  episode == 0 && return fit.model.initial[i] in fit.model.graph.episode_states
+  return episode == 1 && fit.starting_states[i] === State_S && isfinite(fit.event_observations.infection[i])
+end
+
+function _pilot_cohort_present(fit::MCMC{DiseaseGraph},q)
+  p = fit.problem
+  from,to,_ = _cohort_question_limits(fit,q)
+  from_entry = from === nothing || from <= p.model.window[1]
+  fixed_count = p.model.conditioning === :legacy && from_entry && to == p.model.window[2]
+  reference = _pilot_reference(fit)
+  if reference !== nothing
+    for e in acquisitions(reference)
+      if (fixed_count || !(e.individual in p.hidden)) &&
+         (from === nothing || from < e.time) && e.time <= to
+        return true
+      end
+    end
+  end
+  for w in p.constraints
+    transition(p.model.graph,w.transition).acquisition &&
+      (from === nothing || from < w.lower) && w.upper <= to && return true
+  end
+  return from_entry && any(i -> _acquisition_required(p,i,1,to),eachindex(p.model.initial))
+end
+
+function _pilot_cohort_present(fit::MCMC{<:DiseaseStateSequence},q)
+  from,to,_ = _cohort_question_limits(fit,q)
+  for i in eachindex(fit.starting_states)
+    _pilot_episode_present(fit,nothing,i,1) || continue
+    from === nothing && to == Inf && return true
+    bounds = _acquisition_bounds(fit.problem,i,1)
+    bounds === nothing && continue
+    lo,hi = bounds
+    (from === nothing || from < lo) && hi <= to && return true
+  end
+  return false
+end
+
+function _known_denominator(fit::MCMC,q)
+  if q.kind === :route
+    # Date proposals can retime these episodes. Consult a start only
+    # when the path or its acquisitions are fixed by the fit.
+    reference = fit isa MCMC{DiseaseGraph} ? _pilot_reference(fit) : nothing
+    return all(r -> _pilot_episode_present(fit,reference,r...),first(q.detail))
+  elseif q.kind === :reproduction
+    return _pilot_cohort_present(fit,q)
+  end
+  return _known_denominator(fit.problem,q)
+end
+
 # A truly integrated one-person answer can be constant by construction.
 # Do not reward a sampled indicator merely for staying on one side.
 function _known_constant(problem::InferenceProblem,q,method)
@@ -332,6 +409,18 @@ function _known_constant(problem::InferenceProblem,q,method)
     return _fixed_status(problem,q.person)
   end
   return !(q.person in problem.hidden) && !(q.other in problem.hidden)
+end
+
+function _known_constant(fit::MCMC{DiseaseGraph,M},q,method) where M
+  if _multi_source_question(q) && method === :conditional
+    return M !== PhyloILM && isempty(fit.problem.hidden) && isempty(fit.problem.priors)
+  end
+  return _known_constant(fit.problem,q,method)
+end
+
+function _known_constant(fit::MCMC{<:DiseaseStateSequence},q,method)
+  q.kind === :parameter && return _point_prior(_course_question_prior(fit,q))
+  return _known_constant(fit.problem,q,method)
 end
 
 function _pilot_strategies(fit::MCMC{DiseaseGraph},qs,risk_update)
@@ -376,7 +465,7 @@ end
 
 function _pilot_error(fit,q,method,values,batches,seconds)
   v = _batch_errors(values,batches)
-  if v.occurrence == 1 && !_known_denominator(fit.problem,q)
+  if v.occurrence == 1 && !_known_denominator(fit,q)
     v = merge(v, (occurrence_mcse=missing,))
   end
   flag = if ismissing(v.mean)
@@ -384,12 +473,12 @@ function _pilot_error(fit,q,method,values,batches,seconds)
   elseif v.sparse || ismissing(v.mcse) || ismissing(v.occurrence_mcse)
     :insufficient
   elseif v.flat
-    _known_constant(fit.problem,q,method) ? :fixed : :flat
+    iszero(v.mcse) && _known_constant(fit,q,method) ? :fixed : :flat
   else
     :varying
   end
-  scale = _question_scale(fit,q)
-  err = flag in (:fixed,:varying) ? max(v.mcse/scale,v.occurrence_mcse) : Inf
+  err = flag === :varying ? max(v.mcse/_question_scale(fit,q),v.occurrence_mcse) :
+        flag === :fixed ? v.occurrence_mcse : Inf
   return (method=method,v=v,flag=flag,error=err,seconds=seconds)
 end
 
@@ -560,12 +649,12 @@ measured sweeps. These figures exclude warmup. Inspect `result.comparisons`,
 requires the conditioning episode in at least two batches per chain.
 A flat chain or absent episode can prevent a ranking. Matching batch
 means for a varying answer or occurrence indicator also leave its error
-unresolved (`:insufficient`). If a date, source or order is present in
-every pilot draw, its occurrence error remains unresolved unless the
-case set, event constraints or an unambiguous visit guarantee occurrence.
-Dates or orders fixed by observation bounds
-are constants. If no comparison is conclusive, the first compatible choice
-is kept with a warning.
+unresolved (`:insufficient`). A conditional question can remain unresolved
+even if every pilot draw has a defined answer. Its episode occurrences or
+nonempty cohort need to follow from fixed paths or evidence for an
+occurrence error of zero. Dates or orders fixed by observation bounds and
+parameters with point priors can be identified as constants. If no
+comparison is conclusive, the first compatible choice is kept with a warning.
 
 A ranking compares estimated precision per second. Inspect `result.plan.notes`
 for disagreement with another candidate. A gap larger than three times
