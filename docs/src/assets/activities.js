@@ -424,7 +424,7 @@
       "How can a conventional ILM reverse a likely pair without saving links?",
       "Draw a compatible network from the rates. In this example the two episodes are directly linked in the temporary network.",
       "Run a joint reversal on that network. After the operation, integrate out the links again.",
-      "The ILM retains new dates and a marginal score. Temporary augmentation needs rates that separate individual sources."],
+      "The accepted state stores the new dates. Its target score sums over possible parents. Drawing temporary links requires rates for individual sources."],
     swap:["Exchange two complete paths","SwapPaths()",
       "Might the same two paths belong to different people?",
       "Choose two people. Each keeps their own test results and covariates.",
@@ -467,7 +467,7 @@
       const frame=changed?after:before, rows=frame.episodes, old=before.episodes
       const linked=family!=="ILM", genetic=family==="PhyloILM"
       const compare=k===2||k===3&&!invalid
-      set(root,"family",family+" · "+(genetic?"Dates, links and samples":linked?"Retained links":"Sources averaged out"))
+      set(root,"family",family+" · "+(genetic?"Dates, links and samples":linked?"Retained links":"Target sums over sources"))
       set(root,"number",invalid?"Counterexample":"Selected outcome")
       set(root,"command",call)
       set(root,"question",q)
@@ -515,15 +515,15 @@
         ink+=dot(x,y,6.4,"panel",'stroke="var(--purple)" stroke-width="1.8"')+line(x-3.5,y,x+3.5,y,"purple",2)
       }
       if(genetic) for(const [person,t] of data.samples) ink+=rect(X(t)-4,Y(person)-4,8,8,"panel",'stroke="var(--ink)" stroke-width="1.5"')
-      const when=rejected?"Restored":changed?(invalid?"Invalid proposal":"New history"):"Starting history"
+      const when=rejected?"Accepted state restored":changed?(invalid?"Invalid proposal":"New state"):"Starting state"
       ink+=text((X(0)+X(12))/2,254,when+" · Days since entry","middle","note")
       set(root,"plot",svg(W,260,when+". Each thick segment is one infectious episode. Full dates in the table.",ink))
       set(root,"key",legend([["━","blue","Infectious"],["┅","axis","Susceptible"],["⊖","purple","Negative test"],
         ...(linked?[["↓","ink","Parent to child"],["◇","rust","Outside"]]:[]),
         ...(genetic?[["□","ink","Sample"]]:[]),
         ...(compare?[["━","teal","Changed"],["┅","axis","Previous episode below"]]:[])]))
-      const heading=["Starting history","Selected parts",invalid?"Check the proposed link":"Recalculate the evidence",rejected?"Original history restored":"New history retained"][k]
-      stage(root,k,4,heading,k===0?"A has two episodes. B acquires infection on day 2 and C on day 3.25. D has two negative visits.":captions[k-1])
+      const heading=["Starting state","Select parts to change",invalid?"Check the proposed link":"Score the proposed state",rejected?"Original state restored":"New state retained"][k]
+      stage(root,k,4,heading,k===0?"An <code>EpidemicState</code> holds one possible history, any retained links and its parameters. Here A has two episodes. B acquires infection on day 2 and C on day 3.25. D’s negative tests are fixed evidence used to score the state.":captions[k-1])
       const score=frame.score
       set(root,"values",stats([
         ["Acquisitions",rows.length,"Across four people"],
@@ -531,13 +531,13 @@
         ["Log target",score.total==null?"−∞":show(score.total),score.total==null?"Impossible link":"All score terms",score.total==null?"rust":"purple"]
       ]))
       const name=e=>names[e.person-1]+" "+(1+rows.filter(v=>v.person===e.person&&v.start<e.start).length)
-      set(root,"events",table(when,["Episode","Acquired","Recovered","Parent"],rows.map(r=>[name(r),show(r.start),r.stop==null?"After day 12":show(r.stop),linked?(r.parent?name(rows.find(v=>v.id===r.parent)):"Outside"):"Averaged"])))
-      const scores=["epidemic","source","observation","genetic","total"]
-      const labels=["Epidemic","Source","Tests","Sequences","Total"]
+      set(root,"events",table(when,["Episode","Acquired","Recovered","Parent"],rows.map(r=>[name(r),show(r.start),r.stop==null?"After day 12":show(r.stop),linked?(r.parent?name(rows.find(v=>v.id===r.parent)):"Outside"):"Summed over"])))
+      const scores=["epidemic","observation","source","genetic","prior","total"]
+      const labels=["Epidemic","Tests","Source","Sequences","Prior","Total"]
       const format=x=>x==null?"−∞":show(x,3)
       set(root,"scores",table("Log densities and probabilities",["Term","Before","Displayed"],
         scores.map((s,j)=>[labels[j],format(before.score[s]),format(score[s])]))+
-        `<div class="pg-small">The parameters are fixed. A term outside this model contributes zero. Proposal probabilities belong in the acceptance calculation. A lower target score can still be accepted. ${
+        `<div class="pg-small"><code>replay(fit, state)</code> checks each contribution from scratch. Their sum is <code>logtarget(fit, state)</code> with full sequence weight. The parameters are fixed. A term outside this model contributes zero. Proposal probabilities belong in the acceptance calculation. A lower target score can still be accepted. ${
           attempt? "The illustration uses attempt "+attempt+" from repeated updates at this starting point. This tells us nothing about the long-run acceptance rate." : "The attempted source link is impossible."}</div>`)
     }
     const reset=walk(root,4,draw,3700)
@@ -984,25 +984,31 @@ display(pilot.timing)`
   }
   function planner(root) {
     const keys={
-      ever:"InferenceQuestion(:ever,4)",
-      source:"InferenceQuestion(:source,3,2)",
-      order:"InferenceQuestion(:order,2,3)",
-      outside:"InferenceQuestion(:parameter,:outside)"
+      ever:"EverInfected(4)",
+      source:"InfectedBy(3, 2)",
+      order:"Before(2, 3)",
+      outside:"ParameterValue(:outside)"
     }
     const plans=figures.plans
-    root.innerHTML = title("Schedules made in Julia","What work does this question need?") +
+    root.innerHTML = title("From question to plan","What work does this question need?") +
       '<div class="pg-form">'+
+      select("Your question","question",[
+        ["ever","Did D acquire infection?"],["order","Did B acquire before C?"],
+        ["source","Did B infect C?"],["outside","How much outside risk?"]])+
       select("How to describe transmission","family",[
-        ["total","Total hazard only"],["marginal","Rates by source, average over links",true],
+        ["total","Total hazard only"],["marginal","Rates by source, sum over links",true],
         ["network","Keep each source"],["phylo","Use dated sequences"]])+
       select("Study records","records",[
         ["visits","Three negative tests"],["none","No tests"],
         ["pin","Tests and B’s first date"],["complete","All histories known"]])+
-      select("Your question","question",[
-        ["ever","Was D ever infected?"],["order","Was B infected before C?"],
-        ["source","Did B infect C?"],["outside","How much outside risk?"]])+
       '</div><div aria-live="polite" data-part="decision"></div>'+
-      '<details data-part="explanation"><summary>Show the Julia call and printed plan</summary><p>Run from the repository root in the documentation project.</p><pre class="pg-print" data-part="code"></pre><p>Printed plan</p><pre class="pg-print" data-part="printed"></pre><p>To start four chains with these inputs</p><pre class="pg-print" data-part="init"></pre></details>'
+      `<details data-part="explanation"><summary>Inspect the Julia plan and run the example</summary>
+        <p>Run from the repository root in the documentation project. <code>recommend</code> uses the model, records and question to choose a schedule. The schedule lists complete updates in order.</p>
+        <pre class="pg-print" data-part="code"></pre>
+        <p>Printed plan</p><pre class="pg-print" data-part="printed"></pre>
+        <p>To choose the full sequence of updates yourself, pass <code>schedule=Schedule(moves...)</code> to <code>recommend</code>, where <code>moves</code> is your list of updates.</p>
+        <p>Use the plan to run four chains and estimate the answer. Check agreement across chains before reporting it.</p>
+        <pre class="pg-print" data-part="run"></pre></details>`
     function draw(){
       const f=val(root,"family"), e=val(root,"records"), q=val(root,"question")
       const id=f+"-"+e+"-"+q, p=plans[id]
@@ -1012,17 +1018,17 @@ display(pilot.timing)`
       el(root,"explanation").hidden=!p
       if(!p){
         set(root,"decision",'<div class="pg-stage"><strong>No source probabilities from this interface.</strong> An acquisition rate tells us how often someone becomes infected. To attribute it to B, choose rates by source. Then check how often C had the episode in question.</div>')
-        for (const field of ["code","init","printed"]) el(root,field).textContent=""
+        for (const field of ["code","run","printed"]) el(root,field).textContent=""
         return
       }
       const family={
         total:"The model supplies a single acquisition rate. The histories can still influence each other.",
-        marginal:"The model gives a rate for each possible source. The fit averages over the source choices.",
+        marginal:"The model gives a rate for each possible source. The target sums over source choices when scoring a history.",
         network:"Each draw retains a source for every acquisition, including an outside origin when appropriate.",
         phylo:"Four samples add evidence about ancestry. Date and source changes must account for their genetic likelihood."
       }[f]
       const estimator=p.estimator==="conditional" ?
-        q==="source" ? "Average the chance B caused C’s first acquisition in draws where C acquired."+ (illness?" Each calculation holds the other links fixed.":"") :
+        q==="source" ? "Average the chance B caused C’s first acquisition in draws where C acquired."+ (illness?" Each calculation holds the other links fixed.":"") + " This uses the histories as weighted by the fit." :
         "Average over D’s compatible paths conditional on the other people and rates." :
         q==="ever" ? (isFixed?"Read whether D acquired infection directly from the supplied history.":"Count draws in which D acquired at least once.") :
         q==="order" ? "Compare first acquisitions in draws where both B and C acquired." :
@@ -1051,22 +1057,27 @@ display(pilot.timing)`
          "Measure how often both cases occur, how often their order changes and whether all chains agree."
       const when=e==="pin"?" B’s first acquisition stays on day 2.":e==="none"&&!illness?" Without observations or known histories this is a prior exercise.":""
       const update=p.steps.includes("RateGibbs") ?
-         "Independent Gamma priors and a formula for each contribution allow a direct draw of the two competing rates."+
-          (illness?" This draw conditions on the current parents. A separate step updates them using the sequences.":"") :
-         "This model supplies a function for total risk. Use the general parameter step to update the two rates."
+        "Independent Gamma priors and a formula for each contribution allow a direct draw of the two competing rates."+
+        (illness?" This draw conditions on the current parents. A separate step updates them using the sequences.":"") :
+        "The schedule uses a general parameter update for the two rates."+
+        (f==="total"?" The update calls your total-risk function at each proposed set of parameters.":"")
       set(root,"decision",`<div class="pg-stage"><strong>${name} · ${p.strategy} schedule</strong><br>${family}${when}</div>
-        <ol class="pg-choice"><li>${path}</li>
-        <li>${update}</li>
-        <li>${estimator}</li></ol>
-        <p class="pg-small">${checks}</p>`)
+        <ol class="pg-choice"><li><strong>Explore histories.</strong> ${path}</li>
+        <li><strong>Learn rates.</strong> ${update}</li>
+        <li><strong>Answer the question.</strong> ${estimator}</li></ol>
+        <p class="pg-small"><strong>Check the draws.</strong> ${checks}</p>`)
       el(root,"code").textContent=`using Pathogen
 include("docs/examples/plans/questions.jl")
 fit = Plans.fit(:${f}, :${e})
-plan = sampling_plan(fit, ${keys[q]})
-display(plan)`
+question = ${keys[q]}${q==="source"?"  # recipient, source":""}
+plan = recommend(fit, question)
+display(plan)
+display(plan.schedule)
+display(plan.assessment.outbreak.observed)`
       el(root,"printed").textContent=p.printed
-      el(root,"init").textContent=`using StableRNGs
-start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer=GuidedStart()"})`
+      el(root,"run").textContent=`using StableRNGs
+result = infer(StableRNG(212), fit, plan; chains=4${isFixed?", history=Plans.recorded()":""})
+display(posterior_estimates(result))`
     }
     root.addEventListener("change",draw)
     draw()
@@ -1992,7 +2003,8 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
         [["twice","A infected both · two slots"],["never","A infected both · no slots"],["four","A infected both · four slots"]])+
       select("Weights","correction",[["yes","Account for the proposal"],["no","Skip correction (wrong)"]])+'</div>'+
       wrap("plot","pg-figure")+wrap("numbers","pg-stats")+steps()+
-      details("table","Check the calculation for each slot")
+      details("table","Check the calculation for each slot")+
+      (figures?.shared_source ? details("shared","What changes if A’s own infection is uncertain?") : "")
     const reset=walk(root,levels.length,step=>{
       const power=levels[step], correct=val(root,"correction")==="yes"
       const rows=lists[val(root,"pairs")].map(([i,j])=>{
@@ -2046,6 +2058,33 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
         '<p class="pg-note">Multiply the exposure probability by the sequence factor. Divide by the proposal probability, then divide each result by the sum over the five slots. O and Out mean outside.</p>')
     })
     for(const key of ["pairs","correction"])el(root,key).onchange=reset
+    if(figures?.shared_source) sharedSource(el(root,"shared"),figures.shared_source)
+  }
+
+  function sharedSource(root,reference){
+    const chanceGivenEarly=reference.both/reference.early
+    root.innerHTML='<p>A had no observations and could have acquired infection after C. A can be a common source only if A was already infectious before C. Both options below sum over all compatible parent pairs in each history when reporting the answer.</p>'+
+      '<div class="pg-form">'+select("When to use the matching sequences","fit",[
+        ["report","Only when reporting"],["both","While fitting and reporting"]])+'</div>'+
+      '<div data-part="result" aria-live="polite" aria-atomic="true"></div>'
+    function draw(){
+      const duringFit=val(root,"fit")==="both"
+      const early=duringFit?reference.early:reference.early_without_sequences
+      const both=early*chanceGivenEarly
+      const why=duringFit?
+        "Adding up the support for the possible pairs during fitting gives more weight to histories where A was infectious before C. These histories can explain the sequence match through a common source." :
+        "Fitting with dates alone gives less weight to early infections in A. The report uses the match to compare parents within each history. The weights of those histories still come from the dates alone."
+      set(root,"result",`<div class="pg-history-share">
+        <div class="pg-row"><strong>A was infectious before C</strong><span>${frac(early)}</span></div>
+        <meter min="0" max="1" value="${early}" aria-label="Share of fitted histories where A was infectious before C">${frac(early)}</meter>
+        </div><div class="pg-stats">${stats([
+          ["A infected both, given A was infectious early",frac(chanceGivenEarly),"Conditional probability","teal"],
+          ["A infected both, across all histories",frac(both),"Early share × conditional probability","rust"]
+        ])}</div><p class="pg-stage">${why}</p>
+        <p class="pg-small">These are exact calculations for the example. A fit that fully explores retained parents can also recover the answer from all the evidence.</p>`)
+    }
+    el(root,"fit").onchange=draw
+    draw()
   }
 
   function particles(root){

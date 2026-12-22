@@ -46,10 +46,10 @@ end
 
 function choices()
     entries = Dict{String,Any}()
-    questions = (ever=InferenceQuestion(:ever,4),
-                 outside=InferenceQuestion(:parameter,:outside),
-                 order=InferenceQuestion(:order,2,3),
-                 source=InferenceQuestion(:source,3,2))
+    questions = (ever=EverInfected(4),
+                 outside=ParameterValue(:outside),
+                 order=Before(2,3),
+                 source=InfectedBy(3,2))
     for family in (:total,:marginal,:network,:phylo), evidence in (:visits,:none,:pin,:complete)
         problem = fit(family,evidence)
         for (key,q) in pairs(questions)
@@ -57,17 +57,17 @@ function choices()
             if family === :total && key === :source
                 # The model supplies no source rates from which to draw links.
                 try
-                    sampling_plan(problem,q)
+                    recommend(problem,q)
                     error("A source plan requires a decomposition")
                 catch err
                     err isa ArgumentError || rethrow()
                 end
                 continue
             end
-            p = sampling_plan(problem,q)
+            p = recommend(problem,q)
             entries[id] = (
                 strategy=string(p.strategy), estimator=string(only(p.estimators)),
-                steps=string.(nameof.(typeof.(p.moves))), printed=sprint(show,p),
+                steps=string.(nameof.(typeof.(p.schedule.moves))), printed=sprint(show,p),
             )
         end
     end
