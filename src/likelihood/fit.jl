@@ -50,7 +50,7 @@ function replay(fit::MCMC, s::EpidemicState; workspace=nothing, incremental::Boo
   unsupported = _fit_support(fit,h)
   unsupported === nothing || return unsupported
   return replay(_draw_model(fit, h), h, _fit_parameters(prob, s);
-                data=prob.data, priors=prob.priors, sources=s.transmissions,
+                law=prob.law, data=prob.data, priors=prob.priors, sources=s.transmissions,
                 workspace=workspace, incremental=incremental)
 end
 

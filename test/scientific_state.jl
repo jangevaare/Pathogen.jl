@@ -15,6 +15,12 @@
   @test obs.law === tests
   @test replay(m,sim.state).observation == 0.
   @test_throws ArgumentError MCMC(m)
+  # Here nothing is a measured category under the custom law.
+  missing_report = CallbackObservation((rng,h,p) -> rand(rng) < .25 ? nothing : true,
+                                       (h,data,p) -> log(data === nothing ? .25 : .75))
+  silence = MCMC(m,missing_report,nothing)
+  @test replay(silence,sim.state).observation == log(.25)
+  @test replay(m,sim.state;law=missing_report).observation == log(.25)
   @test replay(m,sim.state;law=tests,data=obs.data) ≈ replay(m,sim.state;data=obs.data)
   @test sim.state.transmissions === nothing
   @test replay(m,sim.state;data=obs.data) ≈ replay(MCMC(obs),sim.state)
