@@ -1,3 +1,8 @@
+struct AlternativePath end
+Pathogen.apply_move(rng,::AlternativePath,problem,draw,work) =
+  apply_move(rng,ConditionalPath(),problem,draw,work)
+Pathogen.updates_path(::AlternativePath,i,pinned) = true
+
 @testset "Inspect and run a recommendation from a model or its records" begin
   T = log(4.)
   tests = VisitSchedule([(1,T)];sensitivity=.8,specificity=.9)
@@ -32,7 +37,15 @@
   manual = recommend(records,qs;schedule=Schedule(ResamplePath();path_attempts=3))
   @test manual.strategy === :manual
   @test manual.path_attempts == 3
-  @test infer(StableRNG(33),records,manual;chains=1,warmup=0,sweeps=2).plan === manual
+  split = infer(StableRNG(33),records,manual;chains=1,warmup=Int32(1),sweeps=2)
+  @test split.plan === manual
+  iterate!(split,2,manual)
+  uninterrupted = infer(StableRNG(33),records,manual;chains=1,warmup=1,sweeps=4)
+  @test question_draws(split).value == question_draws(uninterrupted).value
+  @test rand(copy(first(split.markov_chains).chain_rng)) ==
+        rand(copy(first(uninterrupted.markov_chains).chain_rng))
+  custom = infer(StableRNG(12),records;chains=1,schedule=Schedule(AlternativePath()),sweeps=2)
+  @test first(custom.markov_chains).iterations == 3
   @test infer(StableRNG(33),records;questions=qs,chains=1,sweeps=2).plan.estimators == plan.estimators
 end
 
@@ -55,7 +68,14 @@ end
 @testset "One genetic plan for chains, replicas and weighted histories" begin
   fit,h,external,_ = powered_fixture()
   rng = StableRNG(139)
+  ladder = (tempering=(powers=(1.,0.),warmup=0,sweeps=2,swap_every=1),)
+  @test_throws ArgumentError infer(rng,fit;algorithm=:smc,pilot=ladder)
   start!(rng,fit;history=h,sources=external)
+  temperature_plan = recommend(rng,fit;pilot=ladder)
+  @test !temperature_plan.frozen
+  direct = TemperedMCMC(rng,fit,temperature_plan)
+  @test direct.powers == (1.,0.) && direct.swap_every == 1
+  @test TemperedMCMC(rng,fit,temperature_plan;swap_every=3).swap_every == 3
   q = InfectedBy(2,1)
   plan = recommend(rng,fit,q;source_proposals=2,
         pilot=(transmission=(warmup=0,sweeps=3,max_pairs=0,max_sources=0),

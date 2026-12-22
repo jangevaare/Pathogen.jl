@@ -257,6 +257,11 @@ built-in moves. Treat problem and draw as read-only. Workspace contents
 may be overwritten and are never part of the accepted state. Return a
 supported state with a fresh score and, in a TN-ILM, all source links.
 Preserve fixed paths and any explicit jump bound on hidden paths.
+If the move can change how many events person `i` has, define
+`Pathogen.updates_path(move::MyMove, i, pinned)` for [`infer`](@ref).
+Return true with `pinned=true` only if the move preserves exact dates.
+The default is false. Supply [`supports_tempering`](@ref) separately
+for moves valid across sequence powers.
 [`move_diagnostics`](@ref) reports extensions as callbacks, counting
 attempts and actual changes without inferring a Metropolis acceptance rate.
 """

@@ -68,7 +68,9 @@ prior and all hard support checks still apply, including the requirement
 that the sequence likelihood be positive.
 
 Supply a [`sampling_plan`](@ref), optionally from a private pilot. Its
-proposal settings stay fixed. Pass the initial random stream to this
+proposal settings stay fixed. A plan from [`recommend`](@ref) with a
+tempering pilot supplies the powers and exchange interval unless you
+override either keyword. Pass the initial random stream to this
 constructor. The input fit stays unchanged. Use `iterate!(run, n)` to
 advance all replicas and `run.cold` as an ordinary fit for posterior
 summaries. Use `run.plan` with this fit. Do not advance the cold fit
@@ -124,8 +126,14 @@ function _private_plan(fit,plan)
   return model, bound
 end
 
+function _ladder_settings(plan)
+  pilot = plan.assessment === nothing ? nothing : plan.assessment.tempering
+  return pilot === nothing ? (powers=(1,0.5,0.2,0),swap_every=5) : pilot
+end
+
 function TemperedMCMC(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampling_plan(fit);
-                      powers=(1,0.5,0.2,0), swap_every::Integer=5) where {S,M}
+                      powers=_ladder_settings(plan).powers,
+                      swap_every::Integer=_ladder_settings(plan).swap_every) where {S,M}
   M === PhyloILM || throw(ArgumentError("Genetic tempering requires a PhyloILM"))
   isempty(fit.markov_chains) && throw(ArgumentError("Start the input chains first"))
   swap_every > 0 || throw(ArgumentError("Use a positive number of sweeps between exchanges"))

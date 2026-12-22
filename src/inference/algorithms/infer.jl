@@ -54,26 +54,19 @@ function _check_coverage(fit,plan)
   pinned = Set(w.individual for w in p.constraints if w.lower == w.upper)
   for i in p.hidden
     isempty(fit.model.graph.outgoing[fit.model.initial[i]]) && continue
-    covered = any(plan.schedule.moves) do move
-      step = move isa WithSources ? move.move : move
-      return (step isa ConditionalPath && step.individual in (0,i)) ||
-             (step isa ResamplePath && !(i in pinned))
-    end
+    covered = any(move -> updates_path(move,i,i in pinned),plan.schedule.moves)
     covered || throw(ArgumentError("Include a path update for hidden person $i. Use ConditionalPath for exact event dates."))
   end
 end
 
 function _production(rng,fit,plan,algorithm,options,warmup,sweeps,save_every,distributed,progress)
-  n = something(sweeps,1000)
-  w = something(warmup,min(250,div(n,2)))
+  n = Int(something(sweeps,1000))
+  w = Int(something(warmup,min(250,div(n,2))))
   n > 0 && w >= 0 || throw(ArgumentError("Use positive sweeps and nonnegative warmup"))
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
   run = (distributed=distributed,progress=progress)
   if algorithm === :tempering
-    tuning = plan.assessment === nothing ? nothing : plan.assessment.tempering
-    defaults = tuning === nothing ? NamedTuple() : (powers=tuning.powers,swap_every=tuning.swap_every)
-    settings = merge(defaults,options)
-    result = TemperedMCMC(rng,fit,plan;settings...)
+    result = TemperedMCMC(rng,fit,plan;options...)
     iterate!(result,w;save_every=0,run...)
     iterate!(result,n;save_every=save_every,run...)
     return result
@@ -138,8 +131,13 @@ function infer(rng::AbstractRNG,input::_Study,plan::Union{Nothing,SamplingPlan}=
     chains === nothing && warmup === nothing && save_every == 1 && isempty(initialization) &&
       !distributed && !progress ||
       throw(ArgumentError("Use particle options for SMC. Chain controls apply only to MCMC runs."))
+    if haskey(settings,:pilot) && !isempty(settings.pilot) && isempty(base.markov_chains)
+      throw(ArgumentError("For SMC, run recommend on a separately started pilot fit and pass its plan to infer"))
+    end
     plan === nothing && (plan = recommend(rng,base;questions=questions,settings...))
-    return annealed_smc(rng,base,plan;history=history,sweeps=something(sweeps,1),options...)
+    steps = something(sweeps,1)
+    steps > 0 && _check_coverage(base,plan)
+    return annealed_smc(rng,base,plan;history=history,sweeps=steps,options...)
   end
   if plan === nothing && !(haskey(settings,:pilot) && !isempty(settings.pilot))
     plan = recommend(rng,base;questions=questions,settings...)

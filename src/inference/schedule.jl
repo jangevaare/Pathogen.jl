@@ -6,8 +6,15 @@ struct _ReportedSweep{D,C,O}
   options::O
 end
 
-_random_path(m) = m isa ResamplePath || (m isa ConditionalPath && m.individual == 0)
+# A custom move can declare that it can change the number of events
+# for person i. A pin is an exact event time, so a fresh unconstrained
+# path would have zero probability of satisfying it.
+updates_path(move,i,pinned) = false
+updates_path(::ResamplePath,i,pinned) = !pinned
+updates_path(m::ConditionalPath,i,pinned) = m.individual in (0,i)
+updates_path(m::WithSources,i,pinned) = updates_path(m.move,i,pinned)
 
+_random_path(m) = m isa ResamplePath || (m isa ConditionalPath && m.individual == 0)
 _random_path(m::WithSources) = _random_path(m.move)
 
 """

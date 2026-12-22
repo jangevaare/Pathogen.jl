@@ -136,7 +136,11 @@ function _recommend(rng,fit,qs; schedule=nothing,strategy::Symbol=:auto,
     push!(notes,"Use sequence powers $(trial.powers) for tempering. Check exchanges and complete round trips.")
   end
   append!(notes,_planning_notes(cap,profile,plan))
-  isempty(pilot) || push!(notes,"Pilot choices are fixed for production. Verify mixing with independent chains.")
+  if plan.frozen
+    push!(notes,"The proposal settings are fixed for production. Verify mixing with independent chains.")
+  elseif tempering !== nothing
+    push!(notes,"Only the temperature settings are fixed by this pilot. Ordinary MCMC can still adapt during warmup.")
+  end
   assessment = (capabilities=cap,outbreak=profile,sampler=sampler,
                 transmission=transmission,tempering=tempering)
   return SamplingPlan(plan.problem,plan.strategy,plan.schedule,plan.questions,plan.estimators,
@@ -154,7 +158,7 @@ Propose a sweep and estimators for a model, observations or a configured
 The choices use the declared model and observations. Optional separate
 `pilot_draws`, `household` and `covariate_contrasts` go to [`outbreak_profile`](@ref).
 
-With hidden people the default tries half the roster per sweep, rounded up
+The default attempts paths for half the hidden roster per sweep, rounded up
 and capped at 16 attempts, selecting with replacement. If pilot histories
 show more than ten parent options per acquisition on the median draw, a
 genetic graph fit tries up to four alternatives with a proposal correction.
