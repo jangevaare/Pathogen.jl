@@ -187,6 +187,84 @@ end
   @test_throws ArgumentError tune_tempering(fit;passes=1)
 end
 
+@testset "Space powers when a pilot could not exchange across a gap" begin
+  # For a unit normal baseline weighted by exp(10βx), the tilted
+  # mean of 10x is 100β. The two directed KL divergences sum to
+  # 100 times the squared difference in powers.
+  b = (1.,0.96,0.93,0.)
+  d = Pathogen._power_distances(b,100 .* b)
+  @test Float64.(d) ≈ [0.4,0.3,9.3]
+  attempts = fill(20,3)
+  successes = [18,17,0]
+  grid, method = Pathogen._adjust_powers(:auto,b,attempts,successes,d)
+  @test method == :distance
+  @test collect(grid) ≈ [1.,2/3,1/3,0.]
+  classic = Pathogen._space_powers(b,attempts,successes)
+  @test Pathogen._adjust_powers(:swaps,b,attempts,successes,d) == (classic,:swaps)
+  @test first(Pathogen._adjust_powers(:auto,b,attempts,zeros(Int,3),d)) == grid
+  @test last(Pathogen._adjust_powers(:auto,b,attempts,[18,17,1],d)) == :swaps
+  @test last(Pathogen._adjust_powers(:distance,b,attempts,[18,17,1],d)) == :distance
+  # Shifting log likelihoods by an additive constant changes no distance.
+  @test Float64.(d) ≈ Float64.(Pathogen._power_distances(b,100 .* b .- 47000))
+  reversed = Pathogen._power_distances(b,[-1.,-3.,-4.,-2.])
+  @test ismissing(last(reversed))
+  for weak in (reversed,[0.,0.,0.],[1.,2.,0.])
+    @test Pathogen._adjust_powers(:auto,b,attempts,successes,weak) == (classic,:swaps)
+  end
+  # At duplicate means one cost can vanish. Interpolation skips that
+  # interval. A result that rounds to a repeated power is never used.
+  grid, method = Pathogen._adjust_powers(:distance,b,attempts,successes,[0.,0.,2.])
+  @test method == :distance && all(diff(collect(grid)) .< 0)
+  tiny = (1.,prevfloat(1.),0.)
+  @test Pathogen._redistribute_powers(tiny,[1.,0.],false) == tiny
+
+  fit, run = small_ladder(groups=2)
+  @test_throws ArgumentError tune_tempering(fit;spacing=:unsupported)
+  # Recreate the first pass independently. The warmup ends on an
+  # odd exchange round. First measure the other boundary.
+  pilot = tune_tempering(StableRNG(834),fit,run.plan;powers=run.powers,swap_every=1,
+                         warmup=3,sweeps=5,spacing=:swaps)
+  @test pilot.exchanges.attempts == [4,6,4,6]
+  @test pilot.exchanges.adjustment == [:swaps,:swaps,:measure,:measure]
+  trace = TemperedMCMC(MersenneTwister(first(pilot.seeds)),fit,run.plan;
+                       powers=run.powers,swap_every=1)
+  iterate!(trace,3;save_every=0)
+  means = zeros(3)
+  for _ in 1:5
+    iterate!(trace,1;save_every=0)
+    for ladder in trace.ladders
+      means .+= [mc.current.score.genetic for mc in ladder.replicas] ./ 10
+    end
+  end
+  expected = Pathogen._power_distances(run.powers,means)
+  for (a,v) in zip(pilot.exchanges.distance[1:2],expected)
+    @test isapprox(coalesce(a,0.),coalesce(v,0.);atol=1.e-7)
+  end
+  @test all(mc -> mc.iterations == 0 && length(mc.draws) == 1,fit.markov_chains)
+end
+
+@testset "Check the exchange probabilities in the spacing illustration" begin
+  # The two samples match at 80 sites. Each recipient has outside
+  # exposure 25 times the contribution from their common local source.
+  F = (1 + 3exp(-0.02*3.5))^80
+  function weights(beta)
+    p = [F^beta,25.,25.,625.]
+    return p ./ sum(p)
+  end
+  # Directly integrate the acceptance rate over the 16 possible pairs
+  # of joint states at two adjacent levels.
+  exchange(p,q) = sum(min(p[i]*q[j],p[j]*q[i]) for i in 1:4, j in 1:4)
+  grid = (1.,0.8,0.6,0.4,0.2,0.)
+  for percentage in (0.15,21.21,63.44)
+    p = weights.(grid)
+    rates = [exchange(p[i],p[i+1]) for i in 1:5]
+    @test isapprox(100 * minimum(rates),percentage;atol=0.005)
+    @test rates ≈ [1 - p[i][1] + p[i+1][1] for i in 1:5]
+    d = Pathogen._power_distances(grid,log(F) .* first.(p))
+    grid, _ = Pathogen._adjust_powers(:distance,grid,fill(100,5),round.(Int,100 .* rates),d)
+  end
+end
+
 # Make a fixed symmetric clock proposal so that the rejection threshold
 # can be computed independently from the two dated bases.
 struct ClockProposalRNG <: AbstractRNG

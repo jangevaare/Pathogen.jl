@@ -333,69 +333,134 @@ function tempering_diagnostics(run::TemperedMCMC)
   return (exchanges=exchanges, visits=visits, levels=levels, moves=moves)
 end
 
-# Interpolate on cumulative -log(exchange probability). A gap with
-# rare exchanges gets more of the available levels. The two pseudo-counts
-# keep the calculation finite when the pilot saw only successes or failures.
+# Use measured exchange frequencies while every gap sees traffic.
 function _space_powers(powers, attempts, accepted)
+  # Half a step limits the effect of noisy counts. The pseudo-counts
+  # keep the calculation finite when all or none succeeded.
+  cost = -log.((accepted .+ 1) ./ (attempts .+ 2))
+  return _redistribute_powers(powers,cost,true)
+end
+
+function _redistribute_powers(powers, cost, damp)
   length(powers) == 2 && return powers
-  difficulty = -log.((accepted .+ 1) ./ (attempts .+ 2))
-  cost = cumsum(vcat(0.,difficulty))
+  total = cumsum(vcat(0.,cost))
+  isfinite(last(total)) && last(total) > 0 || return powers
   b = collect(powers)
   for k in 2:(length(powers)-1)
-    goal = last(cost) * ((k-1)/(length(powers)-1))
-    j = searchsortedfirst(cost,goal) - 1
-    fraction = (goal - cost[j])/difficulty[j]
-    suggested = powers[j] + fraction * (powers[j+1] - powers[j])
-    # Take half a step to limit the effect of a noisy pilot.
-    b[k] = (powers[k] + suggested)/2
+    goal = last(total)*((k-1)/(length(powers)-1))
+    j = searchsortedfirst(total,goal) - 1
+    j >= 1 && cost[j] > 0 || return powers
+    fraction = (goal - total[j])/cost[j]
+    suggested = powers[j] + fraction*(powers[j+1] - powers[j])
+    b[k] = damp ? (powers[k] + suggested)/2 : suggested
   end
   return all(i -> b[i] < b[i-1],2:length(b)) ? Tuple(b) : powers
 end
 
+# The mean log acceptance ratio before truncation is -J. At equilibrium
+# J is the sum of the two directed KL divergences. Its square root
+# approximates distance along the sequence power path for close levels.
+function _power_distances(powers, means)
+  result = Union{Missing,Float64}[]
+  for i in 1:(length(powers)-1)
+    j = (powers[i] - powers[i+1])*(means[i] - means[i+1])
+    push!(result, isfinite(j) && j >= 0 ? sqrt(j) : missing)
+  end
+  return result
+end
+
+function _adjust_powers(spacing, powers, attempts, accepted, distance)
+  length(powers) > 2 || return powers, :fixed
+  if spacing === :distance || (spacing === :auto && any(iszero,accepted))
+    # A short pilot can reverse the order of two means. A gap with
+    # no exchanges needs positive evidence of separation before we
+    # can use this rule. Otherwise keep the protection of the counts.
+    cost = coalesce.(distance,0.)
+    if maximum(cost) > 0 && all(i -> accepted[i] > 0 || cost[i] > 0,eachindex(cost))
+      return _redistribute_powers(powers,cost ./ maximum(cost),false), :distance
+    end
+  end
+  return _space_powers(powers,attempts,accepted), :swaps
+end
+
+# Only the measured sweeps should set the spacing. Keep the current
+# states, random streams and exchange parity from the warmup.
+function _start_measurement!(s::_ExchangeStats)
+  s.measurements = 0
+  fill!(s.mean,0.)
+  fill!(s.m2,0.)
+  fill!(s.attempts,0)
+  fill!(s.accepted,0)
+  fill!(s.changed,0)
+end
+
 """
     tune_tempering([rng,] fit, [plan]; powers=(1,0.5,0.2,0), swap_every=5,
-                   warmup=50, sweeps=200, passes=2, distributed=false)
+                   warmup=50, sweeps=200, passes=2, spacing=:auto, distributed=false)
 
 Run short private [`TemperedMCMC`](@ref) pilots from the supplied starts.
-Keep the number of levels and the two endpoints fixed. Shift intermediate
-powers towards gaps that exchange less often. The final pass measures the
-returned `powers`. Pass these to a fresh run for production. `exchanges`
-reports pooled counts after each pilot warmup. `seeds` gives independent
-repeat seeds. This is a spacing heuristic, with no target acceptance rate
-or guarantee of mixing. Watch for accepted swaps between identical states,
-and check round trips in longer runs.
+Keep the number of levels and both endpoints fixed. The last pass
+measures the returned `powers`. Use these in a fresh run for production.
+`exchanges` reports pooled counts after each pilot warmup. `seeds`
+gives the independent repeat seeds.
 
-Use at least two passes and enough sweeps to attempt every adjacent swap.
-Each pass starts from the input chains again. The fit and its saved draws
-are unchanged. The pilot does not adapt the within-level move schedule.
+With `spacing=:auto`, use the observed exchange rates unless a gap
+had no accepted exchanges. In that case estimate how far apart the
+levels are from their mean sequence log likelihoods and redistribute
+the powers by distance. The `distance` column gives the square root of
+the estimated mean penalty on the log scale for exchanging neighbours.
+An inverted order of the means gives `missing` and contributes zero.
+If a gap without exchanges has no positive distance estimate, or all
+distances vanish, use exchange rates. Use `:swaps` for rates alone or
+`:distance` to try the distance rule even when every gap saw exchanges.
+`adjustment` identifies the rule used after each pass. With just two
+levels the endpoints are fixed. The last pass only measures them.
+
+Allow at least two passes and enough sweeps to attempt every exchange.
+Each pass starts from the input chains again. The pilot leaves the fit,
+its draws and the move schedule unchanged. Check the final gap counts,
+actual changes and round trips in longer runs. Even frequent exchanges
+can leave all chains in one explanation of the outbreak.
 """
 function tune_tempering(rng::AbstractRNG, fit::MCMC, plan::SamplingPlan=sampling_plan(fit);
                         powers=(1,0.5,0.2,0), swap_every::Integer=5,
                         warmup::Integer=50, sweeps::Integer=200, passes::Integer=2,
-                        distributed::Bool=false)
+                        spacing::Symbol=:auto, distributed::Bool=false)
   b = _ladder_powers(powers)
+  spacing in (:auto,:swaps,:distance) || throw(ArgumentError("Use :auto, :swaps or :distance for spacing"))
   warmup >= 0 && passes >= 2 || throw(ArgumentError("Use nonnegative warmup and at least two passes"))
   swap_every > 0 && div(sweeps,swap_every) >= (length(b) == 2 ? 1 : 2) ||
     throw(ArgumentError("Each pilot must be long enough to try every exchange"))
   rows = DataFrame(pass=Int[], left=Float64[], right=Float64[], attempts=Int[],
-                   accepted=Int[], changed=Int[], rate=Float64[])
+                   accepted=Int[], changed=Int[], rate=Float64[],
+                   distance=Union{Missing,Float64}[], adjustment=Symbol[])
   seeds = UInt64[]
   for pass in 1:passes
     push!(seeds,rand(rng,UInt64))
     pilot = TemperedMCMC(MersenneTwister(last(seeds)),fit,plan;powers=b,swap_every=swap_every)
     iterate!(pilot,warmup;save_every=0,distributed=distributed)
-    before = [deepcopy(ladder.stats) for ladder in pilot.ladders]
+    for ladder in pilot.ladders
+      _start_measurement!(ladder.stats)
+    end
     iterate!(pilot,sweeps;save_every=0,distributed=distributed)
     attempts, accepted, changed = (zeros(Int,length(b)-1) for _ in 1:3)
-    for (start,ladder) in zip(before,pilot.ladders)
-      attempts .+= ladder.stats.attempts .- start.attempts
-      accepted .+= ladder.stats.accepted .- start.accepted
-      changed .+= ladder.stats.changed .- start.changed
+    means = zeros(length(b))
+    for ladder in pilot.ladders
+      stats = ladder.stats
+      attempts .+= stats.attempts
+      accepted .+= stats.accepted
+      changed .+= stats.changed
+      # Every ladder measures the same number of exchange rounds.
+      means .+= stats.mean ./ length(pilot.ladders)
     end
+    distance = _power_distances(b,means)
+    next, method = pass < passes ? _adjust_powers(spacing,b,attempts,accepted,distance) :
+                                  (b,:measure)
     for i in eachindex(attempts)
-      push!(rows,(pass,b[i],b[i+1],attempts[i],accepted[i],changed[i],accepted[i]/attempts[i]))
+      push!(rows,(pass,b[i],b[i+1],attempts[i],accepted[i],changed[i],accepted[i]/attempts[i],
+                  distance[i],method))
     end
-    pass < passes && (b = _space_powers(b,attempts,accepted))
+    b = next
   end
   return (powers=b, swap_every=Int(swap_every), plan=plan, exchanges=rows, seeds=seeds)
 end
