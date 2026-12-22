@@ -164,9 +164,15 @@ end
 """
     replay(model, state::EpidemicState; kwargs...)
     replay(model, history, parameters=NamedTuple();
-           sources=nothing, law=model.observations, data=nothing, priors=NamedTuple(),
+           sources=nothing, data=nothing, law=..., priors=NamedTuple(),
            samples=nothing,
            workspace=nothing, incremental=false)
+
+Replay the process alone when both `law` and `data` are omitted. Supply
+`data` to score it under `model.observations`. An explicit `law` overrides
+that choice and can receive `nothing` for a custom observation. An empty
+report collection represents observed silence. Replaying a fit includes
+its recorded evidence automatically.
 
 Recompute all terms from the original model, including endpoint survival
 for fixed follow-up. With `conditioning=:legacy`, condition the first jump on
@@ -179,7 +185,8 @@ update only affected exits for arrays, constants and [`LocalRate`](@ref)
 callbacks. Bare callbacks always use the general calculation.
 """
 function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
-                sources=nothing, law=m.observations, data=nothing, priors=NamedTuple(),
+                sources=nothing, data=nothing, law=data === nothing ? nothing : m.observations,
+                priors=NamedTuple(),
                 samples=nothing, workspace=nothing, incremental::Bool=false) where M
   m = _bind_samples(m,samples)
   _check_history(m, h)

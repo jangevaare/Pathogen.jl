@@ -13,6 +13,9 @@
   sim = simulate!(rng, Simulation(m))
   obs = observe(rng, sim)
   @test obs.law === tests
+  @test replay(m,sim.state).observation == 0.
+  @test_throws ArgumentError MCMC(m)
+  @test replay(m,sim.state;law=tests,data=obs.data) ≈ replay(m,sim.state;data=obs.data)
   @test sim.state.transmissions === nothing
   @test replay(m,sim.state;data=obs.data) ≈ replay(MCMC(obs),sim.state)
   h = History(graph,m.initial,m.window,[Event(9,2,:acquire,0.5),Event(7,1,:acquire,1.5)])

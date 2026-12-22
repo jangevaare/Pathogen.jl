@@ -56,6 +56,10 @@ function MCMC(m::EpidemicModel{M}, law, data;
               hidden=eachindex(m.initial), nmax::Integer=typemax(Int),
               constraints=EventWindow[], substitution_parameters=(), samples=nothing) where M
   law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
+  for (channel,records) in _observations(law,data)
+    channel isa Union{DelayedReports,VisitSchedule} && records === nothing &&
+      throw(ArgumentError("Supply observation records. Use an empty list of reports for observed silence."))
+  end
   people = collect(Int, hidden)
   allunique(people) && all(i -> 1 <= i <= length(m.initial), people) ||
     throw(ArgumentError("Hidden individuals must be distinct roster indices"))
