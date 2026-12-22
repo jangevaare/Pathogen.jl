@@ -183,6 +183,8 @@ body.pg-reader {margin:0; background:var(--paper)}
 .pg-lab ol.pg-choice {padding:0 0 0 1.55em; margin:1em 0}
 .pg-lab ol.pg-choice li {margin:0 0 .72em; padding-left:.4em}
 .pg-lab ol.pg-choice li::marker {font-weight:700; color:var(--blue)}
+.pg-history-share .pg-row {gap:.35rem; font-size:.92em}
+.pg-history-share meter {display:block; width:100%; height:1.2rem; accent-color:var(--blue)}
 .pg-lab pre.pg-print {
   background:var(--paper);
   color:var(--ink);

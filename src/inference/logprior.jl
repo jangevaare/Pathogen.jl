@@ -7,49 +7,37 @@ function _prior_logpdf(d::UnivariateDistribution, x::Real)
   return Distributions.logpdf(d, x)
 end
 
-function logprior(
-  rparams::RiskParameters{S},
-  rpriors::RiskPriors{S}) where {
-  S <: DiseaseStateSequence}
-  lprior = 0.0
-  for i in 1:length(rpriors.sparks)
-    lprior == -Inf && break
-    lprior += _prior_logpdf(rpriors.sparks[i], rparams.sparks[i])
-  end
-  for i in 1:length(rpriors.susceptibility)
-    lprior == -Inf && break
-    lprior += _prior_logpdf(rpriors.susceptibility[i], rparams.susceptibility[i])
-  end
-  for i in 1:length(rpriors.infectivity)
-    lprior == -Inf && break
-    lprior += _prior_logpdf(rpriors.infectivity[i], rparams.infectivity[i])
-  end
-  for i in 1:length(rpriors.transmissibility)
-    lprior == -Inf && break
-    lprior += _prior_logpdf(rpriors.transmissibility[i], rparams.transmissibility[i])
-  end
-  if State_E ∈ S
-    for i in 1:length(rpriors.latency)
-      lprior == -Inf && break
-      lprior += _prior_logpdf(rpriors.latency[i], rparams.latency[i])
+function _check_group(values,priors)
+  _group_length(values) == _group_length(priors) && (values === nothing) == (priors === nothing) ||
+    throw(DimensionMismatch("Supply one value per risk prior and use nothing for an absent group"))
+end
+
+function _check_substitution_count(sm,priors)
+  length(propertynames(sm)) == length(priors) ||
+    throw(DimensionMismatch("Expected one substitution value per prior"))
+end
+
+function logprior(params::RiskParameters{S}, priors::RiskPriors{S}) where S<:DiseaseStateSequence
+  score = 0.0
+  for (values, distributions) in zip(_risk_groups(params),_risk_groups(priors))
+    _check_group(values,distributions)
+    distributions === nothing && continue
+    for i in eachindex(distributions)
+      score += _prior_logpdf(distributions[i],values[i])
+      score == -Inf && return score
     end
   end
-  if State_R ∈ S
-    for i in 1:length(rpriors.removal)
-      lprior == -Inf && break
-      lprior += _prior_logpdf(rpriors.removal[i], rparams.removal[i])
-    end
-  end
-  return lprior
+  return score
 end
 
 function logprior(
   sm::NucleicAcidSubstitutionModel,
   sm_priors::Vector{UnivariateDistribution})
+  _check_substitution_count(sm,sm_priors)
   _supported_substitution(sm) || return -Inf
   lprior = 0.0
-  for i in zip([getproperty(sm, θ) for θ in [propertynames(sm)...]], sm_priors)
-    lprior += _prior_logpdf(i[2], i[1])
+  for (key,prior) in zip(propertynames(sm),sm_priors)
+    lprior += _prior_logpdf(prior,getproperty(sm,key))
     lprior == -Inf && break
   end
   return lprior

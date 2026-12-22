@@ -50,8 +50,9 @@ end
   @test isequal(mc.events[1].removal, initial.removal)
   @test !isequal(mc.events[end].infection, initial.infection)
   @test mc.log_posterior ≈ [reference_joint_score(mc, m, i) for i in eachindex(mc.events)]
-  m.transmission_network_prior = TNDistribution(mc.transmission_network)
-  @test_throws ArgumentError iterate!(m, 1, move)
+  changed = MCMC(m; tnprior=TNDistribution(mc.transmission_network))
+  @test isempty(changed.markov_chains)
+  @test_throws ArgumentError iterate!(rng, mc, changed, 1, move)
 end
 
 @testset "Reversing a transmission hands over only the earlier children" begin

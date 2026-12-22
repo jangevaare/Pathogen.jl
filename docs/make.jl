@@ -52,6 +52,7 @@ const pages = [
     ],
     "Sampling" => [
         "From question to estimate" => "estimation.md",
+        "Questions about an outbreak" => "questions.md",
         "Choosing updates" => "choosing.md",
         "Sampler animations" => "sampling.md",
         "Checking the results" => "diagnostics.md",
@@ -63,6 +64,7 @@ const pages = [
         "Origins of the methods" => "sampler-history.md",
     ],
     "Reference" => [
+        "Extend an analysis" => "extensions.md",
         "Plotting" => "plotting.md",
         "Glossary" => "glossary.md",
         "Julia API" => [

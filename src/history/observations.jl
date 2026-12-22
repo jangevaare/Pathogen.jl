@@ -528,3 +528,14 @@ function observation_loglikelihood(h::History, law::IndependentObservations, dat
   end
   return score
 end
+
+# A parameter update can reuse an observation term only when the path
+# is unchanged and no callback can read the changed parameters.
+_fixed_evidence(law) = false
+_fixed_evidence(::Nothing) = true
+_fixed_evidence(law::VisitSchedule) =
+  law.sensitivity isa Real && law.specificity isa Real && law.missed isa Union{Real,AbstractVector{Bool}}
+_fixed_evidence(law::DelayedReports) =
+  law.detection isa Real && law.delay isa ContinuousUnivariateDistribution
+_fixed_evidence(law::IndependentObservations) = all(_fixed_evidence,law.laws)
+_fixed_evidence(::EventExtents) = true

@@ -241,6 +241,11 @@ end
   @test_throws ArgumentError sampling_plan(fit;strategy=:course,reversals=1)
   @test plan.strategy === :sir
   @test first(plan.moves).reversals == 2
+  @test plan.path_attempts == 0
+  @test plan.schedule isa Schedule
+  @test sampling_plan(fit,Schedule(first(plan.moves))).moves == plan.moves
+  @test_throws ArgumentError sampling_plan(fit,Schedule(ConditionalPath()))
+  @test_throws ArgumentError sampling_plan(fit,Schedule(0.1,ResamplePath()))
   zero_risk = RiskFunctions{SIR}((p,pop,i)->0.,constant,(p,pop,i,j)->0.,constant,constant)
   impossible = MCMC(obs,EventExtents{SIR}(1.,2.),pop,[:I,:S,:S],zero_risk,priors)
   for n in (1,2)
@@ -267,6 +272,23 @@ end
   start!(rng,fit;attempts=5,progress=false)
   iterate!(rng,fit,3,plan;progress=false)
   @test posterior_estimates(fit,plan).estimate[1] == 1.0
+  iterate!(rng,fit,1,Schedule(0.1;event_batches=0);progress=false)
+  @test first(fit.markov_chains).current.score ≈ replay(fit,first(fit.markov_chains).current)
+  offered = fill(.02,1,1)
+  manual_sweep = Schedule(.1;risk_covariance=offered,event_batches=2)
+  offered[1] = 0.
+  @test first(sampling_plan(fit,manual_sweep).moves)[1] == .02
+  @test_throws ArgumentError Schedule(0.1;risk_covariance=offered)
+  @test_throws DimensionMismatch sampling_plan(fit,Schedule(.1;risk_covariance=ones(0,0)))
+  @test_throws ArgumentError iterate!(fit,1,manual_sweep;extra_moves=())
+  iterate!(rng,first(fit.markov_chains),fit,1,manual_sweep;adapt_cov=0,progress=false)
+  @test first(fit.markov_chains).current.score ≈ replay(fit,first(fit.markov_chains).current)
+  choice = recommend(fit,Before(2,3))
+  @test choice.assessment.capabilities.exact_sir_dates
+  sampled = infer(rng,fit,choice;warmup=1,sweeps=2)
+  @test first(posterior_estimates(sampled).estimate) == 1.
+  @test Pathogen._model_only(sampled).plan === nothing
+  @test first(sampled.markov_chains).saved_sweeps == [0,2,3]
 end
 
 @testset "Check rate assumptions before choosing a schedule" begin

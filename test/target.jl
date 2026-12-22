@@ -41,6 +41,13 @@ end
     problem = Pathogen._with_target(fit.problem,target)
     @test Pathogen._with_rate_cache(problem).target === target
     odds = 2 * (-expm1(-0.5))^beta
+    unknown = EpidemicState(h; parameters=p)
+    joint = logtarget(target, x)
+    exact = joint + log1p(odds)
+    @test logtarget(fit, unknown; integrate_sources=:all, target=target) ≈ exact
+    @test logtarget(fit, d; integrate_sources=[EpisodeID(2,42)], target=target) ≈ exact
+    @test logtarget(fit, d; target=target) ≈ logtarget(target, d.score)
+    @test_throws ArgumentError logtarget(fit, unknown; integrate_sources=:all, max_assignments=1)
     @test logtarget(problem,d.score)-logtarget(problem,x) ≈ log(odds)
     weights = Pathogen._genetic_source_logs(m,h,p,internal,internal[1].child,logs,nothing,target)
     @test exp(Dict(weights)[nothing]) ≈ 1/(1+odds)

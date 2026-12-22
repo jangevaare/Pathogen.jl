@@ -15,6 +15,7 @@ include("../docs/examples/dates-and-parents/reconstruct.jl")
 include("../docs/examples/dates-and-parents/link_check.jl")
 include("../docs/examples/dates-and-parents/trees.jl")
 include("../docs/examples/plans/questions.jl")
+include("../docs/examples/extensions/extensions.jl")
 include("../docs/examples/plans/panels.jl")
 include("../docs/examples/households/pairs.jl")
 include("../docs/examples/contacts/weights.jl")
@@ -24,6 +25,7 @@ include("../docs/examples/voyages/voyages.jl")
 include("../docs/examples/admissions/outcomes.jl")
 
 function check_examples()
+    ExtensionLesson.cedar_court()
     sis = sis_visits(; data_rng=StableRNG(618), sweeps=100, warmup=25)
     @assert length(sis.interaction.markov_chains) == 4
     @assert any(ismissing, sis.observations.data)
@@ -193,4 +195,5 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     check_examples()
+    include("../docs/examples/plans/check_question_diagnostics.jl")
 end

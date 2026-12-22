@@ -1,5 +1,5 @@
 """
-    ConditionalPath([individual]; max_grid=100000)
+    ConditionalPath([individual]; max_grid=100000, source_block=nothing)
 
 Resample a complete trajectory by auxiliary uniformization. The proposal uses
 the person's exposure, test results, pinned and bounded events, and both the
@@ -8,6 +8,15 @@ the hidden roster, or supply a fixed hidden index. The continuous-time draw
 can change the number of jumps. Other evidence, including delayed reports
 and sequence data, can require a Metropolis correction.
 
+In a PhyloILM, use `source_block=ResampleSources((i,j))` to sum over
+the possible parents of those acquisitions during the correction. Use
+`ResampleSources(:all; max_assignments=64)` for all links in a small
+outbreak. If the selected episodes are missing or the product exceeds
+the limit, propose all parents from their epidemic weights for that
+history. Draw integrated parents from their sequence-informed conditional
+after the path decision, including on rejection. Sampled shortlists
+cannot replace an exact sum here.
+
 The safety limit `max_grid` counts both fixed boundaries and auxiliary
 points during one update. Exceeding it stops the calculation with an
 error. It does not restrict the target or reject a long path as evidence.
@@ -15,12 +24,14 @@ error. It does not restrict the target or reject a long path as evidence.
 struct ConditionalPath
   individual::Int
   max_grid::Int
-  function ConditionalPath(individual::Integer=0; max_grid::Integer=100000)
+  source_block::Union{Nothing,ResampleSources}
+  function ConditionalPath(individual::Integer=0; max_grid::Integer=100000, source_block=nothing)
     individual >= 0 || throw(ArgumentError("Use a positive individual index or omit it"))
     max_grid > 0 || throw(ArgumentError("Use a positive max_grid"))
-    return new(individual, max_grid)
+    return new(individual, max_grid, _selected_block(source_block))
   end
 end
+_move_name(move::ConditionalPath) = _path_name(move)
 
 # A count is capped after the last required occurrence of a set of marks.
 # Only combinations reached in the forward pass take up space.
@@ -91,38 +102,54 @@ struct _PathStep
   pinned::Bool
 end
 
-# For a state-local model, only new exposure from the focal person
-# changes the waiting law for the rest of the roster. Accumulate this
-# directly. Subtracting two population totals could erase it completely.
-function _outgoing(total, row, m, p, states, period, i, k, r)
+# For a state-local model, only exposure from the focal person changes
+# the waiting law for the rest of the roster. Use the candidate index
+# to visit just those contributions.
+function _other_exits(total, reverse, m, p, states, period, i, k, r)
   r isa SourceRates || return total
+  states[i] in m.graph.infectious || return total
   from = m.graph.transitions[k].from
-  for j in _recipients(row, states, i)
+  for j in _recipients(reverse[k], states, i)
     j != i && states[j] === from || continue
     total = _add_pair_exit(total, r.pair, p, m.population, j, i, states, period, 1.0)
   end
   return total
 end
 
-# Remove common survival costs before rounding to a single Float64.
-# Different infectious stages may share some very large pair rates.
-function _relative_exits!(other_exit, totals)
+function _other_exits(total, ::Nothing, m, p, states, period, i, k, r)
+  from = m.graph.transitions[k].from
+  for j in eachindex(states)
+    j != i && states[j] === from || continue
+    total = _add_exit(total, m, p, states, period, r, j, 1.0)
+  end
+  return total
+end
+
+function _trajectory_exits!(states, m, p, i, period, reverse, initial)
+  totals = fill(initial, length(m.graph.states))
+  for (s, state) in enumerate(m.graph.states)
+    states[i] = state
+    for (k, r) in enumerate(values(m.rates))
+      totals[s] = _other_exits(totals[s], reverse, m, p, states, period, i, k, r)
+    end
+  end
+  return totals
+end
+
+function _relative_exits(totals::AbstractVector{_RateSum})
   smallest = first(totals)
   for total in totals
     _log_difference(total, smallest) < 0 && (smallest = total)
   end
-  for s in eachindex(totals)
-    other_exit[s] = _checked_rate(_log_difference(totals[s], smallest))
-  end
-  return other_exit
+  return [_checked_rate(_log_difference(total, smallest)) for total in totals]
 end
 
-function _focal_rates!(states, m, p, i, period, reverse)
+_relative_exits(totals::AbstractVector{_ExactRate}) = totals .- minimum(totals)
+
+function _focal_rates!(states, m, p, i, period)
   graph = m.graph
   rates = zeros(length(graph.transitions))
-  other_exit = zeros(length(graph.states))
-  exit = similar(other_exit)
-  totals = reverse === nothing ? nothing : fill(_RateSum(), length(other_exit))
+  exit = zeros(length(graph.states))
   for (s, state) in enumerate(graph.states)
     states[i] = state
     focal = 0.0
@@ -132,48 +159,28 @@ function _focal_rates!(states, m, p, i, period, reverse)
       focal += rates[k]
     end
     exit[s] = _checked_rate(focal)
-    if reverse !== nothing && state in graph.infectious
-      for (k, r) in enumerate(values(m.rates))
-        totals[s] = _outgoing(totals[s], reverse[k], m, p, states, period, i, k, r)
-      end
-    end
   end
-  totals === nothing || _relative_exits!(other_exit, totals)
-  return rates, exit, other_exit
+  return rates, exit
 end
 
-function _trajectory_rates!(work, m, p, i, period, include_others; check_difference=nothing)
-  if !include_others
-    return _focal_rates!(work.states, m, p, i, period, nothing)
-  end
-  table = _configure!(work.updates, m)
-  if table !== nothing
-    return _focal_rates!(work.states, m, p, i, period, table.reverse)
-  end
-  # A callback may read the whole roster. Remove the common part of
-  # each bystander's exit before summing. One large unrelated hazard
-  # must not erase the survival cost of a different person's exposure.
+function _trajectory_rates!(work, m, p, i, period, include_others; duration=1.0)
   states = work.states
-  rates, exit, other_exit = _focal_rates!(states, m, p, i, period, nothing)
-  totals = fill(_RateSum(), length(other_exit))
-  exits = similar(totals)
-  for (k, r) in enumerate(values(m.rates))
-    from = m.graph.transitions[k].from
-    for j in eachindex(states)
-      j != i && states[j] === from || continue
-      for (s, state) in enumerate(m.graph.states)
-        states[i] = state
-        exits[s] = _add_exit(_RateSum(), m, p, states, period, r, j, 1.0)
-      end
-      for s in eachindex(totals)
-        difference = _log_difference(exits[s], first(exits))
-        check_difference === nothing || check_difference(difference)
-        totals[s] = _add_rate(totals[s], difference)
-      end
-    end
+  rates, exit = _focal_rates!(states, m, p, i, period)
+  include_others || return rates, exit, zeros(length(exit))
+  table = _configure!(work.updates, m)
+  reverse = table === nothing ? nothing : table.reverse
+  totals = _trajectory_exits!(states, m, p, i, period, reverse, _RateSum())
+  # The rounding error of the compensation can itself conceal a change.
+  # Widen from the original rates before removing the common survival cost.
+  wide = any(totals) do total
+    cost = _value(total) * duration
+    !isfinite(cost) || _wide_replay(cost)
   end
-  _relative_exits!(other_exit, totals)
-  return rates, exit, other_exit
+  if wide
+    exact = _trajectory_exits!(states, m, p, i, period, reverse, zero(_ExactRate))
+    return rates, exit, Float64.(_relative_exits(exact))
+  end
+  return rates, exit, _relative_exits(totals)
 end
 
 function _trajectory_jump!(work, m, p, i, period, event)
@@ -305,8 +312,10 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
   grid = Float64[]
   steps = _PathStep[]
   for hi in bounds
-    rates, exit, other_exit = _trajectory_rates!(work, m, p, i, period, include_others)
-    omega, kernel = _uniformization(g, rates, exit, guided, hi - lo)
+    duration = hi - lo
+    rates, exit, other_exit = _trajectory_rates!(work, m, p, i, period, include_others; duration=duration)
+    all(isfinite, other_exit) || throw(DomainError(other_exit, "The change in bystander exit rates must be finite"))
+    omega, kernel = _uniformization(g, rates, exit, guided, duration)
     extras = omega > 0 ? guided : 0
     available = max_grid - length(steps) - 1
     j, s = _opportunities!(rng, grid, g, known, j, s, lo, hi, omega, exit, extras, indices, available)
@@ -458,7 +467,7 @@ function _filter_trajectory(rng, g, steps, initial, indices, requirements::NTupl
 end
 
 function _path_history(h, g, i, events)
-  kept = [e for e in h if e.individual != i]
+  path = Event[]
   old = Dict((_time_key(e.time), e.transition) => e.id for e in events_for(h, i))
   used = Set(e.id for e in h)
   nextid = 1
@@ -472,9 +481,9 @@ function _path_history(h, g, i, events)
       id = nextid
       nextid += 1
     end
-    push!(kept, Event(id, i, name, time))
+    push!(path, Event(id, i, name, time))
   end
-  return History(g, h.initial, h.window, kept)
+  return _replace_path(h, ReplacePath(i, path))
 end
 
 function _conditional_history(rng, work, problem, h, p, i, indices, requirements, visits;
@@ -493,7 +502,8 @@ end
 function apply_move(rng, move::ConditionalPath, problem, draw, work)
   problem.model.conditioning === :fixed ||
     throw(ArgumentError("ConditionalPath requires fixed follow-up"))
-  isempty(problem.hidden) && return _path_accept(rng, work, problem, draw, nothing, 0.0)
+  block = _path_source_block(problem.model, move.source_block)
+  isempty(problem.hidden) && return _path_accept(rng, work, problem, draw, nothing, 0.; source_block=block)
   h, p, m = draw.history, draw.parameters, problem.model
   allunique(_time_key(e.time) for e in h) ||
     throw(ArgumentError("ConditionalPath requires distinct event times"))
@@ -505,8 +515,7 @@ function apply_move(rng, move::ConditionalPath, problem, draw, work)
   requirements = _path_requirements(problem, i)
   proposed = _conditional_history(rng, work, problem, h, p, i, indices, requirements, visits;
                                   max_grid=move.max_grid)
-  proposed === nothing && return _path_accept(rng, work, problem, draw, nothing, 0.0)
-  return _path_accept(rng, work, problem, draw, proposed, 0.0; conditional=true)
+  return _path_accept(rng, work, problem, draw, proposed, 0.0; conditional=true, source_block=block)
 end
 
 function _move_kind(::ConditionalPath, problem)

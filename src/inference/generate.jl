@@ -113,13 +113,11 @@ function generate(
     elseif !isnan(report)
       isfinite(report) ||
         throw(ArgumentError("Expected a finite infection report for individual $i"))
-      i_lb = report - extents.infection[2]
-      i_ub = report - extents.infection[1]
+      i_lb, i_ub = _onset_bounds(i,extents,obs)
       i_time = i_lb == i_ub ? i_lb : rand(rng, Uniform(i_lb, i_ub))
       events.infection[i] = i_time
       if State_E ∈ T && events.exposure[i] != -Inf
-        e_lb = i_time - extents.exposure[2]
-        e_ub = i_time - extents.exposure[1]
+        e_lb, e_ub = _exposure_bounds(i_time,extents)
         events.exposure[i] = e_lb == e_ub ? e_lb : rand(rng, Uniform(e_lb, e_ub))
       end
     end
@@ -218,6 +216,7 @@ function _propose_events(rng::AbstractRNG, current::Events{T}, indices,
     event = _course_event(T, proposed[state][id], id, state, n)
     linked = _linked_latency(id, state, extents, proposed)
     bounds = _batch_bounds(event, linked, extents, obs, proposed, network, children)
+    bounds[1] <= bounds[2] || return proposed, -Inf
     linked && !(bounds[1] <= event.time <= bounds[2]) && return proposed, -Inf
     distribution = _event_distribution(event, σ, bounds)
     distribution === nothing && continue
@@ -254,50 +253,35 @@ function _event_logproposal(target::Events{T}, source::Events{T}, indices,
   return log_density
 end
 
-function generate(
-  rng::AbstractRNG,
-  ::Type{RiskParameters{T}},
-  rpriors::RiskPriors{T}) where {
-  T <: DiseaseStateSequence}
-  sparks = Float64[rand(rng, x) for x in rpriors.sparks]
-  susceptibility = Float64[rand(rng, x) for x in rpriors.susceptibility]
-  infectivity = Float64[rand(rng, x) for x in rpriors.infectivity]
-  transmissibility = Float64[rand(rng, x) for x in rpriors.transmissibility]
-  if State_E ∈ T
-    latency = Float64[rand(rng, x) for x in rpriors.latency]
+function generate(rng::AbstractRNG, ::Type{RiskParameters{T}},
+                  priors::RiskPriors{T}) where T<:DiseaseStateSequence
+  groups = map(_risk_groups(priors)) do group
+    group === nothing ? nothing : Float64[rand(rng, prior) for prior in group]
   end
-  if State_R ∈ T
-    removal = Float64[rand(rng, x) for x in rpriors.removal]
-  end
-  if T == SEIR
-    return RiskParameters{T}(sparks,
-                             susceptibility,
-                             infectivity,
-                             transmissibility,
-                             latency,
-                             removal)
-  elseif T == SEI
-    return RiskParameters{T}(sparks,
-                             susceptibility,
-                             infectivity,
-                             transmissibility,
-                             latency)
-  elseif T == SIR
-    return RiskParameters{T}(sparks,
-                             susceptibility,
-                             infectivity,
-                             transmissibility,
-                             removal)
-  elseif T == SI
-    return RiskParameters{T}(sparks,
-                             susceptibility,
-                             infectivity,
-                             transmissibility)
-  end
+  return RiskParameters{T}(groups...)
 end
 
 function generate(rng::AbstractRNG, ::Type{RiskParameters}, mcmc::MCMC{T}) where T <: DiseaseStateSequence
   return generate(rng, RiskParameters{T}, mcmc.risk_priors)
+end
+
+_free_covariance_indices(Σ) = [i for i in axes(Σ,1) if !iszero(Σ[i,i])]
+
+function _gaussian_proposal(rng, center, Σ)
+  n = length(center)
+  size(Σ) == (n,n) || throw(DimensionMismatch("Proposal covariance and parameter counts must match"))
+  n == 0 && return center
+  all(i -> !iszero(Σ[i,i]),1:n) && return rand(rng,MvNormal(center,Σ))
+  for i in 1:n
+    if iszero(Σ[i,i]) && !(all(iszero,view(Σ,i,:)) && all(iszero,view(Σ,:,i)))
+      throw(ArgumentError("A fixed parameter needs a zero covariance row and column"))
+    end
+  end
+  free = _free_covariance_indices(Σ)
+  isempty(free) && return center
+  proposal = copy(center)
+  proposal[free] = rand(rng,MvNormal(center[free],Σ[free,free]))
+  return proposal
 end
 
 function generate(
@@ -306,8 +290,10 @@ function generate(
   last_rparams::RiskParameters{T},
   Σ::Array{Float64, 2}) where {
   T <: DiseaseStateSequence}
-  rparams_vector = rand(rng, MvNormal(convert(Vector{Float64}, last_rparams), Σ))
-  return _like(last_rparams, rparams_vector)
+  length(last_rparams) == 0 && size(Σ) == (0,0) && return last_rparams
+  center = convert(Vector{Float64},last_rparams)
+  values = _gaussian_proposal(rng,center,Σ)
+  return values === center ? last_rparams : _like(last_rparams,values)
 end
 
 function generate(
@@ -316,15 +302,38 @@ function generate(
   mc::MarkovChain{T},
   Σ::Array{Float64, 2}) where {
   T <: DiseaseStateSequence}
-  return generate(rng, RiskParameters{T}, mc.risk_parameters[end], Σ)
+  return generate(rng, RiskParameters{T}, mc.current.parameters.risk, Σ)
 end
 
-function generate(
-  rng::AbstractRNG,
-  ::Type{SM},
-  priors::Vector{UnivariateDistribution}) where {
-  SM <: NucleicAcidSubstitutionModel}
-  return SM([rand(rng, x) for x in priors])
+_frequency_family(family) = _builtin_family(family) && !(family <: Union{JC69,K80})
+
+function _substitution_rate_count(family, total::Integer)
+  _frequency_family(family) || return total
+  total >= 4 || throw(ArgumentError("Give four stationary-frequency values after the rate parameters"))
+  return total - 4
+end
+
+function _check_frequency_priors(family, priors)
+  _frequency_family(family) || return nothing
+  nrates = _substitution_rate_count(family,length(priors))
+  for d in view(priors,nrates+1:length(priors))
+    minimum(d) == maximum(d) && continue
+    throw(ArgumentError("The four frequencies must sum to one. Supply fixed values as " *
+                        "point masses or use a graph substitution callback with three free coordinates."))
+  end
+  return nothing
+end
+
+# The built-in stationary-frequency models accept separate arrays or
+# scalar arguments. Keep the public flat parameter/prior order.
+_build_substitution(family, values; safe=true) = _frequency_family(family) ?
+  family(values...;safe=safe) : family(values;safe=safe)
+
+function generate(rng::AbstractRNG, ::Type{SM},
+                  priors::Vector{UnivariateDistribution}) where SM<:NucleicAcidSubstitutionModel
+  _builtin_family(SM) || return SM([rand(rng, prior) for prior in priors])
+  _check_frequency_priors(SM,priors)
+  return _build_substitution(SM,Float64[rand(rng, prior) for prior in priors])
 end
 
 # Prior mass outside a substitution model's support gives an unsuccessful
@@ -332,25 +341,30 @@ end
 function _prior_substitution(rng, fit)
   family, priors = fit.substitution_model, fit.substitution_model_prior
   _builtin_family(family) || return generate(rng, family, priors)
-  values = [rand(rng, d) for d in priors]
+  _check_frequency_priors(family,priors)
+  values = Float64[rand(rng, prior) for prior in priors]
   _supported_substitution(family, values) || return nothing
-  return family(values)
+  return _build_substitution(family,values)
 end
 
-function generate(
-  rng::AbstractRNG,
-  ::Type{SM},
-  last_sm::SM,
-  Σ::Array{Float64, 2}) where {
-  SM <: NucleicAcidSubstitutionModel}
-  if size(Σ) == (0,0)
-    return last_sm
-  else
-    # A family such as JC69 chooses its concrete form at initialization.
-    # Read its fields there and let the supplied family build the proposal.
-    center = [getproperty(last_sm, θ) for θ in fieldnames(typeof(last_sm))]
-    return SM(rand(rng, MvNormal(center, Σ)), safe=false)
+function generate(rng::AbstractRNG, ::Type{SM}, last_sm::SM,
+                  Σ::Array{Float64,2}) where SM<:NucleicAcidSubstitutionModel
+  size(Σ) == (0,0) && return last_sm
+  # Read the concrete fields even when the caller specifies the abstract
+  # family. For a rate-only proposal the base frequencies are held fixed.
+  center = [getproperty(last_sm, name) for name in fieldnames(typeof(last_sm))]
+  if _frequency_family(SM)
+    nrates = _substitution_rate_count(SM,length(center))
+    size(Σ) == (nrates,nrates) ||
+      throw(ArgumentError("Use a covariance for the substitution rates only. " *
+                          "The four stationary frequencies must stay on the simplex."))
+    rates = center[1:nrates]
+    proposal = _gaussian_proposal(rng,rates,Σ)
+    proposal === rates && return last_sm
+    return _build_substitution(SM,[proposal; center[nrates+1:end]];safe=false)
   end
+  proposal = _gaussian_proposal(rng,center,Σ)
+  return proposal === center ? last_sm : SM(proposal;safe=false)
 end
 
 # Calls without an RNG retain the default-stream API.

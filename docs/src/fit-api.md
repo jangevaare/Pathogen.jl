@@ -2,7 +2,32 @@
 
 Use [the worked example](estimation.md) to build a schedule and [the guide to updates](choosing.md) to check its assumptions. Each move has to leave the same fitted distribution unchanged.
 
+## Plan and run an analysis
+
+Use `plan = recommend(model, questions...; data=records, ...)`, inspect
+`plan.schedule` and `plan.assessment`, and run
+`fit = infer(rng, model, plan; chains=4)`. Either call also accepts
+`HistoryObservations` or a configured `MCMC`. To fit with defaults in
+one call, give `infer` the input, questions and any model settings.
+
+Recommendations use model declarations and recorded evidence. Private
+pilots are optional. Run independent production chains and check the
+precision of the questions you intend to report. A result from
+`infer` keeps the plan so `posterior_estimates(fit)` uses its questions.
+
+```@docs
+Pathogen.recommend
+Pathogen.infer
+Pathogen.model_capabilities
+Pathogen.outbreak_profile
+```
+
 ## Starting and continuing a fit
+
+Use `start!(rng, fit, state)` to import a supported starting state.
+Use `iterate!` on the existing chain or fit to continue its tuning
+and sweep count. A plan supplied to `iterate!` must match the fit.
+For an ordinary fit from `infer`, use `iterate!(fit, n, fit.plan)`.
 
 ```@docs
 Pathogen.MCMC
@@ -14,8 +39,18 @@ Pathogen.iterate!
 
 ## Choosing a schedule
 
+A `Schedule` applies complete moves in order. Include a move that can
+change episode counts when occurrence is uncertain. For a schedule you
+supply, `sampling_plan(fit, schedule, questions...)` attaches questions
+and selects estimators. For a one-pass schedule, use `risk_covariance`
+or `substitution_covariance` to set initial proposal matrices. Pass
+`adapt_cov=0` when running to keep those matrices fixed. To run a
+particular one-pass chain, call `iterate!(rng, chain, fit, n, schedule)`.
+`TemperedMCMC` and `annealed_smc` check that the moves support their
+intermediate sequence targets.
+
 ```@docs
-Pathogen.InferenceQuestion
+Pathogen.Schedule
 Pathogen.sampling_plan
 Pathogen.tune_sampler
 Pathogen.tune_transmission

@@ -20,12 +20,21 @@ function _check_history(m, h; prefix=false)
                         "History and model need the same initial states and follow-up"))
   g, other = m.graph, h.graph
   g === other && return
-  # State and transition declaration order and plot settings are immaterial.
+  # Only simultaneous events in a one-pass course give the transition
+  # order scientific meaning. A different order can change eligibility.
   (issetequal(g.states, other.states) && g.infectious == other.infectious &&
     g.episode_states == other.episode_states &&
     length(g.transitions) == length(other.transitions) &&
     all(t -> haskey(other.index, t.name) && transition(other, t.name) == t, g.transitions)) ||
       throw(ArgumentError("History and model use different disease graphs"))
+  if h.ties === :course
+    for k in 2:length(h)
+      a,b = h.events[k-1],h.events[k]
+      if a.time == b.time && g.index[a.transition] > g.index[b.transition]
+        throw(ArgumentError("Use the fitted course's transition order for simultaneous events"))
+      end
+    end
+  end
 end
 
 function _source_logs(m, r::SourceRates, p, states, active, i, period)
@@ -140,7 +149,7 @@ function sample_sources(rng::AbstractRNG, m::EpidemicModel, h::History, p=NamedT
 end
 sample_sources(m::EpidemicModel, h::History, p=NamedTuple()) = sample_sources(_default_rng(), m, h, p)
 
-function _source_score(m, h, p, links, by_person=nothing)
+function _source_score(m, h, p, links, by_person=nothing; integrate=nothing)
   assignments = Dict{EpisodeID,_Source}()
   for link in links
     haskey(assignments, link.child) && return -Inf
@@ -148,6 +157,10 @@ function _source_score(m, h, p, links, by_person=nothing)
   end
   total = 0.0
   supported = _each_source(m, h, p) do child, logs
+    if integrate !== nothing && integrate(child, logs)
+      pop!(assignments, child, nothing)
+      return true
+    end
     haskey(assignments, child) || return false
     source = pop!(assignments, child)
     for (candidate, value) in logs

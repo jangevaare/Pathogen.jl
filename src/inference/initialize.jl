@@ -1,42 +1,28 @@
-function _initialization_attempt(rng::AbstractRNG, mcmc::MCMC{S, M},
-                                 max_lposterior::Float64, workspace=nothing) where {
-                                 S <: DiseaseStateSequence,
-                                 M <: AbstractILM}
-  events = generate(rng, Events, mcmc)
-  rparams = generate(rng, RiskParameters, mcmc)
-  lprior = logprior(rparams, mcmc.risk_priors)
-  if M <: PhyloILM
-    sm = _prior_substitution(rng, mcmc)
-    sm === nothing && return nothing
-    lprior += logprior(sm, mcmc.substitution_model_prior)
-  end
-  workspace === nothing && (workspace = LikelihoodWorkspace(S, individuals(mcmc.population), M))
-  llikelihood, tr, tx = loglikelihood(rparams, mcmc.risk_functions, events,
-                                      mcmc.population, mcmc.starting_states; workspace=workspace)
-  base_posterior = llikelihood + lprior
-  # Network and sequence log probabilities cannot increase this upper bound.
-  base_posterior > max_lposterior || return nothing
-  if M == ILM
-    return MarkovChain{S, M}(events, rparams, base_posterior; prior=lprior)
-  end
-  _has_network_support(tr, mcmc.transmission_network_prior, tx) || return nothing
-  network = generate(rng, TransmissionNetwork, tr, mcmc, tx)
-  terms = _network_logprobabilities(network, tr, mcmc.transmission_network_prior,
-                                    tx, mcmc.starting_states)
-  base_posterior + sum(terms) > max_lposterior || return nothing
-  if M <: PhyloILM
-    tree, leaf_data = _sequence_data(events, mcmc.event_observations, network)
-    sequence = _sequence_loglikelihood(tree, sm, leaf_data)
-    base_posterior += sequence
-  end
-  base_posterior + sum(terms) > max_lposterior || return nothing
-  if M <: PhyloILM
-    return MarkovChain{S, M}(events, network, rparams, sm, base_posterior; prior=lprior, genetic=sequence,
-                             network_logprobabilities=terms)
-  else
-    return MarkovChain{S, M}(events, network, rparams, base_posterior; prior=lprior,
-                             network_logprobabilities=terms)
-  end
+function _initialization_attempt(rng::AbstractRNG, fit::MCMC{S,M}, best::Float64,
+                                 workspace=nothing) where {S<:DiseaseStateSequence,M<:AbstractILM}
+  events = generate(rng, Events, fit)
+  isfinite(_course_observation_score(fit,events)) || return nothing
+  rp = generate(rng, RiskParameters, fit)
+  sm = M === PhyloILM ? _prior_substitution(rng,fit) : nothing
+  M === PhyloILM && sm === nothing && return nothing
+  p = (risk=rp, substitution=sm)
+  prior = _parameter_prior(p, fit.problem.priors)
+  isfinite(prior) || return nothing
+  workspace === nothing && (workspace = LikelihoodWorkspace(S, individuals(fit.population), M))
+  epidemic, rates, ids = _case_likelihood(fit, rp, events, workspace, nothing)
+  # The case set and dimension are fixed. Conditional parent and sequence
+  # probabilities cannot raise the score after this point.
+  prior + epidemic > best || return nothing
+  _has_network_support(rates, fit.transmission_network_prior, ids) || return nothing
+  network = M === ILM ? nothing : generate(rng, TransmissionNetwork, rates, fit, ids)
+  terms = _case_terms(fit, network, rates, ids)
+  source = terms === nothing ? 0.0 : sum(terms)
+  prior + epidemic + source > best || return nothing
+  sequence = M === PhyloILM ? _genetic_score(fit.problem.model,events,p,network) : 0.0
+  score = HistoryScore(epidemic, source, 0., prior, sequence)
+  sum(score) > best && isfinite(sum(score)) || return nothing
+  d = HistoryDraw(events, p, network, score)
+  return _scored_chain(fit,d,nothing; terms=terms)
 end
 
 function initialize(rng::AbstractRNG, ::Type{MarkovChain},
@@ -64,6 +50,9 @@ function initialize(rng::AbstractRNG, ::Type{MarkovChain},
     progress_channel === nothing || put!(progress_channel, true)
   end
   pmeter === nothing || finish!(pmeter)
+  if markov_chain !== nothing
+    markov_chain.chain_rng = MersenneTwister(rand(rng, UInt64))
+  end
   return markov_chain
 end
 

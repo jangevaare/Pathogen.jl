@@ -268,7 +268,7 @@ function _initial_particle(rng, fit, reference, proposal, mix, work, block=nothi
   dates === nothing && return nothing
   path = dates.history
   h = path isa Events ? History(path) : path
-  m = _draw_model(fit,h,p)
+  m = _draw_model(fit, h)
   origins = _particle_origins(rng,m,h,p,mix)
   origins === nothing && return nothing
   links, logq = origins

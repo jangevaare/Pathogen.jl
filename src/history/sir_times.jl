@@ -89,5 +89,5 @@ function apply_move(rng, move::SIRTimeGibbs, problem, draw, work)
   # conditional on the final dates before returning the complete state.
   score = _candidate(work, problem, next, p)
   score === nothing && error("SIR date conditional produced a history outside support")
-  return _accepted(work, _complete(rng, m, next, p, score))
+  return _accepted(work, _restore_sources(rng, m, next, p, score))
 end

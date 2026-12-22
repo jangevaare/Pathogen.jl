@@ -1,47 +1,3 @@
-"""
-    HistoryScore
-
-Separate log contributions to a saved draw. `sum(score)` gives the target
-log density. Proposal corrections are never stored. A marginalized source
-or absent genetic term contributes zero.
-"""
-struct HistoryScore
-  epidemic::Float64
-  source::Float64
-  observation::Float64
-  prior::Float64
-  genetic::Float64
-end
-
-_marginal(s::HistoryScore) = s.epidemic + s.observation + s.prior + s.genetic
-Base.sum(s::HistoryScore) = _marginal(s) + s.source
-function Base.isapprox(a::HistoryScore, b::HistoryScore; kwargs...)
-  return all(k -> isapprox(getfield(a, k), getfield(b, k); kwargs...), fieldnames(HistoryScore))
-end
-_with_source(s::HistoryScore, v) = HistoryScore(s.epidemic, v, s.observation, s.prior, s.genetic)
-
-"""
-A supported draw of the history, parameters, any retained links and the
-five contributions to the target. Treat the contents as read-only.
-"""
-struct HistoryDraw{P,L,H}
-  history::H
-  parameters::P
-  sources::L
-  score::HistoryScore
-end
-
-# In a single-pass course, keep only the date columns and sparse person
-# network. Expand to the usual history and episode IDs on request.
-function Base.getproperty(d::HistoryDraw{P,L,H}, name::Symbol) where {P,L,H<:Events}
-  name === :history && return History(getfield(d, :history))
-  if name === :sources
-    net = getfield(d, :sources)
-    return net === nothing ? nothing : _episode_links(d.history, net)
-  end
-  return getfield(d, name)
-end
-
 # A chain's proposal settings never live in its saved draws.
 mutable struct _CourseTuning
   network_logprobabilities::Union{Nothing,Vector{Float64}}
@@ -49,7 +5,6 @@ mutable struct _CourseTuning
   Σsm::Union{Nothing,OnlineStats.CovMatrix}
   adapted_Σrp::Union{Nothing,Matrix{Float64}}
   adapted_Σsm::Union{Nothing,Matrix{Float64}}
-  needs_replay::Bool
 end
 
 mutable struct _MoveStats
@@ -108,17 +63,26 @@ mutable struct MarkovChain{S,M<:AbstractILM,D,A}
   chain_rng::Union{Nothing,MersenneTwister}
   tuning::A
   stats::Dict{String,_MoveStats}
+  analysis_id::UInt128
 end
 
-function _chain(::Type{S}, ::Type{M}, state::D, rng, tuning::A; save_initial=true) where {S,M,D,A}
+function _chain(::Type{S}, ::Type{M}, state::D, rng, tuning::A;
+                save_initial=true, analysis_id=zero(UInt128)) where {S,M,D,A}
   draws = save_initial ? D[_snapshot(state)] : D[]
   return MarkovChain{S,M,D,A}(state, draws, save_initial ? [0] : Int[], 0, rng, tuning,
-                               Dict{String,_MoveStats}())
+                               Dict{String,_MoveStats}(),analysis_id)
+end
+
+# Agreement at the current draw does not imply identical support or
+# density elsewhere. A new analysis must import a state explicitly.
+function _check_continuation(mc,problem)
+  mc.analysis_id == problem.analysis_id ||
+    throw(ArgumentError("Use the fit that started this chain or start!(fit, chain.current.state) for a new analysis"))
 end
 
 function _snapshot(d::HistoryDraw{P,L,H}) where {P,L,H<:Events}
-  return HistoryDraw(copy(getfield(d, :history)), (risk=copy(d.parameters.risk),
-                     substitution=d.parameters.substitution), deepcopy(getfield(d, :sources)), d.score)
+  return HistoryDraw(copy(_stored_history(d)), (risk=copy(d.parameters.risk),
+                     substitution=deepcopy(d.parameters.substitution)), deepcopy(_stored_links(d)), d.score)
 end
 
 # Install source terms only once the whole sweep has returned. In
@@ -142,7 +106,7 @@ end
 # Send just the restart state to a worker. It returns a new chunk of draws.
 function _checkpoint(mc::MarkovChain)
   return typeof(mc)(_snapshot(mc.current), similar(mc.draws, 0), Int[], mc.iterations,
-                    deepcopy(mc.chain_rng), deepcopy(mc.tuning), deepcopy(mc.stats))
+                    deepcopy(mc.chain_rng), deepcopy(mc.tuning), deepcopy(mc.stats), mc.analysis_id)
 end
 
 function _append_chunk!(mc, chunk)
@@ -166,8 +130,8 @@ _column(::Type{T}, ::Val{K}, draws::V) where {T,K,V} = _DrawColumn{K,T,V}(draws)
 Base.size(x::_DrawColumn) = size(x.draws)
 Base.IndexStyle(::Type{<:_DrawColumn}) = IndexLinear()
 Base.getindex(x::_DrawColumn{:log_posterior}, i::Int) = sum(x.draws[i].score)
-Base.getindex(x::_DrawColumn{:events}, i::Int) = getfield(x.draws[i], :history)
-Base.getindex(x::_DrawColumn{:transmission_network}, i::Int) = getfield(x.draws[i], :sources)
+Base.getindex(x::_DrawColumn{:events}, i::Int) = _stored_history(x.draws[i])
+Base.getindex(x::_DrawColumn{:transmission_network}, i::Int) = _stored_links(x.draws[i])
 Base.getindex(x::_DrawColumn{:risk_parameters}, i::Int) = x.draws[i].parameters.risk
 Base.getindex(x::_DrawColumn{:substitution_model}, i::Int) = x.draws[i].parameters.substitution
 
@@ -194,60 +158,13 @@ function Base.propertynames(mc::MarkovChain{S}, private::Bool=false) where S
           :log_base_posterior, fieldnames(_CourseTuning)...)
 end
 
-function _course_tuning(terms,sm,needs_replay)
+function _course_tuning(terms,sm)
   return _CourseTuning(terms, OnlineStats.CovMatrix(),
-                       sm === nothing ? nothing : OnlineStats.CovMatrix(), nothing, nothing, needs_replay)
-end
-
-function _course_chain(::Type{M}, e::Events{S}, net, rp, sm, base, terms, prior, genetic) where {S,M}
-  needs_replay = prior === nothing || genetic === nothing || (M !== ILM && isempty(terms))
-  prior = something(prior, 0.0)
-  genetic = something(genetic, 0.0)
-  score = HistoryScore(base - prior - genetic, terms === nothing ? 0.0 : sum(terms),
-                       0.0, prior, genetic)
-  draw = HistoryDraw(e, (risk=rp, substitution=sm), net, score)
-  tuning = _course_tuning(terms,sm,needs_replay)
-  return _chain(S, M, draw, nothing, tuning)
-end
-
-MarkovChain{S,ILM}(e::Events{S}, rp::RiskParameters{S}, base::Float64; prior=nothing) where S =
-  _course_chain(ILM, e, nothing, rp, nothing, base, nothing, prior, 0.0)
-
-function MarkovChain{S,TNILM}(e::Events{S}, n::TransmissionNetwork, rp::RiskParameters{S},
-                              base::Float64; network_logprobabilities=Float64[], prior=nothing) where S
-  return _course_chain(TNILM, e, n, rp, nothing, base, network_logprobabilities, prior, 0.0)
-end
-
-function MarkovChain{S,PhyloILM}(e::Events{S}, n::TransmissionNetwork, rp::RiskParameters{S},
-                                 sm::NASM, base::Float64; network_logprobabilities=Float64[],
-                                 prior=nothing, genetic=nothing) where S
-  return _course_chain(PhyloILM, e, n, rp, sm, base, network_logprobabilities, prior, genetic)
+                       sm === nothing ? nothing : OnlineStats.CovMatrix(), nothing, nothing)
 end
 
 function TransmissionNetworkDistribution(x::MarkovChain{S}; burnin::Int64=0, thin::Int64=1) where S<:DiseaseStateSequence
   x.transmission_network === nothing &&
     throw(ArgumentError("Use source_probabilities(fit) to reconstruct conventional ILM sources"))
   return TNDistribution(x.transmission_network[1+burnin:thin:end])
-end
-
-# A manually constructed chain can supply only the combined density. Recover
-# its components before any transition uses the prior, sequence or source terms.
-function _ensure_course_score!(mc::MarkovChain{S,M}, fit) where {S,M}
-  mc.tuning.needs_replay || return mc.network_logprobabilities
-  d = mc.current
-  score = replay(fit, d)
-  isfinite(sum(score)) || throw(ArgumentError("The starting state has zero posterior support"))
-  terms = nothing
-  if M !== ILM
-    h, p = d.history, d.parameters
-    terms = zeros(length(h.initial))
-    _source_score(_course_model(fit, h, p), h, p, d.sources, terms)
-  end
-  mc.current = HistoryDraw(getfield(d, :history), d.parameters, getfield(d, :sources), score)
-  mc.tuning.network_logprobabilities = terms
-  if !isempty(mc.saved_sweeps) && last(mc.saved_sweeps) == mc.iterations
-    mc.draws[end] = _snapshot(mc.current)
-  end
-  mc.tuning.needs_replay = false
-  return terms
 end

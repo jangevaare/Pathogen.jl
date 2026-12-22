@@ -145,20 +145,47 @@ function _parameter_prior(p, priors)
   return lp
 end
 
-function _score!(work, m, h, p, law, data, priors; incremental=false, refresh=false)
-  prior = _parameter_prior(p, priors)
-  isfinite(prior) || return HistoryScore(0, 0, 0, -Inf, 0)
-  table = incremental ? _configure!(work.updates, m; refresh=refresh) : nothing
-  epidemic = table === nothing ? _path_logdensity!(work, m, h, p) :
-                                _sweep_logdensity!(work, m, h, p, table)
-  observed = law === nothing ? 0.0 : observation_loglikelihood(h, law, data, p)
+_parameter_prior(m, p, priors) = _formula_support(m,p) ? _parameter_prior(p,priors) : -Inf
+
+function _score!(work, m, h, p, law, data, priors;
+                 incremental=false, refresh=false, previous=nothing)
+  prior = _parameter_prior(m, p, priors)
+  if !isfinite(prior)
+    # An invalid clock can violate its prior and the substitution
+    # model itself. Diagnose both without evaluating an invalid tree.
+    invalid = priors isa _CoursePriors && priors.substitution_model !== nothing &&
+              !_supported_substitution(p.substitution)
+    return HistoryScore(0, 0, 0, -Inf, invalid ? -Inf : 0.)
+  end
+  same_path = previous !== nothing && h === previous.history
+  epidemic = same_path ? _prepared_epidemic(work,m,previous,p) : nothing
+  if epidemic === nothing
+    table = incremental ? _configure!(work.updates, m; refresh=refresh) : nothing
+    epidemic = table === nothing ? _path_logdensity!(work, m, h, p) :
+                                  _sweep_logdensity!(work, m, h, p, table)
+  end
+  observed = if law === nothing
+    0.0
+  elseif same_path && _fixed_evidence(law)
+    previous.score.observation
+  else
+    observation_loglikelihood(h, law, data, p)
+  end
   return HistoryScore(epidemic, 0, observed, prior, 0)
 end
 
 """
+    replay(model, state::EpidemicState; kwargs...)
     replay(model, history, parameters=NamedTuple();
-           sources=nothing, law=nothing, data=nothing, priors=NamedTuple(),
+           sources=nothing, data=nothing, law=..., priors=NamedTuple(),
+           samples=nothing,
            workspace=nothing, incremental=false)
+
+Replay the process alone when both `law` and `data` are omitted. Supply
+`data` to score it under `model.observations`. An explicit `law` overrides
+that choice and can receive `nothing` for a custom observation. An empty
+report collection represents observed silence. Replaying a fit includes
+its recorded evidence automatically.
 
 Recompute all terms from the original model, including endpoint survival
 for fixed follow-up. With `conditioning=:legacy`, condition the first jump on
@@ -171,8 +198,10 @@ update only affected exits for arrays, constants and [`LocalRate`](@ref)
 callbacks. Bare callbacks always use the general calculation.
 """
 function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
-                sources=nothing, law=nothing, data=nothing, priors=NamedTuple(),
-                workspace=nothing, incremental::Bool=false) where M
+                sources=nothing, data=nothing, law=data === nothing ? nothing : m.observations,
+                priors=NamedTuple(),
+                samples=nothing, workspace=nothing, incremental::Bool=false) where M
+  m = _bind_samples(m,samples)
   _check_history(m, h)
   law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
   if M !== ILM
@@ -185,6 +214,9 @@ function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
   score = _score!(work, m, h, p, law, data, priors; incremental=incremental, refresh=true)
   return _joint_score(m, h, p, sources, score)
 end
+
+replay(m::EpidemicModel, s::EpidemicState; kwargs...) =
+  replay(m, s.history, s.parameters; sources=s.transmissions, kwargs...)
 
 function _joint_score(m::EpidemicModel{M}, h, p, sources, score, genetics=nothing) where M
   M === ILM && return score

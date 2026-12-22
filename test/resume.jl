@@ -162,3 +162,19 @@ end
   @test_throws ArgumentError iterate!(rng, m, 1, move; risk_update=bad, options...)
   @test length(mc) == 5
 end
+
+@testset "One-pass continuation uses private streams across recording intervals" begin
+  for phylo in (true, false)
+    whole = resume_fixture(phylo)
+    chunks = deepcopy(whole)
+    options = (progress=false,adapt_cov=2,adapt_until=3,distributed=false)
+    iterate!(whole,6,0.08;options...)
+    iterate!(chunks,2,0.08;options...,save_every=0)
+    iterate!(chunks,4,0.08;options...,save_every=2)
+    a,b = first(whole.markov_chains), first(chunks.markov_chains)
+    @test a.current.score ≈ b.current.score
+    @test !Pathogen._state_changed(a.current,b.current)
+    @test rand(copy(a.chain_rng)) == rand(copy(b.chain_rng))
+    @test b.saved_sweeps == [0,4,6]
+  end
+end

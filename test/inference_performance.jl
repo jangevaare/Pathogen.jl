@@ -31,7 +31,26 @@ perf_covariate_rate(p, pop, i) = pop.risks[i, :rate]
   work = Pathogen.LikelihoodWorkspace(SIR, 3)
   ll = Pathogen.loglikelihood(rp, rf, events, pop, fill(State_I, 3); workspace=work)[1]
   @test ll ≈ -3.0
-  @test work.course.rate_total[] == sum(work.course.event_rates) == 2.0
+  # The final jump uses the rates just before it. No rates after it
+  # belong to the first-jump-conditioned likelihood.
+  @test sum(work.course.event_rates) == 3.0
+end
+
+@testset "One-pass hazards stop at the final jump" begin
+  pop = Population(DataFrame(id=[1]))
+  outside(args...) = error("Hazard outside the scoring interval")
+  rp = RiskParameters{SIR}([1.], Float64[], Float64[], Float64[], Float64[])
+  rf = RiskFunctions{SIR}(perf_constant, perf_one, outside, perf_one, outside)
+  for family in (ILM,TNILM)
+    work = LikelihoodWorkspace(SIR,1,family)
+    for (events, states) in ((Events{SIR}([1.],[NaN]),[:S]),
+                             (Events{SIR}([-Inf],[NaN]),[:I]))
+      ll = Pathogen.loglikelihood(rp, rf, events, pop, states; workspace=work)[1]
+      @test ll == 0.0
+      model = EpidemicModel(ILM,SIR,pop,states,(-1,2),rf; conditioning=:legacy)
+      @test replay(model,History(events,(-1,2)),(risk=rp,)).epidemic == ll
+    end
+  end
 end
 
 @testset "Child traversal and significant transmission propagation" begin
@@ -188,7 +207,7 @@ end
     expected = perf_reference_ll(sim)
     ll, tr, tx = Pathogen.loglikelihood(args...; workspace=work)
     @test ll ≈ expected
-    @test work.course.rate_total[] ≈ sum(work.course.event_rates) atol=1e-10
+    @test Pathogen._table_total(work.course.event_rates.table) ≈ sum(work.course.event_rates) atol=1e-10
     @test Pathogen.loglikelihood(args...)[1] ≈ expected
     @test Pathogen.loglikelihood(args...; workspace=work)[1] ≈ expected
     # A score or a list of acquisition IDs needs no pair columns.
@@ -277,8 +296,8 @@ end
 
 @testset "Cache follows accepted parameters across iterations" begin
   for phylo in (false, true)
-    # The documented tree diagnostic can occur during setup or iteration,
-    # depending on the Julia version. Verify every warning from this fixture.
+    # Sampled networks need not contain multiple introductions. Check the
+    # diagnostic deterministically below and verify any warnings here.
     logger = Test.TestLogger(min_level=Logging.Warn)
     Logging.with_logger(logger) do
       _, mcmc = perf_fixture(SIR; phylo=phylo)
@@ -303,7 +322,16 @@ end
         @test rand(copy(a)) == rand(copy(b))
       end
     end
-    @test !isempty(logger.logs) == phylo
+    @test phylo || isempty(logger.logs)
+    if phylo
+      net = TransmissionNetwork(2)
+      net.external .= true
+      count_before = length(logger.logs)
+      Logging.with_logger(logger) do
+        generate(Tree, Events{SI}([-Inf,1.]), [2.,3.], net)
+      end
+      @test length(logger.logs) == count_before + 1
+    end
     for record in logger.logs
       @test record.level == Logging.Warn
       @test record._module === Pathogen

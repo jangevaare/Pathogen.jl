@@ -10,6 +10,7 @@ include("examples/contacts/weights.jl")
 include("examples/admissions/outcomes.jl")
 include("examples/voyages/voyages.jl")
 include("examples/sis/sequence_visits.jl")
+include("examples/dates-and-parents/competing_sources.jl")
 
 function growth()
   sim, entry = ChangingContacts.outbreak()
@@ -69,7 +70,8 @@ function example(family)
   return fit
 end
 
-function snapshot(h, links, score)
+function snapshot(state, score)
+  h, links = state.history, state.transmissions
   episodes = NamedTuple[]
   for event in acquisitions(h)
     parent = if links !== nothing
@@ -83,7 +85,8 @@ function snapshot(h, links, score)
   end
   return (episodes=episodes, score=(epidemic=score.epidemic, observation=score.observation,
                            source=isfinite(score.source) ? score.source : nothing,
-                           genetic=score.genetic, total=isfinite(sum(score)) ? sum(score) : nothing))
+                           genetic=score.genetic, prior=score.prior,
+                           total=isfinite(sum(score)) ? sum(score) : nothing))
 end
 
 # Pick an illustrative outcome of each move, always from the same starting
@@ -91,16 +94,17 @@ end
 function illustration(keep, fit, family, move, seed)
   rng = StableRNG(seed)
   current = only(fit.markov_chains).current
-  before = snapshot(current.history, current.sources, current.score)
+  before = snapshot(current.state, current.score)
   work = LikelihoodWorkspace(fit.problem.model)
   for attempt in 1:1200
     updated = apply_move(rng, move, fit.problem, current, work)
     updated === current && continue
-    after = snapshot(updated.history, updated.sources, updated.score)
+    after = snapshot(updated.state, updated.score)
     keep(after.episodes) || continue
-    score = replay(fit, updated)
+    score = replay(fit, updated.state)
     @assert score ≈ updated.score
-    @assert current.score ≈ replay(fit, current)
+    @assert current.score ≈ replay(fit, current.state)
+    @assert logtarget(fit, updated.state) ≈ sum(score)
     return (; before, after, family=string(family === ILM ? :ILM : family === TNILM ? :TNILM : :PhyloILM), attempt)
   end
   error("No illustrative draw for $move")
@@ -157,11 +161,12 @@ function examples()
   # Force a specific counterexample. Keep the parents while moving
   # A's recovery before B's acquisition. Full replay must reject it.
   d = only(tn.markov_chains).current
-  earlier = retime(d.history, 4, 1.5)
-  score = replay(tn, HistoryDraw(earlier,d.parameters,d.sources,d.score))
+  earlier = retime(d.state.history, 4, 1.5)
+  proposed = EpidemicState(earlier, d.state.transmissions, d.state.parameters)
+  score = replay(tn, proposed)
   @assert isfinite(score.epidemic) && score.source == -Inf
   moves["invalid"] = (before=moves["linked"].before,
-                      after=snapshot(earlier,d.sources,score),
+                      after=snapshot(proposed,score),
                       family="TNILM", attempt=0)
   return (; moves, tests, samples=sample_dates)
 end
@@ -227,7 +232,8 @@ end
 function write_data(file)
   data = (growth=growth(), paths=examples(), plans=Plans.choices(),
           households=household_sizes(), notifications=notifications(), contacts=contact_pairs(),
-          wards=ward_checks(), voyages=passenger_counts(), intermediary=intermediary())
+          wards=ward_checks(), voyages=passenger_counts(), intermediary=intermediary(),
+          shared_source=CompetingSources.contact_exact())
   open(file, "w") do io
     print(io, "window.PathogenFigures = ", JSON.json(data), ";\n")
   end

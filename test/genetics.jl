@@ -215,7 +215,8 @@ end
   prior = -log(3) - log(0.09)
   sequence = 100log(0.25)
   base = Pathogen.loglikelihood(rp, rf, events, pop, fit.starting_states)[1] + prior + sequence
-  mc = MarkovChain{SIR,PhyloILM}(events, net, rp, sm, base)
+  mc = MarkovChain(StableRNG(330), fit, EpidemicState(events,net,(risk=rp,substitution=sm)))
+  @test mc.log_base_posterior ≈ base
   Pathogen.update!(StableRNG(331), mc, fit, fill(1e-6, 1, 1), zeros(0, 0), 0.0;
                    event_batches=0, DA_couple=true)
   @test Pathogen._changed_risks(mc.current.parameters.risk, rp)

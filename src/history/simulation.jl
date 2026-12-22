@@ -8,7 +8,7 @@ for generating observations.
 function Simulation(m::EpidemicModel{M}, p=NamedTuple()) where M
   links = M === ILM ? nothing : Transmission[]
   return Simulation{DiseaseGraph,M,typeof(m),typeof(p),Union{Nothing,History},typeof(links),Nothing}(
-    m, p, nothing, links, nothing)
+    m, EpidemicState{Union{Nothing,History},typeof(links),typeof(p)}(nothing, links, p), nothing)
 end
 
 # Exponential competition, restarting only at an actual change of hazard.
@@ -87,7 +87,7 @@ function _run_process!(rng, output, work, table, m, p, time, stop, nmax;
       if other == time
         e = fixed[j]
         guide === nothing || _scheduled_jump!(guide,m,work.states,e) || return nothing
-        push!(output, e)
+        person == 0 && push!(output, e)
         work.states[e.individual] = transition(m.graph, e.transition).to
         j += 1
       end
@@ -104,12 +104,12 @@ function _run_process!(rng, output, work, table, m, p, time, stop, nmax;
       fitting && return nothing
       throw(ArgumentError("Exceeded nmax before completing follow-up"))
     end
-    _record_jump!(output, event, link)
     if table === nothing
       work.states[i] = edge.to
     else
       _table_jump!(table, m, p, work.states, period, i, edge)
     end
+    _record_jump!(output, event, link)
     nextid += 1
     time = event.time
     if continuing && (proposed == nmax || (isfinite(deadline) && Base.time() >= deadline))
@@ -130,7 +130,9 @@ function _propagate(rng, work, m, p, nmax, person=0, fixed=nothing; fitting=fals
   table = person == 0 ? _configure!(work.updates, m) : nothing
   output = _run_process!(rng, events, work, table, m, p, time, m.window[2], nmax;
                          person=person, fixed=fixed, fitting=fitting)
-  return output === nothing ? nothing : History(m.graph, m.initial, m.window, events)
+  output === nothing && return nothing
+  person == 0 && return History(m.graph, m.initial, m.window, events)
+  return _replace_path(fixed, ReplacePath(person, events))
 end
 
 function _prefix!(work, m::EpidemicModel{M}, p, from, nmax) where M
@@ -167,6 +169,7 @@ function simulate!(rng::AbstractRNG, sim::Simulation{DiseaseGraph}; nmax::Intege
   nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
   attempts > 0 || throw(ArgumentError("attempts must be positive"))
   m, p = _with_rate_cache(sim.model), sim.parameters
+  _formula_support(m,p) || throw(DomainError(p,"Rate variables must be finite and nonnegative"))
   work = LikelihoodWorkspace(m)
   prefix = _prefix!(work, m, p, from, nmax)
   retained = from === nothing ? nothing : from.sources
@@ -174,24 +177,52 @@ function simulate!(rng::AbstractRNG, sim::Simulation{DiseaseGraph}; nmax::Intege
     h = _propagate(rng, work, m, p, nmax; prefix=prefix)
     _has_support(m, h, p) || continue
     links = sim.sources === nothing ? nothing : first(_draw_sources(rng, m, h, p, retained))
-    sim.history = h
-    sim.sources = links
+    sim.state = typeof(sim.state)(h, links, p)
     return sim
   end
   throw(ArgumentError("No history supported by the network prior after $attempts attempts"))
 end
 
-"""Model, observation law and data, without simulated histories or parameters."""
-struct HistoryObservations{M,L,D}
+"""
+    HistoryObservations(model, data)
+    HistoryObservations(model, law, data)
+
+Bind observed records to a fixed-window model. The two-argument form
+uses the observation law declared in `model`. The three-argument form
+sets the law for these records. Both keep the model family when passed
+to `MCMC`. Simulated histories and parameter draws stay out of the data.
+"""
+struct HistoryObservations{M,D}
   model::M
-  law::L
   data::D
 end
+HistoryObservations(m,law,data) =
+  HistoryObservations(_model_with(_with_alignment(m,nothing);observations=law),data)
 
+function Base.getproperty(o::HistoryObservations,key::Symbol)
+  key === :law && return o.model.observations
+  return getfield(o,key)
+end
+Base.propertynames(::HistoryObservations,private::Bool=false) = (:model,:law,:data)
+
+"""
+    observe([rng,] sim[, law])
+
+Generate surveillance records from a completed fixed-window simulation.
+Omit `law` to use the observation mechanism declared in the model.
+The returned [`HistoryObservations`](@ref) keeps the records and the
+law used to generate them. For sequence data, provide a sample table
+and a sequence length.
+"""
 function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph}, law)
   sim.history === nothing && throw(ArgumentError("Call simulate! before observe"))
   return HistoryObservations(sim.model, law, observe(rng, sim.history, law, sim.parameters))
 end
 
-observe(sim::Simulation{DiseaseGraph}, law) = observe(_default_rng(), sim, law)
+function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph})
+  law = sim.model.observations
+  law === nothing && throw(ArgumentError("Supply an observation law to the model or to observe"))
+  return observe(rng, sim, law)
+end
+observe(sim::Simulation{DiseaseGraph}, args...) = observe(_default_rng(), sim, args...)
 observe(h::History, law, p=NamedTuple()) = observe(_default_rng(), h, law, p)

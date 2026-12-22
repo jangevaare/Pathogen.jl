@@ -423,3 +423,26 @@ end
     end
   end
 end
+
+@testset "A reusable schedule specifies the number of random path attempts" begin
+  model = ILM(Population(DataFrame(id=1:2)),DiseaseGraph(:SIS),(acquire=.5,recover=.5);
+              initial=[:S,:S],window=(0.,1.))
+  fit = MCMC(model)
+  schedule = Schedule(ResamplePath(),ConditionalPath(2);path_attempts=3)
+  @test occursin("× 3",sprint(show,schedule))
+  @test sampling_plan(fit,schedule,EverInfected(1)).schedule === schedule
+  @test_throws ArgumentError Schedule(ResamplePath();path_attempts=0)
+  @test_throws ArgumentError Schedule(ConditionalPath(1);path_attempts=2)
+  @test_throws ArgumentError sampling_plan(fit,Schedule(0.2))
+  @test_throws ArgumentError sampling_plan(fit,Schedule(WithSources(LinkedShift())))
+  @test_throws ArgumentError sampling_plan(fit,Schedule(ResampleSources()))
+  start!(StableRNG(181),fit)
+  iterate!(fit,2,schedule)
+  @test sort(move_diagnostics(fit).attempts) == [2,6]
+  paired = ILM(model.population,:SIS,(acquire=SourceRates(.1,ones(2,2)),recover=.5);
+               initial=model.initial,window=model.window)
+  other = MCMC(paired)
+  start!(StableRNG(183),other)
+  iterate!(other,2,Schedule(WithSources(ResamplePath());path_attempts=3))
+  @test move_diagnostics(other).attempts == [6]
+end

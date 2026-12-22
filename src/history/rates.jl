@@ -80,7 +80,7 @@ starts at the left endpoint. Each change takes effect at that instant.
 Continuous variation within these intervals is unsupported. Source
 assignments cannot affect subsequent hazards or observations.
 """
-struct EpidemicModel{M<:AbstractILM,P,R,N,G}
+struct EpidemicModel{M<:AbstractILM,P,R,N,G,O}
   graph::DiseaseGraph
   population::P
   initial::Vector{Symbol}
@@ -90,11 +90,64 @@ struct EpidemicModel{M<:AbstractILM,P,R,N,G}
   tnprior::N
   conditioning::Symbol
   genetics::G
+  observations::O
 end
+
+function _build_model(::Type{M}, graph, pop::P, initial, window, rates::R, changes,
+                      tnprior::N, conditioning, genetics::G, observations::O) where {M,P,R,N,G,O}
+  return EpidemicModel{M,P,R,N,G,O}(graph, pop, initial, window, rates, changes, tnprior,
+                                   conditioning, genetics, observations)
+end
+
+# Internal views only change validated inputs. In particular a one-pass
+# analysis uses the dates of the current draw for its replay interval.
+function _model_with(m::EpidemicModel{M}; rates=m.rates, window=m.window,
+                     observations=m.observations, genetics=m.genetics) where M
+  rates === m.rates && window === m.window && observations === m.observations &&
+    genetics === m.genetics && return m
+  return _build_model(M, m.graph, m.population, m.initial, window, rates, m.changes,
+                      m.tnprior, m.conditioning, genetics, observations)
+end
+
+"""
+    EpidemicModel(population, disease, rates; initial, window,
+                  transmission=:retain, genetics=nothing, observations=nothing, ...)
+    ILM(population, disease, rates; initial, window, ...)
+    TNILM(population, disease, rates; initial, window, ...)
+    PhyloILM(population, disease, rates; initial, window, genetics, ...)
+
+Construct the same continuous-time epidemic model with different treatments
+of transmission. The default retains one source per acquisition. Use
+`transmission=:marginal` to integrate out the sources, including when the
+hazard has no pair decomposition. Genetic evidence requires retained links.
+`observations` specifies the observation law. Supply the actual records to
+[`MCMC`](@ref) or use [`observe`](@ref) to generate them.
+
+`disease` can be a preset such as `SIR`, `:SIS`, `:SIRS` or `:SEIRS`,
+or a [`DiseaseGraph`](@ref).
+Set `initial` explicitly so that reordering state declarations is harmless.
+"""
+function EpidemicModel(pop::Population, disease, rates; initial, window,
+                       transmission::Symbol=:retain, genetics=nothing, kwargs...)
+  transmission in (:marginal, :retain) ||
+    throw(ArgumentError("Choose :marginal or :retain for transmission"))
+  family = transmission === :marginal ? ILM : genetics === nothing ? TNILM : PhyloILM
+  return EpidemicModel(family, disease, pop, initial, window, rates; genetics=genetics, kwargs...)
+end
+
+for family in (ILM, TNILM, PhyloILM)
+  @eval function (::Type{$family})(pop::Population, disease, rates; initial, window, kwargs...)
+    return EpidemicModel($family, disease, pop, initial, window, rates; kwargs...)
+  end
+end
+
+EpidemicModel(family::Type{<:AbstractILM}, name::Symbol, pop::Population, initial,
+              window, rates::NamedTuple; kwargs...) =
+  EpidemicModel(family,DiseaseGraph(name),pop,initial,window,rates;kwargs...)
 
 function EpidemicModel(::Type{M}, graph::DiseaseGraph, pop::Population, initial,
                        window, rates::NamedTuple; changes=Float64[], tnprior=nothing,
-                       conditioning::Symbol=:fixed, genetics=nothing) where M<:AbstractILM
+                       conditioning::Symbol=:fixed, genetics=nothing, observations=nothing) where M<:AbstractILM
   M in (ILM, TNILM, PhyloILM) || throw(ArgumentError("Expected ILM, TNILM or PhyloILM"))
   conditioning in (:fixed, :legacy) || throw(ArgumentError("Use :fixed or :legacy conditioning"))
   M === PhyloILM || genetics === nothing || throw(ArgumentError("Genetic data require PhyloILM"))
@@ -125,8 +178,8 @@ function EpidemicModel(::Type{M}, graph::DiseaseGraph, pop::Population, initial,
       throw(ArgumentError("A transmission network prior requires TNILM or PhyloILM"))
     _check_network_prior(tnprior, n)
   end
-  return EpidemicModel{M,typeof(pop),typeof(ordered),typeof(tnprior),typeof(genetics)}(
-    graph, pop, states, span, ordered, breaks, tnprior, conditioning, genetics)
+  return _build_model(M, graph, pop, states, span, ordered, breaks, tnprior,
+                      conditioning, genetics, observations)
 end
 
 function Base.show(io::IO, m::EpidemicModel{M}) where M
@@ -351,6 +404,21 @@ function _course_rates(rf::RiskFunctions{S}, tr=nothing, cache=nothing) where S
   names = map(edge -> edge.name, _course(S))
   return NamedTuple{names}(map(rate, _course(S)))
 end
+
+# The old constructors specify no finite observation horizon. Their clock
+# can run until extinction. A one-pass score always conditions on a first
+# jump and omits survival after the last, even for an empty set of events.
+function _one_pass_model(family, pop, states, rf::RiskFunctions{S}, tnprior, genetics, law) where S
+  graph = DiseaseGraph(S)
+  initial = _initial(graph, states)
+  length(initial) == individuals(pop) || throw(DimensionMismatch("Expected one initial state per person"))
+  return _build_model(family, graph, pop, initial, (-Inf, Inf), _course_rates(rf),
+                      Float64[], tnprior, :legacy, genetics, law)
+end
+
+# The first edge of a built-in course is acquisition. Its rate retains
+# the user's RiskFunctions, also used by the specialized column operations.
+_risk_functions(m) = first(values(m.rates)).pair.f.rf
 
 """
     EpidemicModel(family, course, pop, initial, window, rates; kwargs...)

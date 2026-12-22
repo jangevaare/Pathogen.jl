@@ -142,7 +142,7 @@ end
 @testset "One-pass weighted joint and split parameter transitions" begin
   rng = StableRNG(4433)
   fit = compact_clock_fixture()
-  fit.transmission_network_prior = TNPrior([1.,0.,0.],ones(3,3))
+  fit = MCMC(fit; tnprior=TNPrior([1.,0.,0.],ones(3,3)))
   start!(rng,fit;attempts=10,progress=false)
   for strategy in (:course,:joint,:coupled)
     plan = sampling_plan(fit;strategy=strategy)
@@ -158,11 +158,12 @@ end
     shifted = Pathogen._snapshot(d)
     shifted.parameters.risk.sparks[1] += 0.01
     @test Pathogen._state_changed(d,shifted)
-    previous = fit.substitution_model_prior
-    fit.substitution_model_prior = UnivariateDistribution[Uniform(8.,9.)]
+    changed = MCMC(fit; substitution_model_prior=UnivariateDistribution[Uniform(8.,9.)])
+    @test isempty(changed.markov_chains)
+    @test replay(changed,d).prior == -Inf
+    @test run.cold.substitution_model_prior !== fit.substitution_model_prior
+    @test run.cold.substitution_model_prior == fit.substitution_model_prior
     iterate!(run,6)
-    @test run.cold.substitution_model_prior === previous
-    fit.substitution_model_prior = previous
     for mc in first(run.ladders).replicas
       @test replay(fit,mc.current) ≈ mc.current.score
       @test all(d -> d.score ≈ replay(fit,d), mc.draws)
@@ -290,20 +291,39 @@ Pathogen.generate(::ClockProposalRNG, ::Type{RiskParameters{SI}}, old::RiskParam
   # bases the JC69 likelihood ratio is (1-exp(-0.35))/(1-exp(-1)).
   ratio = expm1(-0.35)/expm1(-1.)
   for power in (0.,0.4,0.6,1.)
-    clock, base, genetic, accepted, possible = Pathogen._update_substitution(
-      ClockProposalRNG(sqrt(ratio)),fit,events,network,p.substitution,ones(1,1),
-      Pathogen._marginal(score),Pathogen._GeneticCache(),GeneticTarget(power))
+    d = HistoryDraw(seed.state,score)
+    proposed, accepted, possible = Pathogen._update_substitution(
+      ClockProposalRNG(sqrt(ratio)),fit,d,ones(1,1),Pathogen._GeneticCache(),GeneticTarget(power))
+    clock = proposed.parameters.substitution
+    base, genetic = Pathogen._marginal(proposed.score), proposed.score.genetic
+    @test proposed.score ≈ replay(fit,proposed)
     @test possible
     @test accepted == (power < 0.5)
     @test clock.λ == (accepted ? 0.35 : 1.)
     @test genetic ≈ score.genetic + (accepted ? log(ratio) : 0.)
     @test base ≈ Pathogen._marginal(score) + (accepted ? log(ratio) : 0.)
     # Isolate one joint risk and clock proposal with risk held constant.
-    mc = MarkovChain{SI,PhyloILM}(events, network, p.risk, p.substitution, Pathogen._marginal(score))
+    mc = MarkovChain(StableRNG(330),fit,seed.state)
     next, _ = Pathogen._course_transition(ClockProposalRNG(sqrt(ratio)),mc,fit,
        ones(1,1),ones(1,1),0.1,GeneticTarget(power); event_batches=0,DA_couple=true)
     @test next.parameters.substitution.λ == clock.λ
     @test next.score.genetic ≈ genetic
     @test next.score ≈ replay(fit,next)
   end
+end
+
+@testset "The same schedule runs at the posterior and intermediate powers" begin
+  fit,h,outside,_ = powered_fixture()
+  rng = StableRNG(7669)
+  schedule = Schedule(ResampleSources())
+  @test supports_tempering(schedule)
+  @test !supports_tempering(Schedule(UnweightedProposal()))
+  start!(rng,fit;history=h,sources=outside)
+  iterate!(rng,fit,2,schedule)
+  run = TemperedMCMC(rng,fit,schedule;powers=(1.,0.),swap_every=1)
+  iterate!(run,2)
+  particles = annealed_smc(rng,fit,schedule;particles=4,powers=(0.,1.))
+  @test all(d -> d.score ≈ replay(fit,d),particles.draws)
+  @test all(d -> d.score ≈ replay(fit,d),first(run.cold.markov_chains).draws)
+  @test first(fit.markov_chains).iterations == 2
 end

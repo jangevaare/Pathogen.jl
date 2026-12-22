@@ -14,34 +14,22 @@ supports_tempering(::Union{ResamplePath, ConditionalPath, SwapPaths, UpdateParam
                            ResampleSources, LinkedShift, ReverseTransmission, SubtreeMove,
                            PairTimeMove, JointIntroductions, ChangeSharedSource, ClockShift}) = true
 
+supports_tempering(step::_ReportedSweep) = step.dates isa Float64
+supports_tempering(s::Schedule) = !isempty(s.moves) && all(supports_tempering,s.moves)
+
 function _powered_schedule(fit, plan)
-  _check_plan(fit, plan)
-  model = _model_only(fit)
-  moves = plan.frozen ? plan.moves : _pilot_steps(model,plan)
-  checked = model isa InferenceProblem ? moves :
-            haskey(plan.options,:extra_moves) ? plan.options.extra_moves : ()
-  for move in checked
+  _check_plan(fit,plan)
+  s = _ready_schedule(fit,plan.schedule)
+  isempty(s.moves) && throw(ArgumentError("The schedule needs at least one complete move"))
+  for move in s.moves
     supports_tempering(move) || throw(ArgumentError(
       "$(_move_name(move)) must respect the genetic power. See supports_tempering."))
   end
-  isempty(moves) && throw(ArgumentError("The schedule needs at least one complete move"))
-  return (model=model, moves=moves, options=plan.options, attempts=plan.path_attempts,
-          automatic=plan.strategy !== :manual)
+  return (model=_model_only(fit), sweep=s)
 end
 
-# A block starts with fresh workspace, including upon exchange. Neither
-# cached likelihoods nor parameter adaptation travel with an incoming state.
-function _powered_block!(rng, mc, schedule, target, n, save_every)
-  model = schedule.model
-  if model isa InferenceProblem
-    return _history_sweeps!(rng,mc,_with_target(model,target),n,schedule.moves,
-                            save_every,0,0,1.e-6,false,nothing,nothing,
-                            schedule.automatic,schedule.attempts)
-  end
-  return _run_chain!(rng,mc,model,n,Base.front(schedule.moves),last(schedule.moves),target;
-                     save_every=save_every,adapt_cov=0,adapt_until=0,
-                     progress=false,schedule.options...)
-end
+_powered_block!(rng,mc,scheduled,target,n,save_every) =
+  _run_block!(rng,mc,scheduled.model,scheduled.sweep,target,n,save_every)
 
 mutable struct _ExchangeStats
   rounds::Int
@@ -80,7 +68,9 @@ prior and all hard support checks still apply, including the requirement
 that the sequence likelihood be positive.
 
 Supply a [`sampling_plan`](@ref), optionally from a private pilot. Its
-proposal settings stay fixed. Pass the initial random stream to this
+proposal settings stay fixed. A plan from [`recommend`](@ref) with a
+tempering pilot supplies the powers and exchange interval unless you
+override either keyword. Pass the initial random stream to this
 constructor. The input fit stays unchanged. Use `iterate!(run, n)` to
 advance all replicas and `run.cold` as an ordinary fit for posterior
 summaries. Use `run.plan` with this fit. Do not advance the cold fit
@@ -111,17 +101,7 @@ function _ladder_powers(powers)
 end
 
 function _replica_ladder(rng, fit, mc, levels)
-  start = _pilot_copy(mc)
-  if start.tuning isa _CourseTuning
-    # A one-pass fit can have had settings replaced since initialization.
-    start.tuning.needs_replay = true
-    _ensure_course_score!(start, fit)
-  else
-    d = start.current
-    score = _fresh_history_score(fit.problem,d)
-    isfinite(sum(score)) || throw(ArgumentError("The initial state needs a finite score"))
-    start.current = HistoryDraw(d.history,d.parameters,d.sources,score)
-  end
+  start = _checked_chain(fit,mc.current.state,nothing; save_initial=false)
   replicas = [_checkpoint(start) for _ in 1:levels]
   for replica in replicas
     replica.chain_rng = MersenneTwister(rand(rng,UInt64))
@@ -132,23 +112,28 @@ function _replica_ladder(rng, fit, mc, levels)
   return _ReplicaLadder(replicas, MersenneTwister(rand(rng,UInt64)), _ExchangeStats(levels))
 end
 
-# A compact fit supports replacement of its model properties. Take a
-# private copy of the bindings without duplicating its population arrays.
+# Keep mutable, one-pass parameter groups private. Immutable problem
+# settings can be shared. Each replica always owns its start and tuning.
 _replica_problem(p::InferenceProblem) = p
-_replica_problem(p::_CourseProblem) = typeof(p)((getfield(p,k) for k in fieldnames(typeof(p)))...)
+_replica_problem(p::_ReportedCases) = _problem_with(p; priors=deepcopy(p.priors))
 
 function _private_plan(fit,plan)
   _check_plan(fit,plan)
   problem = _replica_problem(fit.problem)
   model = typeof(fit)(problem, similar(fit.markov_chains,0))
-  schedule = SamplingPlan(problem,plan.strategy,plan.path_attempts,deepcopy(plan.moves),
-                          deepcopy(plan.options),copy(plan.questions),copy(plan.estimators),
-                          copy(plan.notes),plan.frozen)
-  return model, schedule
+  bound = SamplingPlan(problem,plan.strategy,deepcopy(plan.schedule),copy(plan.questions),
+                       copy(plan.estimators),copy(plan.notes),plan.assessment)
+  return model, bound
+end
+
+function _ladder_settings(plan)
+  pilot = plan.assessment === nothing ? nothing : plan.assessment.tempering
+  return pilot === nothing ? (powers=(1,0.5,0.2,0),swap_every=5) : pilot
 end
 
 function TemperedMCMC(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampling_plan(fit);
-                      powers=(1,0.5,0.2,0), swap_every::Integer=5) where {S,M}
+                      powers=_ladder_settings(plan).powers,
+                      swap_every::Integer=_ladder_settings(plan).swap_every) where {S,M}
   M === PhyloILM || throw(ArgumentError("Genetic tempering requires a PhyloILM"))
   isempty(fit.markov_chains) && throw(ArgumentError("Start the input chains first"))
   swap_every > 0 || throw(ArgumentError("Use a positive number of sweeps between exchanges"))
@@ -163,6 +148,10 @@ function TemperedMCMC(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampl
 end
 TemperedMCMC(fit::MCMC, plan::SamplingPlan=sampling_plan(fit); kwargs...) =
   TemperedMCMC(_default_rng(),fit,plan;kwargs...)
+
+TemperedMCMC(rng::AbstractRNG,fit::MCMC,s::Schedule;kwargs...) =
+  TemperedMCMC(rng,fit,sampling_plan(fit,s);kwargs...)
+TemperedMCMC(fit::MCMC,s::Schedule;kwargs...) = TemperedMCMC(_default_rng(),fit,s;kwargs...)
 
 function Base.show(io::IO, run::TemperedMCMC)
   print(io,"TemperedMCMC with ",length(run.ladders)," independent groups at powers ",run.powers,

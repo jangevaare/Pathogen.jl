@@ -6,6 +6,9 @@ of [`RiskFunctions`](@ref) for this course, with a vector of univariate
 distributions for each parameter group and `nothing` for an absent group.
 For example, `[Gamma(2, 0.125)]` expresses a prior mean removal rate of
 0.25. The second argument to `Gamma` is its scale.
+The built-in Gaussian proposal keeps a singleton discrete prior fixed.
+For a discrete prior with multiple possible values, supply a `risk_update`
+that leaves the conditional distribution invariant.
 """
 struct RiskPriors{T} <: AbstractRisk{T}
   sparks::Union{Nothing, Vector{UnivariateDistribution}}
@@ -21,9 +24,19 @@ struct RiskPriors{T} <: AbstractRisk{T}
   RiskPriors{SI}(pϵ, ps, pκ, pt) = new{SI}(pϵ, ps, pκ, pt, nothing, nothing)
 end
 
-
 Base.copy(x::RiskPriors{T}) where T = RiskPriors{T}(map(_copy_group, _risk_groups(x))...)
 
 function Base.show(io::IO, x::RiskPriors{T}) where T <: DiseaseStateSequence
   return print(io, "$T model risk function priors")
+end
+
+function _point_prior(d)
+  d isa ContinuousUnivariateDistribution && return false
+  return try
+    lo,hi = minimum(d),maximum(d)
+    isfinite(lo) && lo == hi
+  catch err
+    err isa MethodError || rethrow()
+    false
+  end
 end

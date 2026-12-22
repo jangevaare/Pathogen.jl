@@ -1,12 +1,19 @@
 _onset_bounds(id, extents, obs) = (obs.infection[id] - extents.infection[2],
                                   obs.infection[id] - extents.infection[1])
 
+_exposure_bounds(onset, extents) = (onset - extents.exposure[2], onset - extents.exposure[1])
+
 function _infection_report_bounds(id, extents, obs, events::Events{T}) where T
   lower, upper = _onset_bounds(id, extents, obs)
   # An initial exposure has no known start time for the latent-period bound.
   if State_E ∈ T && events.exposure[id] != -Inf
-    lower = max(lower, events.exposure[id] + extents.exposure[1])
-    upper = min(upper, events.exposure[id] + extents.exposure[2])
+    # Test endpoints in the same direction as the latency draw. Adding
+    # the delay back to a rounded exposure can exclude a pinned onset.
+    exposure = events.exposure[id]
+    exposure > last(_exposure_bounds(lower,extents)) &&
+      (lower = max(lower, exposure + extents.exposure[1]))
+    exposure < first(_exposure_bounds(upper,extents)) &&
+      (upper = min(upper, exposure + extents.exposure[2]))
   end
   return lower, upper
 end
@@ -53,7 +60,7 @@ function _bounds(id::Int, state::DiseaseState, extents::EventExtents{T},
                  obs::EventObservations{T}, events::Events{T},
                  network::Union{Nothing,TransmissionNetwork}=nothing, children=nothing) where T
   lower, upper = if state == State_E
-    (events.infection[id] - extents.exposure[2], events.infection[id] - extents.exposure[1])
+    _exposure_bounds(events.infection[id],extents)
   elseif state == State_I
     _infection_report_bounds(id, extents, obs, events)
   elseif state == State_R

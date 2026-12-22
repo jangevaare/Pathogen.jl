@@ -133,7 +133,7 @@ end
 # evaluating any sequence likelihood for the proposed group.
 function _shared_assignment_count(fit, draw, move, row, traces=nothing, min_present=1, threshold=0.)
   h = draw.history
-  model = _draw_model(fit,h,draw.parameters)
+  model = _draw_model(fit, h)
   choices = _source_choices(move,model,draw)
   choices === nothing && return 0
   length(choices.options) == 2 || return 0
@@ -206,7 +206,7 @@ _pilot_problem(p::InferenceProblem, pilots) = p
 
 function _transmission_plan(plan, steps, extras, notes)
   options = plan.options
-  if plan.problem isa InferenceProblem
+  if !(plan.problem isa _ReportedCases)
     steps = (steps..., extras...)
   elseif !isempty(extras)
     previous = haskey(options,:extra_moves) ? options.extra_moves : ()
@@ -221,7 +221,7 @@ end
 # Two acquisitions need both an outside origin and the same local episode.
 function _possible_introductions(fit, draw)
   h, p = draw.history, draw.parameters
-  model = _draw_model(fit,h,p)
+  model = _draw_model(fit, h)
   previous = Set{EpisodeID}()
   found = Ref(false)
   _each_source(model,h,p) do child, logs

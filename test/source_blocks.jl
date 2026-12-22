@@ -19,6 +19,29 @@ function source_block_fixture(; outside=true, sites=8)
   return fit, operator_draw(fit,h,links), both
 end
 
+@testset "Exact sums retain fixed parents and their evidence" begin
+  fit, d, factor = source_block_fixture()
+  a, b = EpisodeID(3,72), EpisodeID(4,63)
+  all_unknown = EpidemicState(d.history)
+  fixed_b = EpidemicState(d.history; transmissions=[Transmission(b,nothing)])
+  r = sqrt(factor)
+  for power in (0.,0.3,1.)
+    target = GeneticTarget(power)
+    base = d.score.epidemic - 8 * power * log(16)
+    full = base + log((factor + 2r + factor^power)/(1+r)^2)
+    @test logtarget(fit, all_unknown; integrate_sources=:all, target=target) ≈ full
+    @test logtarget(fit, d; integrate_sources=(b,a), target=target) ≈ full
+    # The remaining external introduction means the two observations
+    # are independent under both choices for the integrated parent.
+    @test logtarget(fit, fixed_b; integrate_sources=(a,), target=target) ≈ base + log(r/(1+r))
+    @test logtarget(fit, all_unknown; integrate_sources=(a,), target=target) == -Inf
+  end
+  for children in ((), (a,a), (EpisodeID(1,0),), :none)
+    @test_throws ArgumentError logtarget(fit, d; integrate_sources=children)
+  end
+  @test_throws ArgumentError logtarget(fit, d; integrate_sources=:all, max_assignments=3)
+end
+
 @testset "Draw competing sources together at any sequence power" begin
   for outside in (false,true)
     fit, d, factor = source_block_fixture(; outside=outside)
@@ -183,7 +206,7 @@ end
   @test runs[1].log_normalizer ≈ runs[2].log_normalizer
 
   compact = compact_clock_fixture()
-  compact.transmission_network_prior = TNPrior([1.,0.,0.],ones(3,3))
+  compact = MCMC(compact; tnprior=TNPrior([1.,0.,0.],ones(3,3)))
   a = annealed_smc(StableRNG(354),compact;particles=4,source_block=group,sweeps=1)
   @test all(x -> x == 4,a.stages.summed)
   @test all(d -> d.score ≈ replay(compact,d),a.draws)
@@ -311,7 +334,7 @@ end
       h = d.history
       events = [Event(i+10j,i,:infection,t) for (i,r,t) in zip((3,4),s,(1.5,2.5)) if r>=0]
       path = History(h.graph,h.initial,h.window,events)
-      Pathogen._record_links!(starts[c],j,(history=path,sources=links))
+      Pathogen._record_links!(starts[c],j,EpidemicState(path;transmissions=links))
     end
   end
   shared = Pathogen._link_tables(starts,2,3).shared_parents
@@ -464,4 +487,90 @@ end
   problem = Pathogen._with_target(fit0.problem,GeneticTarget(0.))
   tape = ParticleTape([u[2],u[2],0.])
   @test apply_move(tape,move,problem,d,LikelihoodWorkspace(tied)) === d
+end
+
+@testset "Integrate parents through an insertion and a deletion" begin
+  # A and C have different bases at the moment C acquires. A direct
+  # transmission has zero genetic likelihood, even at power zero. B may
+  # have connected them through an earlier split, or C arrived from outside.
+  pair = [0. 1. 1.; 0. 0. 1.; 0. 0. 0.]
+  samples = [SequenceSample(1,1,2.,DNASeq("A")), SequenceSample(2,3,2.,DNASeq("C"))]
+  m = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:3)),[:I,:S,:S],(0,3),
+                    (infection=SourceRates([0.,0.,1.],pair),);
+                    genetics=GeneticData(JC69(0.25),samples))
+  fit = MCMC(m;hidden=[2])
+  h = History(m.graph,m.initial,m.window,[Event(8,3,:infection,2.)])
+  k = History(m.graph,m.initial,m.window,[Event(5,2,:infection,1.),first(h)])
+  A, B, C = EpisodeID(1,0), EpisodeID(2,5), EpisodeID(3,8)
+  d = operator_draw(fit,h,[Transmission(C,nothing)])
+  via = operator_draw(fit,k,[Transmission(B,A),Transmission(C,B)])
+  block = ResampleSources(3)
+  limited = ResampleSources(:all;max_assignments=2)
+  change = log(1.5) + 1
+  @test via.score.epidemic - d.score.epidemic ≈ change
+  @test via.score.genetic - d.score.genetic ≈ log(-expm1(-0.5))
+  for power in (0.,0.3,1.)
+    target = GeneticTarget(power)
+    problem = Pathogen._with_target(fit.problem,target)
+    work = LikelihoodWorkspace(m)
+    # At h the marginal sequence factor is (1/16)^power / 2.
+    # At k it is (1/16)^power * (1 + r) / 3.
+    r = (-expm1(-0.5))^power
+    ratio = (1+r)*2/3
+    evidence(x) = logtarget(fit,x;target=target,integrate_sources=:all)
+    @test evidence(via) - evidence(d) ≈ change + log(ratio)
+
+    # The trial joint draw chooses the impossible direct parent. The
+    # exact sum still accepts a supported alternative up to this cutoff.
+    for (u,accepted) in ((0.499ratio,true),(0.501ratio,false))
+      rng = ParticleTape([0.1,0.5,u,0.99])
+      next = Pathogen._path_accept(rng,work,problem,d,k,log(0.5)-change;source_block=block)
+      @test work.outcome === (accepted ? :accepted : :rejected)
+      @test next.sources == (accepted ? via : d).sources
+      @test next.score ≈ replay(fit,next)
+      @test work.genetics.proposed === nothing
+    end
+    # On rejection, the episode remains but its conditional parent changes.
+    for (u,accepted) in ((0.499/ratio,true),(0.501/ratio,false))
+      next = Pathogen._path_accept(ParticleTape([0.9,u,0.1]),work,problem,via,h,
+                                   log(0.5)+change;source_block=block)
+      @test work.outcome === (accepted ? :accepted : :rejected)
+      @test next.history.events == (accepted ? h : k).events
+      @test last(next.sources) == Transmission(C,nothing)
+      @test next.score ≈ replay(fit,next)
+      @test work.genetics.proposed === nothing
+    end
+    # At k there are three possible assignments, beyond this budget.
+    # B as parent is drawn with probability 1/3, which cancels the same
+    # factor in the target. At h both assignments are still integrated.
+    for (u,accepted) in ((0.799r,true),(0.801r,false))
+      next = Pathogen._path_accept(ParticleTape([0.2,0.9,u,0.1]),work,problem,d,k,
+                                   log(0.4)-change;source_block=limited)
+      @test next.sources == (accepted ? via : d).sources
+      @test next.score ≈ replay(fit,next)
+    end
+    refreshed = Pathogen._path_accept(ParticleTape([0.1]),work,problem,via,nothing,0.;
+                                       source_block=block)
+    @test work.outcome === :infeasible && last(refreshed.sources).source === nothing
+    @test refreshed.score ≈ replay(fit,refreshed)
+  end
+  @test via.sources == [Transmission(B,A),Transmission(C,B)]
+
+  rng = StableRNG(131)
+  schedule = Schedule(ConditionalPath(2;source_block=block),
+                      ResamplePath(source_block=ResampleSources(:all)))
+  @test supports_tempering(schedule)
+  @test occursin("source_block",sprint(show,schedule))
+  start!(rng,fit;history=h,sources=d.sources)
+  iterate!(rng,fit,4,schedule;progress=false)
+  @test all(x -> x.score ≈ replay(fit,x), first(fit.markov_chains).draws)
+  result = annealed_smc(rng,fit,schedule;history=h,particles=8,powers=(0.,1.),
+                        sweeps=1,source_block=block)
+  @test all(x -> x.score ≈ replay(fit,x),result.draws)
+  @test_throws ArgumentError ResamplePath(source_block=ResampleSources())
+  @test_throws ArgumentError ConditionalPath(source_block=ResampleSources((2,3);proposals=3))
+  @test_throws ArgumentError apply_move(rng,ConditionalPath(source_block=ResampleSources(4)),
+                                        fit.problem,d,LikelihoodWorkspace(m))
+  plain = EpidemicModel(TNILM,m.graph,m.population,m.initial,m.window,m.rates)
+  @test_throws ArgumentError sampling_plan(MCMC(plain),schedule)
 end

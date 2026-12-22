@@ -42,12 +42,14 @@ module Pathogen
   include("history/history.jl")
   include("core/Events/Events.jl")
   include("history/courses.jl")
+  include("histories/state.jl")
   include("core/Events/EventRates.jl")
   include("core/Events/EventObservations.jl")
   include("core/Risks/AbstractRisk.jl")
   include("core/Risks/RiskFunctions.jl")
   include("core/Risks/RiskParameters.jl")
   include("core/Transmissions/Transmission.jl")
+  include("histories/edits.jl")
   include("core/Transmissions/AbstractTransmissionNetwork.jl")
   include("core/Transmissions/TransmissionNetwork.jl")
   include("core/Transmissions/TransmissionRates.jl")
@@ -70,8 +72,15 @@ module Pathogen
   include("inference/EventExtents.jl")
   include("history/genetic_partials.jl")
   include("inference/LikelihoodWorkspace.jl")
+  include("likelihood/score.jl")
+  include("inference/storage/draw.jl")
   include("inference/MarkovChain.jl")
   include("history/target.jl")
+  include("history/rates.jl")
+  include("history/constraints.jl")
+  include("models/problem.jl")
+  include("analysis/questions.jl")
+  include("planning/plan.jl")
   include("inference/MCMC.jl")
   include("inference/_bounds.jl")
   include("inference/network_logprobability.jl")
@@ -83,27 +92,29 @@ module Pathogen
   include("inference/loglikelihood.jl")
   include("inference/logprior.jl")
   include("inference/start!.jl")
+  include("inference/initialization/state.jl")
   include("inference/iterate!.jl")
   include("inference/summary.jl")
 
   # Fixed-window histories and observation laws
-  include("history/rates.jl")
   include("history/features.jl")
   include("history/formulas.jl")
   include("history/incremental.jl")
   include("history/observations.jl")
-  include("history/constraints.jl")
   include("history/sources.jl")
   include("history/replay.jl")
   include("history/preparation.jl")
   include("history/dense_rates.jl")
   include("history/edits.jl")
   include("history/profile.jl")
+  include("likelihood/changes.jl")
   include("history/simulation.jl")
   include("history/moves.jl")
+  include("inference/transitions/sources.jl")
   include("history/inference.jl")
   include("history/rate_gibbs.jl")
   include("history/genetics.jl")
+  include("likelihood/parent_sum.jl")
   include("history/source_blocks.jl")
   include("history/conditional.jl")
   include("history/conditional_status.jl")
@@ -115,7 +126,8 @@ module Pathogen
   include("history/clock_shift.jl")
   include("history/sir_times.jl")
   include("history/summary.jl")
-  include("history/questions.jl")
+  include("analysis/answers.jl")
+  include("inference/schedule.jl")
   include("history/planning.jl")
   include("history/tuning.jl")
   include("history/transmission_diagnostics.jl")
@@ -124,6 +136,13 @@ module Pathogen
   include("history/particle_proposals.jl")
   include("history/annealing.jl")
   include("history/reproduction.jl")
+  include("analysis/question_results.jl")
+  include("planning/capabilities.jl")
+  include("planning/recommendations.jl")
+  include("inference/algorithms/infer.jl")
+  include("likelihood/reports.jl")
+  include("likelihood/fit.jl")
+  include("simulation/predictive.jl")
   include("inference/replay.jl")
 
   # Visualization
@@ -153,9 +172,12 @@ module Pathogen
     DiseaseGraph, Transition, Event, History, transition,
     acquisitions, events_for, state_at, state_counts, retime,
     State_S, State_E, State_I, State_R,
-    EpidemicModel, LocalRate, SourceRates, FactorizedRates, RateFormula,
+    EpidemicModel, EpidemicState, LocalRate, SourceRates, FactorizedRates, RateFormula,
     prepare_rates, rate_gradient, RateGibbs, RateScale,
-    InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates,
+    EverInfected, InfectiousAt, EpisodeCount, InfectionDate, Before, InfectedBy,
+    IntroductionCount, TransmissionRoute, ReproductionNumber, ParameterValue, ClockRate,
+    recommend, infer, model_capabilities, outbreak_profile,
+    InferenceQuestion, Schedule, sampling_plan, question_draws, question_draws!, posterior_estimates,
     tune_sampler, tune_transmission,
     TemperedMCMC, tempering_diagnostics, tune_tempering, supports_tempering,
     ParticleFit, annealed_smc, particle_estimate,

@@ -115,8 +115,7 @@ function _status_check_scale(x::BigFloat)
 end
 
 function _status_rates!(work, m, p, i, period, gap::Float64)
-  return _trajectory_rates!(work, m, p, i, period, true;
-                            check_difference=r -> _status_check_scale(r * gap))
+  return _trajectory_rates!(work, m, p, i, period, true; duration=gap)
 end
 
 # Preserve the original terms before subtracting the common survival
@@ -125,22 +124,18 @@ function _status_rates!(work, m, p, i, period, gap::BigFloat)
   states, g = work.states, m.graph
   rates = zeros(BigFloat, length(g.transitions))
   exits = zeros(BigFloat, length(g.states))
-  other = fill(zero(_ExactRate), length(g.states))
   for (s, state) in enumerate(g.states)
     states[i] = state
-    for (k, r) in enumerate(values(m.rates))
-      from = g.transitions[k].from
-      if state === from
-        rates[k] = BigFloat(_add_exit(zero(_ExactRate), m, p, states, period, r, i, 1.0))
-        exits[s] += rates[k]
-      end
-      for j in eachindex(states)
-        j != i && states[j] === from || continue
-        other[s] = _add_exit(other[s], m, p, states, period, r, j, 1.0)
-      end
+    for k in g.outgoing[state]
+      r = getproperty(m.rates, g.transitions[k].name)
+      rates[k] = BigFloat(_add_exit(zero(_ExactRate), m, p, states, period, r, i, 1.0))
+      exits[s] += rates[k]
     end
   end
-  return rates, exits, BigFloat.(other .- minimum(other))
+  table = _configure!(work.updates, m)
+  reverse = table === nothing ? nothing : table.reverse
+  totals = _trajectory_exits!(states, m, p, i, period, reverse, zero(_ExactRate))
+  return rates, exits, BigFloat.(_relative_exits(totals))
 end
 
 function _status_transfer(graph, indices, rates, exits, other, gap::T, tagged) where T
@@ -352,7 +347,7 @@ function conditional_status(fit::MCMC{DiseaseGraph}, draw::HistoryDraw, i::Integ
   problem = fit.problem
   _check_history(problem.model, draw.history)
   p = _fit_parameters(problem, draw)
-  isfinite(_parameter_prior(p, problem.priors)) ||
+  isfinite(_parameter_prior(problem.model,p,problem.priors)) ||
     throw(ArgumentError("The draw's parameters lack support under this fit's priors"))
   for component in problem.observation_index
     for (k, (j, t)) in enumerate(component.law.visits)

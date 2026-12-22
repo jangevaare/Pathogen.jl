@@ -3,12 +3,12 @@
 # middle half of the prior. This changes only the proposal, never the prior.
 function _proposal_variance(d)
   v = try
-    var(d)
+    Float64(var(d))
   catch err
     err isa MethodError || rethrow()
     NaN
   end
-  0 < v < Inf && return Float64(v)
+  0 < v < Inf && return v
   middle = try
     quantile(d,0.75) - quantile(d,0.25)
   catch err
@@ -20,18 +20,39 @@ function _proposal_variance(d)
   throw(ArgumentError("Specify a finite proposal covariance for this prior"))
 end
 
+function _fixed_gaussian_prior(d, i, block)
+  d isa DiscreteUnivariateDistribution || return false
+  _point_prior(d) && return true
+  remedy = block === :risk ? "Supply a risk_update for discrete risk parameters." :
+           "Discrete substitution rates with multiple values require importance sampling with sweeps=0."
+  throw(ArgumentError("Gaussian proposals require a continuous or singleton discrete prior " *
+                      "for $block parameter $i. " * remedy))
+end
+
+function _prior_covariance(priors, n, block)
+  variances = Float64[_fixed_gaussian_prior(priors[i],i,block) ? 0.0 :
+                      _proposal_variance(priors[i]) for i in 1:n]
+  free = count(x -> !iszero(x), variances)
+  free == 0 && return zeros(n,n)
+  scaled = variances ./ (10 * free)
+  all(i -> iszero(variances[i]) || scaled[i] > 0,1:n) ||
+    throw(ArgumentError("Specify a finite proposal covariance for the $block parameters"))
+  return Matrix(Diagonal(scaled))
+end
+
 function _initial_Σrp(mcmc::MCMC{S, M}) where {
                       S <: DiseaseStateSequence,
                       M <: AbstractILM}
   rp = mcmc.risk_priors
-  return Float64[i == j ? _proposal_variance(rp[i]) : 0.0 for i in 1:length(rp), j in 1:length(rp)]/(10 * length(rp))
+  return _prior_covariance(rp,length(rp),:risk)
 end
 
 function _initial_Σsm(mcmc::MCMC{S, M}) where {
                       S <: DiseaseStateSequence,
                       M <: PhyloILM}
   smp = mcmc.substitution_model_prior
-  return Float64[i == j ? _proposal_variance(smp[i]) : 0.0 for i in 1:length(smp), j in 1:length(smp)]/(10 * length(smp))
+  n = _substitution_rate_count(mcmc.substitution_model, length(smp))
+  return _prior_covariance(smp,n,:substitution)
 end
 
 function Base.convert(::Type{Matrix{Float64}}, sm::AbstractVector{<:NucleicAcidSubstitutionModel})
@@ -44,13 +65,21 @@ end
 # can swamp a well-identified parameter whose scale is much smaller than one.
 function _adapted_covariance(moments, initial, previous, regularization)
   fallback = previous === nothing ? initial : previous
-  d = size(initial, 1)
-  (d == 0 || OnlineStats.nobs(moments) < 2) && return fallback
+  OnlineStats.nobs(moments) < 2 && return fallback
+  free = _free_covariance_indices(initial)
+  isempty(free) && return fallback
   empirical = value(moments)
   # With no observed variation, keep a usable scale and try again later.
-  any(i -> empirical[i, i] > eps(Float64) * initial[i, i], 1:d) || return fallback
-  proposal = empirical * (2.38^2 / d) + regularization * initial
-  return all(isfinite, proposal) && isposdef(proposal) ? proposal : fallback
+  any(i -> empirical[i, i] > eps(Float64) * initial[i, i], free) || return fallback
+  fixed = length(free) < size(initial,1)
+  estimate = fixed ? empirical[free,free] : empirical
+  baseline = fixed ? initial[free,free] : initial
+  proposal = estimate * (2.38^2 / length(free)) + regularization * baseline
+  all(isfinite,proposal) && isposdef(proposal) || return fallback
+  fixed || return proposal
+  covariance = zeros(size(initial))
+  covariance[free,free] = proposal
+  return covariance
 end
 
 function _adapt!(mc, initial, refresh, regularization, adapt_risk)
@@ -62,7 +91,9 @@ function _adapt!(mc, initial, refresh, regularization, adapt_risk)
   end
   if mc.Σsm !== nothing && !isempty(initial[2])
     sm = mc.current.parameters.substitution
-    OnlineStats.fit!(mc.Σsm, Float64[getproperty(sm, θ) for θ in propertynames(sm)])
+    # Fixed equilibrium frequencies never enter the rate proposal.
+    names = propertynames(sm)
+    OnlineStats.fit!(mc.Σsm, Float64[getproperty(sm, names[j]) for j in axes(initial[2],1)])
   end
   if refresh
     if adapt_risk
@@ -79,6 +110,13 @@ function _proposal_covariances(mc, initial, interval)
   mc.Σsm === nothing && return (rp,)
   sm = interval == 0 || mc.adapted_Σsm === nothing ? initial[2] : mc.adapted_Σsm
   return rp, sm
+end
+
+function _compatible_covariance(adapted, initial)
+  adapted === nothing && return nothing
+  size(adapted) == size(initial) || return nothing
+  all(i -> iszero(adapted[i,i]) == iszero(initial[i,i]),axes(initial,1)) || return nothing
+  return adapted
 end
 
 # Chain-local scratch is created on the worker. Jobs never close over a
@@ -119,7 +157,8 @@ function _advance_chains!(run, rng, fit, n, distributed, progress, recorder)
   jobs = distributed || recorder !== nothing ? _checkpoint.(chains) : chains
   if length(chains) == 1 && !distributed
     mc = first(jobs)
-    result = _run_recorded!(run, rng === nothing ? mc.chain_rng : rng, mc, progress, nothing, recorder)
+    stream = rng === nothing ? mc.chain_rng : rng
+    result = _run_recorded!(run,stream,mc,progress,nothing,recorder)
     recorder === nothing && return fit
     _append_chunk!(first(chains),mc)
     return [last(result)]
@@ -175,9 +214,20 @@ function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ,
     throw(ArgumentError("regularization must be finite and nonnegative"))
   n >= 0 || throw(ArgumentError("The number of sweeps must be nonnegative"))
   n == 0 && return mc
+  _check_continuation(mc,mcmc.problem)
   cache = M == ILM ? nothing : TransmissionRateCache(individuals(mcmc.population))
   work = LikelihoodWorkspace(S, individuals(mcmc.population), M)
   schedule = _course_schedule(mcmc, mc, extra_moves, target)
+  # Checkpoints from earlier versions can store a covariance that moved
+  # all coordinates, even when some of their priors were point masses.
+  if adapt_cov > 0
+    if risk_update === nothing
+      mc.tuning.adapted_Σrp = _compatible_covariance(mc.adapted_Σrp,initial[1])
+    end
+    if mc.Σsm !== nothing
+      mc.tuning.adapted_Σsm = _compatible_covariance(mc.adapted_Σsm,initial[2])
+    end
+  end
   weights = M === PhyloILM ? (target,) : ()
   function transition()
     proposal = _proposal_covariances(mc, initial, adapt_cov)
@@ -191,22 +241,16 @@ function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ,
   return _sweeps!(transition, adapt, mc, n, save_every, adapt_cov, adapt_until, progress, progress_channel)
 end
 
-_model_only(m::MCMC{<:DiseaseStateSequence}) = typeof(m)(m.problem, similar(m.markov_chains, 0))
+_model_only(m::MCMC{<:DiseaseStateSequence}) = _empty_fit(m)
 
 function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true,
-                      distributed::Bool=length(mcmc.markov_chains)>1, _recorder=nothing, kwargs...)
-  model = _model_only(mcmc)
-  options = (; kwargs...)
-  return _advance_chains!(rng, mcmc, n, distributed, progress, _recorder) do stream, mc, show, channel, monitor
-    _run_chain!(stream, mc, model, n, initial, σ;
-                progress=show, progress_channel=channel, monitor=monitor, options...)
-  end
-end
-
-function _initial_covariances(m, risk_update=nothing)
-  # A custom kernel need not have a Gaussian proposal or a prior with a known variance.
-  risk = risk_update === nothing ? _initial_Σrp(m) : zeros(0, 0)
-  return m.substitution_model === nothing ? (risk,) : (risk, _initial_Σsm(m))
+                      distributed::Bool=length(mcmc.markov_chains)>1, _recorder=nothing,
+                      save_every::Integer=1, adapt_cov::Int=100, adapt_until::Int=typemax(Int),
+                      regularization::Real=1.e-6, kwargs...)
+  sweep = _case_schedule(σ,initial,false;kwargs...)
+  return _run_scheduled!(rng,mcmc,n,sweep;progress=progress,distributed=distributed,
+                         _recorder=_recorder,save_every=save_every,adapt_cov=adapt_cov,
+                         adapt_until=adapt_until,regularization=regularization)
 end
 
 """
@@ -220,6 +264,10 @@ The standard deviation `σ` applies to event
 times. Pass a risk covariance (and a substitution covariance for PhyloILM)
 before `σ` to choose the initial parameter proposals. For SIR TN-ILMs,
 pass [`SIRTimeGibbs`](@ref) in place of `σ` to update dates conditionally.
+Keep singleton discrete priors at their fixed values with zero covariance
+rows and columns. Gaussian proposals need positive variance for every
+varying coordinate. For discrete risks with more than one possible value,
+use `risk_update`.
 
 For distinct dates with finite report bounds, `extra_moves` runs a tuple
 of graph date and transmission moves after the standard one-pass transition,
@@ -258,30 +306,30 @@ continues. `regularization` adds a fraction of the initial covariance to the
 scaled empirical covariance. `adapt_cov=0` uses the supplied or default fixed
 proposal throughout the call.
 
-For serial continuation, keep the same advancing RNG. With multiple chains
-the first call seeds a separate stream for each chain and later calls resume
-those streams. The default distributes multiple one-pass chains to Julia
+Each chain has a private stream from initialization. A supplied RNG
+overrides it for one serial chain. In that case keep using the same
+advancing RNG for continuation. The default distributes multiple one-pass chains to Julia
 workers. Set `distributed=false` to run them in order on this process.
 Use the same settings on both sides of a restart.
 """
-function iterate!(rng::AbstractRNG, mcmc::MCMC, n::Int, σ::Union{Float64,SIRTimeGibbs};
+function iterate!(rng::Union{Nothing,AbstractRNG}, mcmc::MCMC, n::Int, σ::Union{Float64,SIRTimeGibbs};
                   risk_update=nothing, kwargs...)
-  return _run_chains!(rng, mcmc, n, _initial_covariances(mcmc, risk_update), σ;
+  return _run_chains!(rng, mcmc, n, (), σ;
                       risk_update=risk_update, kwargs...)
 end
 
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
                   n::Int, σ::Union{Float64,SIRTimeGibbs}; risk_update=nothing, kwargs...) where {S,M}
-  return _run_chain!(rng, mc, mcmc, n, _initial_covariances(mcmc, risk_update), σ;
+  return _run_chain!(rng, mc, mcmc, n, _case_matrices(mcmc, (), risk_update), σ;
                      risk_update=risk_update, kwargs...)
 end
 
-function iterate!(rng::AbstractRNG, mcmc::MCMC{S,M}, n::Int, Σrp::Matrix{Float64},
+function iterate!(rng::Union{Nothing,AbstractRNG}, mcmc::MCMC{S,M}, n::Int, Σrp::Matrix{Float64},
                   σ::Union{Float64,SIRTimeGibbs}; kwargs...) where {S,M <: _NonSequenceILM}
   return _run_chains!(rng, mcmc, n, (Σrp,), σ; kwargs...)
 end
 
-function iterate!(rng::AbstractRNG, mcmc::MCMC{S,M}, n::Int,
+function iterate!(rng::Union{Nothing,AbstractRNG}, mcmc::MCMC{S,M}, n::Int,
                   Σrp::Matrix{Float64}, Σsm::Matrix{Float64}, σ::Float64;
                   condition_on_network::Bool=false, kwargs...) where {S,M <: PhyloILM}
   return _run_chains!(rng, mcmc, n, (Σrp, Σsm), σ; kwargs...)
@@ -289,15 +337,23 @@ end
 
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
                   n::Int, Σrp::Matrix{Float64}, σ::Union{Float64,SIRTimeGibbs},
-                  channel::Union{Nothing,RemoteChannel}=nothing; kwargs...) where {S,M <: _NonSequenceILM}
-  return _run_chain!(rng, mc, mcmc, n, (Σrp,), σ; progress_channel=channel, kwargs...)
+                  channel::Union{Nothing,RemoteChannel}=nothing; risk_update=nothing,
+                  kwargs...) where {S,M <: _NonSequenceILM}
+  initial = _case_matrices(mcmc,(Σrp,),risk_update)
+  return _run_chain!(rng, mc, mcmc, n, initial, σ;
+                     progress_channel=channel,risk_update=risk_update,kwargs...)
 end
 
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
                   n::Int, Σrp::Matrix{Float64}, Σsm::Matrix{Float64}, σ::Float64,
-                  channel::Union{Nothing,RemoteChannel}=nothing; kwargs...) where {S,M <: PhyloILM}
-  return _run_chain!(rng, mc, mcmc, n, (Σrp, Σsm), σ; progress_channel=channel, kwargs...)
+                  channel::Union{Nothing,RemoteChannel}=nothing; risk_update=nothing,
+                  kwargs...) where {S,M <: PhyloILM}
+  initial = _case_matrices(mcmc,(Σrp,Σsm),risk_update)
+  return _run_chain!(rng, mc, mcmc, n, initial, σ;
+                     progress_channel=channel,risk_update=risk_update,kwargs...)
 end
 
-iterate!(mc::Union{MCMC, MarkovChain}, args...; kwargs...) =
-  iterate!(_default_rng(), mc, args...; kwargs...)
+iterate!(fit::MCMC{<:DiseaseStateSequence}, args...; kwargs...) =
+  iterate!(nothing, fit, args...; kwargs...)
+iterate!(mc::MarkovChain, args...; kwargs...) =
+  iterate!(mc.chain_rng === nothing ? _default_rng() : mc.chain_rng, mc, args...; kwargs...)

@@ -110,11 +110,13 @@ function uniform_time_chain(phylo; coupled=false, draws=6000)
     mcmc = MCMC(obs, extents, pop, rf, priors, JC69abs, UnivariateDistribution[Uniform(0.01, 0.1)])
     tree, nodes = generate(Tree, events, obs, network)
     log_posterior = Pathogen.PhyloModels.loglikelihood(tree, sm, Dict(nodes[1] => obs.seq[1])) + log(1/0.09)
-    chain = Pathogen.MarkovChain{SI, PhyloILM}(events, network, rp, sm, log_posterior)
+    state = EpidemicState(events,network,(risk=rp,substitution=sm))
+    chain = MarkovChain(StableRNG(27),mcmc,state)
+    @test chain.log_base_posterior ≈ log_posterior
   else
     obs = EventObservations{SI}([1.0])
     mcmc = MCMC(obs, extents, pop, rf, priors)
-    chain = Pathogen.MarkovChain{SI, TNILM}(events, network, rp, 0.0)
+    chain = MarkovChain(StableRNG(27),mcmc,EpidemicState(events,network,(risk=rp,)))
   end
   rng = MersenneTwister(28)
   cache, work = Pathogen.TransmissionRateCache(1), Pathogen.LikelihoodWorkspace(SI, 1)

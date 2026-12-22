@@ -73,18 +73,6 @@ function _systematic_indices(rng,weights,n)
   return ids
 end
 
-function _particle_chain(fit::MCMC{DiseaseGraph}, d)
-  return _chain(DiseaseGraph,PhyloILM,d,nothing,_ParameterBlocks(); save_initial=false)
-end
-
-function _particle_chain(fit::MCMC{S}, d) where S<:DiseaseStateSequence
-  h, p = d.history, d.parameters
-  terms = zeros(length(h.initial))
-  _source_score(_draw_model(fit,h,p),h,p,d.sources,terms)
-  return _chain(S,PhyloILM,d,nothing,_course_tuning(terms,p.substitution,false);
-                save_initial=false)
-end
-
 # MCMC rejuvenation starts from each current particle with fresh
 # scratch and fixed proposals. Keep the weight attached to that
 # particle. Do not apply a second correction for the changed history.
@@ -94,7 +82,7 @@ function _rejuvenate!(rng,fit,particles,schedule,power,sweeps)
   target = GeneticTarget(power)
   for i in eachindex(particles)
     old = particles[i]
-    mc = _particle_chain(fit,old)
+    mc = _scored_chain(fit,old,nothing; save_initial=false)
     _powered_block!(rng,mc,schedule,target,sweeps,0)
     isfinite(sum(mc.current.score)) || error("A rejuvenation move returned an unsupported particle")
     changed += _state_changed(old,mc.current)
@@ -103,23 +91,13 @@ function _rejuvenate!(rng,fit,particles,schedule,power,sweeps)
   return changed
 end
 
-function _check_source_block(block, fit; sampling=false)
-  block === nothing || (block isa ResampleSources && block.children !== nothing) ||
-    throw(ArgumentError("Choose a named acquisition, a group or :all in source_block=ResampleSources(...)"))
-  if block !== nothing
-    iszero(block.proposals) || (sampling && length(block.children) == 2) ||
-      throw(ArgumentError("Only a pair in annealed_smc can use source proposals. For an exact sum use proposals=0."))
-    _check_source_indices(block,length(_roster(fit)))
-  end
-end
-
 # Hold each particle's dates, parameters and other parents fixed.
 # The incremental weight is a ratio of two sums over assignments.
 # The power-zero sum includes only genealogies with positive likelihood.
 function _particle_tables(block, fit, particles, rng=nothing)
   rows = Union{Nothing,_SourceTable}[]
   for d in particles
-    model = _draw_model(fit,d.history,d.parameters)
+    model = _draw_model(fit, d.history)
     push!(rows,_source_table(block,model,d; rng=rng))
   end
   return rows
@@ -156,7 +134,7 @@ function _restore_blocks!(rng,fit,particles,tables,indices,power)
     block = tables[indices[i]]
     block === nothing && continue
     d = particles[i]
-    model = _draw_model(fit,d.history,d.parameters)
+    model = _draw_model(fit, d.history)
     particles[i] = _draw_assignment(rng,block,d,model,power)
   end
 end
@@ -259,7 +237,7 @@ end
 Random.rand(result::ParticleFit) = rand(_default_rng(),result)
 
 """
-    annealed_smc([rng,] fit, [plan]; particles=128, sweeps=1, powers=nothing,
+    annealed_smc([rng,] fit, [plan or schedule]; particles=128, sweeps=1, powers=nothing,
                  conditional_ess=0.8, resample_threshold=0.5, max_stages=128,
                  history=nothing, proposal=nothing, source_mix=0.0, source_block=nothing)
 
@@ -335,7 +313,7 @@ function annealed_smc(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampl
               resample_threshold=Float64(resample_threshold))
   reference = _particle_template(fit,history)
   model, private = _private_plan(fit,plan)
-  schedule = _powered_schedule(model,private)
+  schedule = settings.sweeps == 0 ? nothing : _powered_schedule(model,private)
   initial = _initial_particles(rng,model,reference,proposal,Float64(source_mix),settings.particles,source_block)
   result = _anneal(rng,model,schedule,initial...,settings)
   return ParticleFit(model,private,settings.particles,result...)
@@ -343,6 +321,10 @@ end
 
 annealed_smc(fit::MCMC, plan::SamplingPlan=sampling_plan(fit); kwargs...) =
   annealed_smc(_default_rng(),fit,plan;kwargs...)
+
+annealed_smc(rng::AbstractRNG,fit::MCMC,s::Schedule;kwargs...) =
+  annealed_smc(rng,fit,sampling_plan(fit,s);kwargs...)
+annealed_smc(fit::MCMC,s::Schedule;kwargs...) = annealed_smc(_default_rng(),fit,s;kwargs...)
 
 """
     particle_estimate(f, result::ParticleFit; source_block=nothing)
@@ -363,16 +345,20 @@ This summary needs an exact group (`proposals=0`), even when the fit
 used sampled pairs during weighting.
 """
 function particle_estimate(f, result::ParticleFit; source_block=nothing)
-  source_block === nothing && return _particle_average([f(d) for d in result.draws], result)
+  weighted = zip(result.draws,result.logweights)
+  if source_block === nothing
+    return _particle_average([w == -Inf ? missing : f(d) for (d,w) in weighted],result)
+  end
   _check_source_block(source_block,result.fit)
-  answers = [_source_average(f,result.fit,d,source_block) for d in result.draws]
+  answers = [w == -Inf ? (missing,-Inf) : _source_average(f,result.fit,d,source_block)
+             for (d,w) in weighted]
   return _particle_average(first.(answers),result,last.(answers) .+ result.logweights)
 end
 
 # Pool conditional mass within the particle before measuring its
 # contribution to ESS. Alternative assignments are not new particles.
 function _source_average(f,fit,d,block)
-  m = _draw_model(fit,d.history,d.parameters)
+  m = _draw_model(fit, d.history)
   table = _source_table(block,m,d)
   table === nothing && return (f(d),0.)
   logs = [_row_logweight(table,1.,i) for i in eachindex(table.logprob)]
@@ -413,28 +399,4 @@ function _particle_average(values,result,logs=result.logweights)
   end
   return (estimate=mean, occurrence=exp(logmass), log_occurrence=logmass, used=used,
           effective_particles=particles, effective_lineages=families)
-end
-
-"""
-    posterior_estimates(result::ParticleFit, [plan=result.plan])
-
-Use the stored questions or create a new plan with
-`sampling_plan(result.fit, questions...)`. A one-pass result has a
-private copy of the model settings. Source,
-date and order estimates condition on the required episodes existing.
-See [`particle_estimate`](@ref) for arbitrary functions of a history.
-"""
-function posterior_estimates(result::ParticleFit, plan::SamplingPlan=result.plan)
-  _check_plan(result.fit,plan)
-  isempty(plan.questions) && throw(ArgumentError("Include questions in your sampling plan"))
-  reader = _answer_reader(result.fit,plan.questions,plan.estimators)
-  answers = [copy(reader(d)) for d in result.draws]
-  rows = DataFrame(question=String[],estimator=Symbol[],estimate=Union{Missing,Float64}[],
-                   occurrence=Float64[],log_occurrence=Float64[],used=Int[],
-                   effective_particles=Float64[],effective_lineages=Float64[])
-  for j in eachindex(plan.questions)
-    stats = _particle_average([a[j] for a in answers], result)
-    push!(rows,(_question_label(plan.questions[j]),plan.estimators[j],values(stats)...))
-  end
-  return rows
 end

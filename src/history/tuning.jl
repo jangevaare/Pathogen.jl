@@ -65,7 +65,7 @@ end
 _pilot_steps(problem::InferenceProblem,plan) = plan.moves
 
 function _pilot_steps(fit::MCMC,plan)
-  return (_initial_covariances(fit,plan.options.risk_update)...,first(plan.moves))
+  return _schedule_arguments(_ready_schedule(fit,plan.schedule))
 end
 
 function _freeze_steps(fit::MCMC,plan,steps,chains)
@@ -75,17 +75,12 @@ function _freeze_steps(fit::MCMC,plan,steps,chains)
   return (pooled...,last(steps))
 end
 
-function _pilot_sweep!(rng,mc,problem::InferenceProblem,n,plan,moves,adapt,monitor)
+function _pilot_sweep!(rng,mc,model,n,plan,moves,adapt,monitor)
   interval = adapt ? max(1,div(n,3)) : 0
-  return _history_sweeps!(rng,mc,problem,n,moves,0,interval,adapt ? n : 0,
-                          1.e-6,false,nothing,monitor,plan.strategy !== :manual,plan.path_attempts)
-end
-
-function _pilot_sweep!(rng,mc,fit::MCMC,n,plan,moves,adapt,monitor)
-  interval = adapt ? max(1,div(n,3)) : 0
-  return _run_chain!(rng,mc,fit,n,Base.front(moves),last(moves); save_every=0,
-                     adapt_cov=interval,adapt_until=adapt ? n : 0,progress=false,
-                     monitor=monitor,plan.options...)
+  schedule = _schedule(plan.problem,moves,plan.options,plan.path_attempts,
+                       plan.schedule.automatic_rates,!adapt)
+  return _run_block!(rng,mc,model,schedule,GeneticTarget(),n,0;
+                     adapt_cov=interval,adapt_until=adapt ? n : 0,monitor=monitor)
 end
 
 function _benchmark_plan(fit,plan,seeds,warmup,sweeps)
@@ -216,6 +211,13 @@ function _question_scale(fit::MCMC{DiseaseGraph},q)
   return 1.0
 end
 
+function _course_question_prior(fit,q)
+  p = first(fit.markov_chains).current.parameters
+  j = findfirst(==(q.parameter),_draw_names(fit,p))
+  n = length(fit.risk_priors)
+  return j <= n ? fit.risk_priors[j] : fit.substitution_model_prior[j-n]
+end
+
 function _question_scale(fit::MCMC{S},q) where S<:DiseaseStateSequence
   if q.kind === :date
     bounds = fit.event_extents
@@ -226,22 +228,19 @@ function _question_scale(fit::MCMC{S},q) where S<:DiseaseStateSequence
     return 0 < span < Inf ? span : 1.0
   end
   if q.kind === :parameter
-    p = first(fit.markov_chains).current.parameters
-    j = findfirst(==(q.parameter),_draw_names(fit,p))
-    n = length(fit.risk_priors)
-    prior = j <= n ? fit.risk_priors[j] : fit.substitution_model_prior[j-n]
-    return sqrt(_proposal_variance(prior))
+    prior = _course_question_prior(fit,q)
+    return _point_prior(prior) ? 1.0 : sqrt(_proposal_variance(prior))
   end
   return 1.0
 end
 
 # Use observation bounds alone. A narrow window given the current
 # parents or the other dates can widen in the very next sweep.
-function _acquisition_bounds(p::_CourseProblem,i,ordinal)
-  p.starting_states[i] == State_S || return nothing
-  a, b = _onset_bounds(i,p.event_extents,p.event_observations)
+function _acquisition_bounds(p::_ReportedCases,i,ordinal)
+  p.model.initial[i] == State_S || return nothing
+  a, b = _onset_bounds(i,p.law,p.data)
   isfinite(a) && isfinite(b) || return nothing
-  latent = p.event_extents.exposure
+  latent = p.law.exposure
   return latent === nothing ? (a,b) : (a-latent[2],b-latent[1])
 end
 
@@ -266,12 +265,12 @@ function _fixed_dates(p,q)
   return b !== nothing && (a[2] < b[1] || a[1] >= b[2])
 end
 
-function _known_constant(p::_CourseProblem,q,method)
+function _known_constant(p::_ReportedCases,q,method)
   q.kind in (:date,:order) && return _fixed_dates(p,q)
   q.kind in (:ever,:episodes,:infectious) || return false
   q.time === nothing && return true
   if q.kind === :infectious
-    obs, ext = p.event_observations, p.event_extents
+    obs, ext = p.data, p.law
     if isfinite(obs.infection[q.person])
       a,b = _onset_bounds(q.person,ext,obs)
       a <= q.time < b && return false
@@ -309,18 +308,81 @@ end
 # Dates and attributions condition on an acquisition. A one-pass
 # analysis fixes the cases. In a graph fit we need evidence that each
 # required episode is present, independently of this pilot's draws.
-_known_denominator(::_CourseProblem, q) = true
+_known_denominator(::_ReportedCases, q) = !(q.kind in (:route,:reproduction,:callback))
 function _known_denominator(problem::InferenceProblem, q)
+  q.kind in (:route,:reproduction,:callback) && return false
   q.kind in (:date,:order,:source) || return true
   problem.model.conditioning === :legacy && return true
   fixed(i,n) = !(i in problem.hidden) || _acquisition_required(problem,i,n)
   return fixed(q.person,q.episode) && (q.kind !== :order || fixed(q.other,q.other_episode))
 end
 
+_pilot_reference(fit) = isempty(fit.markov_chains) ? nothing : first(fit.markov_chains).current.history
+
+function _pilot_episode_present(fit::MCMC{DiseaseGraph},reference,i,episode)
+  p = fit.problem
+  episode == 0 && return p.model.initial[i] in p.model.graph.episode_states
+  if reference !== nothing && (p.model.conditioning === :legacy || !(i in p.hidden))
+    return _acquired_event(reference,i,episode) !== nothing
+  end
+  return _acquisition_required(p,i,episode)
+end
+
+function _pilot_episode_present(fit::MCMC{<:DiseaseStateSequence},reference,i,episode)
+  episode == 0 && return fit.model.initial[i] in fit.model.graph.episode_states
+  return episode == 1 && fit.starting_states[i] === State_S && isfinite(fit.event_observations.infection[i])
+end
+
+function _pilot_cohort_present(fit::MCMC{DiseaseGraph},q)
+  p = fit.problem
+  from,to,_ = _cohort_question_limits(fit,q)
+  from_entry = from === nothing || from <= p.model.window[1]
+  fixed_count = p.model.conditioning === :legacy && from_entry && to == p.model.window[2]
+  reference = _pilot_reference(fit)
+  if reference !== nothing
+    for e in acquisitions(reference)
+      if (fixed_count || !(e.individual in p.hidden)) &&
+         (from === nothing || from < e.time) && e.time <= to
+        return true
+      end
+    end
+  end
+  for w in p.constraints
+    transition(p.model.graph,w.transition).acquisition &&
+      (from === nothing || from < w.lower) && w.upper <= to && return true
+  end
+  return from_entry && any(i -> _acquisition_required(p,i,1,to),eachindex(p.model.initial))
+end
+
+function _pilot_cohort_present(fit::MCMC{<:DiseaseStateSequence},q)
+  from,to,_ = _cohort_question_limits(fit,q)
+  for i in eachindex(fit.starting_states)
+    _pilot_episode_present(fit,nothing,i,1) || continue
+    from === nothing && to == Inf && return true
+    bounds = _acquisition_bounds(fit.problem,i,1)
+    bounds === nothing && continue
+    lo,hi = bounds
+    (from === nothing || from < lo) && hi <= to && return true
+  end
+  return false
+end
+
+function _known_denominator(fit::MCMC,q)
+  if q.kind === :route
+    # Date proposals can retime these episodes. Consult a start only
+    # when the path or its acquisitions are fixed by the fit.
+    reference = fit isa MCMC{DiseaseGraph} ? _pilot_reference(fit) : nothing
+    return all(r -> _pilot_episode_present(fit,reference,r...),first(q.detail))
+  elseif q.kind === :reproduction
+    return _pilot_cohort_present(fit,q)
+  end
+  return _known_denominator(fit.problem,q)
+end
+
 # A truly integrated one-person answer can be constant by construction.
 # Do not reward a sampled indicator merely for staying on one side.
 function _known_constant(problem::InferenceProblem,q,method)
-  q.kind === :parameter && return false
+  (q.kind in (:parameter,:callback) || _multi_source_question(q)) && return false
   q.kind in (:date,:order) && _fixed_dates(problem,q) && return true
   q.kind === :ever && _acquisition_required(problem,q.person,1,q.time) && return true
   if q.kind === :source
@@ -333,6 +395,18 @@ function _known_constant(problem::InferenceProblem,q,method)
   return !(q.person in problem.hidden) && !(q.other in problem.hidden)
 end
 
+function _known_constant(fit::MCMC{DiseaseGraph,M},q,method) where M
+  if _multi_source_question(q) && method === :conditional
+    return M !== PhyloILM && isempty(fit.problem.hidden) && isempty(fit.problem.priors)
+  end
+  return _known_constant(fit.problem,q,method)
+end
+
+function _known_constant(fit::MCMC{<:DiseaseStateSequence},q,method)
+  q.kind === :parameter && return _point_prior(_course_question_prior(fit,q))
+  return _known_constant(fit.problem,q,method)
+end
+
 function _pilot_strategies(fit::MCMC{DiseaseGraph},qs,risk_update)
   problem = fit.problem
   isempty(problem.hidden) && return [:fixed]
@@ -343,7 +417,7 @@ function _pilot_strategies(fit::MCMC{DiseaseGraph},qs,risk_update)
     _hidden_pins(problem) || push!(choices,:forward)
     push!(choices,:conditional)
   end
-  if length(problem.hidden) > 1 && any(q -> q.kind in (:order,:source),qs) &&
+  if length(problem.hidden) > 1 && any(_direction_question,qs) &&
      any(t -> t.acquisition,problem.model.graph.transitions)
     push!(choices,:paired)
     _linked_possible(problem.model) && push!(choices,:linked)
@@ -362,7 +436,7 @@ function _pilot_strategies(fit::MCMC{S,M},qs,risk_update) where {S<:DiseaseState
   if M === PhyloILM
     risk_update === nothing && push!(choices,:joint)
   end
-  if any(q -> q.kind in (:order,:source),qs)
+  if any(_direction_question,qs)
     M === PhyloILM && push!(choices,:coupled)
     if _course_pairs(fit)
       M === ILM && push!(choices,:paired)
@@ -375,7 +449,7 @@ end
 
 function _pilot_error(fit,q,method,values,batches,seconds)
   v = _batch_errors(values,batches)
-  if v.occurrence == 1 && !_known_denominator(fit.problem,q)
+  if v.occurrence == 1 && !_known_denominator(fit,q)
     v = merge(v, (occurrence_mcse=missing,))
   end
   flag = if ismissing(v.mean)
@@ -383,12 +457,12 @@ function _pilot_error(fit,q,method,values,batches,seconds)
   elseif v.sparse || ismissing(v.mcse) || ismissing(v.occurrence_mcse)
     :insufficient
   elseif v.flat
-    _known_constant(fit.problem,q,method) ? :fixed : :flat
+    iszero(v.mcse) && _known_constant(fit,q,method) ? :fixed : :flat
   else
     :varying
   end
-  scale = _question_scale(fit,q)
-  err = flag in (:fixed,:varying) ? max(v.mcse/scale,v.occurrence_mcse) : Inf
+  err = flag === :varying ? max(v.mcse/_question_scale(fit,q),v.occurrence_mcse) :
+        flag === :fixed ? v.occurrence_mcse : Inf
   return (method=method,v=v,flag=flag,error=err,seconds=seconds)
 end
 
@@ -504,12 +578,13 @@ function _pilot_agreement!(notes,results,selected,nquestions)
   end
 end
 
-function _pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update,batches,attempts)
+function _pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update,batches,attempts,proposals)
   batches === nothing || throw(ArgumentError("event_batches applies to one-pass date proposals"))
   return sampling_plan(fit,qs...;strategy=s,max_grid=max_grid,risk_update=risk_update,
-                       path_attempts=attempts)
+                       path_attempts=attempts,source_proposals=proposals)
 end
-function _pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid,risk_update,batches,attempts)
+function _pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid,risk_update,batches,attempts,proposals)
+  proposals === nothing || throw(ArgumentError("Use source_proposals with a genetic history model"))
   if s in (:sir,:sir_dates) || (s === :auto && sampling_plan(fit,qs...).strategy === :sir)
     return sampling_plan(fit,qs...;strategy=s,risk_update=risk_update,path_attempts=attempts)
   end
@@ -525,7 +600,7 @@ _untouched(n,sweeps) = n == 1 ? 0.0 : exp(sweeps*log1p(-1.0/n))
 """
     tune_sampler([rng,] fit, questions...; warmup=64, sweeps=128, batches=8,
                  strategies=nothing, max_grid=100000, risk_update=nothing,
-                 event_batches=nothing, path_attempts=nothing)
+                 event_batches=nothing, path_attempts=nothing, source_proposals=nothing)
 
 Compare compatible schedules on disposable copies of the current
 chains. Use several dispersed starts. The caller's chains, stored draws
@@ -559,12 +634,12 @@ measured sweeps. These figures exclude warmup. Inspect `result.comparisons`,
 requires the conditioning episode in at least two batches per chain.
 A flat chain or absent episode can prevent a ranking. Matching batch
 means for a varying answer or occurrence indicator also leave its error
-unresolved (`:insufficient`). If a date, source or order is present in
-every pilot draw, its occurrence error remains unresolved unless the
-case set, event constraints or an unambiguous visit guarantee occurrence.
-Dates or orders fixed by observation bounds
-are constants. If no comparison is conclusive, the first compatible choice
-is kept with a warning.
+unresolved (`:insufficient`). A conditional question can remain unresolved
+even if every pilot draw has a defined answer. Its episode occurrences or
+nonempty cohort need to follow from fixed paths or evidence for an
+occurrence error of zero. Dates or orders fixed by observation bounds and
+parameters with point priors can be identified as constants. If no
+comparison is conclusive, the first compatible choice is kept with a warning.
 
 A ranking compares estimated precision per second. Inspect `result.plan.notes`
 for disagreement with another candidate. A gap larger than three times
@@ -576,7 +651,7 @@ the same possibilities. Check mixing again on independent production draws.
 function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
                       warmup::Integer=64,sweeps::Integer=128,batches::Integer=8,
                       strategies=nothing,max_grid::Integer=100000,risk_update=nothing,
-                      event_batches=nothing,path_attempts=nothing)
+                      event_batches=nothing,path_attempts=nothing,source_proposals=nothing)
   isempty(qs) && throw(ArgumentError("Select quantities to monitor"))
   chains = length(fit.markov_chains)
   chains > 0 || throw(ArgumentError("Start the fit before comparing samplers"))
@@ -589,7 +664,7 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
   isempty(counts) && throw(ArgumentError("Choose at least one path attempt count"))
   for name in options, attempts in counts
     plan = try
-      _pilot_candidate(fit,qs,name,max_grid,risk_update,event_batches,attempts)
+      _pilot_candidate(fit,qs,name,max_grid,risk_update,event_batches,attempts,source_proposals)
     catch err
       _grid_capacity_error(err) || rethrow()
       push!(skipped,(name,_path_attempts(fit.problem,attempts),err.msg))

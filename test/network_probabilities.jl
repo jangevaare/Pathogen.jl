@@ -146,23 +146,20 @@ end
 
 @testset "Parameter moves retain probabilities of fixed parents" begin
   mcmc, _ = joint_network_fixture(true)
-  mcmc.transmission_network_prior = nothing
   # Only source 2's infectivity varies. Parent 3 stays source 1, so its
   # epidemic hazard (2+4θ) cancels its source probability 2/(2+4θ).
-  mcmc.risk_functions = RiskFunctions{SI}((p, pop, i) -> 0.0, perf_one,
+  rf = RiskFunctions{SI}((p, pop, i) -> 0.0, perf_one,
     (p, pop, i, j) -> pop.distances[j, i] * (j == 2 ? p[1] : 1.0), perf_one)
-  mcmc.risk_priors = RiskPriors{SI}(UnivariateDistribution[], UnivariateDistribution[],
+  priors = RiskPriors{SI}(UnivariateDistribution[], UnivariateDistribution[],
     UnivariateDistribution[Uniform(0.1, 4.0)], UnivariateDistribution[])
+  mcmc = MCMC(mcmc; risk_functions=rf, risk_priors=priors, tnprior=nothing)
   rp = RiskParameters{SI}(Float64[], Float64[], [0.5], Float64[])
   events = Events{SI}([-Inf, 0.25, 0.75])
   network = TransmissionNetwork(mcmc.starting_states)
   Pathogen.update!(network, EndogenousTransmission(2, 1))
   Pathogen.update!(network, EndogenousTransmission(3, 1))
   sm = JC69(0.05)
-  base = Pathogen.loglikelihood(rp, mcmc.risk_functions, events, mcmc.population,
-                                mcmc.starting_states)[1] +
-         Pathogen.logprior(rp, mcmc.risk_priors) + Pathogen.logprior(sm, mcmc.substitution_model_prior)
-  mc = Pathogen.MarkovChain{SI, PhyloILM}(events, network, rp, sm, base)
+  mc = MarkovChain(StableRNG(917),mcmc,EpidemicState(events,network,(risk=rp,substitution=sm)))
   # The sampling check needs the same random stream across Julia versions.
   rng = StableRNG(918)
   cache, work = Pathogen.TransmissionRateCache(3), Pathogen.LikelihoodWorkspace(SI, 3)
@@ -179,19 +176,20 @@ end
 
 @testset "Network support during initialization" begin
   mcmc, _ = joint_network_fixture(false)
-  mcmc.transmission_network_prior = TNDistribution(zeros(3), zeros(3, 3))
+  mcmc = MCMC(mcmc; tnprior=TNDistribution(zeros(3), zeros(3, 3)))
   @test Pathogen._initialization_attempt(MersenneTwister(3), mcmc, -Inf) === nothing
 end
 
 @testset "Split phylogenetic parameter decisions" begin
   mcmc, _ = joint_network_fixture(true)
-  mcmc.event_observations = EventObservations{SI}([-Inf, 1.0, 1.0],
+  obs = EventObservations{SI}([-Inf, 1.0, 1.0],
     RNASeq.(["AGGA", "ACUA", "CCUA"]))
-  mcmc.risk_functions = RiskFunctions{SI}((p, pop, i) -> 0.0, perf_one,
+  rf = RiskFunctions{SI}((p, pop, i) -> 0.0, perf_one,
     (p, pop, i, j) -> pop.distances[j, i] * (j == 2 ? p[1] : 1.0), perf_one)
-  mcmc.risk_priors = RiskPriors{SI}(UnivariateDistribution[], UnivariateDistribution[],
+  priors = RiskPriors{SI}(UnivariateDistribution[], UnivariateDistribution[],
     UnivariateDistribution[truncated(Normal(1.0, 0.4), 0.1, 4.0)], UnivariateDistribution[])
-  mcmc.substitution_model_prior = UnivariateDistribution[Beta(2, 8)]
+  mcmc = MCMC(mcmc; event_observations=obs, risk_functions=rf, risk_priors=priors,
+              substitution_model_prior=UnivariateDistribution[Beta(2, 8)])
   initial = Pathogen._initialization_attempt(StableRNG(918), mcmc, -Inf)
   @test initial !== nothing
   rejected = fill(1e100, 1, 1)

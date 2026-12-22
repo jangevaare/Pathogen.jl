@@ -1,16 +1,4 @@
 """
-    ResamplePath()
-
-Uniformly select one of the fixed `hidden` roster indices. Simulate its
-entire path with all other paths held fixed. Metropolis correction uses
-both proposal densities and the change in every person's risk. This can
-change the number of events, including to or from zero. A forward draw
-cannot move a path with exact date constraints. Use [`ConditionalPath`](@ref)
-for those people.
-"""
-struct ResamplePath end
-
-"""
     UpdateParameters([update]; block=nothing, covariance=nothing)
 
 Update the uncertain parameters in `block`, a tuple of prior names.
@@ -123,7 +111,8 @@ A missing acquisition or exceeding the limit on an exact group
 leaves the state unchanged. Keep regular updates for the rest of
 the roster and for histories where the group update cannot run.
 The limit never removes a positive rate. A group can also be used
-as the `source_block` in [`annealed_smc`](@ref).
+as the `source_block` in [`annealed_smc`](@ref). Exact blocks work
+inside [`ConditionalPath`](@ref) and [`ResamplePath`](@ref) as well.
 """
 struct ResampleSources
   children::Union{Nothing,Tuple{Vararg{Tuple{Int,Int}}}}
@@ -179,6 +168,31 @@ function _move_name(move::ResampleSources)
 end
 
 """
+    ResamplePath(; source_block=nothing)
+
+Uniformly select one of the fixed `hidden` roster indices. Simulate its
+entire path with all other paths held fixed. Metropolis correction uses
+both proposal densities and the change in every person's risk. This can
+change the number of events, including to or from zero. A forward draw
+cannot move a path with exact date constraints. Use [`ConditionalPath`](@ref)
+for those people.
+
+In a PhyloILM, use `source_block=ResampleSources((i,j))` to integrate
+selected parents during this update. See [`ConditionalPath`](@ref).
+"""
+struct ResamplePath
+  source_block::Union{Nothing,ResampleSources}
+  ResamplePath(; source_block=nothing) = new(_selected_block(source_block))
+end
+
+function _path_name(move)
+  label = string(nameof(typeof(move)))
+  group = move.source_block
+  return group === nothing ? label : label * "(source_block=" * _move_name(group) * ")"
+end
+_move_name(move::ResamplePath) = _path_name(move)
+
+"""
     WithSources(move)
 
 Temporarily draw sources for a decomposable conventional ILM, apply a
@@ -190,9 +204,9 @@ end
 
 # An outcome describes the requested step, separately from a subsequent
 # conditional redraw of links. A Gibbs step can draw the current state.
-function _outcome(work, state, outcome)
+function _outcome(work, state, outcome; commit=outcome === :accepted)
   work.outcome = outcome
-  _finish_genetic_proposal!(work.genetics, outcome === :accepted)
+  _finish_genetic_proposal!(work.genetics, commit)
   return state
 end
 _accepted(work, state) = _outcome(work, state, :accepted)
@@ -206,79 +220,66 @@ _move_kind(::ResampleSources, problem) = :gibbs
 _move_kind(move::WithSources, problem) = _move_kind(move.move, problem)
 _move_kind(move::UpdateParameters, problem) = move.update === nothing ? :mh : :callback
 
-function _propose_edit(work, problem, draw, h)
-  _allowed_path(problem, h) || return nothing
-  if problem.model.conditioning === :legacy
-    _same_marks(draw.history, h) || return nothing
-  end
-  change = _edit_score!(work, problem, draw, h)
-  change === nothing && return nothing
-  _supported(problem, h, draw.parameters, change.score) || return nothing
-  return change
-end
-
-# Check every component of an edit with specified parents. A proposal
-# never mutates the current state or installs its scratch data on rejection.
-function _joint_edit(work, problem, draw, h, links)
-  change = _propose_edit(work, problem, draw, h)
-  change === nothing && return nothing
-  p = draw.parameters
-  m = problem.model
-  joint = _joint_score(m, h, p, links, change.score, _genetic_cache(work, m, draw))
-  isfinite(sum(joint)) || return nothing
-  ratio = _target_difference(problem, joint, draw.score; epidemic=change.epidemic,
-                             observation=change.observation)
-  return HistoryDraw(h, p, links, joint), ratio
-end
-
-function _rescore(work, problem, draw, h, links=draw.sources)
-  result = _joint_edit(work, problem, draw, h, links)
-  return result === nothing ? nothing : first(result)
-end
-
-function _accept_edit(rng, work, problem, draw, h, links, logcorrection)
-  result = _joint_edit(work, problem, draw, h, links)
+function _accept_edit(rng, work, problem, draw, edit, logcorrection)
+  result = _joint_edit(work, problem, draw, edit)
   result === nothing && return _infeasible(work, draw)
   proposed, ratio = result
   log(rand(rng)) < ratio + logcorrection || return _rejected(work, draw)
   return _accepted(work, proposed)
 end
 
-# In a marginal update, the conditional distribution of TN links is
-# restored on *both* branches. Genetic evidence prohibits this redraw.
-function _restore(rng, m, draw)
-  return m isa EpidemicModel{TNILM} ?
-    _complete(rng, m, draw.history, draw.parameters, draw.score) : draw
+function _accept_edit(rng, work, problem, draw, h, links, logcorrection)
+  state = h === nothing ? nothing : EpidemicState(h, links, draw.parameters)
+  return _accept_edit(rng, work, problem, draw, state, logcorrection)
 end
 
-# The path proposal sees no links. With genetic data it proposes all
-# assignments from the normalized epidemic weights in each direction.
-# Exactly those joint source terms cancel. The genetic likelihood remains.
-function _path_accept(rng, work, problem, draw, proposed, logcorrection; conditional=false)
-  m, p, old = problem.model, draw.parameters, draw.score
-  change = _propose_edit(work, problem, draw, proposed)
-  change === nothing && return _infeasible(work, _restore(rng, m, draw))
-  score = change.score
-  correction = logcorrection isa Real ? logcorrection : logcorrection()
-  isfinite(correction) || return _infeasible(work, _restore(rng, m, draw))
-  if m isa EpidemicModel{PhyloILM}
-    candidate = _complete(rng, m, proposed, p, score, _genetic_cache(work, m, draw))
-    isfinite(sum(candidate.score)) || return _infeasible(work, draw)
-    score = candidate.score
+# A forward path already includes every focal jump and waiting time.
+# Only the effects on the other people survive in this epidemic ratio.
+# For extreme rates, subtract before rounding either log density.
+function _forward_difference(work,m,h,proposed,p,i,epidemic)
+  length(m.initial) == 1 && return 0.0
+  reverse = _path_logdensity!(work,m,h,p,i)
+  forward = _path_logdensity!(work,m,proposed,p,i)
+  if _wide_replay(reverse) || _wide_replay(forward)
+    others(path) = _path_logdensity!(work,m,path,p;accumulator=_ExactRate) -
+                   _path_logdensity!(work,m,path,p,i;accumulator=_ExactRate)
+    return Float64(others(proposed) - others(h))
+  end
+  return epidemic + (reverse - forward)
+end
+
+# The proposal sees no links. For a genetic fit, propose assignments
+# from their epidemic weights or integrate the selected assignments.
+function _path_accept(rng, work, problem, draw, proposed, correction::Real;
+                      conditional=false, forward_person=0, source_block=nothing)
+  m, p = problem.model, draw.parameters
+  change = isfinite(correction) ? _propose_edit(work, problem, draw, proposed) : nothing
+  if change === nothing
+    source_block === nothing || return _integrated_path(rng,work,problem,draw,nothing,0.,source_block)
+    return _infeasible(work, _after_collapse(rng, m, draw))
   end
   # Uniformization is reversible for the epidemic and visit factors.
   # Cancel its epidemic ratio exactly, including in a genetic fit.
   if conditional
     ratio = _observation_difference(problem, draw.history, p, proposed, p; skip_visits=true)
   else
-    ratio = change.epidemic + correction + change.observation
+    epidemic = forward_person == 0 ? change.epidemic :
+      _forward_difference(work,m,draw.history,proposed,p,forward_person,change.epidemic)
+    ratio = epidemic + correction + change.observation
   end
-  ratio += _genetic_difference(problem, score.genetic, old.genetic)
+  if m isa EpidemicModel{PhyloILM}
+    candidate = _propose_sources(rng, m, proposed, p, change.score, _genetic_cache(work, m, draw))
+    if source_block !== nothing
+      return _integrated_path(rng,work,problem,draw,candidate,ratio,source_block)
+    end
+    isfinite(sum(candidate.score)) || return _infeasible(work, draw)
+    ratio += _genetic_difference(problem, candidate.score.genetic, draw.score.genetic)
+    return log(rand(rng)) < ratio ? _accepted(work, candidate) : _rejected(work, draw)
+  end
   if log(rand(rng)) < ratio
-    state = m isa EpidemicModel{PhyloILM} ? candidate : _complete(rng, m, proposed, p, score)
-    return _accepted(work, state)
+    return _accepted(work, _restore_sources(rng, m, proposed, p, change.score))
   end
-  return _rejected(work, _restore(rng, m, draw))
+  return _rejected(work, _after_collapse(rng, m, draw))
 end
 
 """
@@ -289,53 +290,41 @@ built-in moves. Treat problem and draw as read-only. Workspace contents
 may be overwritten and are never part of the accepted state. Return a
 supported state with a fresh score and, in a TN-ILM, all source links.
 Preserve fixed paths and any explicit jump bound on hidden paths.
+If the move can change how many events person `i` has, define
+`Pathogen.updates_path(move::MyMove, i, pinned)` for [`infer`](@ref).
+Return true with `pinned=true` only if the move preserves exact dates.
+The default is false. Supply [`supports_tempering`](@ref) separately
+for moves valid across sequence powers.
 [`move_diagnostics`](@ref) reports extensions as callbacks, counting
 attempts and actual changes without inferring a Metropolis acceptance rate.
 """
-function apply_move(rng, ::ResamplePath, problem, draw, work)
+function apply_move(rng, move::ResamplePath, problem, draw, work)
   problem.model.conditioning === :fixed ||
     throw(ArgumentError("ResamplePath requires fixed follow-up"))
   m, h, p = problem.model, draw.history, draw.parameters
-  isempty(problem.hidden) && return _infeasible(work, _restore(rng, m, draw))
+  block = _path_source_block(m, move.source_block)
+  isempty(problem.hidden) && return _path_accept(rng, work, problem, draw, nothing, 0.; source_block=block)
   i = rand(rng, problem.hidden)
   proposed = _propagate(rng, work, m, p, problem.nmax, i, h; fitting=true)
   # The fixed person-selection probability cancels. Jump times are
   # already ordered and marks discrete, so no Jacobian is needed.
-  function correction()
-    forward = _path_logdensity!(work, m, proposed, p, i)
-    reverse = _path_logdensity!(work, m, h, p, i)
-    return reverse - forward
-  end
-  return _path_accept(rng, work, problem, draw, proposed, correction)
+  return _path_accept(rng, work, problem, draw, proposed, 0.; forward_person=i, source_block=block)
 end
 
-function _parameter_score(work, problem, draw, q)
-  h = draw.history
-  score = _reuse_candidate(work, problem, draw, q)
-  score === nothing && return nothing
-  if problem.model isa EpidemicModel{PhyloILM}
-    m = problem.model
-    score = _joint_score(m, h, q, draw.sources, score, _genetic_cache(work, m, draw))
-    isfinite(sum(score)) || return nothing
-  end
-  return score
-end
-
-function _parameter_state(rng, problem, draw, q, score)
-  if problem.model isa EpidemicModel{PhyloILM}
-    return HistoryDraw(draw.history, q, draw.sources, score)
-  end
-  return _complete(rng, problem.model, draw.history, q, score)
+function _parameter_state(rng,problem,draw,q,score,links)
+  links === nothing && return _restore_sources(rng,problem.model,draw.history,q,score)
+  return HistoryDraw(draw.history,q,links,score)
 end
 
 function apply_move(rng, move::UpdateParameters, problem, draw, work)
   priors = _block_priors(move, problem.priors)
   isempty(priors) && return _infeasible(work, draw)
   m, p = problem.model, draw.parameters
+  links = m isa EpidemicModel{PhyloILM} ? draw.sources : nothing
   function evaluate(x)
     x isa AbstractVector{<:Real} || throw(ArgumentError("Expected a numeric parameter vector"))
     q = _parameters_from_vector(p, priors, x)
-    return q, _parameter_score(work, problem, draw, q)
+    return q, _propose_edit(work,problem,draw,draw.history,q,links)
   end
 
   if move.update === nothing
@@ -345,39 +334,32 @@ function apply_move(rng, move::UpdateParameters, problem, draw, work)
       Σ = _block_covariance(move, priors)
       x = _parameter_vector(p, priors) + cholesky(Σ).L * randn(rng, length(priors))
     end
-    q, score = evaluate(x)
-    score === nothing && return _infeasible(work, _restore(rng, m, draw))
+    q, change = evaluate(x)
+    change === nothing && return _infeasible(work, _after_collapse(rng, m, draw))
     # Independent prior draws cancel the changed prior terms. A symmetric
     # random walk leaves them in the target. With sequence evidence the
     # parents stay fixed and their probabilities can change with q.
-    old = draw.score
-    ratio = _epidemic_difference(work, m, draw.history, p, old.epidemic,
-                                 draw.history, q, score.epidemic)
-    ratio += _observation_change(problem, draw, draw.history, q, score.observation)
-    move.covariance === nothing || (ratio += score.prior - old.prior)
-    if m isa EpidemicModel{PhyloILM}
-      ratio += (score.source - old.source) + _genetic_difference(problem, score.genetic, old.genetic)
-    end
-    log(rand(rng)) < ratio || return _rejected(work, _restore(rng, m, draw))
+    ratio = _target_difference(problem,change,draw.score;include_prior=move.covariance !== nothing,
+                               include_sources=links !== nothing)
+    log(rand(rng)) < ratio || return _rejected(work, _after_collapse(rng, m, draw))
   else
     function target(x)
-      q, score = evaluate(x)
-      score === nothing && return -Inf
+      q, change = evaluate(x)
+      change === nothing && return -Inf
+      score = change.score
       (_wide_replay(draw.score.epidemic) || _wide_replay(draw.score.observation)) ||
         return logtarget(problem, score)
       # Subtract a fixed reference throughout the callback, including
       # its evaluation of the current parameter vector.
-      change = _epidemic_difference(work, m, draw.history, p, draw.score.epidemic,
-                                    draw.history, q, score.epidemic)
-      change += _observation_change(problem, draw, draw.history, q, score.observation)
-      return change + score.prior + score.source + _sequence_term(problem.target, score.genetic)
+      return change.epidemic + change.observation + score.prior + score.source +
+             _sequence_term(problem.target,score.genetic)
     end
     x = move.update(rng, target, _parameter_vector(p, priors))
     # The returned point can differ from the callback's last probe.
-    q, score = evaluate(x)
-    score === nothing && throw(ArgumentError("risk_update returned unsupported parameters"))
+    q, change = evaluate(x)
+    change === nothing && throw(ArgumentError("risk_update returned unsupported parameters"))
   end
-  return _accepted(work, _parameter_state(rng, problem, draw, q, score))
+  return _accepted(work, _parameter_state(rng,problem,draw,q,change.score,links))
 end
 
 function _time_edit(h, e, time)
@@ -391,7 +373,7 @@ function _time_edit(h, e, time)
       return nothing
     end
   end
-  return retime(h, e.id, time)
+  return _retime(h, Retime(e, time))
 end
 
 function apply_move(rng, move::ShiftEventTime, problem, draw, work)
@@ -401,45 +383,6 @@ function apply_move(rng, move::ShiftEventTime, problem, draw, work)
   e = rand(rng, options)
   hnew = _time_edit(h, e, e.time + move.width * randn(rng))
   return _accept_edit(rng, work, problem, draw, hnew, draw.sources, 0.0)
-end
-
-function apply_move(rng, move::ResampleSources, problem, draw, work)
-  draw.sources === nothing && throw(ArgumentError("ResampleSources requires TNILM or PhyloILM"))
-  m = problem.model
-  if move.children === nothing
-    m isa EpidemicModel{TNILM} && return _accepted(work, _restore(rng, m, draw))
-    isempty(draw.sources) && return _infeasible(work, draw)
-    index = rand(rng, eachindex(draw.sources))
-  elseif length(move.children) == 1
-    i, ordinal = first(move.children)
-    i <= individuals(draw.history) || throw(ArgumentError("Child index outside the roster"))
-    e = _acquired_event(draw.history, i, ordinal)
-    e === nothing && return _infeasible(work, draw)
-    index = findfirst(t -> t.child.id == e.id, draw.sources)
-  else
-    cache = _genetic_cache(work, m, draw)
-    if move.proposals > 0 && m isa EpidemicModel{TNILM}
-      return _draw_pair_directly(rng,move,m,draw,work)
-    end
-    block = _source_table(move, m, draw, cache; rng=rng)
-    block === nothing && return _infeasible(work, draw)
-    return _accepted(work, _draw_assignment(rng, block, draw, m, problem.target.power, cache))
-  end
-  cache = _genetic_cache(work, m, draw)
-  state = _resample_parent(rng, m, draw, cache, problem.target, index, move.proposals)
-  return _accepted(work, state)
-end
-
-function apply_move(rng, step::WithSources, problem, draw, work)
-  draw.sources === nothing || throw(ArgumentError("WithSources needs a conventional ILM"))
-  m = problem.model
-  joint = EpidemicModel(TNILM, m.graph, m.population, m.initial, m.window, m.rates; changes=m.changes,
-                        conditioning=m.conditioning)
-  spec = InferenceProblem(joint, problem.law, problem.data, problem.parameters, problem.priors,
-                        problem.hidden, problem.nmax, problem.constraints, (), problem.observation_index)
-  state = _complete(rng, joint, draw.history, draw.parameters, draw.score)
-  result = apply_move(rng, step.move, spec, state, work)
-  return _complete(rng, m, result.history, result.parameters, result.score)
 end
 
 """
@@ -456,20 +399,13 @@ _move_kind(::SwapPaths, problem) = :mh
 
 function _exchange(h, i, j)
   (i == j || h.initial[i] != h.initial[j]) && return nothing
-  events = copy(h.events)
-  for k in eachindex(events)
-    e = events[k]
-    who = e.individual
-    if who == i || who == j
-      events[k] = Event(e.id, who == i ? j : i, e.transition, e.time)
-    end
-  end
-  return _with_events(h, events)
+  path(a,b) = [Event(e.id,b,e.transition,e.time) for e in events_for(h, a)]
+  return _edited_history(h, Dict{Int,Float64}(), Dict(i => path(j,i), j => path(i,j)))
 end
 
 function apply_move(rng, ::SwapPaths, problem, draw, work)
   m, h, p = problem.model, draw.history, draw.parameters
-  isempty(problem.hidden) && return _infeasible(work, _restore(rng, m, draw))
+  isempty(problem.hidden) && return _infeasible(work, _after_collapse(rng, m, draw))
   i, j = rand(rng, problem.hidden), rand(rng, problem.hidden)
   return _path_accept(rng, work, problem, draw, _exchange(h, i, j), 0.0)
 end

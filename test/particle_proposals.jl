@@ -164,3 +164,17 @@ end
   @test run.draws[1].parameters.substitution.λ == 0.5
   @test run.log_normalizer ≈ -log(16.)
 end
+
+@testset "A negative rate variable has zero initial particle weight" begin
+  pop = Population(DataFrame(id=[1]))
+  genetics = GeneticData(JC69(.2),[SequenceSample(1,1,1.,DNASeq("A"))])
+  m = PhyloILM(pop,SI,(infection=SourceRates(RateFormula(:beta),zeros(1,1)),);
+               initial=[:I],window=(0.,1.),genetics=genetics)
+  fit = MCMC(m;parameters=(beta=.5,),priors=(beta=Uniform(-1.,1.),),hidden=Int[])
+  h = History(m.graph,m.initial,m.window)
+  run = annealed_smc(ParticleTape([.25,.75]),fit;history=h,particles=2,sweeps=0,
+                     powers=(0.,1.),resample_threshold=0.)
+  @test run.ancestors == [2]
+  @test run.draws[1].parameters.beta == .5
+  @test run.log_normalizer ≈ -log(8.)
+end
