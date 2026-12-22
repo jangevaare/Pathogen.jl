@@ -159,10 +159,7 @@ end
   Pathogen.update!(network, EndogenousTransmission(2, 1))
   Pathogen.update!(network, EndogenousTransmission(3, 1))
   sm = JC69(0.05)
-  base = Pathogen.loglikelihood(rp, mcmc.risk_functions, events, mcmc.population,
-                                mcmc.starting_states)[1] +
-         Pathogen.logprior(rp, mcmc.risk_priors) + Pathogen.logprior(sm, mcmc.substitution_model_prior)
-  mc = Pathogen.MarkovChain{SI, PhyloILM}(events, network, rp, sm, base)
+  mc = MarkovChain(StableRNG(917),mcmc,EpidemicState(events,network,(risk=rp,substitution=sm)))
   # The sampling check needs the same random stream across Julia versions.
   rng = StableRNG(918)
   cache, work = Pathogen.TransmissionRateCache(3), Pathogen.LikelihoodWorkspace(SI, 3)

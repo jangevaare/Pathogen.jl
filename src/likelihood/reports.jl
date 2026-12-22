@@ -20,7 +20,9 @@ function _report_score(initial, ee, obs, events::Events{S}) where S
       else
         state == State_R && isnan(events.infection[i]) && return -Inf
         isfinite(t) && isfinite(report) || return -Inf
-        lo, hi = _bounds(i, state, ee, obs, events)
+        # Check each duration once. The exposure row already tests
+        # latency with the subtraction used to generate that date.
+        lo, hi = state === State_I ? _onset_bounds(i,ee,obs) : _bounds(i,state,ee,obs,events)
         lo <= t <= hi || return -Inf
       end
     end

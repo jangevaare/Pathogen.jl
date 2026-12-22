@@ -147,7 +147,13 @@ end
 
 function _score!(work, m, h, p, law, data, priors; incremental=false, refresh=false)
   prior = _parameter_prior(p, priors)
-  isfinite(prior) || return HistoryScore(0, 0, 0, -Inf, 0)
+  if !isfinite(prior)
+    # An invalid clock can violate its prior and the substitution
+    # model itself. Diagnose both without evaluating an invalid tree.
+    invalid = priors isa _CoursePriors && priors.substitution_model !== nothing &&
+              !_supported_substitution(p.substitution)
+    return HistoryScore(0, 0, 0, -Inf, invalid ? -Inf : 0.)
+  end
   table = incremental ? _configure!(work.updates, m; refresh=refresh) : nothing
   epidemic = table === nothing ? _path_logdensity!(work, m, h, p) :
                                 _sweep_logdensity!(work, m, h, p, table)

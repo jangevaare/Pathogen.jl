@@ -6,7 +6,6 @@ mutable struct _CourseBuffers{T <: DiseaseStateSequence,R}
   event_times::Vector{Float64}
   event_order::Vector{Int}
   transmissions::Vector{Int64}
-  rate_total::Base.RefValue{Float64}
   proposal_cache::Union{Nothing, TransmissionRateCache}
 end
 
@@ -38,7 +37,7 @@ end
 function LikelihoodWorkspace(::Type{T}, n::Integer, ::Type{M}=TNILM) where {T <: DiseaseStateSequence,M <: AbstractILM}
   pairs = M == ILM ? nothing : TransmissionRates(n)
   buffers = _CourseBuffers{T,typeof(pairs)}(pairs, EventRates{T}(Int64(n)), Float64[],
-                                           Int[], Int64[], Ref(0.0), nothing)
+                                           Int[], Int64[], nothing)
   return _workspace(T, fill(State_S, n), buffers, Int[], buffers.event_rates.table)
 end
 

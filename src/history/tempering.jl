@@ -111,17 +111,7 @@ function _ladder_powers(powers)
 end
 
 function _replica_ladder(rng, fit, mc, levels)
-  start = _pilot_copy(mc)
-  if start.tuning isa _CourseTuning
-    # A one-pass fit can have had settings replaced since initialization.
-    start.tuning.needs_replay = true
-    _ensure_course_score!(start, fit)
-  else
-    d = start.current
-    score = _fresh_history_score(fit.problem,d)
-    isfinite(sum(score)) || throw(ArgumentError("The initial state needs a finite score"))
-    start.current = HistoryDraw(d.history,d.parameters,d.sources,score)
-  end
+  start = _checked_chain(fit,mc.current.state,nothing; save_initial=false)
   replicas = [_checkpoint(start) for _ in 1:levels]
   for replica in replicas
     replica.chain_rng = MersenneTwister(rand(rng,UInt64))

@@ -113,13 +113,11 @@ function generate(
     elseif !isnan(report)
       isfinite(report) ||
         throw(ArgumentError("Expected a finite infection report for individual $i"))
-      i_lb = report - extents.infection[2]
-      i_ub = report - extents.infection[1]
+      i_lb, i_ub = _onset_bounds(i,extents,obs)
       i_time = i_lb == i_ub ? i_lb : rand(rng, Uniform(i_lb, i_ub))
       events.infection[i] = i_time
       if State_E ∈ T && events.exposure[i] != -Inf
-        e_lb = i_time - extents.exposure[2]
-        e_ub = i_time - extents.exposure[1]
+        e_lb, e_ub = _exposure_bounds(i_time,extents)
         events.exposure[i] = e_lb == e_ub ? e_lb : rand(rng, Uniform(e_lb, e_ub))
       end
     end
@@ -218,6 +216,7 @@ function _propose_events(rng::AbstractRNG, current::Events{T}, indices,
     event = _course_event(T, proposed[state][id], id, state, n)
     linked = _linked_latency(id, state, extents, proposed)
     bounds = _batch_bounds(event, linked, extents, obs, proposed, network, children)
+    bounds[1] <= bounds[2] || return proposed, -Inf
     linked && !(bounds[1] <= event.time <= bounds[2]) && return proposed, -Inf
     distribution = _event_distribution(event, σ, bounds)
     distribution === nothing && continue

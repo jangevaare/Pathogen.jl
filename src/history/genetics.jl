@@ -488,10 +488,12 @@ function _genetic_score(m, h, p, links, cache=nothing)
   return _forest_genetic_score(trees, model, g.sequences, cache)
 end
 
-function _course_genetic_score!(cache, part, model, sequences)
-  _start_genetic_proposal!(cache)
-  (part === nothing || !_supported_substitution(model)) && return -Inf
-  return _forest_genetic_score((part,), model, sequences, cache)
+
+# Date columns and explicit histories use exactly the same ancestry,
+# sample dates, sequence data and pruning calculation.
+function _genetic_score(m, events::Events, p, net::TransmissionNetwork, cache=nothing)
+  h = History(events)
+  return _genetic_score(m,h,p,_episode_links(h,net),cache)
 end
 
 function _forest_genetic_score(trees, model, sequences, cache)

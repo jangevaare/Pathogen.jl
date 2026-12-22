@@ -23,7 +23,11 @@ end
   rng = MersenneTwister(9341)
   sim = simulate!(rng, Simulation(m))
   law = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
-  @test Pathogen._model_only(MCMC(observe(rng, sim, law))).model === m
+  worker = Pathogen._model_only(MCMC(observe(rng, sim, law)))
+  @test worker.model isa EpidemicModel{ILM}
+  @test worker.model.population === m.population && worker.model.rates === m.rates
+  @test worker.model.observations === law
+  @test m.observations === nothing
   @test m.population.distances === nothing
   @test_throws ArgumentError sample_sources(rng, m, sim.history)
   @test_throws ArgumentError replay(m, sim.history; sources=Transmission[])

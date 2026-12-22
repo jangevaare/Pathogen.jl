@@ -73,18 +73,6 @@ function _systematic_indices(rng,weights,n)
   return ids
 end
 
-function _particle_chain(fit::MCMC{DiseaseGraph}, d)
-  return _chain(DiseaseGraph,PhyloILM,d,nothing,_ParameterBlocks(); save_initial=false)
-end
-
-function _particle_chain(fit::MCMC{S}, d) where S<:DiseaseStateSequence
-  h, p = d.history, d.parameters
-  terms = zeros(length(h.initial))
-  _source_score(_draw_model(fit, h),h,p,d.sources,terms)
-  return _chain(S,PhyloILM,d,nothing,_course_tuning(terms,p.substitution,false);
-                save_initial=false)
-end
-
 # MCMC rejuvenation starts from each current particle with fresh
 # scratch and fixed proposals. Keep the weight attached to that
 # particle. Do not apply a second correction for the changed history.
@@ -94,7 +82,7 @@ function _rejuvenate!(rng,fit,particles,schedule,power,sweeps)
   target = GeneticTarget(power)
   for i in eachindex(particles)
     old = particles[i]
-    mc = _particle_chain(fit,old)
+    mc = _scored_chain(fit,old,nothing; save_initial=false)
     _powered_block!(rng,mc,schedule,target,sweeps,0)
     isfinite(sum(mc.current.score)) || error("A rejuvenation move returned an unsupported particle")
     changed += _state_changed(old,mc.current)

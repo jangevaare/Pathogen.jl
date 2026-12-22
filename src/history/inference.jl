@@ -145,10 +145,11 @@ end
 # conditions, without using any proposal workspace. For large static data
 # an event table avoids scanning the entire pair matrix after every jump.
 # Check callbacks with the unmodified, direct evaluation even if declared.
+_checked_incremental(m,h) = length(m.initial) >= 128 && length(h.events) >= 64 &&
+                              all(r -> _declared_feature(r,false),values(m.rates))
 function _fresh_history_score(problem,draw)
   m, h = problem.model, draw.history
-  table = length(m.initial) >= 128 && length(h.events) >= 64 &&
-          all(r -> _declared_feature(r,false),values(m.rates))
+  table = _checked_incremental(m,h)
   return replay(m,h,draw.parameters; sources=draw.sources,law=problem.law,
                 data=problem.data,priors=problem.priors,incremental=table)
 end

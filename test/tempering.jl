@@ -291,16 +291,19 @@ Pathogen.generate(::ClockProposalRNG, ::Type{RiskParameters{SI}}, old::RiskParam
   # bases the JC69 likelihood ratio is (1-exp(-0.35))/(1-exp(-1)).
   ratio = expm1(-0.35)/expm1(-1.)
   for power in (0.,0.4,0.6,1.)
-    clock, base, genetic, accepted, possible = Pathogen._update_substitution(
-      ClockProposalRNG(sqrt(ratio)),fit,events,network,p.substitution,ones(1,1),
-      Pathogen._marginal(score),Pathogen._GeneticCache(),GeneticTarget(power))
+    d = HistoryDraw(seed.state,score)
+    proposed, accepted, possible = Pathogen._update_substitution(
+      ClockProposalRNG(sqrt(ratio)),fit,d,ones(1,1),Pathogen._GeneticCache(),GeneticTarget(power))
+    clock = proposed.parameters.substitution
+    base, genetic = Pathogen._marginal(proposed.score), proposed.score.genetic
+    @test proposed.score ≈ replay(fit,proposed)
     @test possible
     @test accepted == (power < 0.5)
     @test clock.λ == (accepted ? 0.35 : 1.)
     @test genetic ≈ score.genetic + (accepted ? log(ratio) : 0.)
     @test base ≈ Pathogen._marginal(score) + (accepted ? log(ratio) : 0.)
     # Isolate one joint risk and clock proposal with risk held constant.
-    mc = MarkovChain{SI,PhyloILM}(events, network, p.risk, p.substitution, Pathogen._marginal(score))
+    mc = MarkovChain(StableRNG(330),fit,seed.state)
     next, _ = Pathogen._course_transition(ClockProposalRNG(sqrt(ratio)),mc,fit,
        ones(1,1),ones(1,1),0.1,GeneticTarget(power); event_batches=0,DA_couple=true)
     @test next.parameters.substitution.λ == clock.λ

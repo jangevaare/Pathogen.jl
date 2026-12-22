@@ -99,3 +99,18 @@ end
     @test all(k -> sum(replay(fit, chain, k)) ≈ chain.log_posterior[k], eachindex(chain.events))
   end
 end
+
+@testset "Rounding an exposure does not unpin the observed onset" begin
+  observation = EventObservations{SEI}(ILM,[0.1])
+  extents = EventExtents{SEI}((9.,10.),0.)
+  exposure = 0.1 - 10.
+  @test exposure + 10. < 0.1
+  dates = Events{SEI}([exposure],[0.1])
+  @test Pathogen._infection_report_bounds(1,extents,observation,dates) == (0.1,0.1)
+  @test Pathogen._report_score([:S],extents,observation,dates) == 0.
+  @test Pathogen._report_score([:S],extents,observation,
+                                Events{SEI}([prevfloat(exposure)],[0.1])) == -Inf
+  proposed, logq = Pathogen._propose_events(StableRNG(3),dates,[2],0.2,extents,observation)
+  @test proposed.infection == [0.1]
+  @test logq == Pathogen._event_logproposal(dates,proposed,[2],0.2,extents,observation) == 0.
+end

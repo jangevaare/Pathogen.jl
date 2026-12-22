@@ -90,6 +90,7 @@ module Pathogen
   include("inference/loglikelihood.jl")
   include("inference/logprior.jl")
   include("inference/start!.jl")
+  include("inference/initialization/state.jl")
   include("inference/iterate!.jl")
   include("inference/summary.jl")
 

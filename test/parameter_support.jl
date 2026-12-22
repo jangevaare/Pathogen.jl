@@ -17,7 +17,27 @@
   events = Events{SI}([.5])
   initial = RiskParameters{SI}([.8],nothing,nothing,nothing)
   latest = RiskParameters{SI}([1.2],nothing,nothing,nothing)
-  mc = Pathogen.MarkovChain{SI,ILM}(events,initial,0.;prior=0.)
+  pop = Population(DataFrame(id=[1]))
+  one_rate(p,pop,i) = 1.0
+  risk = RiskFunctions{SI}(one_rate,one_rate,(p,pop,i,j)->1.0,one_rate)
+  model = MCMC(EventObservations{SI}(ILM,[.5]),EventExtents{SI}(0.),pop,risk,
+               RiskPriors{SI}([prior],nothing,nothing,nothing))
+  short = RiskParameters{SI}(Float32[1.],nothing,nothing,nothing)
+  sample_risk = (r, logdensity, x) -> [rand(r,prior)]
+  imported = MCMC(model)
+  start!(rng,imported,EpidemicState(events,nothing,(risk=short,)))
+  iterate!(rng,imported,1,.0; risk_update=sample_risk, event_batches=0, progress=false)
+  start = first(imported.markov_chains)
+  @test eltype(start.current.parameters.risk.sparks) === Float64
+  @test start.current.score ≈ replay(imported,start.current)
+  @test start.draws[1].parameters.risk.sparks == [1.]
+  extra = RiskParameters{SI}([1.,1.],nothing,nothing,nothing)
+  @test_throws DimensionMismatch start!(rng,model,EpidemicState(events,nothing,(risk=extra,)))
+  start!(rng,model,EpidemicState(events,nothing,(risk=initial,)))
+  mc = first(model.markov_chains)
+  @test mc.current.score ≈ replay(model,mc.current)
+  @test_throws ArgumentError start!(rng,model,EpidemicState(Events{SI}([1.]),nothing,(risk=initial,)))
+  @test length(model.markov_chains) == 1
   step = Pathogen.HistoryDraw(events,(risk=latest,substitution=nothing),nothing,mc.current.score)
   Pathogen._advance!(mc,step,0)
   a, b = StableRNG(972), StableRNG(972)
@@ -28,7 +48,6 @@
   @test mc.risk_parameters[end].sparks == initial.sparks
   @test from_chain.susceptibility === nothing
 
-  pop = Population(DataFrame(id=[1]))
   spark(p,pop,i) = p === nothing ? .4 : error("Expected an absent risk group")
   single(p,pop,i) = 1.0
   pair(p,pop,i,j) = 1.0
