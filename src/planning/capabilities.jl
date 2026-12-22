@@ -248,64 +248,132 @@ function _pilot_epidemic(h)
   return (cases=length(people), peak=max(peak,infectious), dates=dates)
 end
 
-function _planning_pilot(fit, pilot_draws)
+function _pilot_link_profile(links, dates, households)
+  introductions = internal = dated = known = within = 0
+  interval = 0.0
+  for link in links
+    source = link.source
+    if source === nothing
+      introductions += 1
+      continue
+    end
+    internal += 1
+    if haskey(dates,source)
+      dated += 1
+      gap = dates[link.child] - dates[source]
+      interval += (gap - interval)/dated
+    end
+    households === nothing && continue
+    a, b = households[source.individual], households[link.child.individual]
+    (ismissing(a) || ismissing(b)) && continue
+    known += 1
+    within += isequal(a,b)
+  end
+  return (introductions=introductions, internal=internal, dated=dated, interval=interval,
+          known=known, within=within)
+end
+
+function _planning_pilot(fit, pilot_draws, household, covariate_contrasts)
   cases, episodes, peaks, introductions = Int[], Int[], Int[], Int[]
+  internal_links, generation_links, known_household_links = Int[], Int[], Int[]
   durations, origins, intervals = Float64[], Float64[], Float64[]
+  household_fractions = Float64[]
+  contrast_values = map(_ -> Float64[],covariate_contrasts)
+  pop = fit.model.population
+  households = household === nothing ? nothing : pop.risks[!,household]
   for draw in pilot_draws
     h = draw.history
     m = _draw_model(fit, h)
     _check_history(m,h)
+    p = _fit_parameters(fit.problem,draw)
+    for (name,contrast) in pairs(covariate_contrasts)
+      value = contrast(p)
+      ismissing(value) && continue
+      value isa Real && isfinite(Float64(value)) ||
+        throw(ArgumentError("Covariate contrast $name must return a finite real value or missing"))
+      push!(getproperty(contrast_values,name),Float64(value))
+    end
     epidemic = _pilot_epidemic(h)
+    acquisitions = length(epidemic.dates)
     push!(cases,epidemic.cases)
-    push!(episodes,length(epidemic.dates))
+    push!(episodes,acquisitions)
     push!(peaks,epidemic.peak)
     links = draw.sources
-    links === nothing || push!(introductions,count(l -> l.source === nothing,links))
-    isempty(epidemic.dates) && continue
+    if links !== nothing
+      summary = _pilot_link_profile(links,epidemic.dates,households)
+      push!(introductions,summary.introductions)
+      push!(internal_links,summary.internal)
+      push!(generation_links,summary.dated)
+      summary.dated > 0 && push!(intervals,summary.interval)
+      if households !== nothing
+        push!(known_household_links,summary.known)
+        summary.known > 0 && push!(household_fractions,summary.within/summary.known)
+      end
+    end
+    acquisitions == 0 && continue
     first_date, last_date = extrema(values(epidemic.dates))
     push!(durations,last_date - first_date)
     if _decomposed(m)
-      counts = Int[]
-      supported = _each_source(m,h,draw.parameters) do _, logs
-        push!(counts,length(logs))
+      total = 0.0
+      supported = _each_source(m,h,p) do _, logs
+        total += length(logs)
         return true
       end
       supported || throw(ArgumentError("A pilot acquisition has no supported origin"))
-      push!(origins,mean(counts))
+      push!(origins,total/acquisitions)
     end
-    links === nothing && continue
-    gaps = [epidemic.dates[l.child] - epidemic.dates[l.source] for l in links
-            if l.source !== nothing && haskey(epidemic.dates,l.source)]
-    isempty(gaps) || push!(intervals,mean(gaps))
   end
   isempty(cases) && return missing
   return (draws=length(cases), followup_cases=_planning_interval(cases),
           acquisitions=_planning_interval(episodes), peak_infectious=_planning_interval(peaks),
+          peak_infectious_fraction=_planning_interval(peaks ./ individuals(pop)),
           acquisition_span=_planning_interval(durations),
           mean_origins_per_acquisition=_planning_interval(origins),
           mean_generation_interval=_planning_interval(intervals),
-          introduction_count=_planning_interval(introductions))
+          generation_links=_planning_interval(generation_links),
+          introduction_count=_planning_interval(introductions),
+          internal_links=_planning_interval(internal_links),
+          known_household_links=_planning_interval(known_household_links),
+          within_household_fraction=_planning_interval(household_fractions),
+          covariate_contrasts=map(_planning_interval,contrast_values))
 end
 
 """
-    outbreak_profile(fit; pilot_draws=(), household=nothing)
+    outbreak_profile(fit; pilot_draws=(), household=nothing, covariate_contrasts=(;))
 
 Describe recorded evidence, model declarations, and optional exploratory
 draw summaries. The method never reads the fit's initial or saved paths.
 Pass separate pilot draws from the same problem. Pilot medians and ranges
 summarize the supplied draws for which each quantity exists, with each draw
-weighted equally. They measure variation among the supplied values and
-make no claim about convergence. Counting positive-rate candidate origins
-evaluates source rates and network-prior support, before genetic scoring.
-Generation intervals use retained links where both acquisitions occurred
-during follow-up. There is no observed follow-up case count in a general
-graph fit. A report records a qualifying onset, and a positive visit records
-a test result. The optional `household` column of the roster describes
-group sizes. Covariate names and grouping give no estimate of effect sizes.
+weighted equally. A summary is `missing` when its quantity is undefined in
+every draw. Counting positive-rate candidate
+origins evaluates source rates and network-prior support before genetic
+scoring. Peak prevalence uses the whole roster and counts infectious people
+at entry and after all transitions at each distinct date. The generation
+interval is the child's acquisition date minus the parent's acquisition date.
+Its mean uses retained links with both dates in follow-up. Follow-up case
+counts in graph fits are inferred from the histories. A report records a
+qualifying onset, and a positive visit records a test result.
+
+Pass a roster column as `household` to summarize group sizes and the
+fraction of retained internal links within a household. Each draw's fraction
+uses links with known household membership at both ends. The link counts
+report coverage even when a draw has no eligible links. The fraction reflects
+source opportunities as well as rates and can depend on shared exposures and
+other covariates.
+
+Supply `covariate_contrasts` as a named tuple of functions from fitted
+parameters to finite real values or `missing`. For example, if the pair
+rate is `base + extra_home * same_household`, use
+`(household_rate_ratio = p -> 1 + p.extra_home / p.base,)` with positive
+`base`. The ratio compares otherwise identical pairs under that model.
+Each contrast is calculated within a draw, so parameters can vary jointly.
 """
-function outbreak_profile(fit::MCMC; pilot_draws=(), household::Union{Nothing,Symbol}=nothing)
+function outbreak_profile(fit::MCMC; pilot_draws=(), household::Union{Nothing,Symbol}=nothing,
+                          covariate_contrasts::NamedTuple=NamedTuple())
   observed, declared = _profile_inputs(fit,household)
-  return (observed=observed, declared=declared, pilot=_planning_pilot(fit,pilot_draws))
+  return (observed=observed, declared=declared,
+          pilot=_planning_pilot(fit,pilot_draws,household,covariate_contrasts))
 end
 
 function _planning_recommendation(fit::MCMC, capabilities, profile, questions)

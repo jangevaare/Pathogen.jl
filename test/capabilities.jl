@@ -65,6 +65,15 @@
   @test pilot.peak_infectious.maximum == 1
   @test pilot.introduction_count.median == 0
   @test ismissing(pilot.mean_origins_per_acquisition)
+
+  marginal_path = History(graph,initial,(0.,2.),[Event(1,2,:acquire,.75)])
+  p = (gamma=.5,)
+  marginal_draw = Pathogen.HistoryDraw(marginal_path,p,nothing,replay(total,marginal_path,p))
+  estimates = Pathogen.outbreak_profile(marginal;pilot_draws=(marginal_draw,),household=:household).pilot
+  @test estimates.peak_infectious_fraction.median == .5
+  @test ismissing(estimates.generation_links)
+  @test ismissing(estimates.mean_generation_interval)
+  @test ismissing(estimates.within_household_fraction)
 end
 
 @testset "An explicit pilot supports a corrected genetic parent update" begin
@@ -73,16 +82,17 @@ end
   graph = DiseaseGraph(SI)
   initial = [:I for _ in 1:n]
   initial[end-1:end] .= :S
-  g = GeneticData(JC69(.4),[SequenceSample(1,n,3.,RNASeq("AC"))])
+  g = GeneticData(JC69(.4))
+  samples = [SequenceSample(1,n,3.,RNASeq("AC"))]
   model = EpidemicModel(PhyloILM,graph,pop,initial,(0.,3.),
-                        (infection=SourceRates(.2,ones(n,n)),);genetics=g)
-  fit = MCMC(model)
+                        (infection=SourceRates(RateFormula(:outside),ones(n,n)),);genetics=g)
+  fit = MCMC(model;samples=samples,parameters=(outside=.2,))
   path = History(graph,initial,(0.,3.),[Event(1,n-1,:infection,.5),Event(2,n,:infection,1.5)])
   links = [Transmission(EpisodeID(n-1,1),nothing),
            Transmission(EpisodeID(n,2),EpisodeID(n-1,1))]
-  score = replay(model,path;sources=links)
+  score = replay(model,path,(outside=.2,);sources=links,samples=samples)
   @test isfinite(sum(score))
-  draw = Pathogen.HistoryDraw(path,NamedTuple(),links,score)
+  draw = Pathogen.HistoryDraw(path,(outside=0.,),links,score)
   cap = Pathogen.model_capabilities(fit)
   @test !cap.recurrence
   @test cap.source_integration === :conditional_on_other_links
@@ -106,6 +116,45 @@ end
   @test rec.source_proposals == 4
   @test any(s -> occursin("13.5",s),rec.notes)
   @test isempty(fit.markov_chains)
+end
+
+@testset "Outbreak contrasts and link coverage across pilot draws" begin
+  household = [1,1,2,missing]
+  pop = Population(DataFrame(id=1:4,household=household))
+  same_home = [coalesce(a == b,false) for a in household, b in household]
+  graph = DiseaseGraph(:SIS)
+  initial = [:I,:S,:S,:S]
+  window = (0.,2.)
+  pair = RateFormula(:base) + RateFormula(:extra_home)*same_home
+  model = EpidemicModel(TNILM,graph,pop,initial,window,
+                        (acquire=SourceRates(.1,pair),recover=.5))
+  first_parameters, second_parameters = (base=.25,extra_home=.25), (base=.25,extra_home=.75)
+  fit = MCMC(model;parameters=first_parameters,priors=(extra_home=Uniform(0.,1.),))
+  path = History(graph,initial,window,[Event(1,2,:acquire,.25),Event(2,3,:acquire,.75),
+                                       Event(3,4,:acquire,1.25)])
+  links = [Transmission(EpisodeID(2,1),EpisodeID(1,0)),
+           Transmission(EpisodeID(3,2),EpisodeID(2,1)),
+           Transmission(EpisodeID(4,3),EpisodeID(2,1))]
+  empty_path, empty_links = History(graph,initial,window), Transmission[]
+  first_draw = Pathogen.HistoryDraw(path,first_parameters,links,
+                                    replay(model,path,first_parameters;sources=links))
+  second_draw = Pathogen.HistoryDraw(empty_path,second_parameters,empty_links,
+                                     replay(model,empty_path,second_parameters;sources=empty_links))
+  draws = (first_draw,second_draw)
+  contrasts = (household_rate_ratio = p -> 1 + p.extra_home/p.base,
+               defined_once = p -> p.extra_home > .5 ? p.extra_home : missing)
+  pilot = Pathogen.outbreak_profile(fit;pilot_draws=draws,household=:household,
+                                   covariate_contrasts=contrasts).pilot
+  @test pilot.covariate_contrasts.household_rate_ratio == (median=3.,minimum=2.,maximum=4.,n=2)
+  @test pilot.covariate_contrasts.defined_once.n == 1
+  @test pilot.peak_infectious_fraction == (median=.625,minimum=.25,maximum=1.,n=2)
+  @test pilot.internal_links.maximum == 3
+  @test pilot.generation_links.maximum == 2
+  @test pilot.mean_generation_interval.median == .75
+  @test pilot.mean_generation_interval.n == 1
+  @test pilot.known_household_links.maximum == 2
+  @test pilot.within_household_fraction.median == .5
+  @test pilot.within_household_fraction.n == 1
 end
 
 @testset "Compact courses provide fixed case counts and SIR eligibility" begin
