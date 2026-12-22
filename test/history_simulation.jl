@@ -40,7 +40,9 @@ using StableRNGs
   @test_throws ArgumentError observe(MersenneTwister(1), Simulation(m), VisitSchedule([(1, 1)]))
   visits = VisitSchedule([(1, 1), (1, 3)]; positive_states=[:mild, :severe], sensitivity=0.9)
   obs = observe(MersenneTwister(18), sim, visits)
-  @test obs.model === m
+  @test obs.model.graph === m.graph && obs.model.population === m.population
+  @test obs.model.observations === visits && obs.law === visits
+  @test m.observations === nothing
   @test isfinite(replay(m, sim.history; law=visits, data=obs.data).observation)
 end
 

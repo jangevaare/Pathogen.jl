@@ -45,3 +45,40 @@
   @test isfinite(replay(MCMC(phy; data=data), st).genetic)
   @test replay(phy,st;data=data).genetic ≈ log((1-exp(-0.05))/16)
 end
+
+@testset "Bind observations once and replicate them from a fitted explanation" begin
+  pop = Population(DataFrame(id=1:2))
+  risks = (acquire=SourceRates(0.5,ones(2,2)), recover=0.5)
+  tests = VisitSchedule([(1,1.0), (1,2.0)]; sensitivity=1., specificity=1.)
+  model = PhyloILM(pop,:SIS,risks; initial=[:S,:S],window=(0.,2.),
+                   genetics=GeneticData(JC69(0.1)),observations=tests)
+  h = History(model.graph,model.initial,model.window,
+              [Event(9,2,:acquire,0.5),Event(7,1,:acquire,1.5)])
+  z = [Transmission(EpisodeID(2,9),nothing),Transmission(EpisodeID(1,7),EpisodeID(2,9))]
+  s = EpidemicState(h;transmissions=z)
+  bases = [SequenceSample(11,1,1.75,DNASeq("A")), SequenceSample(22,2,1.75,DNASeq("G"))]
+  data = [false,true]
+  fit = MCMC(model;data=data,samples=bases)
+  @test fit.model === model && isempty(model.genetics.samples)
+  @test fit.evidence.samples == bases && fit.evidence.data === data
+  @test fit.evidence.samples === fit.problem.model.genetics.samples
+  rng = StableRNG(580)
+  start!(rng,fit,s)
+  draw = first(fit.markov_chains).current
+  @test draw.score ≈ replay(model,s;data=data,samples=bases)
+  @test draw.score.genetic ≈ log(-expm1(-0.05)/16)
+  @test first(genealogy(fit,draw)).episodes == first(genealogy(model,h,z;samples=bases)).episodes
+  replicated = observe(rng,fit,draw)
+  @test replicated.law === tests && replicated.data == data
+  @test replicated.model === fit.model && !(:parameters in propertynames(replicated))
+  dates = [SequenceSample(r.id,r.individual,r.time) for r in bases]
+  other = observe(rng,fit,s,dates;seq_len=3,sequence_type=DNASeq)
+  @test all(r -> length(r.sequence) == 3,other.samples)
+  @test isfinite(replay(MCMC(replicated;samples=other.samples),s).genetic)
+  @test replay(fit,s) ≈ draw.score
+  @test_throws ArgumentError MCMC(model;data=data)
+  @test_throws ArgumentError MCMC(model;data=data,samples=dates)
+  @test_throws ArgumentError MCMC(fit.problem.model;data=data,samples=bases)
+  @test_throws ArgumentError MCMC(TNILM(pop,:SIS,risks;initial=model.initial,
+                                    window=model.window);samples=bases)
+end

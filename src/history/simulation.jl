@@ -182,12 +182,19 @@ function simulate!(rng::AbstractRNG, sim::Simulation{DiseaseGraph}; nmax::Intege
   throw(ArgumentError("No history supported by the network prior after $attempts attempts"))
 end
 
-"""Model, observation law and data, without simulated histories or parameters."""
-struct HistoryObservations{M,L,D}
+"""Observation data and the model that produced them, without simulated histories or parameters."""
+struct HistoryObservations{M,D}
   model::M
-  law::L
   data::D
 end
+HistoryObservations(m,law,data) =
+  HistoryObservations(_model_with(_with_alignment(m,nothing);observations=law),data)
+
+function Base.getproperty(o::HistoryObservations,key::Symbol)
+  key === :law && return o.model.observations
+  return getfield(o,key)
+end
+Base.propertynames(::HistoryObservations,private::Bool=false) = (:model,:law,:data)
 
 function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph}, law)
   sim.history === nothing && throw(ArgumentError("Call simulate! before observe"))

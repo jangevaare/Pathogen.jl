@@ -19,7 +19,7 @@ function _fit(::Type{S}, ::Type{M}, problem::P, ::Type{C}) where {S,M,P,C}
 end
 
 function Base.getproperty(fit::MCMC, name::Symbol)
-  name === :model && return fit.problem.model
+  name === :model && return fit.problem.specification
   name === :evidence && return fit.problem.evidence
   return getfield(fit, name)
 end
@@ -29,14 +29,14 @@ function Base.getproperty(fit::MCMC{S}, name::Symbol) where S<:DiseaseStateSeque
   name === :problem && return getfield(fit, :problem)
   name === :markov_chains && return getfield(fit, :markov_chains)
   p = fit.problem
-  name === :model && return p.model
+  name === :model && return p.specification
   name === :evidence && return p.evidence
   name === :event_observations && return p.data
   name === :event_extents && return p.law
-  name === :population && return p.model.population
-  name === :starting_states && return p.model.initial
-  name === :risk_functions && return _risk_functions(p.model)
-  name === :transmission_network_prior && return p.model.tnprior
+  name === :population && return p.specification.population
+  name === :starting_states && return p.specification.initial
+  name === :risk_functions && return _risk_functions(p.specification)
+  name === :transmission_network_prior && return p.specification.tnprior
   return getfield(p.priors, name)
 end
 Base.propertynames(fit::MCMC{S}, private::Bool=false) where S<:DiseaseStateSequence =
@@ -50,9 +50,10 @@ function _case_fit(obs::EventObservations{S,M}, ee, pop, states, rf, rp, sm, smp
   n = individuals(pop)
   length(obs.infection) == n || throw(DimensionMismatch("Expected a report row for each person"))
   _check_network_prior(tnprior, n)
-  genetics = M === PhyloILM ? GeneticData(_course_clock, _legacy_samples(obs); root=:legacy) : nothing
+  genetics = M === PhyloILM ? GeneticData(_course_clock; root=:legacy) : nothing
   m = _one_pass_model(M, pop, states, rf, tnprior, genetics, ee)
-  evidence = Evidence(obs, collect(1:n), EventWindow[])
+  alignment = M === PhyloILM ? _Alignment(_legacy_samples(obs)) : nothing
+  evidence = Evidence(obs, collect(1:n), EventWindow[], alignment)
   priors = _CoursePriors(rp, sm, smp)
   problem = InferenceProblem(m, priors, evidence, nothing, typemax(Int), (), nothing, GeneticTarget())
   return _fit(S, M, problem, MarkovChain{S,M})

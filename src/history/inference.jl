@@ -25,10 +25,15 @@ _parameter_vector(p, priors) = Float64[getproperty(p, k) for k in keys(priors)]
 """
     MCMC(model::EpidemicModel, [law, data]; parameters=NamedTuple(),
          priors=NamedTuple(), hidden=eachindex(model.initial), nmax=typemax(Int),
-         constraints=EventWindow[], substitution_parameters=())
+         constraints=EventWindow[], substitution_parameters=(), samples=nothing)
     MCMC(observations::HistoryObservations; kwargs...)
 
-Fit a complete roster over fixed follow-up. `hidden` contains the people
+Fit a complete roster over fixed follow-up. For PhyloILM, supply dated
+sequences with `samples=records` unless the model already includes them.
+The scientific assumptions are in `fit.model`. Observations, sequence
+samples and hard constraints are available in `fit.evidence`.
+
+`hidden` contains the people
 whose entire paths can be resampled. For a subset, supply a supported
 history to `start!` to specify the other paths. An empty set fixes all
 paths. Observation data never implicitly fix a person's infection status.
@@ -48,7 +53,8 @@ In a PhyloILM, list the prior names for the substitution parameters in
 """
 function MCMC(m::EpidemicModel{M}, law, data;
               parameters::NamedTuple=NamedTuple(), priors::NamedTuple=NamedTuple(),
-              hidden=eachindex(m.initial), nmax::Integer=typemax(Int), constraints=EventWindow[], substitution_parameters=()) where M
+              hidden=eachindex(m.initial), nmax::Integer=typemax(Int),
+              constraints=EventWindow[], substitution_parameters=(), samples=nothing) where M
   law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
   people = collect(Int, hidden)
   allunique(people) && all(i -> 1 <= i <= length(m.initial), people) ||
@@ -60,17 +66,19 @@ function MCMC(m::EpidemicModel{M}, law, data;
       throw(ArgumentError("Expected a continuous univariate prior for $key"))
   end
   p = _parameters_from_vector(parameters, priors, _parameter_vector(parameters, priors))
-  if M === PhyloILM
-    isempty(m.genetics.samples) && throw(ArgumentError("A genetic fit needs at least one sequence"))
-  end
+  m = _bind_samples(m,samples)
+  alignment = M === PhyloILM ? m.genetics.alignment : nothing
+  M === PhyloILM && alignment === nothing &&
+    throw(ArgumentError("A genetic fit needs at least one sequence"))
   block = Tuple(substitution_parameters)
   if !isempty(block)
     M === PhyloILM || throw(ArgumentError("Substitution parameters require a PhyloILM"))
     allunique(block) && all(k -> k isa Symbol && haskey(priors, k), block) ||
       throw(ArgumentError("Specify distinct substitution parameters with priors"))
   end
-  evidence = Evidence(data, people, _constraints(m, constraints))
-  problem = InferenceProblem(_model_with(m; observations=law), priors, evidence, p, Int(nmax),
+  evidence = Evidence(data, people, _constraints(m, constraints), alignment)
+  model = _model_with(_with_alignment(m,nothing);observations=law)
+  problem = InferenceProblem(model, priors, evidence, p, Int(nmax),
                              block, _observation_index(law, data), GeneticTarget())
   links = M === ILM ? Nothing : Vector{Transmission}
   chain = MarkovChain{DiseaseGraph,M,HistoryDraw{typeof(p),links,History},_ParameterBlocks}

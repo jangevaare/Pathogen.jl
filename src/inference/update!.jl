@@ -76,7 +76,7 @@ function _update_substitution(rng, fit, d, covariance, cache, target)
   change = prior - score.prior
   logu <= change - _sequence_term(target, score.genetic) || return d, false, true
   h, z = _stored_history(d), _stored_links(d)
-  sequence = _genetic_score(fit.model, h, parameters, z, cache)
+  sequence = _genetic_score(fit.problem.model, h, parameters, z, cache)
   ratio = change + _sequence_term(target, sequence - score.genetic)
   proposed = HistoryScore(score.epidemic, score.source, score.observation, prior, sequence)
   feasible = isfinite(sum(proposed))
@@ -143,7 +143,7 @@ function _batch_proposal(rng, fit::MCMC{T,M}, work, d, terms, cache, target,
   sequence = old.genetic
   if M === PhyloILM && !(split && kind === :parameters)
     logu <= change - _sequence_term(target, sequence) || return nothing, true
-    sequence = _genetic_score(fit.model, events, q, network, work.genetics)
+    sequence = _genetic_score(fit.problem.model, events, q, network, work.genetics)
     change += _sequence_term(target, sequence - old.genetic)
   end
   score = HistoryScore(epidemic, source, 0., prior, sequence)

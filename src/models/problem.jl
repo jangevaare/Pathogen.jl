@@ -1,10 +1,18 @@
 # Records and path restrictions are fixed when comparing rival histories.
 # A model supplies the observation law. The sampler never supplies one.
-struct Evidence{D}
+struct Evidence{D,A}
   data::D
   hidden::Vector{Int}
   constraints::Vector{EventWindow}
+  alignment::A
 end
+
+function Base.getproperty(e::Evidence,k::Symbol)
+  k === :samples && return e.alignment === nothing ? nothing : e.alignment.samples
+  return getfield(e,k)
+end
+Base.propertynames(::Evidence, private::Bool=false) =
+  (:data,:hidden,:constraints,:alignment,:samples)
 
 # A problem travels to a worker without a chain, its RNG or saved draws.
 # The prior on risk groups and the clock is the only special representation
@@ -16,9 +24,9 @@ struct _CoursePriors{S}
 end
 
 struct InferenceProblem{M,R,D,P,B,I}
-  model::M
+  specification::M
   priors::R
-  evidence::Evidence{D}
+  evidence::D
   parameters::P
   nmax::Int
   substitution_parameters::B
@@ -29,16 +37,19 @@ end
 const _ReportedCases = InferenceProblem{<:Any,<:_CoursePriors}
 
 function Base.getproperty(p::InferenceProblem, k::Symbol)
-  k === :law && return p.model.observations
+  # Computations receive a bound view. The fitted specification can
+  # also be reused with other observations or for new simulations.
+  k === :model && return _with_alignment(p.specification,p.evidence.alignment)
+  k === :law && return p.specification.observations
   (k === :data || k === :hidden || k === :constraints) && return getfield(p.evidence, k)
   return getfield(p, k)
 end
 Base.propertynames(p::InferenceProblem, private::Bool=false) =
-  (fieldnames(typeof(p))..., :law, :data, :hidden, :constraints)
+  (fieldnames(typeof(p))..., :model, :law, :data, :hidden, :constraints)
 
-function _problem_with(p::InferenceProblem; model=p.model, priors=p.priors,
+function _problem_with(p::InferenceProblem; model=p.specification, priors=p.priors,
                        evidence=p.evidence, parameters=p.parameters, target=p.target)
-  return InferenceProblem(model, priors, evidence, parameters, p.nmax,
+  return InferenceProblem(_with_alignment(model,nothing), priors, evidence, parameters, p.nmax,
                           p.substitution_parameters, p.observation_index, target)
 end
 
@@ -51,4 +62,4 @@ function _with_target(problem::InferenceProblem, target::GeneticTarget)
   return _problem_with(problem; target=target)
 end
 
-_with_rate_cache(p::InferenceProblem) = _problem_with(p; model=_with_rate_cache(p.model))
+_with_rate_cache(p::InferenceProblem) = _problem_with(p; model=_with_rate_cache(p.specification))

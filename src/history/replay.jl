@@ -165,6 +165,7 @@ end
     replay(model, state::EpidemicState; kwargs...)
     replay(model, history, parameters=NamedTuple();
            sources=nothing, law=model.observations, data=nothing, priors=NamedTuple(),
+           samples=nothing,
            workspace=nothing, incremental=false)
 
 Recompute all terms from the original model, including endpoint survival
@@ -179,7 +180,8 @@ callbacks. Bare callbacks always use the general calculation.
 """
 function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
                 sources=nothing, law=m.observations, data=nothing, priors=NamedTuple(),
-                workspace=nothing, incremental::Bool=false) where M
+                samples=nothing, workspace=nothing, incremental::Bool=false) where M
+  m = _bind_samples(m,samples)
   _check_history(m, h)
   law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
   if M !== ILM

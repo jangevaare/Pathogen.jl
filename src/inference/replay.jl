@@ -2,7 +2,7 @@
 # Supply the finite proposal envelope implied by the hard date bounds.
 function _course_problem(fit, mc)
   span, windows = _report_windows(fit, _stored_history(mc.current))
-  evidence = Evidence(fit.evidence.data, fit.evidence.hidden, windows)
+  evidence = Evidence(fit.evidence.data, fit.evidence.hidden, windows, fit.evidence.alignment)
   return _problem_with(fit.problem; model=_model_with(fit.model; window=span),
                        parameters=mc.current.parameters, evidence=evidence)
 end

@@ -137,6 +137,7 @@ module Pathogen
   include("planning/capabilities.jl")
   include("likelihood/reports.jl")
   include("likelihood/fit.jl")
+  include("simulation/predictive.jl")
   include("inference/replay.jl")
 
   # Visualization

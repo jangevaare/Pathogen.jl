@@ -102,10 +102,11 @@ end
 # Internal views only change validated inputs. In particular a one-pass
 # analysis uses the dates of the current draw for its replay interval.
 function _model_with(m::EpidemicModel{M}; rates=m.rates, window=m.window,
-                     observations=m.observations) where M
-  rates === m.rates && window === m.window && observations === m.observations && return m
+                     observations=m.observations, genetics=m.genetics) where M
+  rates === m.rates && window === m.window && observations === m.observations &&
+    genetics === m.genetics && return m
   return _build_model(M, m.graph, m.population, m.initial, window, rates, m.changes,
-                      m.tnprior, m.conditioning, m.genetics, observations)
+                      m.tnprior, m.conditioning, genetics, observations)
 end
 
 """
@@ -122,7 +123,8 @@ hazard has no pair decomposition. Genetic evidence requires retained links.
 `observations` specifies the observation law. Supply the actual records to
 [`MCMC`](@ref) or use [`observe`](@ref) to generate them.
 
-`disease` can be a preset such as `SIR` or a [`DiseaseGraph`](@ref).
+`disease` can be a preset such as `SIR`, `:SIS`, `:SIRS` or `:SEIRS`,
+or a [`DiseaseGraph`](@ref).
 Set `initial` explicitly so that reordering state declarations is harmless.
 """
 function EpidemicModel(pop::Population, disease, rates; initial, window,
@@ -138,6 +140,10 @@ for family in (ILM, TNILM, PhyloILM)
     return EpidemicModel($family, disease, pop, initial, window, rates; kwargs...)
   end
 end
+
+EpidemicModel(family::Type{<:AbstractILM}, name::Symbol, pop::Population, initial,
+              window, rates::NamedTuple; kwargs...) =
+  EpidemicModel(family,DiseaseGraph(name),pop,initial,window,rates;kwargs...)
 
 function EpidemicModel(::Type{M}, graph::DiseaseGraph, pop::Population, initial,
                        window, rates::NamedTuple; changes=Float64[], tnprior=nothing,

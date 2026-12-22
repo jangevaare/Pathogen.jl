@@ -1,8 +1,8 @@
 # Fit-level replay checks the same component scores for both storage
 # formats. A case series has no fixed observation horizon, so use its
 # first and last events. A fixed window must match the supplied model.
-_draw_model(fit::MCMC, h) = fit.model
-_draw_model(fit::MCMC{<:DiseaseStateSequence}, h) = _model_with(fit.model; window=h.window)
+_draw_model(fit::MCMC, h) = fit.problem.model
+_draw_model(fit::MCMC{<:DiseaseStateSequence}, h) = _model_with(fit.problem.model; window=h.window)
 
 function _parameter_prior(p, priors::_CoursePriors)
   prior = logprior(p.risk, priors.risk_priors)

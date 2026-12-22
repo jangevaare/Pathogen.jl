@@ -18,7 +18,7 @@ function _initialization_attempt(rng::AbstractRNG, fit::MCMC{S,M}, best::Float64
   terms = _case_terms(fit, network, rates, ids)
   source = terms === nothing ? 0.0 : sum(terms)
   prior + epidemic + source > best || return nothing
-  sequence = M === PhyloILM ? _genetic_score(fit.model,events,p,network) : 0.0
+  sequence = M === PhyloILM ? _genetic_score(fit.problem.model,events,p,network) : 0.0
   score = HistoryScore(epidemic, source, 0., prior, sequence)
   sum(score) > best && isfinite(sum(score)) || return nothing
   d = HistoryDraw(events, p, network, score)

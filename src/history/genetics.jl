@@ -38,37 +38,82 @@ function _alignment(rows, ::Type{T}) where T
   return sequences
 end
 
-"""
-    GeneticData(substitution, samples=SequenceSample[]; root=:independent)
-
-Sequence observations and a fixed substitution model such as `JC69(0.1)`,
-or a function of the same parameters as the hazards, e.g. `p -> JC69(p.λ)`.
-Omit the samples for a simulation. By default each entry episode and
-external introduction starts an independent stationary lineage. A finite
-root date at or before the start of follow-up specifies a shared ancestor.
-Only the four one-pass presets allow `:legacy`. It restores both the old
-clock origin and the use of report dates, including reports after removal.
-For independently dated samples, use the default or a finite root date.
-"""
-struct GeneticData{M,T}
-  substitution::M
+# Each observed sequence has a stable identity and a collection date.
+# Build one index when binding the measurements. No chain owns a copy.
+struct _Alignment{T}
   samples::Vector{SequenceSample}
-  root::Union{Float64,Symbol}
   sequences::Dict{Int,T}
+end
 
-  function GeneticData(substitution, samples=SequenceSample[]; root=:independent)
+function _Alignment(samples)
+  rows = _ordered_samples(samples)
+  isempty(rows) && throw(ArgumentError("A genetic fit needs at least one sequence"))
+  any(s -> s.sequence === nothing, rows) &&
+    throw(ArgumentError("Pass sampling dates without sequences to observe"))
+  return _Alignment(rows, _alignment(rows, typeof(first(rows).sequence)))
+end
+
+"""
+    GeneticData(substitution[, samples]; root=:independent)
+
+Specify the substitution model, either a fixed value such as `JC69(0.1)`
+or a function of the parameters, e.g. `p -> JC69(p.λ)`. The root specifies
+how introductions are related. By default each entry episode and external
+introduction starts an independent stationary lineage. A finite root date
+at or before the start of follow-up specifies a shared ancestor. Only the
+four one-pass presets allow `:legacy`. It restores the old clock origin
+and the use of report dates, including reports after removal.
+
+Keep the model reusable by supplying dated [`SequenceSample`](@ref)s to
+`MCMC(model; samples=records)`. The shorter `GeneticData(substitution,
+samples)` form binds those measurements in advance. Both forms use the
+same data in the likelihood. Omit samples for a simulation.
+"""
+struct GeneticData{M,A}
+  substitution::M
+  root::Union{Float64,Symbol}
+  alignment::A
+
+  function GeneticData(substitution, samples=(); root=:independent)
     if root isa Real
       root = Float64(root)
       isfinite(root) || throw(ArgumentError("Specify a finite root date"))
     elseif !(root in (:independent, :legacy))
       throw(ArgumentError("Use :independent, :legacy or a shared root date"))
     end
-    rows = _ordered_samples(samples)
-    any(s -> s.sequence === nothing, rows) &&
-      throw(ArgumentError("Pass sampling dates without sequences to observe"))
-    T = isempty(rows) ? Nothing : typeof(first(rows).sequence)
-    return new{typeof(substitution),T}(substitution, rows, root, _alignment(rows, T))
+    data = isempty(samples) ? nothing : _Alignment(samples)
+    return new{typeof(substitution),typeof(data)}(substitution, root, data)
   end
+
+  function GeneticData(g::GeneticData{M}, data::Union{Nothing,_Alignment}) where M
+    return new{M,typeof(data)}(g.substitution, g.root, data)
+  end
+end
+
+function Base.getproperty(g::GeneticData, name::Symbol)
+  name === :samples && return g.alignment === nothing ? SequenceSample[] : g.alignment.samples
+  name === :sequences && return g.alignment === nothing ? Dict{Int,Nothing}() : g.alignment.sequences
+  return getfield(g,name)
+end
+Base.propertynames(::GeneticData,private::Bool=false) =
+  (:substitution,:root,:samples,:sequences,:alignment)
+
+# A bound view is just an immutable model with a reference to the fixed
+# records. Priors and observations are never copied into a chain state.
+function _with_alignment(m, alignment)
+  m.genetics === nothing && return m
+  g = m.genetics
+  return g.alignment === alignment ? m : _model_with(m; genetics=GeneticData(g,alignment))
+end
+
+function _bind_samples(m, samples)
+  samples === nothing && return m
+  m isa EpidemicModel{PhyloILM} || throw(ArgumentError("Only PhyloILM accepts sequence observations"))
+  m.genetics.alignment === nothing ||
+    throw(ArgumentError("Supply samples once, in GeneticData or alongside the model"))
+  data = _Alignment(samples)
+  _validate_samples(data.samples,m.genetics.root,m.graph,length(m.initial),m.window)
+  return _with_alignment(m,data)
 end
 
 function _validate_samples(samples, root, graph, n, span)
@@ -262,7 +307,8 @@ function _genealogy(h, links, samples, root)
 end
 
 """
-    genealogy(model, history, links)
+    genealogy(fit, draw)
+    genealogy(model, history, links; samples=nothing)
     genealogy(model, draw)
     genealogy(history, links, data::GeneticData)
 
@@ -271,7 +317,15 @@ plotting, the `root` date and dictionaries `leaves` and `episodes` mapping
 sample IDs to tree nodes and infection episodes. Only ancestors of samples
 are retained. Use `replay` to check hazard support for the links.
 """
-function genealogy(m::EpidemicModel{PhyloILM}, h::History, links::AbstractVector{Transmission})
+function genealogy(fit::MCMC{S,PhyloILM}, d::Union{HistoryDraw,EpidemicState}) where S
+  state = d isa HistoryDraw ? d.state : d
+  h = state.history
+  return genealogy(_draw_model(fit,h),h,state.transmissions)
+end
+
+function genealogy(m::EpidemicModel{PhyloILM}, h::History, links::AbstractVector{Transmission};
+                   samples=nothing)
+  m = _bind_samples(m,samples)
   _check_history(m, h)
   return _checked_genealogy(h, links, m.genetics.samples, m.genetics.root)
 end
@@ -559,14 +613,18 @@ function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph}, samples::Abstr
                  seq_len::Integer, sequence_type::Type=RNASeq)
   sim.model isa EpidemicModel{PhyloILM} || throw(ArgumentError("Use a PhyloILM for sequences"))
   sim.history === nothing && throw(ArgumentError("Call simulate! before observe"))
+  return _observe_sequences(rng,sim.model.genetics,sim.history,sim.sources,sim.parameters,
+                            samples;seq_len=seq_len,sequence_type=sequence_type)
+end
+
+function _observe_sequences(rng, g, h, links, p, samples; seq_len::Integer, sequence_type::Type=RNASeq)
   sequence_type in (RNASeq, DNASeq) || throw(ArgumentError("Use RNASeq or DNASeq"))
   seq_len >= 0 || throw(ArgumentError("Sequence length must be nonnegative"))
   all(s -> s.sequence === nothing, samples) || throw(ArgumentError("Supply collection dates only"))
-  h, g = sim.history, sim.model.genetics
   rows = _ordered_samples(samples)
   _validate_samples(rows, g.root, h.graph, individuals(h), h.window)
-  trees = _checked_genealogy(h, sim.sources, rows, g.root)
-  model = _substitution(g.substitution, sim.parameters)
+  trees = _checked_genealogy(h, links, rows, g.root)
+  model = _substitution(g.substitution, p)
   model === nothing && throw(ArgumentError("Unsupported substitution parameters"))
   observed = Dict{Int,sequence_type}()
   for part in trees
