@@ -141,6 +141,24 @@ end
     @test run.log_normalizer ≈ -2-log(16)
     @test run.draws[1].score ≈ replay(fit,run.draws[1])
   end
+
+  # Only person 2 is compatible. Its rate times its prior weight is
+  # too small for a Float64, but the log probability is finite.
+  rates = ones(3,3)
+  rates[2,3] = 1.e-200
+  model = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:3)),[:I,:I,:S],(0,2),
+                        (infection=SourceRates(0.,rates),); genetics=GeneticData(JC69(0.2),seq),
+                        tnprior=TNPrior(zeros(3),rates))
+  rare = MCMC(model;hidden=Int[])
+  grouped = annealed_smc(ParticleTape([0.5,0.5,0.5]),rare;history=h,particles=1,
+                         sweeps=0,source_block=ResampleSources(3))
+  mixed = annealed_smc(ParticleTape([0.25,0.75]),rare;history=h,particles=2,
+                       sweeps=0,source_mix=1.,resample_threshold=0.)
+  for run in (grouped,mixed)
+    @test length(run.draws) == 1
+    @test run.draws[1].sources[1].source == EpisodeID(2,0)
+    @test run.log_normalizer ≈ -1 + 2log(1.e-200) - log(16)
+  end
 end
 
 @testset "Conditional weights vary by clock, with bounded work" begin

@@ -157,6 +157,12 @@ This time the initial source draws are random. The exact balance of the
 animation is a teaching device. More equal proposals can be wasteful
 when most possible parents have little support even after sequencing.
 
+If a sample rules out the most likely source, the remaining parents
+might be so unlikely under the exposure model that no starting particle
+chooses them. At extreme scales even a positive probability can round
+to zero. A positive `source_mix` gives each eligible origin a chance.
+For a small group you can also sum over the alternatives in log space.
+
 ## Can we include every possible parent?
 
 Try “Sum over all four pairs” in the animation. Compare the bars with
@@ -291,7 +297,10 @@ initial log weight is
   normalized probability density of the returned path over all ways to
   generate it. The proposal must be able to reach every supported path.
   Failed proposals have zero weight and still count in the denominator
-  when estimating the initial normalizing constant.
+  when estimating the initial normalizing constant. If large survival
+  terms cancel, compute `logq` in higher precision before returning it.
+  The built-in proposal and replay widen their calculations together
+  for large waiting-time costs.
 - For each acquisition, let ``p_j`` be the normalized source probability
   given the history and parameters before considering sequences. With
   `source_mix` equal to ``ρ`` and ``m`` supported origins, the proposal

@@ -99,7 +99,19 @@ mutable struct _ScheduledPaths
   hidden::BitVector
   required::Dict{Tuple{Int,Symbol,Int},Int}
   counts::Dict{Tuple{Int,Symbol},Int}
-  logdensity::Float64
+  logdensity::Union{Float64,_ExactRate}
+end
+
+# A simulated waiting time has the same cost in the proposal and in
+# replay. For large costs widen the rates and dates before multiplying,
+# including when a fixed neighbour has an exit the proposal omits.
+function _free_survival(logq, work, m, p, period, total, start, stop)
+  if logq isa Float64
+    value = logq - total * (stop-start)
+    !_wide_replay(value) && isfinite(value) && return value
+  end
+  rate = _listed_exit_sum(work, m, p, period, _ExactRate)
+  return _ExactRate(logq) - rate * (_ExactRate(stop) - _ExactRate(start))
 end
 
 function _scheduled_jump!(guide, m, states, e)
@@ -129,11 +141,12 @@ function _free_arrival(rng, guide, work, m, p, time, boundary, period, id)
   end
   resize!(work.rates,k)
   jump = total > 0 ? time + randexp(rng)/total : Inf
-  guide.logdensity -= total * (min(jump,boundary)-time)
+  guide.logdensity = _free_survival(guide.logdensity,work,m,p,period,total,time,min(jump,boundary))
   jump < boundary || return nothing
   slot = _next_exit(rng,work,total)
   i, name = work.person[slot], m.graph.transitions[work.edge[slot]].name
-  guide.logdensity += log(work.rates[slot])
+  F = typeof(guide.logdensity)
+  guide.logdensity += F(log(F(work.rates[slot])))
   key = (i,name)
   guide.counts[key] = get(guide.counts,key,0) + 1
   return Event(id,i,name,jump), nothing
@@ -180,7 +193,8 @@ function _particle_dates(rng, fit::MCMC{DiseaseGraph}, p, reference, proposal, w
     if reference !== nothing && !_matches_template(problem,reference,draw.history)
       throw(ArgumentError("The proposal changed fixed paths or legacy marks"))
     end
-    return (history=copy(draw.history),logdensity=Float64(draw.logdensity))
+    q = draw.logdensity
+    return (history=copy(draw.history),logdensity=_wide_replay(q) ? _ExactRate(q) : Float64(q))
   elseif isempty(problem.hidden)
     return (history=copy(reference),logdensity=0.0)
   elseif m.conditioning === :legacy
@@ -275,7 +289,7 @@ function _initial_particle(rng, fit, reference, proposal, mix, work, block=nothi
   isfinite(sum(score)) || throw(ArgumentError("A particle has an undefined score"))
   # Parameters came from the prior. Genetic evidence enters later.
   q = dates.logdensity
-  if (q !== nothing && (_wide_replay(score.epidemic) || _wide_replay(q))) ||
+  if q isa _ExactRate || (q !== nothing && (_wide_replay(score.epidemic) || _wide_replay(q))) ||
      _wide_replay(score.observation)
     # A common survival term can be so large that adding the observation
     # likelihood to it rounds away every difference between particles.

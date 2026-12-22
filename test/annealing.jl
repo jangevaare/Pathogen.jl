@@ -197,3 +197,39 @@ end
   @test run.weights ≈ [0.25,0.75]
   @test particle_estimate(d -> d.parameters.detection,run).estimate ≈ 0.625
 end
+
+@testset "Cancel simulated waiting times before rounding the weights" begin
+  pop = Population(DataFrame(id=1:2))
+  g = GeneticData(JC69(0.1),[SequenceSample(1,1,0.5,DNASeq("A"))])
+  external(p,pop,i,s,period) = 2.0^60 + 512 * p.extra
+  m = EpidemicModel(PhyloILM,SI,pop,[:I,:S],(0,1.5),
+                    (infection=SourceRates(external,zeros(2,2)),); genetics=g)
+  fit = MCMC(m; hidden=[2], parameters=(extra=0.5,), priors=(extra=Uniform(),))
+  h = History(m.graph,m.initial,m.window)
+  # Force an empty path under both rates. The second survival cost is
+  # 1.5 * (2^60 + 256), which rounds upward by 128 in Float64.
+  rng = ParticleTape([0.,0.5],fill(2.0^62,2))
+  run = annealed_smc(rng,fit;history=h,particles=2,sweeps=0,resample_threshold=0.)
+  @test length(run.draws) == 2
+  @test run.weights ≈ [0.5,0.5]
+  @test run.log_normalizer ≈ -log(4.)
+
+  # Keep the survival of the fixed susceptible neighbour. The free
+  # acquisition has a large rate plus a small contribution from 1.
+  pop3 = Population(DataFrame(id=1:3))
+  hazard(p,pop,i,s,period) = i == 2 ? period : 2.0^60
+  pair = zeros(3,3)
+  pair[1,3] = 1.
+  m3 = EpidemicModel(PhyloILM,SI,pop3,[:I,:S,:S],(0,1.5),
+                     (infection=SourceRates(hazard,pair),); changes=[0.5], genetics=g)
+  fit3 = MCMC(m3; hidden=[3])
+  ref = History(m3.graph,m3.initial,m3.window)
+  rng = ParticleTape(Float64[],fill(2.0^62,2))
+  _,w = Pathogen._initial_particle(rng,fit3,ref,nothing,0.,LikelihoodWorkspace(m3))
+  @test w ≈ -2.5
+
+  # A custom proposal can supply its own high precision log density.
+  proposal(rng,problem,p,h) = (history=h,logdensity=-3 * (big(2)^60 + 1) // 2)
+  _,w = Pathogen._initial_particle(rng,fit3,ref,proposal,0.,LikelihoodWorkspace(m3))
+  @test w ≈ -2.5
+end
