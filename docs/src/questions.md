@@ -202,16 +202,5 @@ total_acquisitions = InferenceQuestion("total acquisitions", draw ->
 posterior_estimates(fit, total_acquisitions)
 ```
 
-```@docs
-EverInfected
-InfectiousAt
-EpisodeCount
-InfectionDate
-Before
-InfectedBy
-IntroductionCount
-TransmissionRoute
-ReproductionNumber
-ParameterValue
-ClockRate
-```
+See the [question constructors and their arguments](results-api.md#Questions-about-an-outbreak)
+for the full list, or [extend the model](extensions.md) to combine a custom question with your own surveillance rules.
