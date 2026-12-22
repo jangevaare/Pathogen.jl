@@ -1916,6 +1916,80 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     root.addEventListener("change",reset)
   }
 
+  function pairPool(root){
+    const factor=(1+3*Math.exp(-.02*3.5))**8, s=1/Math.sqrt(factor)
+    const levels=[0,.5,.8,.95,1]
+    // Each entry is [source of C, source of D]. The two sets of
+    // numbered contacts are disjoint. Only A can transmit to both.
+    const lists={
+      twice:[[3,8],[0,0],[13,5],[0,0],[15,15]],
+      never:[[3,8],[7,2],[13,5],[0,11],[15,15]],
+      four:[[3,8],[0,0],[0,0],[0,0],[0,0]]
+    }
+    const label=(k,child)=>!k?"A":k===15?"Out":child+k
+    const rate=k=>(k?1/15:s)/(1+s)
+    const mix=k=>(rate(k)+1/16)/2
+    root.innerHTML=title("Two recipients · 16 possible sources each","Which pairs get a chance?")+
+      '<div class="pg-form">'+select("Five slots in this comparison","pairs",
+        [["twice","A infected both · two slots"],["never","A infected both · no slots"],["four","A infected both · four slots"]])+
+      select("Weights","correction",[["yes","Account for the proposal"],["no","Skip correction (wrong)"]])+'</div>'+
+      wrap("plot","pg-figure")+wrap("numbers","pg-stats")+steps()+
+      details("table","Check the calculation for each slot")
+    const reset=walk(root,levels.length,step=>{
+      const power=levels[step], correct=val(root,"correction")==="yes"
+      const rows=lists[val(root,"pairs")].map(([i,j])=>{
+        const same=i===0&&j===0, p=rate(i)*rate(j)
+        const q=(mix(i)*mix(j)+Number(same))/2
+        const match=same?factor**power:1
+        const name=label(i,"C")+" / "+label(j,"D")
+        return {i,j,name,same,p,q,match,weight:p*match/(correct?q:1)}
+      })
+      const total=rows.reduce((a,r)=>a+r.weight,0)
+      const common=rows.filter(r=>r.same)
+      const result=common.reduce((a,r)=>a+r.weight,0)/total
+      const exact=s*s*factor**power/(1+2*s+s*s*factor**power)
+      const fmt=x=>x>0&&x<.001?frac(x,4):frac(x)
+      const w=wChart(root), side=w>=610, unit=12, size=16*unit
+      const left=side?39:Math.round((w-size)/2+7), top=49
+      const offset=side?left+size+43:0, base=side?0:262
+      let art=text(left+size/2,14,"Source of D","middle","label")
+      art+='<g transform="translate('+(left-23)+' '+(top+size/2)+') rotate(-90)">'+text(0,0,"Source of C","middle","label")+'</g>'
+      for(let i=0;i<=16;i++){
+        const x=left+i*unit, y=top+i*unit
+        art+=line(x,top,x,top+size)+line(left,y,left+size,y)
+        if(i===0||i===15){
+          const key=i===0?"A":"O"
+          art+=text(x+unit/2,top-6,key,"middle","note")+text(left-6,y+10,key,"end","note")
+        }
+      }
+      art+=text(left+size/2,top-6,"14 other contacts","middle","note")
+      art+=text(offset,base+15,"C / D","start","label")+text(w-1,base+15,"Share of weight","end","label")
+      rows.forEach((r,i)=>{
+        const y=base+47+41*i, color=r.same?"rust":"blue"
+        const x=left+r.j*unit+6, v=top+r.i*unit+6
+        art+=r.same?rect(x-5,v-5,10,10,color):dot(x,v,5,color)
+        const a=offset+79, len=w-a-62
+        art+=text(offset,y+4,r.name,"start",r.same?"label":"")+line(a,y,a+len,y,"rule",2)
+        art+=rect(a,y-7,len*r.weight/total,14,color)+text(w-1,y+4,fmt(r.weight/total),"end","label")
+      })
+      const desc=rows.map(r=>r.name+" "+fmt(r.weight/total)).join(". ")
+      set(root,"plot",svg(w,base+251,"A and outside are labelled A and O. Source of C, source of D and weight in each slot. "+desc,art))
+      set(root,"numbers",stats([["Sequence weight",show(power,2),"Zero to full evidence"],
+        [correct?"Choose A for both":"Incorrect result",fmt(result),"Given these five slots","rust"],
+        ["Reference",fmt(exact),"All 256 pairs","green"]]))
+      const message=!common.length?"None of the five slots contains A for both recipients. More weight on the samples cannot recover that option in this list." :
+        !correct?"The proposal tries a shared source more often than its exposure rate suggests. Leaving out the correction lets that preference distort the answer." :
+        !step?"The square at A / A represents "+common.length+" slots. Each counts separately. With the sequences set aside, the exposure model gives A very little support." :
+        power===1?"A match at eight sites now carries its full weight. This is one choice among five slots. The exact reference averages over every possible pair at these dates." :
+        "The matches increase the weight on A for both recipients. Keep the same five slots as the evidence changes. O and Out mean separate introductions from outside."
+      stage(root,step,levels.length,"Weight "+show(power,2),message)
+      set(root,"table",table("Weights within the list",["C / D","Exposure","Proposal","Sequence factor","Share"],
+        rows.map(r=>[r.name,frac(r.p,5),frac(r.q,4),show(r.match,2),frac(r.weight/total,4)]))+
+        '<p class="pg-note">Multiply the exposure probability by the sequence factor. Divide by the proposal probability, then divide each result by the sum over the five slots. O and Out mean outside.</p>')
+    })
+    for(const key of ["pairs","correction"])el(root,key).onchange=reset
+  }
+
   function particles(root){
     root.innerHTML=title("Eight starting particles","Which histories survive resampling?")+
       '<div class="pg-form">'+select("Two possible sources","origin",[
@@ -2291,7 +2365,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
   }
 
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, overlap, origins, temper, parentPool, particles, intermediary, lineage}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, overlap, origins, temper, parentPool, pairPool, particles, intermediary, lineage}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")

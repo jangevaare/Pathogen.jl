@@ -87,6 +87,7 @@ end
     ResampleSources(; proposals=0)
     ResampleSources(person; episode=1, proposals=0)
     ResampleSources((i,j,...); episodes=(1,1,...), max_assignments=64)
+    ResampleSources((i,j); episodes=(1,1), proposals=k)
     ResampleSources(:all; max_assignments=64)
 
 Draw all parents in a TNILM. With sequence evidence select one child
@@ -110,7 +111,15 @@ jointly by summing over their possible assignments at the current
 dates and parameters. With sequences this can move a whole cluster
 between alternative parents.
 
-A missing acquisition or more than `max_assignments` combinations
+For two acquisitions, specify `proposals=k` in place of `max_assignments`
+to check at most `k+1` pairs. If there are more pairs, retain the
+current one and propose `k` alternatives. Each proposal has an equal
+chance to try a shared local source or to propose the two parents
+independently as above. When there is no common local source only
+the independent proposal applies. The weights account for both ways
+of proposing a pair. Without sequences, draw both parents directly.
+
+A missing acquisition or exceeding the limit on an exact group
 leaves the state unchanged. Keep regular updates for the rest of
 the roster and for histories where the group update cannot run.
 The limit never removes a positive rate. A group can also be used
@@ -131,14 +140,21 @@ struct ResampleSources
     return new(((Int(person),Int(episode)),),typemax(Int),Int(proposals))
   end
   function ResampleSources(people::Tuple; episodes=ntuple(i -> 1,length(people)),
-                           max_assignments::Integer=64)
+                           max_assignments::Union{Nothing,Integer}=nothing, proposals::Integer=0)
     length(people) >= 2 && episodes isa Tuple && length(episodes) == length(people) &&
       all(i -> i isa Integer && i > 0,people) && all(i -> i isa Integer && i > 0,episodes) ||
       throw(ArgumentError("Supply two or more people and a positive acquisition number for each"))
     children = Tuple(zip(Int.(people),Int.(episodes)))
     allunique(children) || throw(ArgumentError("Choose distinct acquisitions"))
-    max_assignments > 0 || throw(ArgumentError("Use a positive limit on assignments"))
-    return new(children,Int(max_assignments),0)
+    if !iszero(proposals)
+      length(children) == 2 && 0 < proposals < typemax(Int) ||
+        throw(ArgumentError("Use positive proposals for a pair of acquisitions"))
+      max_assignments === nothing || throw(ArgumentError("Choose proposals or max_assignments"))
+      return new(children,Int(proposals)+1,Int(proposals))
+    end
+    limit = max_assignments === nothing ? 64 : max_assignments
+    limit > 0 || throw(ArgumentError("Use a positive limit on assignments"))
+    return new(children,Int(limit),0)
   end
   function ResampleSources(group::Symbol; max_assignments::Integer=64)
     group === :all && max_assignments > 0 ||
@@ -158,7 +174,8 @@ function _move_name(move::ResampleSources)
     return "ResampleSources($i, episode=$k$suffix)"
   end
   label = isempty(children) ? ":all" : "$(first.(children)), episodes=$(last.(children))"
-  return "ResampleSources($label, max_assignments=$(move.max_assignments))"
+  isempty(budget) && (budget = "max_assignments=$(move.max_assignments)")
+  return "ResampleSources($label, $budget)"
 end
 
 """
@@ -401,7 +418,10 @@ function apply_move(rng, move::ResampleSources, problem, draw, work)
     index = findfirst(t -> t.child.id == e.id, draw.sources)
   else
     cache = _genetic_cache(work, m, draw)
-    block = _source_table(move, m, draw, cache)
+    if move.proposals > 0 && m isa EpidemicModel{TNILM}
+      return _draw_pair_directly(rng,move,m,draw,work)
+    end
+    block = _source_table(move, m, draw, cache; rng=rng)
     block === nothing && return _infeasible(work, draw)
     return _accepted(work, _draw_assignment(rng, block, draw, m, problem.target.power, cache))
   end

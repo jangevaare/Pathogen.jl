@@ -1,6 +1,6 @@
 module CompetingSources
 
-using Pathogen, StableRNGs
+using Pathogen, StableRNGs, SparseArrays
 
 # C and D are sampled 1.5 and 2 days after their lineages split if they
 # share a parent. Otherwise their ancestral bases are independent.
@@ -60,17 +60,29 @@ end
 
 # Leave the history of A unknown. The two recipients still have known
 # acquisition dates. A can infect them only after becoming infected.
-function contact(; rate=0.2)
+function contact(; rate=0.2, contacts::Int=0)
     isfinite(rate) && rate > 0 || throw(ArgumentError("Use a positive finite rate"))
+    contacts >= 0 || throw(ArgumentError("Use a nonnegative number of additional contacts"))
     factor = (1+3exp(-3.5 * 0.02))^8
     s = 1/sqrt(factor)
-    pop = Population(DataFrame(name=["A","C","D"]))
-    pair = zeros(3,3)
+    # Split each recipient's background rate of one among outside and
+    # a separate set of infectious contacts. Only A can infect both.
+    names = ["A","C","D"]
+    append!(names, ["$case-$i" for case in ("C","D") for i in 1:contacts])
+    pop = Population(DataFrame(name=names))
+    n = length(names)
+    pair = spzeros(n,n)
     pair[1,2:3] .= s
-    rates = (infection=SourceRates([rate,1.,1.],pair),)
+    share = 1/(contacts+1)
+    for j in 1:contacts
+        pair[3+j,2] = share
+        pair[3+contacts+j,3] = share
+    end
+    rates = (infection=SourceRates([rate; share; share; zeros(2contacts)],pair),)
     bases = DNASeq(repeat("A",8))
     samples = [SequenceSample(11,2,3.,bases),SequenceSample(22,3,3.5,bases)]
-    model = EpidemicModel(PhyloILM,SI,pop,fill(:S,3),(0.,4.),rates;
+    initial = [fill(:S,3); fill(:I,2contacts)]
+    model = EpidemicModel(PhyloILM,SI,pop,initial,(0.,4.),rates;
                           genetics=GeneticData(JC69(0.02),samples))
     fit = MCMC(model;hidden=[1])
     history = History(model.graph,model.initial,model.window,

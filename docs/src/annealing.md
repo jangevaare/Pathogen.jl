@@ -212,7 +212,8 @@ For ordinary MCMC you can also [redraw the group together](genetics.md).
 Use that move alongside updates that cover everyone else.
 A [limited parent comparison](transmission-pilots.md) such as
 `ResampleSources(i; proposals=4)` can also run as an MCMC move
-between stages. It cannot compute the sum needed for `source_block`.
+between stages. For `source_block` a single recipient needs an exact sum.
+For two recipients you can also compare a short list of pairs.
 
 ### Was A infectious early enough?
 
@@ -254,6 +255,67 @@ parents during the fit as well.
     density ``0.2\exp(-0.2t)``, including the probability of no acquisition
     through day four. The [script](../examples/dates-and-parents/competing_sources.jl)
     evaluates these integrals.
+
+### What if each case has 16 possible sources?
+
+Partition each recipient's background rate of one equally between
+outside exposure and 14 additional infectious people. C and D have
+different sets of contacts. Only A could have infected both. All the
+additional contacts were infectious at entry and have independent
+ancestral sequences. This leaves our exact answers unchanged.
+
+Suppose first that A became infectious before C. Each recipient has
+16 possible sources. Trying every combination means scoring 256
+assignments. The grid below shows all 256. Each mark is one pair of
+sources. The row gives C's source and the column gives D's. O and Out
+mean an outside introduction.
+
+```@raw html
+<div class="pg-lab" data-activity="pairPool"></div>
+```
+
+**Press Play.** We chose a particular list of five slots to illustrate
+one update. It starts with different parents and proposes four more
+pairs. Two slots suggest A infected both cases. Repeated proposals
+count separately. Try skipping the correction. Giving a rare source
+more chances to appear should not change its probability in the model.
+
+**Try a list without the shared parent.** Even a perfect match cannot
+select a pair that never entered the list. In the fit, each new comparison
+uses fresh proposals. Repeat runs with more proposals if the answer
+depends on a few unusual histories.
+
+Now let A's history vary again. With an uncertain acquisition date,
+the reference is 20.4%. The 49.8% in the illustration conditions on A
+being infectious early enough.
+
+```@example particles
+many = CompetingSources.contact(contacts=14)
+short_list = ResampleSources((2,3); proposals=4)
+weighted = annealed_smc(StableRNG(733), many.fit, many.plan;
+    history=many.history, particles=256, source_block=short_list)
+answer = particle_estimate(CompetingSources.both_from_a, weighted)
+(; estimated=answer.estimate, reference=reference.both,
+   full_tables=weighted.stages.summed, sampled_tables=weighted.stages.pooled)
+```
+
+The sampler uses all assignments if five slots suffice. Otherwise,
+it makes a short list per particle. At the start all five slots are
+new. Each starting particle draws its pair before any copying, so
+copies can begin with identical parents. At later stages one slot
+keeps the current pair. After weighting and any copying at those
+stages, each copy draws a pair independently before other updates.
+`source_mix` still applies to parents outside the comparison.
+
+Use this approach for two specific recipients when a joint explanation
+could easily be missed. It still costs time to identify the eligible
+sources. If many parents could infect **both** people, proposing one
+of them uniformly can miss the one with strong support.
+
+For a check on a small fit, give `particle_estimate` an **exact**
+group such as `ResampleSources((2,3); max_assignments=256)`. This sums
+over all possible pairs at the retained dates and rates. The short
+lists used earlier are discarded after each update.
 
 ## Should I try particles?
 
@@ -343,6 +405,52 @@ power from ``β`` to ``β'``, multiply the particle weight by
 of ``M_{β'}(x)``. This restores a complete tree with the right conditional
 distribution. The formula applies separately to each particle. Outside
 the group the source proposal and its correction are unchanged.
+
+### Why can we sample just a few pairs?
+
+Let the proposal for a pair be ``q(z\mid x)``. Half the time we draw
+one of the common local episodes uniformly for both recipients. Half
+the time we propose the two sources independently, using the
+[one-parent mixture](transmission-pilots.md#How-the-probabilities-stay-correct)
+for each. If there is no common episode we always propose independently.
+Use the **sum** of the probabilities of the routes that can produce
+the pair. Two outside introductions are separate origins.
+
+With ``K`` slots and pairs ``z_1,\ldots,z_K``, replace the exact sum by
+
+```math
+\widehat M_β(x) = \frac{1}{K} \sum_{i=1}^K w_i(β), \qquad
+w_i(β) = \frac{p(z_i\mid x)}{q(z_i\mid x)} \exp\{β L(x,z_i)\}.
+```
+
+An incompatible assignment has weight zero at every power. At
+initialization all slots come independently from ``q``. All ``K`` count
+in the divisor, even when none has support. In that case the particle
+has zero weight. The original two parents were proposed independently
+given the dates and parameters. We discard them and their corrections.
+
+To see why **later** comparisons must retain the current pair, imagine
+putting it in a uniformly selected slot ``J`` and drawing the others
+from ``q``. The joint density for the list and the selected index,
+apart from the other factors in the target, is
+
+```math
+\frac{1}{K} p(z_J\mid x) \exp\{β L(x,z_J)\}
+    \prod_{i\ne J} q(z_i\mid x).
+```
+
+Integrating out the other slots recovers the original distribution.
+Given the list, choose ``J`` in proportion to ``w_J(β)``. At a fixed
+power this gives a [Gibbs update](transmission-pilots.md). Only the
+relative weights matter, so the current pair can occupy the first slot.
+
+Summing over ``J`` gives the product of all proposal probabilities
+times ``\widehat M_β(x)``. On increasing the power use the ratio
+``\widehat M_{β'}(x)/\widehat M_β(x)`` on the **same list**. Restore a
+selected slot independently for each copy at the new power. Drawing
+two fresh lists for the ratio would lose this argument. These identities
+compare fixed powers. A schedule chosen from the particles introduces
+the usual caveats about adaptation.
 
 !!! warning "Comparing models"
     `log_normalizer` accumulates the log of the estimated integral for the

@@ -90,6 +90,18 @@ function check_examples()
     before_c = particle_estimate(CompetingSources.early, run)
     @assert p.estimate ≈ before_c.estimate * (ref.both / ref.early)
     @assert all(d -> d.score ≈ replay(contact.fit,d), run.draws)
+    crowded = CompetingSources.contact(contacts=14)
+    short = ResampleSources((2,3); proposals=4)
+    pooled = annealed_smc(StableRNG(733), crowded.fit, crowded.plan; history=crowded.history,
+                          particles=6, sweeps=1, source_block=short)
+    @assert all(pooled.stages.pooled .== 6)
+    @assert all(d -> d.score ≈ replay(crowded.fit,d), pooled.draws)
+    # The extra contacts have no descendants in common. The sum over
+    # the whole table gives the same conditional probability as before.
+    full = ResampleSources((2,3); max_assignments=256)
+    conditional = particle_estimate(CompetingSources.both_from_a,pooled; source_block=full)
+    before = particle_estimate(CompetingSources.early,pooled)
+    @assert conditional.estimate ≈ before.estimate * (ref.both/ref.early)
     @assert TwoSources.compare().posterior ≈ 0.90462869627458
     @assert TwoSources.compare(; differences=6).posterior < 0.15
     genetics = DatesAndParents.run_fit(; warmup=1, sweeps=3, every=1, chains=1)
