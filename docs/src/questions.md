@@ -76,57 +76,94 @@ product of `occurrence` and a defined `estimate` gives the posterior
 probability that the required episodes and the proposed transmission
 both occurred. Zero conditioning mass gives zero joint probability.
 
-`question_draws(tempered)` and `posterior_estimates(tempered)` use the stored
-plan on the cold chains. Use `chain`, `sweep` and `index` to inspect traces
-for each question, including changes in episode presence. For Monte Carlo
-errors on conditional means, keep the original sweeps and track both
-the presence indicator and the answer times the presence indicator. The
-conditional estimate is the ratio of their means. A constant trace needs
-interpretation alongside other chains and what the evidence fixes.
+Use `question_draws(tempered, questions)` to read only the cold chains of a
+tempered fit and `posterior_estimates(particles, questions)` for a particle
+fit. You can omit the question argument when the run's stored plan includes
+questions. Pass the questions explicitly for a plan created without them.
 
-For `ParticleFit`, the same functions use the stored plan and posterior
-weights. Filter to one question by `index` before summing `weight` or plotting
-a weighted distribution. `ancestor` identifies the initial proposal for
-each lineage. Compare independently seeded fits as well as the effective
-number of particles and lineages in each conditioning event. These weight
-diagnostics measure concentration. They do not measure MCMC autocorrelation
-or Monte Carlo error across independent runs.
+Chain rows retain `chain`, `sweep` and the question's `index`. For Monte
+Carlo errors on conditional means, keep the original sweeps and track
+both the presence indicator and the answer times that indicator. The
+conditional estimate is the ratio of their means. Consider what the
+evidence fixes when interpreting a constant trace.
+
+Particle rows retain posterior weights, and `ancestor` identifies the
+initial proposal for each lineage. Select a question by `index` before
+summing weights or plotting a weighted distribution. Effective particles
+and lineages measure weight concentration within the conditioning event.
+Use independent runs to assess Monte Carlo error.
 
 ### Diagnose the questions you plan to report
 
 The [example helper](../examples/plans/question_diagnostics.jl) uses the
-[documentation environment](examples.md). Pass production sampling time
-when comparing efficiency, and time initialization and warmup separately.
-Warm up the code before timing so compilation has less influence.
+[documentation environment](examples.md). In this small example person 1
+tested negative at the end of follow-up, and person 2 was infectious at
+entry. Person 1's acquisition date has a defined answer only in histories
+with an acquisition. These short runs illustrate the plots.
 
-```julia
+```@example questionplots
+using Pathogen, StableRNGs
 include("docs/examples/plans/question_diagnostics.jl")
 import .QuestionDiagnostics as QD
 
-extraction = @timed question_draws(fit, plan; burnin=101)
-report = QD.chain_precision(extraction.value; seconds=production_seconds + extraction.time)
-display(report.summary)
-display(report.by_chain)
-QD.question_trace(extraction.value, 3)  # third question, the acquisition date
+t = log(4.0)
+model = EpidemicModel(PhyloILM, DiseaseGraph(:SIS), Population(DataFrame(id=1:2)),
+    [:S, :I], (0.0, t), (acquire=SourceRates(0.5, zeros(2, 2)), recover=[0.5, 0.0]);
+    genetics=GeneticData(JC69(0.1)))
+visits = VisitSchedule([(1, t)]; sensitivity=0.8, specificity=0.9)
+samples = [SequenceSample(1, 2, t, DNASeq("A"))]
+demo = MCMC(model, visits, [false]; samples)
+demo_questions = (EverInfected(1; estimator=:draw), InfectionDate(1))
+demo_plan = sampling_plan(demo, demo_questions...)
+rng = StableRNG(541)
+start!(rng, demo, 2)
+iterate!(rng, demo, 12, demo_plan; save_every=0)
+iterate!(rng, demo, 40, demo_plan; save_every=2)
+rows = question_draws(demo, demo_plan)
+QD.question_trace(rows, 2)
 ```
 
-Use `burnin=101` when each chain saved initialization and the first 100
-warmup sweeps. Check actual saved sweeps if recording was less frequent.
-The helper reports rank-normalized split R̂, bulk ESS, tail ESS for
-fully defined nonbinary quantities, and MCSE for each mean where these
-are defined. For a conditional mean, its R̂, bulk ESS and MCSE describe
-the ratio's influence series. The occurrence indicator has its own
-diagnostics. In `by_chain`, presence changes count defined-to-missing and
-missing-to-defined transitions. Value changes count differences between
-adjacent defined answers. Missing values appear as gaps in the answer trace.
+An undefined date leaves a gap in the answer trace. The lower panel marks
+whether an answer exists at each saved sweep. `chain_precision` reports
+rank-normalized split R̂, bulk ESS, tail ESS for fully defined nonbinary
+quantities, and MCSE where these are defined. For a conditional mean, its
+diagnostics use the ratio's influence series. The occurrence indicator has
+its own diagnostics and `by_chain` counts changes in presence and changes
+between adjacent defined answers.
 
-The example sets aside MCSE when there are fewer than ten defined draws
-in any chain, or when either outcome of a binary quantity appears fewer
-than ten times in a chain. This count is a screen for sparse traces.
-Compare the results across chains and judge the MCSE against precision
-in the units you plan to report. With tiny occurrence probabilities, you
-may be able to report how rarely the conditioning event appeared before
-you have enough information about what happens given occurrence.
+The helper withholds ESS and MCSE when any chain has fewer than ten
+defined draws, or when either outcome of a binary quantity occurs fewer
+than ten times in any chain. R̂ can still reveal disagreement. Chains
+that each stay fixed at different values are marked `:stalled`. Compare
+the chains and judge the MCSE in the units you plan to report.
+
+`chain_precision` needs the same regularly spaced saved sweeps in every
+chain. Check the actual sweep numbers after an interruption or a change to
+`save_every`. You can select a regular range that every chain saved,
+including undefined rows. In the example, the default `burnin=1` skips
+initialization and the warmup saved no draws. If you saved initialization
+and all 100 warmup sweeps in another fit, use `burnin=101`.
+
+```@example questionplots
+report = QD.chain_precision(rows; sweeps=20:2:52)
+report.by_chain
+```
+
+To compare efficiency, pass the measured sampling time plus the time to
+extract the answers as `seconds`. Time initialization and warmup separately.
+Use elapsed time for the portion being compared when selecting a sweep range.
+
+For a particle fit, plot the cumulative distribution of the defined answers
+using their normalized posterior weights. The plot labels the mass excluded
+because the question is undefined. Each step adds the conditional weight
+of the particles with that answer.
+
+```@example questionplots
+particles = annealed_smc(StableRNG(542), demo, demo_plan;
+    particles=48, sweeps=0, resample_threshold=0.0)
+particle_rows = question_draws(particles, demo_questions)
+QD.particle_distribution(particle_rows, 2)
+```
 
 For particles, use independently seeded fits to the same problem with
 comparable budgets. Compare the between-fit spread with the within-fit
@@ -148,10 +185,10 @@ unavailable with fewer than two contributing fits. Compare it with the
 per-fit results. `log_mean_occurrence` and `relative_occurrence_mcse`
 keep their scale even when the pooled occurrence rounds to zero.
 
-Run the small check from the repository root.
+Run the helper's checks from the repository root.
 
 ```sh
-julia --project=docs docs/examples/plans/check_question_diagnostics.jl
+GKSwstype=100 julia --project=docs docs/examples/plans/check_question_diagnostics.jl
 ```
 
 ### Add a custom question
