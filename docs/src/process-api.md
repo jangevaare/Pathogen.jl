@@ -13,6 +13,7 @@ Pathogen.PhyloILM
 Pathogen.TransmissionNetworkILM
 Pathogen.PhylodynamicILM
 Pathogen.EpidemicModel
+Pathogen.EpidemicState
 ```
 
 ## States and transitions

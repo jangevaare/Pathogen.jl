@@ -5,6 +5,8 @@
 ## Saved histories and estimates
 
 ```@docs
+Pathogen.model_capabilities
+Pathogen.outbreak_profile
 Pathogen.HistoryDraw
 Pathogen.summary
 Pathogen.history_draws

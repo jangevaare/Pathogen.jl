@@ -193,4 +193,5 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     check_examples()
+    include("../docs/examples/plans/check_question_diagnostics.jl")
 end

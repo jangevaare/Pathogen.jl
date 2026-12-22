@@ -1,0 +1,60 @@
+# Run from the repository root with the documentation project.
+using Pathogen, StableRNGs, Test
+include("question_diagnostics.jl")
+import .QuestionDiagnostics as QD
+
+@testset "Keep conditional answers at their original chain sweeps" begin
+    rng = StableRNG(940)
+    rows = DataFrame(index=Int[], question=String[], estimator=Symbol[], chain=Int[],
+                     sweep=Int[], value=Union{Missing,Float64}[])
+    for chain in 1:2, sweep in 1:80
+        date = sweep % 3 == 0 ? missing : 10 + rand(rng)
+        rare = chain == 1 && sweep in (1,25) ? Float64(sweep == 1) : missing
+        push!(rows,(1,"Date",:draw,chain,sweep,date))
+        push!(rows,(2,"Rare route",:draw,chain,sweep,rare))
+        push!(rows,(3,"Absent episode",:draw,chain,sweep,missing))
+        push!(rows,(4,"Stuck chains",:draw,chain,sweep,Float64(chain-1)))
+    end
+    report = QD.chain_precision(rows;seconds=2.)
+    @test report.summary.used == [108,2,0,160]
+    @test report.summary.occurrence ≈ [108/160,2/160,0.,1.]
+    @test report.summary.estimate_status == [:estimated,:sparse,:absent,:sparse]
+    @test report.summary.rhat[4] == Inf
+    @test report.summary.mcse[1] > 0
+    @test ismissing(report.summary.mcse[2])
+    @test ismissing(report.summary.estimate[3])
+    @test report.summary.bulk_ess_per_second[1] == report.summary.bulk_ess[1]/2
+    @test sum(report.by_chain.presence_changes[report.by_chain.index .== 1]) > 0
+    @test all(iszero,report.by_chain.value_changes[report.by_chain.index .== 4])
+    @test_throws ArgumentError QD.chain_precision(rows[2:end,:])
+    @test length(QD.question_trace(rows,1).subplots) == 2
+end
+
+@testset "Compare independent particle estimates and keep undefined fits" begin
+    graph = DiseaseGraph(:SIS)
+    model = EpidemicModel(ILM,graph,Population(DataFrame(id=[1])),[:S],(0.,3.),
+                          (acquire=0.5,recover=0.5))
+    fit = MCMC(model)
+    date = InfectionDate(1)
+    plan = sampling_plan(fit,date)
+    draw(events) = HistoryDraw(History(graph,[:S],(0.,3.),events),NamedTuple(),nothing,
+                               HistoryScore(0.,0.,0.,0.,0.))
+    absent = draw(Event[])
+    function independent_fit(time,occurrence)
+        states = [absent,draw([Event(1,1,:acquire,time)])]
+        weights = [1-occurrence,occurrence]
+        return ParticleFit(fit,plan,2,states,weights,log.(weights),[1,2],DataFrame(),0.)
+    end
+    runs = [independent_fit(1.,0.25),independent_fit(2.,0.75)]
+    report = QD.particle_precision(runs,date;seconds=[2.,3.])
+    @test report.by_fit.occurrence ≈ [0.25,0.75]
+    @test report.by_fit.effective_lineages ≈ [1.,1.]
+    @test report.by_fit.elapsed_seconds ≈ [2.,3.] + report.by_fit.extraction_seconds
+    @test report.summary.mean_estimate ≈ [1.5]
+    @test report.summary.mcse_of_run_average ≈ [0.5]
+    push!(runs,independent_fit(1.,0.))
+    rare = QD.particle_precision(runs,date)
+    @test rare.summary.defined_fits == [2]
+    @test ismissing(only(rare.summary.mean_estimate))
+    @test ismissing(only(rare.summary.mcse_of_run_average))
+end

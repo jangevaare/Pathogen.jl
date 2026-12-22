@@ -52,6 +52,7 @@ const pages = [
     ],
     "Sampling" => [
         "From question to estimate" => "estimation.md",
+        "Questions about an outbreak" => "questions.md",
         "Choosing updates" => "choosing.md",
         "Sampler animations" => "sampling.md",
         "Checking the results" => "diagnostics.md",
