@@ -142,7 +142,7 @@ end
 @testset "One-pass weighted joint and split parameter transitions" begin
   rng = StableRNG(4433)
   fit = compact_clock_fixture()
-  fit.transmission_network_prior = TNPrior([1.,0.,0.],ones(3,3))
+  fit = MCMC(fit; tnprior=TNPrior([1.,0.,0.],ones(3,3)))
   start!(rng,fit;attempts=10,progress=false)
   for strategy in (:course,:joint,:coupled)
     plan = sampling_plan(fit;strategy=strategy)
@@ -158,11 +158,12 @@ end
     shifted = Pathogen._snapshot(d)
     shifted.parameters.risk.sparks[1] += 0.01
     @test Pathogen._state_changed(d,shifted)
-    previous = fit.substitution_model_prior
-    fit.substitution_model_prior = UnivariateDistribution[Uniform(8.,9.)]
+    changed = MCMC(fit; substitution_model_prior=UnivariateDistribution[Uniform(8.,9.)])
+    @test isempty(changed.markov_chains)
+    @test replay(changed,d).prior == -Inf
+    @test run.cold.substitution_model_prior !== fit.substitution_model_prior
+    @test run.cold.substitution_model_prior == fit.substitution_model_prior
     iterate!(run,6)
-    @test run.cold.substitution_model_prior === previous
-    fit.substitution_model_prior = previous
     for mc in first(run.ladders).replicas
       @test replay(fit,mc.current) ≈ mc.current.score
       @test all(d -> d.score ≈ replay(fit,d), mc.draws)

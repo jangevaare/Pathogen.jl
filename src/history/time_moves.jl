@@ -14,13 +14,13 @@ struct EventTimeGibbs end
 
 _move_kind(::EventTimeGibbs, problem) =
   problem.model isa EpidemicModel{PhyloILM} ||
-  any(!(law isa Union{VisitSchedule,_CourseProblem}) for (law, _) in _observations(problem.law, problem.data)) ?
+  any(!(law isa Union{VisitSchedule,EventExtents}) for (law, _) in _observations(problem.law, problem.data)) ?
   :mh : :gibbs
 
-_date_support(law, h, e, limits) = limits
+_date_support(law, data, h, e, limits) = limits
 
 function _conditional_time_bounds(problem, h, e)
-  lower, upper = _date_support(problem.law, h, e, _event_time_bounds(problem, h, e))
+  lower, upper = _date_support(problem.law, problem.data, h, e, _event_time_bounds(problem, h, e))
   for other in events_for(h, e.individual)
     other.id == e.id && continue
     if other.time < e.time

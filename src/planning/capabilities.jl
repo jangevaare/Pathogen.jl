@@ -253,7 +253,7 @@ function _planning_pilot(fit, pilot_draws)
   durations, origins, intervals = Float64[], Float64[], Float64[]
   for draw in pilot_draws
     h = draw.history
-    m = _draw_model(fit,h,draw.parameters)
+    m = _draw_model(fit, h)
     _check_history(m,h)
     epidemic = _pilot_epidemic(h)
     push!(cases,epidemic.cases)

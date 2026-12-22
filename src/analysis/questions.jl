@@ -205,7 +205,7 @@ function _conditional_parents(fit,d,q)
   h = d.history
   _acquired_event(h,q.person,q.episode) === nothing && return nothing
   p = d.parameters
-  m = _draw_model(fit,h,p)
+  m = _draw_model(fit, h)
   request = (person=q.person,episode=q.episode,ordinals=zeros(Int,length(h.initial)))
   result = Dict{Int,Float64}()
   supported = _each_source(m,h,p,request) do child,logs
@@ -253,7 +253,7 @@ function _route_answer(fit,d,q,method)
   end
   # Without genetic evidence, source assignments factor by child within
   # this history. The route is the intersection of its required links.
-  m = _draw_model(fit,h,d.parameters)
+  m = _draw_model(fit, h)
   ids = Set(child.id for child in keys(incoming))
   logprobability = 0.0
   supported = _each_source(m,h,d.parameters;ids=ids) do child,logs
@@ -296,7 +296,7 @@ function _offspring_answer(fit,d,q,method)
 end
 
 function _conditional_source_count(fit,d,h,origins;ids=nothing)
-  m = _draw_model(fit,h,d.parameters)
+  m = _draw_model(fit, h)
   total = 0.0
   supported = _each_source(m,h,d.parameters;ids=ids) do _,logs
     for (source,logprobability) in logs

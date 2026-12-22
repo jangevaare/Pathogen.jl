@@ -1,34 +1,3 @@
-# The problem travels to a worker without the other chains' saved histories.
-struct InferenceProblem{M,L,D,P,R,B,I}
-  model::M
-  law::L
-  data::D
-  parameters::P
-  priors::R
-  hidden::Vector{Int}
-  nmax::Int
-  constraints::Vector{EventWindow}
-  substitution_parameters::B
-  observation_index::I
-  target::GeneticTarget
-end
-
-function InferenceProblem(m, law, data, parameters, priors, hidden, nmax, constraints, block, index)
-  return InferenceProblem(m, law, data, parameters, priors, hidden, nmax, constraints, block,
-                          index, GeneticTarget())
-end
-
-logtarget(problem::InferenceProblem, score::HistoryScore) = logtarget(problem.target, score)
-
-function _with_target(problem::InferenceProblem, target::GeneticTarget)
-  target === problem.target && return problem
-  problem.model isa EpidemicModel{PhyloILM} ||
-    throw(ArgumentError("A powered sequence likelihood requires a PhyloILM"))
-  return InferenceProblem(problem.model, problem.law, problem.data, problem.parameters,
-                          problem.priors, problem.hidden, problem.nmax, problem.constraints,
-                          problem.substitution_parameters, problem.observation_index, target)
-end
-
 # Each adaptive block has private moments and an absolute sweep counter.
 # A block is identified by its position, ordered parameters and initial scale.
 mutable struct _ParameterTuning
@@ -42,14 +11,6 @@ const _ParameterBlocks = Dict{Int,_ParameterTuning}
 
 
 _model_only(fit::MCMC{DiseaseGraph}) = fit.problem
-
-function _with_rate_cache(prob::InferenceProblem)
-  m = _with_rate_cache(prob.model)
-  m === prob.model && return prob
-  return InferenceProblem(m, prob.law, prob.data, prob.parameters, prob.priors, prob.hidden,
-                          prob.nmax, prob.constraints, prob.substitution_parameters, prob.observation_index,
-                          prob.target)
-end
 
 function Base.show(io::IO, fit::MCMC{DiseaseGraph})
   print(io, fit.problem.model, ", ", length(fit.markov_chains), " history chains")
@@ -108,8 +69,9 @@ function MCMC(m::EpidemicModel{M}, law, data;
     allunique(block) && all(k -> k isa Symbol && haskey(priors, k), block) ||
       throw(ArgumentError("Specify distinct substitution parameters with priors"))
   end
-  problem = InferenceProblem(m, law, data, p, priors, people, Int(nmax), _constraints(m, constraints),
-                             block, _observation_index(law, data))
+  evidence = Evidence(data, people, _constraints(m, constraints))
+  problem = InferenceProblem(_model_with(m; observations=law), priors, evidence, p, Int(nmax),
+                             block, _observation_index(law, data), GeneticTarget())
   links = M === ILM ? Nothing : Vector{Transmission}
   chain = MarkovChain{DiseaseGraph,M,HistoryDraw{typeof(p),links,History},_ParameterBlocks}
   return _fit(DiseaseGraph, M, problem, chain)
@@ -311,36 +273,6 @@ function start!(rng::AbstractRNG, fit::MCMC{DiseaseGraph}, chains::Integer=1;
   return fit
 end
 start!(fit::MCMC{DiseaseGraph}, args...; kwargs...) = start!(_default_rng(), fit, args...; kwargs...)
-
-# Fixed inputs belong to the receiving fit, even when a draw originated
-# elsewhere. Read only the estimated parameters in the fit's prior order.
-function _fit_parameters(prob::InferenceProblem, d::Union{HistoryDraw,EpidemicState})
-  isempty(prob.priors) && return prob.parameters
-  for key in keys(prob.priors)
-    haskey(d.parameters, key) || throw(ArgumentError("Draw is missing estimated parameter $key"))
-  end
-  x = _parameter_vector(d.parameters, prob.priors)
-  return _parameters_from_vector(prob.parameters, prob.priors, x)
-end
-
-"""
-    replay(fit::MCMC, state::EpidemicState; workspace=nothing)
-    replay(fit::MCMC, draw::HistoryDraw; workspace=nothing)
-
-Independently replay a saved history with the fit's model, data, priors
-and fixed parameters. Only parameters with priors come from the draw.
-Use model-level replay to specify other fixed inputs.
-"""
-replay(fit::MCMC, d::HistoryDraw; kwargs...) = replay(fit, d.state; kwargs...)
-
-function replay(fit::MCMC{DiseaseGraph}, d::EpidemicState; workspace=nothing, incremental::Bool=false)
-  prob = fit.problem
-  _within_limit(prob, d.history) && _satisfies(d.history, prob.constraints) &&
-    _same_fixed_paths(fit, d.history) ||
-    return HistoryScore(0, 0, 0, -Inf, 0)
-  return replay(prob.model, d.history, _fit_parameters(prob, d); law=prob.law, data=prob.data,
-                priors=prob.priors, sources=d.transmissions, workspace=workspace, incremental=incremental)
-end
 
 _move_name(move) = string(nameof(typeof(move)))
 _move_name(move::WithSources) = "WithSources(" * _move_name(move.move) * ")"

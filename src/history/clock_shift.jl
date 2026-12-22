@@ -67,7 +67,7 @@ function _absolute_clock(model, priors)
          first(priors.substitution_model_prior) isa ContinuousUnivariateDistribution
 end
 
-function _clock_value(move, problem, p, priors::_CourseProblem)
+function _clock_value(move, problem, p, priors::_CoursePriors)
   model = p.substitution
   move.clock === :clock && _absolute_clock(model, priors) ||
     throw(ArgumentError("One-pass ClockShift requires :clock and an absolute JC69 rate with a continuous prior"))
@@ -83,7 +83,7 @@ end
 
 _clock_parameters(move, p, clock, ::NamedTuple) =
   merge(p, NamedTuple{(move.clock,)}((clock,)))
-_clock_parameters(move, p, clock, ::_CourseProblem) = merge(p, (substitution=JC69(clock),))
+_clock_parameters(move, p, clock, ::_CoursePriors) = merge(p, (substitution=JC69(clock),))
 
 function _move_kind(move::ClockShift, problem)
   _clock_value(move, problem, problem.parameters) > 0 ||

@@ -20,6 +20,10 @@
   data = [false,true]
   fit = MCMC(m;data=data)
   score = replay(fit,state)
+  @test fit.problem isa Pathogen.InferenceProblem
+  @test fit.model === m
+  @test fit.evidence.data === data
+  @test logtarget(fit,state) == logtarget(score)
   @test score.epidemic ≈ log(0.5*1.5) - 0.5 - 2 - 0.5
   @test score.observation ≈ log(0.9*0.8)
   @test score.source == score.prior == score.genetic == 0.0

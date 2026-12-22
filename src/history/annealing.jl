@@ -80,7 +80,7 @@ end
 function _particle_chain(fit::MCMC{S}, d) where S<:DiseaseStateSequence
   h, p = d.history, d.parameters
   terms = zeros(length(h.initial))
-  _source_score(_draw_model(fit,h,p),h,p,d.sources,terms)
+  _source_score(_draw_model(fit, h),h,p,d.sources,terms)
   return _chain(S,PhyloILM,d,nothing,_course_tuning(terms,p.substitution,false);
                 save_initial=false)
 end
@@ -119,7 +119,7 @@ end
 function _particle_tables(block, fit, particles, rng=nothing)
   rows = Union{Nothing,_SourceTable}[]
   for d in particles
-    model = _draw_model(fit,d.history,d.parameters)
+    model = _draw_model(fit, d.history)
     push!(rows,_source_table(block,model,d; rng=rng))
   end
   return rows
@@ -156,7 +156,7 @@ function _restore_blocks!(rng,fit,particles,tables,indices,power)
     block = tables[indices[i]]
     block === nothing && continue
     d = particles[i]
-    model = _draw_model(fit,d.history,d.parameters)
+    model = _draw_model(fit, d.history)
     particles[i] = _draw_assignment(rng,block,d,model,power)
   end
 end
@@ -372,7 +372,7 @@ end
 # Pool conditional mass within the particle before measuring its
 # contribution to ESS. Alternative assignments are not new particles.
 function _source_average(f,fit,d,block)
-  m = _draw_model(fit,d.history,d.parameters)
+  m = _draw_model(fit, d.history)
   table = _source_table(block,m,d)
   table === nothing && return (f(d),0.)
   logs = [_row_logweight(table,1.,i) for i in eachindex(table.logprob)]

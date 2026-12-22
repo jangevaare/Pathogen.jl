@@ -18,6 +18,11 @@
     fit = rng_mcmc(obs, sim, priors, bounds, states)
     start!(StableRNG(215), fit; attempts=25)
     @test fit isa MCMC{SIR,family}
+    @test fit.problem isa Pathogen.InferenceProblem
+    @test fit.model isa EpidemicModel{family}
+    @test fit.model.observations === bounds
+    @test fit.evidence.data === obs
+    @test fit.model.conditioning === :legacy
     other = deepcopy(fit)
     rng = StableRNG(66)
     iterate!(rng, fit, 3, 0.08; save_every=2, adapt_cov=2, adapt_until=5, progress=false)

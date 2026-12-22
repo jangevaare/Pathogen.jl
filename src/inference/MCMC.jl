@@ -18,44 +18,79 @@ function _fit(::Type{S}, ::Type{M}, problem::P, ::Type{C}) where {S,M,P,C}
   return MCMC{S,M,P,C}(problem, C[])
 end
 
-mutable struct _CourseProblem{S<:DiseaseStateSequence,M<:AbstractILM}
-  event_observations::EventObservations{S,M}
-  event_extents::EventExtents{S}
-  population::Population
-  starting_states::DiseaseStates
-  risk_functions::RiskFunctions{S}
-  risk_priors::RiskPriors{S}
-  substitution_model::Union{Nothing,Type{<:NucleicAcidSubstitutionModel}}
-  substitution_model_prior::Union{Nothing,Vector{UnivariateDistribution}}
-  transmission_network_prior::Union{Nothing,TNPrior}
-end
-
-function Base.getproperty(fit::MCMC{S}, name::Symbol) where S<:DiseaseStateSequence
-  name === :problem || name === :markov_chains || return getfield(getfield(fit, :problem), name)
+function Base.getproperty(fit::MCMC, name::Symbol)
+  name === :model && return fit.problem.model
+  name === :evidence && return fit.problem.evidence
   return getfield(fit, name)
 end
-function Base.propertynames(fit::MCMC{S}, private::Bool=false) where S<:DiseaseStateSequence
-  return (fieldnames(typeof(fit))..., fieldnames(typeof(fit.problem))...)
+Base.propertynames(::MCMC, private::Bool=false) = (:problem, :markov_chains, :model, :evidence)
+
+function Base.getproperty(fit::MCMC{S}, name::Symbol) where S<:DiseaseStateSequence
+  name === :problem && return getfield(fit, :problem)
+  name === :markov_chains && return getfield(fit, :markov_chains)
+  p = fit.problem
+  name === :model && return p.model
+  name === :evidence && return p.evidence
+  name === :event_observations && return p.data
+  name === :event_extents && return p.law
+  name === :population && return p.model.population
+  name === :starting_states && return p.model.initial
+  name === :risk_functions && return _risk_functions(p.model)
+  name === :transmission_network_prior && return p.model.tnprior
+  return getfield(p.priors, name)
 end
-Base.setproperty!(fit::MCMC{S}, name::Symbol, value) where S<:DiseaseStateSequence =
-  setproperty!(fit.problem, name, value)
+Base.propertynames(fit::MCMC{S}, private::Bool=false) where S<:DiseaseStateSequence =
+  (:problem, :markov_chains, :model, :evidence, :event_observations, :event_extents,
+   :population, :starting_states, :risk_functions, :transmission_network_prior,
+   fieldnames(typeof(fit.problem.priors))...)
+
+_course_clock(p) = p.substitution
+
+function _case_fit(obs::EventObservations{S,M}, ee, pop, states, rf, rp, sm, smp, tnprior) where {S,M}
+  n = individuals(pop)
+  length(obs.infection) == n || throw(DimensionMismatch("Expected a report row for each person"))
+  _check_network_prior(tnprior, n)
+  genetics = M === PhyloILM ? GeneticData(_course_clock, _legacy_samples(obs); root=:legacy) : nothing
+  m = _one_pass_model(M, pop, states, rf, tnprior, genetics, ee)
+  evidence = Evidence(obs, collect(1:n), EventWindow[])
+  priors = _CoursePriors(rp, sm, smp)
+  problem = InferenceProblem(m, priors, evidence, nothing, typemax(Int), (), nothing, GeneticTarget())
+  return _fit(S, M, problem, MarkovChain{S,M})
+end
+
+"""
+    MCMC(fit; event_observations, risk_functions, risk_priors,
+         substitution_model_prior, tnprior)
+
+Create an unstarted one-pass fit with the requested inputs replaced.
+The original chains keep the assumptions used to score them. Treat the
+population, records, parameter priors and other model inputs as read-only.
+"""
+function MCMC(fit::MCMC{S,M}; event_observations=fit.event_observations,
+              event_extents=fit.event_extents, risk_functions=fit.risk_functions,
+              risk_priors=fit.risk_priors, substitution_model_prior=fit.substitution_model_prior,
+              tnprior=fit.transmission_network_prior) where {S<:DiseaseStateSequence,M}
+  event_observations isa EventObservations{S,M} ||
+    throw(ArgumentError("Use the full constructor to change the disease course or model family"))
+  M === PhyloILM || substitution_model_prior === nothing ||
+    throw(ArgumentError("Only a PhyloILM has substitution parameters"))
+  genetics = M === PhyloILM ? (fit.substitution_model, substitution_model_prior) : ()
+  return MCMC(event_observations, event_extents, fit.population, fit.starting_states,
+              risk_functions, risk_priors, genetics...; tnprior=tnprior)
+end
 
 function MCMC(obs::EventObservations{S,M}, ee::EventExtents{S}, pop::Population,
               states::DiseaseStates, rf::RiskFunctions{S}, rp::RiskPriors{S};
               tnprior::Union{Nothing,TNPrior}=nothing) where {S<:DiseaseStateSequence,M<:_NonSequenceILM}
   M === ILM && tnprior !== nothing && throw(ArgumentError("A network prior requires a source-aware model"))
-  _check_network_prior(tnprior, individuals(pop))
-  problem = _CourseProblem{S,M}(obs, ee, pop, states, rf, rp, nothing, nothing, tnprior)
-  return _fit(S, M, problem, MarkovChain{S,M})
+  return _case_fit(obs, ee, pop, states, rf, rp, nothing, nothing, tnprior)
 end
 
 function MCMC(obs::EventObservations{S,PhyloILM}, ee::EventExtents{S}, pop::Population,
               states::DiseaseStates, rf::RiskFunctions{S}, rp::RiskPriors{S},
               sm::Type{<:NASM}, smp::Vector{UnivariateDistribution};
               tnprior::Union{Nothing,TNPrior}=nothing) where S<:DiseaseStateSequence
-  _check_network_prior(tnprior, individuals(pop))
-  problem = _CourseProblem{S,PhyloILM}(obs, ee, pop, states, rf, rp, sm, smp, tnprior)
-  return _fit(S, PhyloILM, problem, MarkovChain{S,PhyloILM})
+  return _case_fit(obs, ee, pop, states, rf, rp, sm, smp, tnprior)
 end
 
 function MCMC(

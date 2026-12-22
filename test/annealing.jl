@@ -155,7 +155,7 @@ end
     @test all(d -> d.score ≈ replay(fit,d), run.draws)
   end
   fit = compact_clock_fixture()
-  fit.transmission_network_prior = TNPrior([1.,0.,0.],ones(3,3))
+  fit = MCMC(fit; tnprior=TNPrior([1.,0.,0.],ones(3,3)))
   for strategy in (:joint,:coupled,:course)
     plan = sampling_plan(fit,InferenceQuestion(:source,2,1);strategy=strategy)
     run = annealed_smc(StableRNG(327),fit,plan;particles=4,powers=(0.,1.),sweeps=2)

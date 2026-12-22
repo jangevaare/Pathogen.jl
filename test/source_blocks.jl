@@ -183,7 +183,7 @@ end
   @test runs[1].log_normalizer ≈ runs[2].log_normalizer
 
   compact = compact_clock_fixture()
-  compact.transmission_network_prior = TNPrior([1.,0.,0.],ones(3,3))
+  compact = MCMC(compact; tnprior=TNPrior([1.,0.,0.],ones(3,3)))
   a = annealed_smc(StableRNG(354),compact;particles=4,source_block=group,sweeps=1)
   @test all(x -> x == 4,a.stages.summed)
   @test all(d -> d.score ≈ replay(compact,d),a.draws)

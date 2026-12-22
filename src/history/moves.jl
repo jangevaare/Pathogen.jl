@@ -433,10 +433,10 @@ end
 function apply_move(rng, step::WithSources, problem, draw, work)
   draw.sources === nothing || throw(ArgumentError("WithSources needs a conventional ILM"))
   m = problem.model
-  joint = EpidemicModel(TNILM, m.graph, m.population, m.initial, m.window, m.rates; changes=m.changes,
-                        conditioning=m.conditioning)
-  spec = InferenceProblem(joint, problem.law, problem.data, problem.parameters, problem.priors,
-                        problem.hidden, problem.nmax, problem.constraints, (), problem.observation_index)
+  _decomposed(m) || throw(ArgumentError("WithSources requires a source decomposition"))
+  joint = _build_model(TNILM, m.graph, m.population, m.initial, m.window, m.rates, m.changes,
+                       nothing, m.conditioning, nothing, m.observations)
+  spec = _problem_with(problem; model=joint)
   state = _complete(rng, joint, draw.history, draw.parameters, draw.score)
   result = apply_move(rng, step.move, spec, state, work)
   return _complete(rng, m, result.history, result.parameters, result.score)

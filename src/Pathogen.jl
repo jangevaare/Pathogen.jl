@@ -75,6 +75,9 @@ module Pathogen
   include("inference/storage/draw.jl")
   include("inference/MarkovChain.jl")
   include("history/target.jl")
+  include("history/rates.jl")
+  include("history/constraints.jl")
+  include("models/problem.jl")
   include("inference/MCMC.jl")
   include("inference/_bounds.jl")
   include("inference/network_logprobability.jl")
@@ -90,12 +93,10 @@ module Pathogen
   include("inference/summary.jl")
 
   # Fixed-window histories and observation laws
-  include("history/rates.jl")
   include("history/features.jl")
   include("history/formulas.jl")
   include("history/incremental.jl")
   include("history/observations.jl")
-  include("history/constraints.jl")
   include("history/sources.jl")
   include("history/replay.jl")
   include("history/preparation.jl")
@@ -129,6 +130,8 @@ module Pathogen
   include("history/reproduction.jl")
   include("analysis/question_results.jl")
   include("planning/capabilities.jl")
+  include("likelihood/reports.jl")
+  include("likelihood/fit.jl")
   include("inference/replay.jl")
 
   # Visualization

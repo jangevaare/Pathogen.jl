@@ -152,10 +152,7 @@ function Base.summary(fit::MCMC{DiseaseGraph}; time=fit.problem.model.window[2],
                    mean_episodes=episodes ./ draws, mean_first_time=conditional)
 end
 
-_draw_model(fit::MCMC{DiseaseGraph}, h, p) = fit.problem.model
-_draw_model(fit::MCMC{S}, h, p) where S<:DiseaseStateSequence = _course_model(fit, h, p)
-_roster(f::MCMC{DiseaseGraph}) = f.problem.model.initial
-_roster(f::MCMC{S}) where S<:DiseaseStateSequence = f.starting_states
+_roster(fit::MCMC) = fit.model.initial
 
 """
     source_probabilities(fit, person; episode=1, burnin=1, thin=1)
@@ -177,7 +174,7 @@ function source_probabilities(fit::MCMC, i::Integer;
   for (_, _, d) in _retained(fit, burnin, thin)
     draws += 1
     h, p = d.history, d.parameters
-    m = _draw_model(fit, h, p)
+    m = _draw_model(fit, h)
     supported = _each_source(m, h, p, request) do child, logs
       if m isa EpidemicModel{PhyloILM}
         logs = _genetic_source_logs(m, h, p, d.sources, child, logs)
@@ -205,6 +202,56 @@ function sample_sources(rng::AbstractRNG, fit::MCMC{S,M}, draw::HistoryDraw) whe
   end
   h = draw.history
   p = S === DiseaseGraph ? _fit_parameters(fit.problem, draw) : draw.parameters
-  return sample_sources(rng, _draw_model(fit, h, p), h, p)
+  return sample_sources(rng, _draw_model(fit, h), h, p)
 end
 sample_sources(fit::MCMC, draw::HistoryDraw) = sample_sources(_default_rng(), fit, draw)
+
+"""
+    sample_sources([rng,] fit, chain, row=length(chain.draws))
+
+Generate a coherent transmission network conditional on a saved
+conventional one-pass history and the matching risk parameters.
+"""
+function sample_sources(rng::AbstractRNG, m::MCMC{S,ILM},
+                        mc::MarkovChain{S,ILM}, row::Integer=length(mc.draws)) where S<:DiseaseStateSequence
+  d = mc.draws[row]
+  h, p = d.history, d.parameters
+  links = sample_sources(rng, _draw_model(m, h), h, p)
+  return TransmissionNetwork(h, links)
+end
+
+sample_sources(m::MCMC{S,ILM}, mc::MarkovChain{S,ILM},
+               row::Integer=length(mc.draws)) where S<:DiseaseStateSequence =
+  sample_sources(_default_rng(), m, mc, row)
+
+"""
+    source_probabilities(fit::MCMC; burnin=0, thin=1)
+
+Return a `TNDistribution` of mean conditional source probabilities for
+a conventional one-pass fit. All draws have the same case set. Only the
+requested person-level probability matrix needs quadratic storage.
+"""
+function source_probabilities(m::MCMC{S,ILM}; burnin::Integer=0, thin::Integer=1) where S<:DiseaseStateSequence
+  n = individuals(m.population)
+  external, internal = zeros(n), zeros(n, n)
+  count = 0
+  for (_, _, d) in _retained(m, burnin, thin)
+    count += 1
+    h, p = d.history, d.parameters
+    supported = _each_source(_draw_model(m, h), h, p) do child, options
+      for (source, logprob) in options
+        if source === nothing
+          external[child.individual] += exp(logprob)
+        else
+          internal[source.individual, child.individual] += exp(logprob)
+        end
+      end
+      return true
+    end
+    supported || throw(ArgumentError("A saved acquisition has no supported source"))
+  end
+  external ./= count
+  internal ./= count
+  external[m.starting_states .!= State_S] .= 1.0
+  return TNDistribution(external, internal)
+end

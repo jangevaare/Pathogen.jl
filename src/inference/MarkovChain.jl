@@ -197,7 +197,7 @@ function _ensure_course_score!(mc::MarkovChain{S,M}, fit) where {S,M}
   if M !== ILM
     h, p = d.history, d.parameters
     terms = zeros(length(h.initial))
-    _source_score(_course_model(fit, h, p), h, p, d.sources, terms)
+    _source_score(_draw_model(fit, h), h, p, d.sources, terms)
   end
   mc.current = HistoryDraw(_stored_history(d), d.parameters, _stored_links(d), score)
   mc.tuning.network_logprobabilities = terms

@@ -237,11 +237,11 @@ end
 
 # Use observation bounds alone. A narrow window given the current
 # parents or the other dates can widen in the very next sweep.
-function _acquisition_bounds(p::_CourseProblem,i,ordinal)
-  p.starting_states[i] == State_S || return nothing
-  a, b = _onset_bounds(i,p.event_extents,p.event_observations)
+function _acquisition_bounds(p::_ReportedCases,i,ordinal)
+  p.model.initial[i] == State_S || return nothing
+  a, b = _onset_bounds(i,p.law,p.data)
   isfinite(a) && isfinite(b) || return nothing
-  latent = p.event_extents.exposure
+  latent = p.law.exposure
   return latent === nothing ? (a,b) : (a-latent[2],b-latent[1])
 end
 
@@ -266,12 +266,12 @@ function _fixed_dates(p,q)
   return b !== nothing && (a[2] < b[1] || a[1] >= b[2])
 end
 
-function _known_constant(p::_CourseProblem,q,method)
+function _known_constant(p::_ReportedCases,q,method)
   q.kind in (:date,:order) && return _fixed_dates(p,q)
   q.kind in (:ever,:episodes,:infectious) || return false
   q.time === nothing && return true
   if q.kind === :infectious
-    obs, ext = p.event_observations, p.event_extents
+    obs, ext = p.data, p.law
     if isfinite(obs.infection[q.person])
       a,b = _onset_bounds(q.person,ext,obs)
       a <= q.time < b && return false
@@ -309,7 +309,7 @@ end
 # Dates and attributions condition on an acquisition. A one-pass
 # analysis fixes the cases. In a graph fit we need evidence that each
 # required episode is present, independently of this pilot's draws.
-_known_denominator(::_CourseProblem, q) = !(q.kind in (:route,:reproduction,:callback))
+_known_denominator(::_ReportedCases, q) = !(q.kind in (:route,:reproduction,:callback))
 function _known_denominator(problem::InferenceProblem, q)
   q.kind in (:route,:reproduction,:callback) && return false
   q.kind in (:date,:order,:source) || return true

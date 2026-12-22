@@ -132,10 +132,10 @@ function _replica_ladder(rng, fit, mc, levels)
   return _ReplicaLadder(replicas, MersenneTwister(rand(rng,UInt64)), _ExchangeStats(levels))
 end
 
-# A compact fit supports replacement of its model properties. Take a
-# private copy of the bindings without duplicating its population arrays.
+# Keep mutable, one-pass parameter groups private. Immutable problem
+# settings can be shared. Each replica always owns its start and tuning.
 _replica_problem(p::InferenceProblem) = p
-_replica_problem(p::_CourseProblem) = typeof(p)((getfield(p,k) for k in fieldnames(typeof(p)))...)
+_replica_problem(p::_ReportedCases) = _problem_with(p; priors=deepcopy(p.priors))
 
 function _private_plan(fit,plan)
   _check_plan(fit,plan)
