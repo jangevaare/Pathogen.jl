@@ -236,7 +236,7 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
     check = _fresh_history_score(problem,draw)
     isfinite(sum(check)) || error("Initialization returned an unsupported state")
     state = HistoryDraw(draw.history, p, draw.sources, check)
-    return _chain(DiseaseGraph, M, state, rng, _ParameterBlocks())
+    return _chain(DiseaseGraph, M, state, rng, _ParameterBlocks(); analysis_id=problem.analysis_id)
   end
   guided && throw(StartExhausted("Search stopped after $attempts attempts. $conflict"))
   throw(ArgumentError("$conflict. Supply a feasible history or choose GuidedStart()"))
@@ -372,6 +372,7 @@ end
 function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, until,
                           regularization, progress=false, channel=nothing, monitor=nothing,
                           automatic=false, path_attempts=1)
+  _check_continuation(mc,original)
   caches = _FeatureCaches(IdDict(),Ref{Any}(mc.current.parameters))
   problem = _with_rate_cache(original,caches)
   accepted_parameters = any(r -> r.f.cache isa _ProposalFeatureCache,values(caches.rates)) ?

@@ -163,6 +163,16 @@ and [fitting reference](fit-api.md).
 
 ## Continue a fit reproducibly
 
+Continue a chain with the fit that started it. This applies even when
+the current history has the same score under a new fit. Two analyses
+can agree at one set of dates and have different date bounds or
+priors elsewhere. To reuse a starting point after changing the fit,
+call `start!(rng, newfit, chain.current.state)`. This checks the state
+against the new evidence without importing old draws or adaptation.
+For one-pass states every risk parameter must have a prior. Use
+`nothing` for an absent group in both parameters and priors, or an
+empty vector for both if a callback expects a vector.
+
 Each chain has a private stream from initialization. Use
 `start!(rng, fit, chains)` to seed independent starts and
 `iterate!(fit, n, plan)` or the existing date-width form to continue

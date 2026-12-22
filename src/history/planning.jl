@@ -619,7 +619,7 @@ function iterate!(rng::AbstractRNG,mc::MarkovChain{S,M},fit::MCMC{S,M},n::Intege
                   plan::SamplingPlan;kwargs...) where {S<:DiseaseStateSequence,M}
   options = _plan_options(fit,plan,kwargs)
   sweep = _ready_schedule(fit,plan.schedule)
-  return _continue_chain!(rng,mc,fit,Int(n),first(sweep.moves).covariance,
+  return _run_chain!(rng,mc,fit,Int(n),first(sweep.moves).covariance,
                           first(sweep.moves).dates;_schedule_options(sweep)...,options...)
 end
 iterate!(rng::AbstractRNG,mc::MarkovChain{S,M},fit::MCMC{S,M},n::Integer,

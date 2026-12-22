@@ -180,6 +180,7 @@ function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ,
     throw(ArgumentError("regularization must be finite and nonnegative"))
   n >= 0 || throw(ArgumentError("The number of sweeps must be nonnegative"))
   n == 0 && return mc
+  _check_continuation(mc,mcmc.problem)
   cache = M == ILM ? nothing : TransmissionRateCache(individuals(mcmc.population))
   work = LikelihoodWorkspace(S, individuals(mcmc.population), M)
   schedule = _course_schedule(mcmc, mc, extra_moves, target)
@@ -206,19 +207,6 @@ function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true,
   return _run_scheduled!(rng,mcmc,n,sweep;progress=progress,distributed=distributed,
                          _recorder=_recorder,save_every=save_every,adapt_cov=adapt_cov,
                          adapt_until=adapt_until,regularization=regularization)
-end
-
-# A caller can hand us a detached chain. Recheck its current score and
-# conditional parent probabilities before appending to its saved draws.
-function _continue_chain!(rng, mc, fit, n, args...; kwargs...)
-  if n > 0 && !any(chain -> chain === mc,fit.markov_chains)
-    score = replay(fit,mc.current)
-    terms = _source_terms(fit,mc.current)
-    isfinite(sum(score)) && isapprox(score,mc.current.score) &&
-      (terms === nothing || isapprox(terms,mc.network_logprobabilities)) ||
-      throw(ArgumentError("The receiving fit changes the target. Use start!(fit,chain.current.state) for a new analysis."))
-  end
-  return _run_chain!(rng,mc,fit,n,args...;kwargs...)
 end
 
 _initial_covariances(m,risk_update=nothing) = _case_matrices(m,(),risk_update)
@@ -286,7 +274,7 @@ end
 
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
                   n::Int, σ::Union{Float64,SIRTimeGibbs}; risk_update=nothing, kwargs...) where {S,M}
-  return _continue_chain!(rng, mc, mcmc, n, _initial_covariances(mcmc, risk_update), σ;
+  return _run_chain!(rng, mc, mcmc, n, _initial_covariances(mcmc, risk_update), σ;
                      risk_update=risk_update, kwargs...)
 end
 
@@ -304,13 +292,13 @@ end
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
                   n::Int, Σrp::Matrix{Float64}, σ::Union{Float64,SIRTimeGibbs},
                   channel::Union{Nothing,RemoteChannel}=nothing; kwargs...) where {S,M <: _NonSequenceILM}
-  return _continue_chain!(rng, mc, mcmc, n, (Σrp,), σ; progress_channel=channel, kwargs...)
+  return _run_chain!(rng, mc, mcmc, n, (Σrp,), σ; progress_channel=channel, kwargs...)
 end
 
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
                   n::Int, Σrp::Matrix{Float64}, Σsm::Matrix{Float64}, σ::Float64,
                   channel::Union{Nothing,RemoteChannel}=nothing; kwargs...) where {S,M <: PhyloILM}
-  return _continue_chain!(rng, mc, mcmc, n, (Σrp, Σsm), σ; progress_channel=channel, kwargs...)
+  return _run_chain!(rng, mc, mcmc, n, (Σrp, Σsm), σ; progress_channel=channel, kwargs...)
 end
 
 iterate!(fit::MCMC{<:DiseaseStateSequence}, args...; kwargs...) =

@@ -32,6 +32,15 @@ struct InferenceProblem{M,R,D,P,B,I}
   substitution_parameters::B
   observation_index::I
   target::GeneticTarget
+  analysis_id::UInt128
+end
+
+# Copy this identifier with a checkpoint, including across processes.
+# A newly specified analysis receives a new identity without consuming
+# any of the streams used for simulation or sampling.
+function InferenceProblem(model,priors,evidence,parameters,nmax,block,index,target)
+  return InferenceProblem(model,priors,evidence,parameters,nmax,block,index,target,
+                          rand(RandomDevice(),UInt128))
 end
 
 const _ReportedCases = InferenceProblem{<:Any,<:_CoursePriors}
@@ -50,7 +59,7 @@ Base.propertynames(p::InferenceProblem, private::Bool=false) =
 function _problem_with(p::InferenceProblem; model=p.specification, priors=p.priors,
                        evidence=p.evidence, parameters=p.parameters, target=p.target)
   return InferenceProblem(_with_alignment(model,nothing), priors, evidence, parameters, p.nmax,
-                          p.substitution_parameters, p.observation_index, target)
+                          p.substitution_parameters, p.observation_index, target, p.analysis_id)
 end
 
 logtarget(problem::InferenceProblem, score::HistoryScore) = logtarget(problem.target, score)

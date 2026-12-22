@@ -63,12 +63,21 @@ mutable struct MarkovChain{S,M<:AbstractILM,D,A}
   chain_rng::Union{Nothing,MersenneTwister}
   tuning::A
   stats::Dict{String,_MoveStats}
+  analysis_id::UInt128
 end
 
-function _chain(::Type{S}, ::Type{M}, state::D, rng, tuning::A; save_initial=true) where {S,M,D,A}
+function _chain(::Type{S}, ::Type{M}, state::D, rng, tuning::A;
+                save_initial=true, analysis_id=zero(UInt128)) where {S,M,D,A}
   draws = save_initial ? D[_snapshot(state)] : D[]
   return MarkovChain{S,M,D,A}(state, draws, save_initial ? [0] : Int[], 0, rng, tuning,
-                               Dict{String,_MoveStats}())
+                               Dict{String,_MoveStats}(),analysis_id)
+end
+
+# Agreement at the current draw does not imply identical support or
+# density elsewhere. A new analysis must import a state explicitly.
+function _check_continuation(mc,problem)
+  mc.analysis_id == problem.analysis_id ||
+    throw(ArgumentError("Use the fit that started this chain or start!(fit, chain.current.state) for a new analysis"))
 end
 
 function _snapshot(d::HistoryDraw{P,L,H}) where {P,L,H<:Events}
@@ -97,7 +106,7 @@ end
 # Send just the restart state to a worker. It returns a new chunk of draws.
 function _checkpoint(mc::MarkovChain)
   return typeof(mc)(_snapshot(mc.current), similar(mc.draws, 0), Int[], mc.iterations,
-                    deepcopy(mc.chain_rng), deepcopy(mc.tuning), deepcopy(mc.stats))
+                    deepcopy(mc.chain_rng), deepcopy(mc.tuning), deepcopy(mc.stats), mc.analysis_id)
 end
 
 function _append_chunk!(mc, chunk)

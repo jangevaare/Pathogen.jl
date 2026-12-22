@@ -54,6 +54,20 @@
   @test mc.risk_parameters[end].sparks == initial.sparks
   @test from_chain.susceptibility === nothing
 
+  # Both analyses agree at this draw. Their support differs at .25.
+  wide = MCMC(model;event_observations=EventObservations{SI}(ILM,[1.]),
+               event_extents=EventExtents{SI}(1.))
+  narrow = MCMC(wide;event_extents=EventExtents{SI}(.5))
+  state = EpidemicState(Events{SI}([.75]),nothing,(risk=initial,))
+  separate = MarkovChain(rng,wide,state)
+  @test replay(narrow,separate.current) ≈ separate.current.score
+  @test_throws ArgumentError iterate!(rng,separate,narrow,1,.1;progress=false)
+  @test separate.iterations == 0
+  start!(rng,narrow,separate.current.state)
+  @test length(narrow.markov_chains) == 1
+  iterate!(rng,separate,wide,1,.1;progress=false)
+  @test separate.iterations == 1
+
   spark(p,pop,i) = p === nothing ? .4 : error("Expected an absent risk group")
   single(p,pop,i) = 1.0
   pair(p,pop,i,j) = 1.0
