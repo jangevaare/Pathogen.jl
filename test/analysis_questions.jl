@@ -31,11 +31,11 @@
   @test rows.chain == repeat(1:3;inner=length(questions))
   @test all(iszero,rows.sweep)
   @test isequal(rows.value[rows.chain .== 1],[0.,1.,2.,4.,0.,1.,0.,1.,1.,5.])
-  @test rows.value[9] == only(cohort_reproduction(h,links,[0.,1.];cutoff=5.).realized_R)
+  @test rows.value[9] == first(cohort_reproduction(h,links,[0.,1.];cutoff=5.).realized_R)
   @test isequal(rows.value[rows.index .== 8],[1.,missing,0.])
   @test posterior_estimates(fit,route;burnin=0).occurrence == [2/3]
   @test posterior_estimates(fit,route;burnin=0).estimate == [0.5]
-  @test ismissing(only(posterior_estimates(fit,ReproductionNumber(from=4.5);burnin=0).estimate))
+  @test ismissing(first(posterior_estimates(fit,ReproductionNumber(from=4.5);burnin=0).estimate))
   @test_throws ArgumentError TransmissionRoute(1,(2,0))
   @test_throws ArgumentError ReproductionNumber(to=4.,cutoff=3.)
   @test_throws ArgumentError posterior_estimates(fit,InferenceQuestion("invalid",d -> Inf);burnin=0)

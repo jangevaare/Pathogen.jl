@@ -283,7 +283,7 @@ function _offspring_answer(fit,d,q,method)
     lower = from === nothing ? first(h.window) : from
     upper = min(to,last(h.window))
     lower < upper || return missing
-    count = only(_offspring(h,d.sources,[lower,upper],min(cutoff,last(h.window)),h.inferred_window))
+    count = first(_offspring(h,d.sources,[lower,upper],min(cutoff,last(h.window)),h.inferred_window))
     return count.episodes == 0 ? missing : count.offspring/count.episodes
   end
   cohort = Set{EpisodeID}()

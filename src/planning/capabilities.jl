@@ -278,7 +278,8 @@ function _planning_pilot(fit, pilot_draws, household, covariate_contrasts)
   internal_links, generation_links, known_household_links = Int[], Int[], Int[]
   durations, origins, intervals = Float64[], Float64[], Float64[]
   household_fractions = Float64[]
-  contrast_values = map(_ -> Float64[],covariate_contrasts)
+  labels = keys(covariate_contrasts)
+  contrast_values = NamedTuple{labels}(map(_ -> Float64[],labels))
   pop = fit.model.population
   households = household === nothing ? nothing : pop.risks[!,household]
   for draw in pilot_draws
@@ -335,7 +336,7 @@ function _planning_pilot(fit, pilot_draws, household, covariate_contrasts)
           internal_links=_planning_interval(internal_links),
           known_household_links=_planning_interval(known_household_links),
           within_household_fraction=_planning_interval(household_fractions),
-          covariate_contrasts=map(_planning_interval,contrast_values))
+          covariate_contrasts=NamedTuple{labels}(map(_planning_interval,values(contrast_values))))
 end
 
 """

@@ -124,7 +124,8 @@ function posterior_estimates(result::ParticleFit,request=result.plan)
   rows = DataFrame(question=String[],estimator=Symbol[],estimate=Union{Missing,Float64}[],
                    occurrence=Float64[],log_occurrence=Float64[],used=Int[],
                    effective_particles=Float64[],effective_lineages=Float64[])
-  for (j,values) in enumerate(eachrow(answers))
+  for j in axes(answers,1)
+    values = view(answers,j,:)
     stats = _particle_average(values,result)
     push!(rows,(_question_label(questions[j]),estimators[j],Base.values(stats)...))
   end
