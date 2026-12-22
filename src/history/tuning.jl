@@ -218,17 +218,6 @@ function _course_question_prior(fit,q)
   return j <= n ? fit.risk_priors[j] : fit.substitution_model_prior[j-n]
 end
 
-function _point_prior(d)
-  d isa ContinuousUnivariateDistribution && return false
-  return try
-    lo,hi = minimum(d),maximum(d)
-    isfinite(lo) && lo == hi
-  catch err
-    err isa MethodError || rethrow()
-    false
-  end
-end
-
 function _question_scale(fit::MCMC{S},q) where S<:DiseaseStateSequence
   if q.kind === :date
     bounds = fit.event_extents

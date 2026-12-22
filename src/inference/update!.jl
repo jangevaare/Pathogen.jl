@@ -279,10 +279,25 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{S,PhyloILM}, fit::
                        risk_update=risk_update,kwargs...)
 end
 
-function update!(rng::AbstractRNG, mc::MarkovChain{S}, args...; save_every::Integer=1,
-                 kwargs...) where S<:DiseaseStateSequence
+function update!(rng::AbstractRNG, mc::MarkovChain{S,M}, fit::MCMC{S,M},
+                 Σrp::Matrix{Float64}, σ::Union{Float64,SIRTimeGibbs}; save_every::Integer=1,
+                 risk_update=nothing, kwargs...) where {S<:DiseaseStateSequence,M<:_NonSequenceILM}
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
-  return _advance!(mc, _course_transition(rng, mc, args...; kwargs...), save_every)
+  risk_update === nothing && _check_risk_covariance(fit,Σrp)
+  step = _course_transition(rng,mc,fit,Σrp,σ;risk_update=risk_update,kwargs...)
+  return _advance!(mc,step,save_every)
+end
+
+function update!(rng::AbstractRNG, mc::MarkovChain{S,PhyloILM}, fit::MCMC{S,PhyloILM},
+                 Σrp::Matrix{Float64}, Σsm::Matrix{Float64}, σ::Float64,
+                 target::GeneticTarget=GeneticTarget(); save_every::Integer=1,
+                 risk_update=nothing, kwargs...) where S<:DiseaseStateSequence
+  save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
+  risk_update === nothing && _check_risk_covariance(fit,Σrp)
+  # A single low-level transition can leave the substitution block frozen.
+  size(Σsm) == (0,0) || _check_substitution_covariance(fit,Σsm)
+  step = _course_transition(rng,mc,fit,Σrp,Σsm,σ,target;risk_update=risk_update,kwargs...)
+  return _advance!(mc,step,save_every)
 end
 
 update!(mc::MarkovChain, args...; kwargs...) = update!(_default_rng(), mc, args...; kwargs...)

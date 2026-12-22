@@ -323,7 +323,7 @@ function annealed_smc(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampl
               resample_threshold=Float64(resample_threshold))
   reference = _particle_template(fit,history)
   model, private = _private_plan(fit,plan)
-  schedule = _powered_schedule(model,private)
+  schedule = settings.sweeps == 0 ? nothing : _powered_schedule(model,private)
   initial = _initial_particles(rng,model,reference,proposal,Float64(source_mix),settings.particles,source_block)
   result = _anneal(rng,model,schedule,initial...,settings)
   return ParticleFit(model,private,settings.particles,result...)

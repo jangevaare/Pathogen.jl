@@ -34,9 +34,11 @@ complete step. Extra time and transmission moves follow it. The options
 `condition_on_network` for TNILM and `DA_couple`, `split_parameters` for
 PhyloILM have the meanings documented for [`iterate!`](@ref).
 Supply proposal covariance matrices in prior order to replace the default
-starting scales. The substitution block includes only free rates. Set
+starting scales. Use zero rows and columns for singleton discrete priors
+and a positive definite block for the other parameters. The substitution
+matrix follows the rate prior order and omits the stationary frequencies. Set
 `adapt_cov=0` when running to keep those matrices fixed. Use
-`iterate!(rng, chain, fit, n, schedule)` for one one-pass chain.
+`iterate!(rng, chain, fit, n, schedule)` for a single chain.
 
 Pass a schedule to `iterate!(fit, n, schedule)`, [`TemperedMCMC`](@ref) or
 [`annealed_smc`](@ref), or attach questions with
@@ -71,10 +73,21 @@ end
 function _checked_covariance(matrix)
   matrix === nothing && return nothing
   matrix isa AbstractMatrix || throw(ArgumentError("Supply a proposal covariance matrix"))
-  cov = Matrix{Float64}(matrix)
-  size(cov) == (0,0) && return cov
-  all(isfinite,cov) && issymmetric(cov) && isposdef(cov) ||
-    throw(ArgumentError("Use a finite symmetric positive definite proposal covariance"))
+  return _check_covariance(Matrix{Float64}(matrix))
+end
+
+function _check_covariance(cov)
+  all(isfinite,cov) && issymmetric(cov) ||
+    throw(ArgumentError("Use a finite symmetric proposal covariance"))
+  free = _free_covariance_indices(cov)
+  for i in axes(cov,1)
+    if iszero(cov[i,i]) && !all(iszero,view(cov,i,:))
+      throw(ArgumentError("A fixed parameter needs a zero covariance row and column"))
+    end
+  end
+  block = length(free) == size(cov,1) ? cov : cov[free,free]
+  isempty(free) || isposdef(block) ||
+    throw(ArgumentError("Use a positive definite proposal covariance for the varying parameters"))
   return cov
 end
 
@@ -165,18 +178,42 @@ function _for_fit(fit::MCMC{DiseaseGraph},s::Schedule)
   return s
 end
 
+function _check_prior_covariance(priors,n,cov,block)
+  size(cov) == (n,n) || throw(DimensionMismatch("Check the $block covariance against the prior order"))
+  for i in 1:n
+    fixed = _fixed_gaussian_prior(priors[i],i,block)
+    if fixed
+      iszero(cov[i,i]) ||
+        throw(ArgumentError("Fixed $block parameter $i needs a zero covariance row and column"))
+    else
+      cov[i,i] > 0 ||
+        throw(ArgumentError("Varying $block parameter $i needs a positive proposal variance"))
+    end
+  end
+  return _check_covariance(cov)
+end
+
+_check_risk_covariance(fit,cov) = _check_prior_covariance(fit.risk_priors,length(fit.risk_priors),cov,:risk)
+
+function _check_substitution_covariance(fit,cov)
+  priors = fit.substitution_model_prior
+  n = _substitution_rate_count(fit.substitution_model,length(priors))
+  return _check_prior_covariance(priors,n,cov,:substitution)
+end
+
 function _case_matrices(fit,cov,update)
-  risk = isempty(cov) || first(cov) === nothing ?
-         (update === nothing ? _initial_Σrp(fit) : zeros(0,0)) : first(cov)
-  n = update === nothing ? length(fit.risk_priors) : 0
-  size(risk) == (n,n) || throw(DimensionMismatch("Check the risk covariance against the prior order"))
+  risk = if update !== nothing
+    zeros(0,0)
+  elseif isempty(cov) || first(cov) === nothing
+    _initial_Σrp(fit)
+  else
+    _check_risk_covariance(fit,first(cov))
+  end
   if fit.substitution_model === nothing
     length(cov) < 2 || throw(ArgumentError("Only a PhyloILM uses a substitution covariance"))
     return (risk,)
   end
-  sm = length(cov) < 2 ? _initial_Σsm(fit) : last(cov)
-  k = _substitution_rate_count(fit.substitution_model,length(fit.substitution_model_prior))
-  size(sm) == (k,k) || throw(DimensionMismatch("Use a covariance for the substitution rates"))
+  sm = length(cov) < 2 ? _initial_Σsm(fit) : _check_substitution_covariance(fit,last(cov))
   return risk,sm
 end
 
@@ -211,8 +248,8 @@ end
 function _ready_schedule(fit,s::Schedule)
   _reported(s) || return s
   step = first(s.moves)
-  isempty(step.covariance) || return s
-  cov = _initial_covariances(fit,step.options.risk_update)
+  cov = _case_matrices(fit,step.covariance,step.options.risk_update)
+  cov === step.covariance && return s
   return _case_schedule(step.dates,cov,s.frozen;_schedule_options(s)...)
 end
 
