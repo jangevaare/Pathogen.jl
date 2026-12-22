@@ -102,7 +102,7 @@ end
 function _reuse_candidate(work, problem, draw, q)
   m, h = problem.model, draw.history
   any(_has_formula,values(m.rates)) || return _candidate(work,problem,h,q)
-  prior = _parameter_prior(q,problem.priors)
+  prior = _parameter_prior(m,q,problem.priors)
   isfinite(prior) || return nothing
   # Reuse only when changing formula variables or unrelated parameters.
   # An arbitrary proposal for a kernel parameter must not replace the

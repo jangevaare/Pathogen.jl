@@ -22,6 +22,11 @@ rates = (acquire=SourceRates(RateFormula(:outside),
 parameters = (outside=0.05, beta=0.2, gamma=0.4)
 ```
 
+The parameter must be finite and nonnegative even for a transition
+that is never reached. During fitting, negative values have zero
+support. Prefer priors on the intended range. A prior extending below
+zero contributes only its nonnegative mass to an importance integral.
+
 Simulation and [`replay`](@ref) evaluate the formula directly.
 [`prepare_rates`](@ref) can separate its coefficients from the named
 parameters for repeated calculations on one history. Declare the inputs
@@ -37,6 +42,21 @@ struct RateFormula{T<:Tuple}
   end
 end
 RateFormula(k::Symbol) = RateFormula((_rate_term((k,), 1.0),))
+
+# This support is part of the formula, independent of which transitions
+# a particular history visits. Never catch and suppress arbitrary callback
+# errors or treat a representational underflow as an impossible proposal.
+_formula_support(r,p) = true
+_formula_support(r::SourceRates,p) = _formula_support(r.external,p) && _formula_support(r.pair,p)
+_formula_support(r::FactorizedRates,p) =
+  _formula_support(r.recipient,p) && _formula_support(r.source,p)
+function _formula_support(r::RateFormula,p)
+  for term in r.terms, k in term.powers
+    0 <= getproperty(p,k) < Inf || return false
+  end
+  return true
+end
+_formula_support(m::EpidemicModel,p) = all(r -> _formula_support(r,p),values(m.rates))
 
 const _RateFeature = Union{Real,AbstractVector,AbstractMatrix,LocalRate}
 _as_formula(x::_RateFeature) = RateFormula((_rate_term((), x),))

@@ -145,8 +145,10 @@ function _parameter_prior(p, priors)
   return lp
 end
 
+_parameter_prior(m, p, priors) = _formula_support(m,p) ? _parameter_prior(p,priors) : -Inf
+
 function _score!(work, m, h, p, law, data, priors; incremental=false, refresh=false)
-  prior = _parameter_prior(p, priors)
+  prior = _parameter_prior(m, p, priors)
   if !isfinite(prior)
     # An invalid clock can violate its prior and the substitution
     # model itself. Diagnose both without evaluating an invalid tree.

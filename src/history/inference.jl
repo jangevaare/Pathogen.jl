@@ -154,7 +154,10 @@ function _start_parameters(rng, problem, overrides, disperse)
   elseif disperse && !isempty(priors)
     p = _parameters_from_vector(p, priors, [rand(rng, prior) for prior in values(priors)])
   end
-  isfinite(_parameter_prior(p, priors)) || throw(ArgumentError("Invalid initial parameters"))
+  if !isfinite(_parameter_prior(problem.model, p, priors))
+    disperse && return nothing
+    throw(ArgumentError("Invalid initial parameters. Check prior support and nonnegative rate variables."))
+  end
   return p
 end
 
@@ -196,6 +199,10 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
   conflict = "No supported starting history found"
   for attempt in 1:attempts
     p = _start_parameters(rng, problem, parameters, disperse)
+    if p === nothing
+      conflict = "A prior draw fell outside the rate model's support"
+      continue
+    end
     if guided
       try
         h = _guided_start(rng, problem, p, history, initializer, disperse)

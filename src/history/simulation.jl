@@ -169,6 +169,7 @@ function simulate!(rng::AbstractRNG, sim::Simulation{DiseaseGraph}; nmax::Intege
   nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
   attempts > 0 || throw(ArgumentError("attempts must be positive"))
   m, p = _with_rate_cache(sim.model), sim.parameters
+  _formula_support(m,p) || throw(DomainError(p,"Rate variables must be finite and nonnegative"))
   work = LikelihoodWorkspace(m)
   prefix = _prefix!(work, m, p, from, nmax)
   retained = from === nothing ? nothing : from.sources

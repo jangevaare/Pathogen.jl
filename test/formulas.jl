@@ -82,3 +82,26 @@ end
   @test !Pathogen._same_coefficients((x=positive_nan,),q)
   @test prepare_rates(model,h,q)(q) ≈ replay(model,h,q).epidemic
 end
+
+@testset "Proposal support is independent of the states visited" begin
+  pop = Population(DataFrame(id=[1]))
+  rates = (infection=RateFormula(:beta),)
+  rng = StableRNG(658)
+  for initial in ([:I],[:S])
+    m = ILM(pop,SI,rates;initial=initial,window=(0.,1.))
+    fit = MCMC(m;parameters=(beta=.5,),priors=(beta=Uniform(-1.,1.),),hidden=Int[])
+    h = History(m.graph,m.initial,m.window)
+    start!(rng,fit;history=h)
+    invalid = (beta=-.5,)
+    @test replay(m,h,invalid).prior == -Inf
+    @test_throws DomainError simulate!(rng,Simulation(m,invalid))
+    function probe(rng,target,point)
+      @test isfinite(target(point))
+      @test target([-.25]) == -Inf
+      return point
+    end
+    iterate!(rng,fit,2;moves=(UpdateParameters(probe),UpdateParameters()))
+    @test all(d -> d.parameters.beta >= 0 && d.score ≈ replay(fit,d),
+              first(fit.markov_chains).draws)
+  end
+end

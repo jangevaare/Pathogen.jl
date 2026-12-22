@@ -347,7 +347,7 @@ function conditional_status(fit::MCMC{DiseaseGraph}, draw::HistoryDraw, i::Integ
   problem = fit.problem
   _check_history(problem.model, draw.history)
   p = _fit_parameters(problem, draw)
-  isfinite(_parameter_prior(p, problem.priors)) ||
+  isfinite(_parameter_prior(problem.model,p,problem.priors)) ||
     throw(ArgumentError("The draw's parameters lack support under this fit's priors"))
   for component in problem.observation_index
     for (k, (j, t)) in enumerate(component.law.visits)
