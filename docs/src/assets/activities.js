@@ -1849,6 +1849,73 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
       names.map((k,i)=>[k,pct(truth[i]),counts[i]])))
   }
 
+  // Enumerate the independent proposal slots, preserving repeats. The
+  // distribution after a step includes retaining the current source.
+  function parentPool(root){
+    const names=["Outside","A","B","C"], p=[.4,.1,.2,.3], q=p.map(x=>x/2+1/8)
+    const normalize=a=>{const sum=a.reduce((s,x)=>s+x,0); return a.map(x=>x/sum)}
+    const counts=[0,1,2,4,8,16,32]
+    root.innerHTML=title("Three infectious contacts and an outside source","How fast can the estimate change?")+
+      '<div class="pg-form">'+select("Starting source","start",names.map((name,i)=>[i,name]))+
+      select("New proposals per update","size",[[1,"One"],[2,"Two",true],[3,"Check every source"]])+
+      select("Matching sites for A","sites",[0,1,2,4].map(i=>[i,i===0?"No sequences":String(i),i===2]))+'</div>'+
+      legend([["▬","blue","Expected fraction across chains"],["│","rust","Full conditional probability"]])+
+      wrap("plot","pg-figure")+wrap("numbers","pg-stats")+steps()+
+      details("table","Read the probabilities and check a single update")
+    const reset=walk(root,counts.length,step=>{
+      const start=Number(val(root,"start")), k=Number(val(root,"size")), sites=Number(val(root,"sites"))
+      const target=normalize(p.map((x,i)=>i===1 ? x*(1+3*Math.exp(-.02*3.5))**sites : x))
+      const chance=k===3 ? 1 : 1-(1-q[1])**k
+      const matrix=names.map((_,i)=>{
+        if(k===3)return target
+        const row=[0,0,0,0]
+        function add(pool,probability){
+          if(pool.length<=k){
+            q.forEach((v,j)=>add([...pool,j],probability*v))
+          }else{
+            normalize(pool.map(j=>target[j]/q[j])).forEach((v,s)=>{row[pool[s]]+=probability*v})
+          }
+        }
+        add([i],1)
+        return row
+      })
+      let now=names.map((_,i)=>Number(i===start))
+      for(let n=0;n<counts[step];n++){
+        now=names.map((_,j)=>matrix.reduce((s,row,i)=>s+now[i]*row[j],0))
+      }
+      const w=wChart(root), x=66, span=w-x-59
+      let art=""
+      for(const t of [0,.5,1]){
+        const a=x+span*t
+        art+=text(a,15,frac(t,0),"middle","note")+line(a,23,a,176)
+      }
+      names.forEach((name,i)=>{
+        const y=43+37*i, marker=x+target[i]*span
+        art+=text(1,y+4,name,"start",i===1?"label":"")+
+          rect(x,y-6,span*now[i],12,"blue")+
+          line(marker,y-12,marker,y+12,"rust",3)+text(w-1,y+4,frac(now[i]),"end","label")
+      })
+      const n=counts[step], label=n===1?"After one update":n?"After "+n+" updates":"Before any updates"
+      set(root,"plot",svg(w,184,label+". "+names.map((name,i)=>name+" "+frac(now[i])+
+        ", target "+frac(target[i])).join(". "),art))
+      set(root,"numbers",stats([["Consider A",frac(chance),k===3?"All sources checked":"In at least one new slot"],
+        ["Choose A",frac(now[1]),label],["Target for A",frac(target[1]),"All evidence","rust"]]))
+      const initial=start ? names[start] : "an outside source"
+      const message=!n ? "Every chain starts with "+initial+". Press Play to see the distribution across chains. Dates and other links stay fixed." :
+        k===3 ? "Checking every source gives the target distribution in one update. Further draws still vary from chain to chain." :
+        step===1 ? "Keep "+initial+" in the comparison. "+(start===1 ?
+          "A can stay even if it never appears among the new proposals." :
+          "The chain can only reach A if one of the new proposals includes A.") :
+        "The bars show the average over all possible draws. A single chain chooses just one parent at each step. Try a different starting source or check every parent."
+      stage(root,step,counts.length,label,message)
+      set(root,"table",table("Choosing a source",["Source","Before sequences","Target","Now"],
+        names.map((v,i)=>[v,frac(p[i]),frac(target[i],2),frac(now[i],2)]))+
+        table("Where can one update lead?",["Start",...names],
+          matrix.map((row,i)=>[names[i],...row.map(x=>frac(x,2))]),start))
+    },1950)
+    root.addEventListener("change",reset)
+  }
+
   function particles(root){
     root.innerHTML=title("Eight starting particles","Which histories survive resampling?")+
       '<div class="pg-form">'+select("Two possible sources","origin",[
@@ -2224,7 +2291,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
   }
 
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, overlap, origins, temper, particles, intermediary, lineage}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, overlap, origins, temper, parentPool, particles, intermediary, lineage}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")

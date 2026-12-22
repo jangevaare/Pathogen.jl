@@ -24,7 +24,7 @@
       <li><strong>We tested people intermittently.</strong> Compare <a href="#tests">one test</a>, <a href="#neighbours">another person’s infection</a> and <a href="#duration">the time between tests</a>.</li>
       <li><strong>We are tracing a cluster.</strong> Try a <a href="#histories">different transmission</a>. See what <a href="#contacts">contact records</a> or <a href="#genetics">sequence data</a> add. Trace <a href="#lineage">three samples from one person</a>.</li>
       <li><strong>We have counts and dates.</strong> Check <a href="#households">household totals</a>, <a href="#notifications">introductions</a>, <a href="#reproduction">reproduction over time</a> and <a href="#voyages">reporting thresholds</a>.</li>
-      <li><strong>We need to choose a sampler.</strong> Use the <a href="#plans">planner</a>, compare <a href="#panels">different studies</a> and read <a href="#traces">four chain traces</a>. Check <a href="#introductions">how many introductions</a> they support or try <a href="#tempering">genetic tempering</a>. Watch <a href="#particles">weighted histories</a> and trace <a href="#intermediary">an unsampled contact</a>.</li>
+      <li><strong>We need to choose a sampler.</strong> Use the <a href="#plans">planner</a>, compare <a href="#panels">different studies</a> and read <a href="#traces">four chain traces</a>. Check <a href="#introductions">how many introductions</a> they support or try <a href="#tempering">genetic tempering</a>. Compare <a href="#candidates">several candidate parents</a>. Watch <a href="#particles">weighted histories</a> and trace <a href="#intermediary">an unsampled contact</a>.</li>
     </ul>
   </details>
 </header>
@@ -326,6 +326,20 @@
   <details><summary>Which exchange does the figure show?</summary>
     <p>Both cases acquired infection from A in the full chain. In the auxiliary chain they both came from the alternative. These two local sources fit the match equally well. Independent outside introductions have a lower sequence likelihood, so a direct exchange with a much warmer chain can be rare. In an analysis, add intermediate weights and check for trips in both directions.</p>
     <p>Each sample is collected from a different person. The distance along the two branches is 3.5 days for a shared parent. With the <a href="#genetics">JC69 model</a> and clock 0.02 per day, the eight matching sites are about 43,220 times as likely with a shared parent as with independent roots. Each bar gives a calculated probability. No simulation is required.</p>
+  </details>
+</section>
+<section data-lesson="candidates" id="candidates" data-topic="Choosing among many sources">
+  <h2 tabindex="-1">Do we need to check every contact on each step?</h2>
+  <p>A, B and C were infectious when a fourth person acquired infection. Another possibility was exposure outside the group. The reported contacts and dates give A just 10% of the source probability. A’s sequence matches the recipient’s. How much does that change the answer?</p>
+  <p>Start every chain with an outside source. Press <strong>Play</strong>. Each bar shows the fraction we expect to choose that source if we ran the update many times from the same start. The short vertical marks show the probabilities we can calculate by checking every parent.</p>
+  <div class="pg-lab" data-activity="parentPool"></div>
+  <details><summary>How does the sampler choose?</summary>
+    <p>With <code>ResampleSources(i; proposals=2)</code>, keep the current parent and propose two more. For each proposal flip a fair coin. Heads uses the source probabilities before sequences. Tails gives every eligible source the same chance. A has a 17.5% chance on each proposal. Two proposals give a 31.9% chance of including A at least once.</p>
+    <p>Each slot gets the full probability for that source divided by its proposal probability. Draw one slot in proportion to those weights. A repeated source counts once per slot. The full distribution stays unchanged if the starting parent already follows it. This is an example of <a href="https://proceedings.neurips.cc/paper_files/paper/2022/file/04bd683d5428d91c5fbb5a7d2c27064d-Paper-Conference.pdf">iterated sampling–importance–resampling</a>.</p>
+  </details>
+  <details><summary>What changes with prevalence and sequencing?</summary>
+    <p>Checking all four parents is cheap here. At peak prevalence many people may be infectious at once. A short list can save work on long sequences. It can also miss a particular parent for many updates, especially if genetic evidence favours someone with little recorded contact.</p>
+    <p>The recipient acquired infection on day 1.5. A was sampled on day 3 and the recipient on day 3.5. If A transmitted, the branches between their samples total 3.5 days. The <a href="#genetics">JC69</a> clock is 0.02 per day. Each matching site multiplies the odds for A by about 3.80 compared with independent origins. We sum over all proposal draws in this illustration.</p>
   </details>
 </section>
 <section data-lesson="particles" id="particles" data-topic="Weighted histories">

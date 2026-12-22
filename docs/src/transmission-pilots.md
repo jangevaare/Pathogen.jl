@@ -176,6 +176,24 @@ have infected each case. Check how many people were infectious
 at the possible acquisition times. A slow recovery or a sharp peak
 in incidence can give each case many possible parents.
 
+Try the small calculation below. Three people were infectious. An
+outside introduction was also possible. A had little contact with
+the recipient. Contact rates and the network prior give A only a
+10% chance of being the source. Their samples have matching bases.
+The recipient acquired infection on day 1.5. A was sampled on day 3
+and the recipient on day 3.5. The JC69 clock is 0.02 per day and
+different introductions have independent roots.
+
+```@raw html
+<div class="pg-lab" data-activity="parentPool"></div>
+```
+
+Each bar gives the expected fraction of chains at that source after
+the indicated number of updates from the same start. We can calculate
+this exactly by summing over the proposed sources at each step.
+A **full conditional probability** uses every eligible parent and
+holds dates, parameters and the rest of the network fixed.
+
 The pilot adds up to two single-parent updates per sweep. Each
 compares the current source with **up to four alternatives**. This
 limits how many different trees it needs to score. Check how often
