@@ -182,7 +182,15 @@ function simulate!(rng::AbstractRNG, sim::Simulation{DiseaseGraph}; nmax::Intege
   throw(ArgumentError("No history supported by the network prior after $attempts attempts"))
 end
 
-"""Observation data and the model that produced them, without simulated histories or parameters."""
+"""
+    HistoryObservations(model, data)
+    HistoryObservations(model, law, data)
+
+Bind observed records to a fixed-window model. The two-argument form
+uses the observation law declared in `model`. The three-argument form
+sets the law for these records. Both keep the model family when passed
+to `MCMC`. Simulated histories and parameter draws stay out of the data.
+"""
 struct HistoryObservations{M,D}
   model::M
   data::D
@@ -196,6 +204,15 @@ function Base.getproperty(o::HistoryObservations,key::Symbol)
 end
 Base.propertynames(::HistoryObservations,private::Bool=false) = (:model,:law,:data)
 
+"""
+    observe([rng,] sim[, law])
+
+Generate surveillance records from a completed fixed-window simulation.
+Omit `law` to use the observation mechanism declared in the model.
+The returned [`HistoryObservations`](@ref) keeps the records and the
+law used to generate them. For sequence data, provide a sample table
+and a sequence length.
+"""
 function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph}, law)
   sim.history === nothing && throw(ArgumentError("Call simulate! before observe"))
   return HistoryObservations(sim.model, law, observe(rng, sim.history, law, sim.parameters))

@@ -67,7 +67,7 @@ function _case_fit(obs::EventObservations{S,M}, ee, pop, states, rf, rp, sm, smp
 end
 
 """
-    MCMC(fit; event_observations, risk_functions, risk_priors,
+    MCMC(fit; event_observations, event_extents, risk_functions, risk_priors,
          substitution_model_prior, tnprior)
 
 Create an unstarted one-pass fit with the requested inputs replaced.
