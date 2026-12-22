@@ -138,12 +138,16 @@ end
 end
 
 function compact_clock_fixture()
+  return compact_clock_risk((p, pop, i) -> p[1])
+end
+
+function compact_clock_risk(external)
   pop = Population(DataFrame(id=1:3))
   initial = [State_I, State_S, State_S]
   seq = Union{Nothing,RNASeq}[nothing, RNASeq("A"), RNASeq("C")]
   obs = EventObservations{SI}([-Inf, 1.75, 2.75], seq)
   unit(p, pop, i) = 1.0
-  rf = RiskFunctions{SI}((p, pop, i) -> p[1], unit, (p, pop, i, j) -> 0.3, unit)
+  rf = RiskFunctions{SI}(external, unit, (p, pop, i, j) -> 0.3, unit)
   none = UnivariateDistribution[]
   priors = RiskPriors{SI}(UnivariateDistribution[Uniform(0.1, 0.3)], none, none, none)
   fit = MCMC(obs, EventExtents{SI}(1.0), pop, initial, rf, priors, JC69,

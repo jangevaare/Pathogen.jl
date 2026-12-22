@@ -3,6 +3,7 @@
 using Pathogen, Random, Plots, StableRNGs
 
 include("../docs/examples/sis/sis_visits.jl")
+include("../docs/examples/sis/sequence_visits.jl")
 include("../docs/examples/progression/severity_reports.jl")
 include("../docs/examples/attribution/attribution.jl")
 include("../docs/examples/progression/custom_course.jl")
@@ -30,6 +31,16 @@ function check_examples()
     times = range(0, log(4); length=21)
     @assert length(plot(sis.interaction, times; burnin=26).series_list) == 2
     @assert length(plot(sis.interaction, :I, times; burnin=26, thin=5).series_list) == 1
+
+    one = ContactSequences.exact(:one)
+    @assert one.ever ≈ 0.5230703689981233
+    @assert one.infectious ≈ 0.2796013244347453
+    @assert one.from_A ≈ 0.1355384784237799
+    @assert one.intermediary ≈ one.from_A / 2
+    matching = ContactSequences.estimate(:match; particles=12)
+    @assert ContactSequences.exact(:different).intermediary < one.intermediary < matching.reference.intermediary
+    @assert sum(matching.run.weights) ≈ 1
+    @assert all(d -> d.score ≈ replay(matching.run.fit,d),matching.run.draws)
 
     reports = severity_reports(; sweeps=100)
     @assert hasproperty(first(reports.uncertain.markov_chains).current.parameters, :severe)
@@ -61,7 +72,24 @@ function check_examples()
     for scenario in (:local,:outside)
         example = CompetingSources.example(scenario;chains=1)
         @assert first(CompetingSources.check(example)) ≈ example.probability
+        @assert CompetingSources.summed(example;particles=1).estimate ≈ example.probability
     end
+    # Independent integration of the time when an unobserved contact
+    # could have become infectious, including no infection during follow-up.
+    ref = CompetingSources.contact_exact()
+    @assert ref.early_without_sequences ≈ 0.25856790540770175
+    @assert ref.early ≈ 0.40973121665061574
+    @assert ref.ever ≈ 0.6421341925118531
+    @assert ref.both ≈ 0.20388490046377925
+    @assert ref.log_normalizer ≈ -25.953112575648372
+    contact = CompetingSources.contact()
+    group = ResampleSources((2,3))
+    run = annealed_smc(StableRNG(441), contact.fit, contact.plan; history=contact.history,
+                       particles=8, sweeps=1, source_block=group)
+    p = particle_estimate(CompetingSources.both_from_a, run; source_block=group)
+    before_c = particle_estimate(CompetingSources.early, run)
+    @assert p.estimate ≈ before_c.estimate * (ref.both / ref.early)
+    @assert all(d -> d.score ≈ replay(contact.fit,d), run.draws)
     @assert TwoSources.compare().posterior ≈ 0.90462869627458
     @assert TwoSources.compare(; differences=6).posterior < 0.15
     genetics = DatesAndParents.run_fit(; warmup=1, sweeps=3, every=1, chains=1)
@@ -76,6 +104,13 @@ function check_examples()
     @assert size(links.matches) == size(links.support) == (3,1)
     @assert sum(links.support)/3 ≈ sum(checked.support[.!checked.introduction])/27
     @assert sum(DatesAndParents.case_summary(records, 1).delay) ≈ 1
+    # Mask the other 29 sequences but keep all their acquisition windows.
+    single = DatesAndParents.run_fit(; sequenced=[19], warmup=1, sweeps=2, every=1, chains=1)
+    @assert nrow(DatesAndParents.records(single)) == 2 * 30
+    for draw in only(single.markov_chains).draws
+        @assert draw.score.genetic ≈ -10_000 * log(4)
+        @assert draw.score ≈ replay(single, draw)
+    end
     # In the planner's recorded outbreak, A's two sequences belong to
     # different episodes. The dates stay fixed as the rates change.
     complete = Plans.fit(:phylo, :complete)

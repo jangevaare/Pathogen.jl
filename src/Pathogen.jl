@@ -104,6 +104,7 @@ module Pathogen
   include("history/inference.jl")
   include("history/rate_gibbs.jl")
   include("history/genetics.jl")
+  include("history/source_blocks.jl")
   include("history/conditional.jl")
   include("history/conditional_status.jl")
   include("history/guided.jl")
@@ -120,6 +121,8 @@ module Pathogen
   include("history/transmission_diagnostics.jl")
   include("history/transmission_tuning.jl")
   include("history/tempering.jl")
+  include("history/particle_proposals.jl")
+  include("history/annealing.jl")
   include("history/reproduction.jl")
   include("inference/replay.jl")
 
@@ -155,6 +158,7 @@ module Pathogen
     InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates,
     tune_sampler, tune_transmission,
     TemperedMCMC, tempering_diagnostics, tune_tempering, supports_tempering,
+    ParticleFit, annealed_smc, particle_estimate,
     episode_incidence, estimate_Rt, cohort_reproduction,
     LikelihoodWorkspace, HistoryScore, HistoryObservations, replay, GeneticTarget, logtarget,
     VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,
@@ -165,7 +169,7 @@ module Pathogen
     apply_move, ResamplePath, UpdateParameters,
     ShiftEventTime, SwapPaths, ResampleSources, WithSources,
     GuidedStart, ConditionalPath, EventTimeGibbs, LinkedShift, ReverseTransmission, SubtreeMove,
-    PairTimeMove, JointIntroductions, ClockShift,
+    PairTimeMove, JointIntroductions, ChangeSharedSource, ClockShift,
     RiskFunctions, RiskParameters, RiskPriors,
     Population,
     AbstractTransmissionNetwork,

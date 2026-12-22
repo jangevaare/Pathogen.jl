@@ -58,6 +58,51 @@ function both_from_a(draw)
     return count(t -> t.source !== nothing && t.source.individual == 1, draw.sources) == 2
 end
 
+# Leave the history of A unknown. The two recipients still have known
+# acquisition dates. A can infect them only after becoming infected.
+function contact(; rate=0.2)
+    isfinite(rate) && rate > 0 || throw(ArgumentError("Use a positive finite rate"))
+    factor = (1+3exp(-3.5 * 0.02))^8
+    s = 1/sqrt(factor)
+    pop = Population(DataFrame(name=["A","C","D"]))
+    pair = zeros(3,3)
+    pair[1,2:3] .= s
+    rates = (infection=SourceRates([rate,1.,1.],pair),)
+    bases = DNASeq(repeat("A",8))
+    samples = [SequenceSample(11,2,3.,bases),SequenceSample(22,3,3.5,bases)]
+    model = EpidemicModel(PhyloILM,SI,pop,fill(:S,3),(0.,4.),rates;
+                          genetics=GeneticData(JC69(0.02),samples))
+    fit = MCMC(model;hidden=[1])
+    history = History(model.graph,model.initial,model.window,
+                      [Event(2,2,:infection,1.5),Event(3,3,:infection,2.5)])
+    plan = sampling_plan(fit,(ConditionalPath(1),ResampleSources()),InferenceQuestion(:ever,1))
+    return (;fit,history,plan)
+end
+
+early(draw) = any(e -> e.time < 1.5,acquisitions(draw.history,1))
+
+# Integrate over the unobserved acquisition time of A. The probabilities
+# below include the chance C and D escaped infection up to their dates.
+function contact_exact(; rate=0.2)
+    isfinite(rate) && rate > 0 || throw(ArgumentError("Use a positive finite rate"))
+    u, v, stop = 1.5, 2.5, 4.
+    factor = (1+3exp(-3.5 * 0.02))^8
+    s = 1/sqrt(factor)
+    integral(r,l,h) = iszero(r) ? h-l : exp(-r*l) * (-expm1(-r*(h-l)) / r)
+    first = rate * exp(-s*(u+v)) * integral(rate-2s,0.,u)
+    middle = rate * exp(-s*v) * integral(rate-s,u,v)
+    last = exp(-rate*v)  # includes no acquisition by the end
+    epidemic = (1+s)^2 * first + (1+s) * middle + last
+    # Only the assignment in which A infected both recipients changes
+    # the relative probability of their eight matching bases.
+    extra = s^2 * (factor-1) * first
+    total = epidemic + extra
+    return (early_without_sequences=(1+s)^2 * first / epidemic,
+            early=((1+s)^2 * first + extra) / total,
+            both=s^2 * factor * first / total, ever=-expm1(-rate*stop-log(total)),
+            log_normalizer=log(total)-u-v-8log(16))
+end
+
 # A separate check using full replay on all four assignments. All dates
 # and risks are fixed here, so those terms are common to all four trees.
 function check(ex)
@@ -73,6 +118,15 @@ function check(ex)
     return weights ./ sum(weights)
 end
 
+# Sum the four possibilities both when weighting each particle and
+# when estimating whether the two recipients share a source.
+function summed(ex; seed=443, particles=32)
+    group = ResampleSources((ex.c,ex.d))
+    result = annealed_smc(StableRNG(seed), ex.fit; history=ex.history,
+                          particles, sweeps=0, source_block=group)
+    return particle_estimate(both_from_a, result; source_block=group)
+end
+
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
@@ -80,6 +134,7 @@ if abspath(PROGRAM_FILE) == @__FILE__
     for scenario in (:local,:outside)
         ex = CompetingSources.example(scenario)
         println(scenario, "   ", CompetingSources.check(ex))
+        println("Both infected by A   ", CompetingSources.summed(ex).estimate)
         pilot = tune_transmission(StableRNG(861), ex.fit; warmup=16, sweeps=32)
         run = TemperedMCMC(StableRNG(862),ex.fit,pilot.plan;swap_every=2)
         iterate!(run,50;save_every=0)
@@ -87,4 +142,12 @@ if abspath(PROGRAM_FILE) == @__FILE__
         println(tempering_diagnostics(run).exchanges)
         println(transmission_diagnostics(run.cold).chains)
     end
+    contact = CompetingSources.contact()
+    group = ResampleSources((2,3))
+    weighted = annealed_smc(StableRNG(441), contact.fit, contact.plan; history=contact.history,
+                            particles=256, sweeps=2, source_block=group)
+    println("Unknown date of A   ", CompetingSources.contact_exact())
+    println("Before C   ", particle_estimate(CompetingSources.early, weighted).estimate)
+    println("Both from A   ", particle_estimate(CompetingSources.both_from_a, weighted;
+                                               source_block=group).estimate)
 end

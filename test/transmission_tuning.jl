@@ -85,6 +85,16 @@ end
   @test transmission_diagnostics(fit).trace.sweep == [1,2,3,4,1,2,3,4]
 end
 
+@testset "A closed population cannot have two introductions" begin
+  fit = compact_clock_risk((p,pop,i) -> 0.)
+  rng = StableRNG(7350)
+  start!(rng, fit; attempts=10, progress=false)
+  @test !Pathogen._possible_introductions(fit,first(fit.markov_chains).current)
+  trial = tune_transmission(rng,fit; warmup=1, sweeps=2, clock=nothing)
+  @test !haskey(trial.plan.options,:extra_moves)
+  @test any(s -> occursin("No final pilot history",s), trial.plan.notes)
+end
+
 @testset "Preserve one-pass pilots with tied reports" begin
   pop = Population(DataFrame(id=1:2))
   unit(p,pop,i) = 1.
@@ -121,4 +131,9 @@ end
   @test Pathogen._direction_moves(report.directions,[1,2],0.2,1) === (target,)
   @test isempty(Pathogen._direction_moves(report.directions,[2],0.2,1))
   @test isempty(Pathogen._direction_moves(report.directions,[1,2],0.2,0))
+  rows = DataFrame(person1=[1,1,2,1],person2=[2,2,3,3],contrast=[0.9,0.8,0.6,0.1])
+  notes = String[]
+  @test Pathogen._direction_moves(rows,1:3,0.2,1,notes) === (target,)
+  @test occursin("2 disputed directions",first(notes))
+  @test length(Pathogen._direction_moves(rows,1:3,0.2,typemax(UInt))) == 2
 end

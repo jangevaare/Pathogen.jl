@@ -142,6 +142,7 @@ end
 @testset "One-pass weighted joint and split parameter transitions" begin
   rng = StableRNG(4433)
   fit = compact_clock_fixture()
+  fit.transmission_network_prior = TNPrior([1.,0.,0.],ones(3,3))
   start!(rng,fit;attempts=10,progress=false)
   for strategy in (:course,:joint,:coupled)
     plan = sampling_plan(fit;strategy=strategy)

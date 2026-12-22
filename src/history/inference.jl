@@ -137,6 +137,10 @@ function _same_fixed_paths(fit, h)
   problem = fit.problem
   isempty(fit.markov_chains) && return true
   reference = first(first(fit.markov_chains).draws).history
+  return _matches_template(problem,reference,h)
+end
+
+function _matches_template(problem, reference, h)
   problem.model.conditioning === :legacy && !_same_marks(reference,h) && return false
   length(problem.hidden) == length(problem.model.initial) && return true
   hidden = Set(problem.hidden)

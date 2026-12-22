@@ -583,30 +583,34 @@ observe(sim::Simulation{DiseaseGraph}, samples::AbstractVector{SequenceSample}; 
 # At fixed dates and parameters, all other source probabilities cancel
 # between candidate parents. The genetic score need not factor by child.
 function _genetic_source_logs(m, h, p, links, child, logs, cache=nothing,
-                              target=GeneticTarget())
+                              target=GeneticTarget(); current_score=nothing)
   proposed = copy(links)
   index = findfirst(l -> l.child == child, links)
   index === nothing && throw(ArgumentError("Missing source for $child"))
-  terms = similar(logs)
+  scores = Vector{Float64}(undef,length(logs))
   # A standalone posterior query has no sampler workspace. Keep one
   # local reference forest for all alternatives to this parent, without
   # changing the accepted cache of a running chain.
   private = cache === nothing && length(logs) > 1
   private && (cache = _GeneticCache())
-  for (k, (source, weight)) in enumerate(logs)
-    proposed[index] = Transmission(child, source)
-    score = _genetic_score(m, h, p, proposed, cache)
-    terms[k] = _SourceLog(source, weight + _sequence_term(target, score))
-    private && _finish_genetic_proposal!(cache,isfinite(score))
+  for (k, (source, _)) in enumerate(logs)
+    if current_score !== nothing && source == links[index].source
+      scores[k] = current_score
+    else
+      proposed[index] = Transmission(child, source)
+      scores[k] = _genetic_score(m, h, p, proposed, cache)
+      private && _finish_genetic_proposal!(cache,isfinite(scores[k]))
+    end
   end
-  peak = maximum(last, terms)
+  # Center before adding the source odds, which can be very small
+  # compared with a common log likelihood for a long alignment.
+  peak = maximum(scores)
   isfinite(peak) || throw(ArgumentError("No parent compatible with the sequences for $child"))
-  normalizer = log(sum(exp(weight - peak) for (_, weight) in terms))
-  for k in eachindex(terms)
-    source, weight = terms[k]
-    terms[k] = _SourceLog(source, (weight - peak) - normalizer)
+  terms = similar(logs)
+  for (k, (source, weight)) in enumerate(logs)
+    terms[k] = _SourceLog(source, weight + _sequence_term(target, scores[k] - peak))
   end
-  return terms
+  return _normalize_origins!(terms)
 end
 
 """
@@ -634,9 +638,33 @@ function source_probabilities(m::EpidemicModel{PhyloILM}, h::History, p=NamedTup
   return probabilities
 end
 
+# Iterated sampling-importance-resampling for a single parent. The
+# current parent fills one slot. All other slots are independent draws
+# from q, a half-uniform mixture with the epidemic probabilities p.
+# Given this pool the probability of choosing a slot is proportional to
+# (p/q) * L^power. Combine duplicates before evaluating the weights.
+function _parent_pool(rng, logs, current, proposals)
+  n = length(logs)
+  (proposals == 0 || proposals >= n-1) && return logs
+  proposal = [k => _mixed_origin(last(logs[k]),n,0.5) for k in eachindex(logs)]
+  counts = zeros(Int,n)
+  counts[findfirst(pair -> first(pair) == current,logs)] = 1
+  for _ in 1:proposals
+    index, _ = _draw_origin(rng,proposal)
+    counts[index] += 1
+  end
+  pool = _SourceLog[]
+  for k in eachindex(logs)
+    counts[k] == 0 && continue
+    source, logp = logs[k]
+    push!(pool, source => log(counts[k]) + logp - last(proposal[k]))
+  end
+  return pool
+end
+
 # Selection must be independent of the current parent assignments.
 # Hold every other edge fixed when evaluating the conditional weights.
-function _resample_parent(rng, m, draw, cache, target, k)
+function _resample_parent(rng, m, draw, cache, target, k, proposals)
   h, p = draw.history, draw.parameters
   child = draw.sources[k].child
   i = child.individual
@@ -649,8 +677,14 @@ function _resample_parent(rng, m, draw, cache, target, k)
   links = copy(draw.sources)
   _each_source(m, h, p, request) do episode, logs
     length(logs) == 1 && return true
-    terms = m isa EpidemicModel{PhyloILM} ?
-            _genetic_source_logs(m, h, p, links, episode, logs, cache, target) : logs
+    if m isa EpidemicModel{PhyloILM}
+      pool = _parent_pool(rng,logs,links[k].source,proposals)
+      length(pool) == 1 && return true
+      terms = _genetic_source_logs(m, h, p, links, episode, pool, cache, target;
+                                   current_score=draw.score.genetic)
+    else
+      terms = logs
+    end
     origin, _ = _draw_origin(rng, terms)
     links[k] = Transmission(episode, origin)
     return true
@@ -660,6 +694,8 @@ function _resample_parent(rng, m, draw, cache, target, k)
     return draw
   end
   s = draw.score
+  # Rebuild only the chosen tree for the accepted cache. Keeping a
+  # pruning frame per candidate can exhaust memory on long alignments.
   score = HistoryScore(s.epidemic, _source_score(m, h, p, links), s.observation,
                        s.prior, m isa EpidemicModel{PhyloILM} ? _genetic_score(m, h, p, links, cache) : 0.0)
   return HistoryDraw(h, p, links, score)

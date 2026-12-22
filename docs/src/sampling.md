@@ -112,5 +112,7 @@ gain or lose events, [inspect the random opportunities](trajectories.md).
 To select a schedule, start with [what you know about the outbreak](choosing.md).
 To see when identical samples still leave two plausible transmission
 routes, [compare the branch lengths](reconstruction.md).
+To watch a rare source disappear as evidence accumulates, [follow eight
+weighted histories](annealing.md).
 For the origins of these methods and related implementations, see the
 [historical guide](sampler-history.md).

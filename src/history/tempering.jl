@@ -12,7 +12,7 @@ supports_tempering(move) = false
 supports_tempering(::Union{ResamplePath, ConditionalPath, SwapPaths, UpdateParameters,
                            RateGibbs, RateScale, ShiftEventTime, EventTimeGibbs,
                            ResampleSources, LinkedShift, ReverseTransmission, SubtreeMove,
-                           PairTimeMove, JointIntroductions, ClockShift}) = true
+                           PairTimeMove, JointIntroductions, ChangeSharedSource, ClockShift}) = true
 
 function _powered_schedule(fit, plan)
   _check_plan(fit, plan)
@@ -137,18 +137,24 @@ end
 _replica_problem(p::InferenceProblem) = p
 _replica_problem(p::_CourseProblem) = typeof(p)((getfield(p,k) for k in fieldnames(typeof(p)))...)
 
+function _private_plan(fit,plan)
+  _check_plan(fit,plan)
+  problem = _replica_problem(fit.problem)
+  model = typeof(fit)(problem, similar(fit.markov_chains,0))
+  schedule = SamplingPlan(problem,plan.strategy,plan.path_attempts,deepcopy(plan.moves),
+                          deepcopy(plan.options),copy(plan.questions),copy(plan.estimators),
+                          copy(plan.notes),plan.frozen)
+  return model, schedule
+end
+
 function TemperedMCMC(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampling_plan(fit);
                       powers=(1,0.5,0.2,0), swap_every::Integer=5) where {S,M}
   M === PhyloILM || throw(ArgumentError("Genetic tempering requires a PhyloILM"))
   isempty(fit.markov_chains) && throw(ArgumentError("Start the input chains first"))
   swap_every > 0 || throw(ArgumentError("Use a positive number of sweeps between exchanges"))
   betas = _ladder_powers(powers)
-  _powered_schedule(fit, plan)
-  problem = _replica_problem(fit.problem)
-  cold = typeof(fit)(problem, similar(fit.markov_chains,0))
-  schedule = SamplingPlan(problem,plan.strategy,plan.path_attempts,deepcopy(plan.moves),
-                          deepcopy(plan.options),copy(plan.questions),copy(plan.estimators),
-                          copy(plan.notes),plan.frozen)
+  cold, schedule = _private_plan(fit,plan)
+  _powered_schedule(cold,schedule)
   ladders = [_replica_ladder(rng,cold,mc,length(betas)) for mc in fit.markov_chains]
   for ladder in ladders
     push!(cold.markov_chains, first(ladder.replicas))

@@ -32,6 +32,8 @@ Reducing the weight on sequences leaves that difference in exposure
 intact. The auxiliary chains favour outside infection. A proposal to
 move those introductions into the cold chain can still be very unlikely.
 Try [changing two sources together](transmission-pilots.md) as well.
+You can also [compare several weighted histories](annealing.md) and watch
+what happens when an important route disappears early.
 
 ## Fit the two local sources
 
@@ -62,7 +64,42 @@ iterate!(ordinary, 200)
 compare_sources(ordinary)
 ```
 
-Next, give each of the four starting points its own group of four
+Both starting explanations have zero introductions during follow-up.
+To see where the disagreement lies, ask the
+[transmission pilot](transmission-pilots.md) to look for two cases
+who share different parents in different chains.
+
+```@example hot
+joint = deepcopy(ex.fit)
+pilot = tune_transmission(StableRNG(861), joint; warmup=16, sweeps=32)
+pilot.diagnostics.shared_parents
+```
+
+For this pair, only four combinations need checking. The pilot can
+include a joint parent draw. Check its plan and run it from the same
+four starting points.
+
+```@example hot
+pilot.plan
+```
+
+```@example hot
+iterate!(joint, 200, pilot.plan)
+compare_sources(joint)
+```
+
+When many people were infectious at once, we can instead propose
+one common source at a time. This choice needs both recipients to
+share a local parent in the current history. Keep the ordinary
+update so the two can also have different parents.
+
+```@example hot
+pair = deepcopy(ex.fit)
+iterate!(pair, 200; moves=(ResampleSources(), ChangeSharedSource((ex.c,ex.d))))
+compare_sources(pair)
+```
+
+For a separate comparison, give each starting point a group of four
 replicas. A **replica** has a complete state and an independent random
 stream. Here we try exchanges every second sweep. The initial state
 is row one. Skip it when reading the saved draws.
@@ -134,7 +171,7 @@ a bottleneck when no chain has visited the other explanation.
 
 | Field situation | What to try first |
 | --- | --- |
-| Several infectious contacts around the same time and a strong sequence match within a cluster | Tempering can help move an entire cluster between plausible sources. Look for changes to the sources in the cold chains. |
+| Several infectious contacts around the same time and a strong sequence match within a cluster | For a small number of possible parents, [draw them together](genetics.md). Tempering can help move a larger cluster between plausible sources. Look for changes to the sources in the cold chains. |
 | The dates or covariates strongly favour one explanation while the sequences favour another | Compare a joint change of sources, dates or clock. Tempering only the sequence evidence leaves strong exposure differences in place. |
 | Few sequenced cases or little genetic variation between plausible sources | Start with an ordinary fit. Extra replicas can spend most of their time on nearly the same distribution. |
 | A long epidemic, recurrent infection, many infectious people or a large alignment | Time a pilot. Consider fewer levels or more sweeps per exchange. Track each acquisition separately. Check memory before adding workers. |
@@ -169,6 +206,50 @@ pressure to ``r=\sqrt{F}``. The four weights become
 ``(F^β,r,r,r^2)``. All other terms cancel in these fixed histories.
 For a real outbreak the analyst must justify the root and exposure
 models separately.
+
+### An exact count at weight zero
+
+In the [30-case example](reconstruction.md) everyone starts susceptible,
+everyone eventually acquires infection and no one recovers during
+follow-up. Each infectious person contributes a rate of 1/29 per day
+to every susceptible person. Outside exposure adds 0.01 per day.
+The first infection must come from outside.
+
+After ``k`` acquisitions, the next infection comes from outside with
+probability ``q_k = 0.01/(0.01+k/29)``. This depends only on how many
+people are infectious. The names of the earlier cases, their sources
+and the exact dates drop out. At weight zero the sequence data impose
+no further restrictions here. All allowed histories have positive
+sequence likelihood with this clock, root and sampling schedule.
+
+We can therefore calculate the distribution of the number of
+introductions by hand. Start with probability one on zero introductions.
+For each infection, add one to the count with probability ``q_k`` and
+leave it unchanged otherwise.
+
+```@example introduction_count
+function introduction_count()
+    probability = [1.0]
+    for k in 0:29
+        q = 0.01 / (0.01 + k / 29)
+        unchanged = [probability; 0.0]
+        one_more = [0.0; probability]
+        probability = (1 - q) .* unchanged .+ q .* one_more
+    end
+    return probability
+end
+p = introduction_count() # p[j+1] gives the probability of j introductions
+@assert sum(p) ≈ 1 && p[1] == 0
+@assert sum((0:30) .* p) ≈ sum(0.01 / (0.01 + k / 29) for k in 0:29)
+(; mean=sum((0:30) .* p), one=p[2], three=p[4])
+```
+
+The expected count is 2.04. Exactly one introduction has probability
+33.6% and exactly three have probability 19.9%. These are checks for
+the auxiliary chains at **zero** weight. At full weight, related
+sequences can change which introductions are plausible. Repeat the
+derivation if people recover, contacts differ or the observations
+supply direct evidence about the source.
 
 ### Why does the cold chain still target the posterior?
 

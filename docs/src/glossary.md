@@ -75,7 +75,7 @@ See [surveillance](surveillance.md) and [genes and ancestry](genetics.md).
 | Credible interval | A range with a stated posterior probability given the data, model and prior. |
 | Density | Probability per unit of a continuous quantity. Integrate it over an interval to obtain a probability. |
 | Draw | One sampled set of values, possibly including a complete history, rates and transmission links. |
-| Effective sample size (ESS) | Roughly the number of independent draws with comparable precision for a particular calculation. |
+| Effective sample size (ESS) | Roughly the number of independent draws with comparable precision for a particular calculation in a chain. For weighted particles it describes concentration of weight. |
 | Estimator | How you turn the sampled information into an answer. You could count sampled links or average their conditional probabilities. |
 | Gibbs update | A draw from the conditional distribution of a variable given the variables held fixed. |
 | Hypergeometric distribution | Probabilities for how many labels of a given kind appear when drawing a fixed number without replacement. See the [admissions example](endpoints.md). |
@@ -86,12 +86,14 @@ See [surveillance](surveillance.md) and [genes and ancestry](genetics.md).
 | Metropolis–Hastings | A proposal and an acceptance rule that account for the target and how likely the forward and reverse moves are. |
 | Mixing | How readily a chain explores the different possibilities supported by the model and data. |
 | Monte Carlo standard error (MCSE) | Estimated uncertainty in a numerical summary due to finite sampling time. |
+| Particle | A possible history with its links and parameters. Its weight gives its share of the estimate in [sequential Monte Carlo](annealing.md). |
 | Pilot | A short preliminary comparison used to make decisions about a longer analysis. |
 | Posterior | Distribution of the unknowns after combining the likelihood and prior. |
 | Prior | Distribution describing uncertainty before using these data. |
 | Proposal | A candidate change to the current draw. A rejected proposal can cause the previous value to be recorded again. |
 | R̂ | A diagnostic comparing variation within and between chains. It is unrelated to an epidemic reproduction number. |
 | Schedule | The chosen set of sampling moves in order. A sweep applies this schedule once. |
+| Sequential Monte Carlo (SMC) | Represent a sequence of distributions with weighted particles. Resampling makes copies of some particles and drops others. |
 | Stationarity | If the current draw has a particular distribution, applying the update leaves the next draw with that same distribution. See the [two-case check](reconstruction.md). |
 | Support | The set of possible values under the model, data and constraints. |
 | Target | The distribution the sampler is meant to preserve. |

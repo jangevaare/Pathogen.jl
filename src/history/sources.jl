@@ -2,6 +2,9 @@ const _Source = Union{Nothing,EpisodeID}
 const _SourceWeights = Dict{_Source,Float64}
 const _SourceLog = Pair{_Source,Float64}
 
+# A uniform component gives even a low-pressure origin a chance.
+_mixed_origin(value,choices,mix) = _report_logadd(log(mix)-log(choices),log1p(-mix)+value)
+
 function _require_sources(m)
   for (edge, rate) in zip(m.graph.transitions, values(m.rates))
     if edge.acquisition && !(rate isa SourceRates)
@@ -45,8 +48,9 @@ end
 # Follow the path once, always using the episode and eligibility on the left
 # of the acquisition. For a single posterior query, count earlier episodes
 # but only evaluate weights for the requested child. Saved paths already
-# have source support. Joint scoring still checks every acquisition.
-function _each_source(f, m, h, p, request=nothing)
+# have source support. A group can supply selected acquisition IDs.
+# Joint scoring still checks every acquisition.
+function _each_source(f, m, h, p, request=nothing; ids=nothing)
   _require_sources(m)
   states = copy(h.initial)
   active = zeros(Int, length(states))
@@ -56,7 +60,8 @@ function _each_source(f, m, h, p, request=nothing)
     i = e.individual
     if edge.acquisition
       request === nothing || (request.ordinals[i] += 1)
-      if request === nothing || (i == request.person && request.ordinals[i] == request.episode)
+      if (ids === nothing || e.id in ids) &&
+         (request === nothing || (i == request.person && request.ordinals[i] == request.episode))
         r = getproperty(m.rates, e.transition)
         period = _period(m, e.time)
         logs = _source_logs(m, r, p, states, active, i, period)

@@ -69,7 +69,12 @@ end
 
 function _reference_rates!(work, m, p, period, person, ::Type{F}) where F
   total = _rates!(work, m, p, period, person)
-  F === Float64 && return total
+  return F === Float64 ? total : _listed_exit_sum(work, m, p, period, F)
+end
+
+# Sum the exits in the workspace. A path proposal can keep only the
+# free jumps, while full replay includes all exits.
+function _listed_exit_sum(work, m, p, period, ::Type{F}) where F
   exact = zero(F)
   for k in eachindex(work.rates)
     r = values(m.rates)[work.edge[k]]

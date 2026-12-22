@@ -47,12 +47,13 @@ _record_jump!(events::Vector{Event}, event, link) = push!(events, event)
 # only the chosen person's jumps. Other jumps are fixed changes to that
 # person's environment. Simulation from a prefix keeps the original IDs.
 function _run_process!(rng, output, work, table, m, p, time, stop, nmax;
-                       person=0, fixed=nothing, fitting=false, deadline=Inf)
+                       person=0, fixed=nothing, fitting=false, deadline=Inf, guide=nothing)
   period = 1 + count(t -> t <= time, m.changes)
   continuing = output isa Simulation
   if !continuing && table !== nothing
     _fill_table!(table, m, p, work, period)
   end
+  fixed isa History && (fixed = fixed.events)
   reserved = if fixed !== nothing
     Set(e.id for e in fixed if e.individual != person)
   elseif !continuing && !isempty(output)
@@ -64,16 +65,18 @@ function _run_process!(rng, output, work, table, m, p, time, stop, nmax;
   proposed = continuing ? output.iterations : length(output)
   nextid, j = 1, 1
   while time < stop
-    while fixed !== nothing && j <= length(fixed) && fixed.events[j].individual == person
+    while fixed !== nothing && j <= length(fixed) && fixed[j].individual == person
       j += 1
     end
-    other = fixed === nothing || j > length(fixed) ? Inf : fixed.events[j].time
+    other = fixed === nothing || j > length(fixed) ? Inf : fixed[j].time
     change = _next_change(m, period)
     boundary = min(stop, change, other)
     while reserved !== nothing && nextid in reserved
       nextid += 1
     end
-    arrival = _arrival(rng, output, work, table, m, p, time, boundary, period, person, nextid)
+    arrival = guide === nothing ?
+      _arrival(rng, output, work, table, m, p, time, boundary, period, person, nextid) :
+      _free_arrival(rng, guide, work, m, p, time, boundary, period, nextid)
     if arrival === nothing
       isfinite(boundary) || break
       time = boundary
@@ -82,7 +85,8 @@ function _run_process!(rng, output, work, table, m, p, time, stop, nmax;
         table === nothing || _fill_table!(table, m, p, work, period)
       end
       if other == time
-        e = fixed.events[j]
+        e = fixed[j]
+        guide === nothing || _scheduled_jump!(guide,m,work.states,e) || return nothing
         push!(output, e)
         work.states[e.individual] = transition(m.graph, e.transition).to
         j += 1
