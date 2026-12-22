@@ -170,6 +170,17 @@ the old value. A TNILM step that changes dates with links integrated out
 restores compatible links before returning. A genetic fit must account
 for how changing links alters the sequence likelihood.
 
+One way to reduce the cost of checking possible parents is to keep
+the current choice and draw a few new candidates.
+[Tjelmeland (2004)](https://www.math.ntnu.no/preprint/statistics/2004/S4-2004.pdf)
+studied using multiple proposals.
+[Cardoso and colleagues (2022), Section 2.1](https://proceedings.neurips.cc/paper_files/paper/2022/file/04bd683d5428d91c5fbb5a7d2c27064d-Paper-Conference.pdf)
+describe the Gibbs calculation for iterated sampling–importance–resampling.
+In Pathogen we use this calculation for [one source](transmission-pilots.md)
+and for [two sources together](annealing.md). A proposal for two
+recipients can specifically try a common infectious episode. We also
+use the same candidates to compare two weights on the sequence evidence.
+
 ## Travel together or exchange places
 
 When the data support a short transmission interval, it can be difficult

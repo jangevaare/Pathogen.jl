@@ -277,6 +277,14 @@ correlated. This is **iterated sampling–importance–resampling**.
 See [Cardoso and colleagues, Section 2.1](https://proceedings.neurips.cc/paper_files/paper/2022/file/04bd683d5428d91c5fbb5a7d2c27064d-Paper-Conference.pdf)
 and the earlier [multiple-proposal construction](https://www.math.ntnu.no/preprint/statistics/2004/S4-2004.pdf).
 
+**Two recipients with many sources.** Use
+`ResampleSources((i,j); proposals=4)` to compare the current pair with
+four new proposals. The two recipients can have different parents or
+share one, including when the current parents differ. The proposal
+gives extra chances to common local episodes. The pilot still uses
+`ChangeSharedSource` for a large group. The [worked comparison](annealing.md)
+shows how to use the same five slots in a particle fit.
+
 **Dates and clock.** A later infection leaves less time for sequence
 change before sampling. A faster clock can compensate. The pilot
 regresses log clock rate on the mean movable acquisition date **within**

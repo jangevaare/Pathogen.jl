@@ -356,6 +356,20 @@
     <p>Yes. This lesson leaves out the MCMC updates so you can see how resampling alone works. In Pathogen, <code>annealed_smc</code> normally updates each particle at each stage. A joint change of both links may also help. Compare independent runs. <a href="https://doi.org/10.1093/sysbio/syz028">Wang and colleagues</a> describe this approach to adding evidence in phylogenetics.</p>
   </details>
 </section>
+<section data-lesson="pair-pool" id="pair-pool" data-topic="Two sources at a time">
+  <h2 tabindex="-1">Could one contact explain both infections?</h2>
+  <p>C and D have matching sequences. Suppose A was infectious before both cases. C has 14 other possible contacts, D has 14 different ones, and either could have acquired infection outside the study. That gives 16 × 16 possible assignments. A is the only local source who could have infected both.</p>
+  <p>Each mark shows a source pair on a short list. The first pair is the current explanation. We chose four more slots to illustrate one possible draw. O and Out mean outside. Press <strong>Play</strong> to see how eight matching sites change their weights. Then try a list that misses A as a shared source.</p>
+  <div class="pg-lab" data-activity="pairPool"></div>
+  <details><summary>Why does a shared source appear so often?</summary>
+    <p>The proposal deliberately tries a common local source half the time when one exists. The other half it chooses the two sources independently, giving each contact some chance even when its exposure rate is small. Both routes can produce A for both cases. Each slot receives credit for how well its pair fits the model, divided by the total probability of proposing that pair. Try skipping the correction.</p>
+    <p>The five slots show a single update. Choosing among them repeatedly with fresh proposals preserves the target distribution. A particle fit also uses the change in the sum of weights on the same list when it increases the weight on sequences.</p>
+  </details>
+  <details><summary>Where does the reference come from?</summary>
+    <p>The extra contacts and outside exposure each contribute 1/15 per day to the relevant recipient. C acquired infection on day 1.5 and D on day 2.5. Their samples were collected on days 3 and 3.5. With the <a href="#genetics">JC69 model</a> and a clock of 0.02 per day, the matches are about 43,221 times as likely if they share A. A contributes the reciprocal of the square root of that factor per day.</p>
+    <p>At full weight, conditioning on A being infectious early gives a 49.8% chance that A infected both. If A’s own infection is uncertain, the answer can be much lower. Use <code>ResampleSources((2,3); proposals=4)</code> to try this choice in an analysis.</p>
+  </details>
+</section>
 <section data-lesson="intermediary" id="intermediary" data-topic="An unsampled contact">
   <h2 tabindex="-1">Was there an unsampled intermediary?</h2>
   <p>C was infectious at entry. B acquired infection during follow-up. A had two negative tests and missed a visit. A could have recovered and become susceptible again. There is no sequence from A.</p>
