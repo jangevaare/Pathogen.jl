@@ -135,10 +135,10 @@ end
 
 _supported(problem, h, p, score) = isfinite(_marginal(score)) && _has_support(problem.model, h, p)
 
-function _candidate(work, problem, h, p)
+function _candidate(work, problem, h, p; previous=nothing)
   _allowed_path(problem, h) || return nothing
   score = _score!(work, problem.model, h, p, problem.law, problem.data, problem.priors;
-                  incremental=true)
+                  incremental=true, previous=previous)
   return _supported(problem, h, p, score) ? score : nothing
 end
 

@@ -99,27 +99,16 @@ function _rate_profile(work, m, draw, q=nothing)
   return profile
 end
 
-function _reuse_candidate(work, problem, draw, q)
-  m, h = problem.model, draw.history
-  any(_has_formula,values(m.rates)) || return _candidate(work,problem,h,q)
-  prior = _parameter_prior(m,q,problem.priors)
-  isfinite(prior) || return nothing
-  # Reuse only when changing formula variables or unrelated parameters.
-  # An arbitrary proposal for a kernel parameter must not replace the
-  # accepted cache. If accepted it will be recognized on the next call.
+# Return only the epidemic factor. Observation and prior support belong
+# to the common target, including on a hit in the coefficient cache.
+function _prepared_epidemic(work,m,draw,q)
   try
     profile = _rate_profile(work,m,draw,q)
-    if profile !== nothing
-      ll = profile.plan(q)
-      if isfinite(ll) && !_wide_replay(ll)
-        obs = problem.law === nothing ? 0.0 :
-              observation_loglikelihood(h,problem.law,problem.data,q)
-        score = HistoryScore(ll,0,obs,prior,0)
-        return _supported(problem,h,q,score) ? score : nothing
-      end
-    end
+    profile === nothing && return nothing
+    ll = profile.plan(q)
+    return isfinite(ll) && !_wide_replay(ll) ? ll : nothing
   catch err
     err isa _UnstableRates || rethrow()
+    return nothing
   end
-  return _candidate(work,problem,h,q)
 end

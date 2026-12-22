@@ -1,3 +1,8 @@
+function trial_parameter_score(work,problem,d,q)
+  result = Pathogen._propose_edit(work,problem,d,d.history,q)
+  return result === nothing ? nothing : result.score
+end
+
 @testset "Only accepted paths can replace the prepared rates" begin
   rng = StableRNG(1309)
   graph = DiseaseGraph(:SIS)
@@ -26,17 +31,17 @@
   score(h,p) = replay(m,h,p;law=law,data=[true,false],priors=problem.priors)
   state(h,p) = HistoryDraw(h,p,nothing,score(h,p))
   draw = state(path(events),p)
-  @test Pathogen._parameter_score(work,problem,draw,q) ≈ score(draw.history,q)
+  @test trial_parameter_score(work,problem,draw,q) ≈ score(draw.history,q)
   old = work.profile
   @test old.edits == 0
   pcalls[] = 0
-  @test Pathogen._parameter_score(work,problem,draw,q) !== nothing
+  @test trial_parameter_score(work,problem,draw,q) !== nothing
   @test pcalls[] == 0
-  @test Pathogen._parameter_score(work,problem,draw,merge(p,(range=0.6,))) ≈
+  @test trial_parameter_score(work,problem,draw,merge(p,(range=0.6,))) ≈
         score(draw.history,merge(p,(range=0.6,)))
   @test pcalls[] > 0
   # Rule out a probe using the prior before it can disturb any inputs.
-  @test Pathogen._parameter_score(work,problem,draw,merge(p,(beta=-1.,))) === nothing
+  @test trial_parameter_score(work,problem,draw,merge(p,(beta=-1.,))) === nothing
   @test work.profile === old
   first = path([Event(1,2,:acquire,2.3); events[2:end]])
   later = path([Event(1,2,:acquire,2.3),events[2],Event(3,1,:recover,1.8),
@@ -48,7 +53,7 @@
   @test work.profile === old
   for (k,h) in enumerate((first,later,shorter,path(events)))
     current = state(h,p)
-    @test Pathogen._parameter_score(work,problem,current,q) ≈ score(h,q)
+    @test trial_parameter_score(work,problem,current,q) ≈ score(h,q)
     @test work.profile.edits == k
     fresh = Pathogen._prepare_statistics(work.profile.models,h,p)
     @test work.profile.statistics.hazard ≈ fresh.hazard
@@ -60,7 +65,7 @@
   @test Pathogen._rate_profile(work,m,state(later,newp)).edits == 0
   @test work.profile.plan(newp) ≈ score(later,newp).epidemic
   for h in (path(Event[]),path([Event(1,2,:acquire,6.)]),path(Event[]),path(events))
-    @test Pathogen._parameter_score(work,problem,state(h,p),q) ≈ score(h,q)
+    @test trial_parameter_score(work,problem,state(h,p),q) ≈ score(h,q)
   end
 
   # The callback returns the old point despite probing another one last.
@@ -94,13 +99,13 @@ end
   prob,d,w = fixture(rate,Event[],1.e-309)
   @test d.score.epidemic ≈ -0.3
   q = (x=2.e-309,)
-  @test Pathogen._parameter_score(w,prob,d,q).epidemic ≈ -0.6
+  @test trial_parameter_score(w,prob,d,q).epidemic ≈ -0.6
   @test w.profile === nothing
   @test_throws Pathogen._UnstableRates prepare_rates(prob.model,d.history)
   rate = (1.e-200*RateFormula(:x))*fill(1.e200,3)
   prob,d,w = fixture(rate,[Event(1,1,:acquire,.5)],1.)
   q = (x=1.e-200,)
-  score = Pathogen._parameter_score(w,prob,d,q)
+  score = trial_parameter_score(w,prob,d,q)
   @test score ≈ replay(prob.model,d.history,q;priors=prob.priors)
   @test score.epidemic ≈ log(q.x)
   @test w.profile === nothing

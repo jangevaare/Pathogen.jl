@@ -147,7 +147,8 @@ end
 
 _parameter_prior(m, p, priors) = _formula_support(m,p) ? _parameter_prior(p,priors) : -Inf
 
-function _score!(work, m, h, p, law, data, priors; incremental=false, refresh=false)
+function _score!(work, m, h, p, law, data, priors;
+                 incremental=false, refresh=false, previous=nothing)
   prior = _parameter_prior(m, p, priors)
   if !isfinite(prior)
     # An invalid clock can violate its prior and the substitution
@@ -156,10 +157,20 @@ function _score!(work, m, h, p, law, data, priors; incremental=false, refresh=fa
               !_supported_substitution(p.substitution)
     return HistoryScore(0, 0, 0, -Inf, invalid ? -Inf : 0.)
   end
-  table = incremental ? _configure!(work.updates, m; refresh=refresh) : nothing
-  epidemic = table === nothing ? _path_logdensity!(work, m, h, p) :
-                                _sweep_logdensity!(work, m, h, p, table)
-  observed = law === nothing ? 0.0 : observation_loglikelihood(h, law, data, p)
+  same_path = previous !== nothing && h === previous.history
+  epidemic = same_path ? _prepared_epidemic(work,m,previous,p) : nothing
+  if epidemic === nothing
+    table = incremental ? _configure!(work.updates, m; refresh=refresh) : nothing
+    epidemic = table === nothing ? _path_logdensity!(work, m, h, p) :
+                                  _sweep_logdensity!(work, m, h, p, table)
+  end
+  observed = if law === nothing
+    0.0
+  elseif same_path && _fixed_evidence(law)
+    previous.score.observation
+  else
+    observation_loglikelihood(h, law, data, p)
+  end
   return HistoryScore(epidemic, 0, observed, prior, 0)
 end
 

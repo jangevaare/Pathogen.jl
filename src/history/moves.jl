@@ -294,33 +294,20 @@ function apply_move(rng, ::ResamplePath, problem, draw, work)
   return _path_accept(rng, work, problem, draw, proposed, 0.; forward_person=i)
 end
 
-function _parameter_score(work, problem, draw, q)
-  h = draw.history
-  score = _reuse_candidate(work, problem, draw, q)
-  score === nothing && return nothing
-  if problem.model isa EpidemicModel{PhyloILM}
-    m = problem.model
-    score = _joint_score(m, h, q, draw.sources, score, _genetic_cache(work, m, draw))
-    isfinite(sum(score)) || return nothing
-  end
-  return score
-end
-
-function _parameter_state(rng, problem, draw, q, score)
-  if problem.model isa EpidemicModel{PhyloILM}
-    return HistoryDraw(draw.history, q, draw.sources, score)
-  end
-  return _restore_sources(rng, problem.model, draw.history, q, score)
+function _parameter_state(rng,problem,draw,q,score,links)
+  links === nothing && return _restore_sources(rng,problem.model,draw.history,q,score)
+  return HistoryDraw(draw.history,q,links,score)
 end
 
 function apply_move(rng, move::UpdateParameters, problem, draw, work)
   priors = _block_priors(move, problem.priors)
   isempty(priors) && return _infeasible(work, draw)
   m, p = problem.model, draw.parameters
+  links = m isa EpidemicModel{PhyloILM} ? draw.sources : nothing
   function evaluate(x)
     x isa AbstractVector{<:Real} || throw(ArgumentError("Expected a numeric parameter vector"))
     q = _parameters_from_vector(p, priors, x)
-    return q, _parameter_score(work, problem, draw, q)
+    return q, _propose_edit(work,problem,draw,draw.history,q,links)
   end
 
   if move.update === nothing
@@ -330,39 +317,32 @@ function apply_move(rng, move::UpdateParameters, problem, draw, work)
       Σ = _block_covariance(move, priors)
       x = _parameter_vector(p, priors) + cholesky(Σ).L * randn(rng, length(priors))
     end
-    q, score = evaluate(x)
-    score === nothing && return _infeasible(work, _after_collapse(rng, m, draw))
+    q, change = evaluate(x)
+    change === nothing && return _infeasible(work, _after_collapse(rng, m, draw))
     # Independent prior draws cancel the changed prior terms. A symmetric
     # random walk leaves them in the target. With sequence evidence the
     # parents stay fixed and their probabilities can change with q.
-    old = draw.score
-    ratio = _epidemic_difference(work, m, draw.history, p, old.epidemic,
-                                 draw.history, q, score.epidemic)
-    ratio += _observation_change(problem, draw, draw.history, q, score.observation)
-    move.covariance === nothing || (ratio += score.prior - old.prior)
-    if m isa EpidemicModel{PhyloILM}
-      ratio += (score.source - old.source) + _genetic_difference(problem, score.genetic, old.genetic)
-    end
+    ratio = _target_difference(problem,change,draw.score;include_prior=move.covariance !== nothing,
+                               include_sources=links !== nothing)
     log(rand(rng)) < ratio || return _rejected(work, _after_collapse(rng, m, draw))
   else
     function target(x)
-      q, score = evaluate(x)
-      score === nothing && return -Inf
+      q, change = evaluate(x)
+      change === nothing && return -Inf
+      score = change.score
       (_wide_replay(draw.score.epidemic) || _wide_replay(draw.score.observation)) ||
         return logtarget(problem, score)
       # Subtract a fixed reference throughout the callback, including
       # its evaluation of the current parameter vector.
-      change = _epidemic_difference(work, m, draw.history, p, draw.score.epidemic,
-                                    draw.history, q, score.epidemic)
-      change += _observation_change(problem, draw, draw.history, q, score.observation)
-      return change + score.prior + score.source + _sequence_term(problem.target, score.genetic)
+      return change.epidemic + change.observation + score.prior + score.source +
+             _sequence_term(problem.target,score.genetic)
     end
     x = move.update(rng, target, _parameter_vector(p, priors))
     # The returned point can differ from the callback's last probe.
-    q, score = evaluate(x)
-    score === nothing && throw(ArgumentError("risk_update returned unsupported parameters"))
+    q, change = evaluate(x)
+    change === nothing && throw(ArgumentError("risk_update returned unsupported parameters"))
   end
-  return _accepted(work, _parameter_state(rng, problem, draw, q, score))
+  return _accepted(work, _parameter_state(rng,problem,draw,q,change.score,links))
 end
 
 function _time_edit(h, e, time)

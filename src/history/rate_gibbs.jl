@@ -56,14 +56,6 @@ function _move_name(move::Union{RateScale,RateGibbs})
   return string(nameof(typeof(move)), "(", join(move.block,", "), links, ")")
 end
 
-_fixed_evidence(law) = false
-_fixed_evidence(::Nothing) = true
-_fixed_evidence(law::VisitSchedule) =
-  law.sensitivity isa Real && law.specificity isa Real && law.missed isa Union{Real,AbstractVector{Bool}}
-_fixed_evidence(law::DelayedReports) =
-  law.detection isa Real && law.delay isa ContinuousUnivariateDistribution
-_fixed_evidence(law::IndependentObservations) = all(_fixed_evidence,law.laws)
-
 function _rate_conditions(problem, move)
   m = problem.model
   _fixed_evidence(problem.law) ||
@@ -418,14 +410,8 @@ function apply_move(rng, move::Union{RateGibbs,RateScale}, problem, draw, work)
   end
   all(y -> 0 < y < Inf, x) || throw(_UnstableRates())
   q = merge(p,NamedTuple{block}(x))
-  score = _parameter_score(work,problem,draw,q)
-  score === nothing && throw(_UnstableRates())
-  if move.condition_on_network
-    if m isa EpidemicModel{TNILM}
-      score = _joint_score(m,draw.history,q,draw.sources,score)
-    end
-    isfinite(sum(score)) || throw(_UnstableRates())
-    return _accepted(work,HistoryDraw(draw.history,q,draw.sources,score))
-  end
-  return _accepted(work,_parameter_state(rng,problem,draw,q,score))
+  links = move.condition_on_network ? draw.sources : nothing
+  change = _propose_edit(work,problem,draw,draw.history,q,links)
+  change === nothing && throw(_UnstableRates())
+  return _accepted(work,_parameter_state(rng,problem,draw,q,change.score,links))
 end

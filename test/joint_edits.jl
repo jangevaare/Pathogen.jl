@@ -76,3 +76,25 @@ end
   @test restored.score ≈ replay(fit,current)
   @test undo ≈ -ratio
 end
+
+@testset "Marginal and retained parent terms under the same risk edit" begin
+  m = TNILM(Population(DataFrame(id=1:2)),SI,
+            (infection=SourceRates(RateFormula(:spark),ones(2,2)),);
+            initial=[:I,:S],window=(0.,2.),observations=VisitSchedule([(2,1.5)]))
+  fit = MCMC(m;parameters=(spark=.5,),priors=(spark=Exponential(1.),),hidden=Int[],data=[true])
+  h = History(m.graph,m.initial,m.window,[Event(9,2,:infection,1.)])
+  z = [Transmission(EpisodeID(2,9),nothing)]
+  start!(StableRNG(2),fit;history=h,sources=z)
+  d = first(fit.markov_chains).current
+  work = LikelihoodWorkspace(m)
+  q = (spark=1.,)
+  marginal = Pathogen._propose_edit(work,fit.problem,d,d.history,q)
+  retained = Pathogen._propose_edit(work,fit.problem,d,d.history,q,d.sources)
+  delta = log(2. / 1.5) - .5
+  @test marginal.epidemic ≈ retained.epidemic ≈ delta
+  @test marginal.score.source == 0
+  @test retained.score ≈ replay(fit,EpidemicState(h,z,q))
+  @test Pathogen._target_difference(fit.problem,marginal,d.score;
+          include_sources=false,include_prior=false) ≈ delta
+  @test Pathogen._target_difference(fit.problem,retained,d.score) ≈ delta - .5 + log(1.5)
+end

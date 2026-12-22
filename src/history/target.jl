@@ -45,10 +45,10 @@ end
 # Local edits may have an accurate difference even when rounding an
 # enormous full score loses the entire change. Accept those differences
 # explicitly. The assignment term only cancels for a matching proposal.
-function _target_difference(problem, next, old;
-                            epidemic=next.epidemic - old.epidemic,
-                            observation=next.observation - old.observation,
-                            prior=next.prior - old.prior)
-  return (epidemic + observation) + prior + (next.source - old.source) +
-         _genetic_difference(problem,next.genetic,old.genetic)
+function _target_difference(problem, change, old; include_prior=true, include_sources=true)
+  next = change.score
+  ratio = change.epidemic + change.observation
+  include_prior && (ratio += next.prior - old.prior)
+  include_sources && (ratio += next.source - old.source)
+  return ratio + _genetic_difference(problem,next.genetic,old.genetic)
 end

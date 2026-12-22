@@ -1,7 +1,7 @@
 # A proposal can change the path, its parameters, its links, or any
 # combination. Reuse fixed factors only when their inputs are unchanged.
 # This calculation is independent of how the move selected the edit.
-function _propose_edit(work, problem, draw, h, q=draw.parameters)
+function _marginal_change(work, problem, draw, h, q)
   h === nothing && return nothing
   m, old, p = problem.model, draw.history, draw.parameters
   if q !== p && problem.priors isa NamedTuple
@@ -21,32 +21,38 @@ function _propose_edit(work, problem, draw, h, q=draw.parameters)
       change === nothing && return nothing
       return _supported(problem, h, p, change.score) ? change : nothing
     end
-    score = _candidate(work, problem, h, q)
-  elseif q !== p
-    score = _reuse_candidate(work, problem, draw, q)
-  else
+  elseif q === p
     # A different origin leaves epidemic and observation terms fixed.
     # An ancestor can change even with no change in any person's states.
     s = draw.score
     score = HistoryScore(s.epidemic, 0, s.observation, s.prior, 0)
     return (score=score, epidemic=0.0, observation=0.0)
   end
+  score = _candidate(work,problem,h,q;previous=draw)
   score === nothing && return nothing
   delta = _epidemic_difference(work, m, old, p, draw.score.epidemic, h, q, score.epidemic)
   return (score=score, epidemic=delta,
           observation=_observation_change(problem, draw, h, q, score.observation))
 end
 
-function _joint_edit(work, problem, draw, state::EpidemicState)
-  m, h, q, z = problem.model, state.history, state.parameters, state.transmissions
-  (m isa EpidemicModel{ILM}) == (z === nothing) || return nothing
-  change = _propose_edit(work, problem, draw, h, q)
-  change === nothing && return nothing
-  score = _joint_score(m, h, q, z, change.score, _genetic_cache(work, m, draw))
+# A kernel that integrates out the links first requests only the
+# marginal terms. With genetic evidence it must then propose or sum the
+# assignments and include the sequence likelihood before it can decide.
+function _propose_edit(work,problem,draw,h,q=draw.parameters,links=nothing)
+  change = _marginal_change(work,problem,draw,h,q)
+  (change === nothing || links === nothing) && return change
+  m = problem.model
+  score = _joint_score(m,h,q,links,change.score,_genetic_cache(work,m,draw))
   isfinite(sum(score)) || return nothing
-  ratio = _target_difference(problem, score, draw.score; epidemic=change.epidemic,
-                             observation=change.observation)
-  return HistoryDraw(state, score), ratio
+  return (score=score, epidemic=change.epidemic, observation=change.observation)
+end
+
+function _joint_edit(work, problem, draw, state::EpidemicState)
+  z = state.transmissions
+  (problem.model isa EpidemicModel{ILM}) == (z === nothing) || return nothing
+  change = _propose_edit(work,problem,draw,state.history,state.parameters,z)
+  change === nothing && return nothing
+  return HistoryDraw(state,change.score), _target_difference(problem,change,draw.score)
 end
 
 _joint_edit(work, problem, draw, ::Nothing) = nothing
