@@ -74,6 +74,22 @@ function check_examples()
         @assert first(CompetingSources.check(example)) ≈ example.probability
         @assert CompetingSources.summed(example;particles=1).estimate ≈ example.probability
     end
+    # Independent integration of the time when an unobserved contact
+    # could have become infectious, including no infection during follow-up.
+    ref = CompetingSources.contact_exact()
+    @assert ref.early_without_sequences ≈ 0.25856790540770175
+    @assert ref.early ≈ 0.40973121665061574
+    @assert ref.ever ≈ 0.6421341925118531
+    @assert ref.both ≈ 0.20388490046377925
+    @assert ref.log_normalizer ≈ -25.953112575648372
+    contact = CompetingSources.contact()
+    group = ResampleSources((2,3))
+    run = annealed_smc(StableRNG(441), contact.fit, contact.plan; history=contact.history,
+                       particles=8, sweeps=1, source_block=group)
+    p = particle_estimate(CompetingSources.both_from_a, run; source_block=group)
+    before_c = particle_estimate(CompetingSources.early, run)
+    @assert p.estimate ≈ before_c.estimate * (ref.both / ref.early)
+    @assert all(d -> d.score ≈ replay(contact.fit,d), run.draws)
     @assert TwoSources.compare().posterior ≈ 0.90462869627458
     @assert TwoSources.compare(; differences=6).posterior < 0.15
     genetics = DatesAndParents.run_fit(; warmup=1, sweeps=3, every=1, chains=1)

@@ -205,6 +205,47 @@ No low-probability parent gets cut from the model.
 For ordinary MCMC you can also [redraw the group together](genetics.md).
 Use that move alongside updates that cover everyone else.
 
+### Was A infectious early enough?
+
+Keep the recipients' dates and samples from the last example. Now
+we have no observations of A. All three start susceptible. A can
+acquire from outside at rate 0.2 per day and stays infectious thereafter.
+C acquires on day 1.5 and D on day 2.5.
+
+```@example particles
+contact = CompetingSources.contact()
+r = annealed_smc(StableRNG(441), contact.fit, contact.plan;
+                 history=contact.history, particles=256, sweeps=2,
+                 source_block=ResampleSources((2,3)))
+chance = particle_estimate(CompetingSources.both_from_a, r;
+                           source_block=ResampleSources((2,3)))
+early = particle_estimate(CompetingSources.early, r)
+reference = CompetingSources.contact_exact()
+(; before_C=early.estimate, both=chance.estimate, reference)
+```
+
+With the two dates alone the chance that A acquired before C is 25.9%.
+The matches raise that chance to 41.0%. The chance that A infected
+**both** cases is 20.4%. If a run has too few histories where A became
+infectious before C, averaging over the parents at the end can still
+underestimate the shared source. This is why the example sums over
+parents during the fit as well.
+
+!!! tip "Check the answer without sampling"
+    Suppose A acquires at time ``t``. Until then, each recipient has
+    only the outside rate of 1. Afterwards A adds rate ``s≈0.00481``.
+    For recipient dates ``u`` and ``v``, the extra survival factor
+    is ``\exp[-s\{\max(u-t,0)+\max(v-t,0)\}]``.
+
+    Before ``u`` the four assignments have relative weights ``1,s,s,s^2 F``,
+    with ``F≈43{,}221`` the sequence likelihood ratio for a shared source.
+    Between ``u`` and ``v`` only D could have acquired from A. The weights
+    are ``1,s``. Later only the two outside sources remain possible.
+    Integrate each sum with the survival factor and A's acquisition
+    density ``0.2\exp(-0.2t)``, including the probability of no acquisition
+    through day four. The [script](../examples/dates-and-parents/competing_sources.jl)
+    evaluates these integrals.
+
 ## Should I try particles?
 
 | What you know about the outbreak | Practical check |
@@ -301,7 +342,7 @@ the group the source proposal and its correction are unchanged.
 ## Check the small example independently
 
 Follow A in three states until B acquires at time ``u``. A has never
-been infected, is infectious, or has recovered. The
+been infected, is infectious, or is susceptible again after recovery. The
 [script](../examples/sis/sequence_visits.jl) propagates these probabilities
 with a matrix exponential. Before ``u`` the weights include the chance
 that B stayed susceptible. At ``u`` multiply by the rate for each possible
