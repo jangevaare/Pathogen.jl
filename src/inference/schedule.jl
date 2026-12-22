@@ -158,6 +158,9 @@ function _check_transition(m::EpidemicModel{M}, move, reported::Bool) where M
     throw(ArgumentError("This move needs retained links or WithSources"))
   end
   inner = move isa WithSources ? move.move : move
+  if inner isa Union{ResamplePath,ConditionalPath}
+    _path_source_block(m,inner.source_block)
+  end
   inner isa ClockShift && M !== PhyloILM &&
     throw(ArgumentError("ClockShift needs a PhyloILM with an estimated clock"))
   if reported

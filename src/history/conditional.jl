@@ -1,5 +1,5 @@
 """
-    ConditionalPath([individual]; max_grid=100000)
+    ConditionalPath([individual]; max_grid=100000, source_block=nothing)
 
 Resample a complete trajectory by auxiliary uniformization. The proposal uses
 the person's exposure, test results, pinned and bounded events, and both the
@@ -8,6 +8,15 @@ the hidden roster, or supply a fixed hidden index. The continuous-time draw
 can change the number of jumps. Other evidence, including delayed reports
 and sequence data, can require a Metropolis correction.
 
+In a PhyloILM, use `source_block=ResampleSources((i,j))` to sum over
+the possible parents of those acquisitions during the correction. Use
+`ResampleSources(:all; max_assignments=64)` for all links in a small
+outbreak. If the selected episodes are missing or the product exceeds
+the limit, propose all parents from their epidemic weights for that
+history. Draw integrated parents from their sequence-informed conditional
+after the path decision, including on rejection. Sampled shortlists
+cannot replace an exact sum here.
+
 The safety limit `max_grid` counts both fixed boundaries and auxiliary
 points during one update. Exceeding it stops the calculation with an
 error. It does not restrict the target or reject a long path as evidence.
@@ -15,12 +24,14 @@ error. It does not restrict the target or reject a long path as evidence.
 struct ConditionalPath
   individual::Int
   max_grid::Int
-  function ConditionalPath(individual::Integer=0; max_grid::Integer=100000)
+  source_block::Union{Nothing,ResampleSources}
+  function ConditionalPath(individual::Integer=0; max_grid::Integer=100000, source_block=nothing)
     individual >= 0 || throw(ArgumentError("Use a positive individual index or omit it"))
     max_grid > 0 || throw(ArgumentError("Use a positive max_grid"))
-    return new(individual, max_grid)
+    return new(individual, max_grid, _selected_block(source_block))
   end
 end
+_move_name(move::ConditionalPath) = _path_name(move)
 
 # A count is capped after the last required occurrence of a set of marks.
 # Only combinations reached in the forward pass take up space.
@@ -491,7 +502,8 @@ end
 function apply_move(rng, move::ConditionalPath, problem, draw, work)
   problem.model.conditioning === :fixed ||
     throw(ArgumentError("ConditionalPath requires fixed follow-up"))
-  isempty(problem.hidden) && return _path_accept(rng, work, problem, draw, nothing, 0.0)
+  block = _path_source_block(problem.model, move.source_block)
+  isempty(problem.hidden) && return _path_accept(rng, work, problem, draw, nothing, 0.; source_block=block)
   h, p, m = draw.history, draw.parameters, problem.model
   allunique(_time_key(e.time) for e in h) ||
     throw(ArgumentError("ConditionalPath requires distinct event times"))
@@ -503,8 +515,7 @@ function apply_move(rng, move::ConditionalPath, problem, draw, work)
   requirements = _path_requirements(problem, i)
   proposed = _conditional_history(rng, work, problem, h, p, i, indices, requirements, visits;
                                   max_grid=move.max_grid)
-  proposed === nothing && return _path_accept(rng, work, problem, draw, nothing, 0.0)
-  return _path_accept(rng, work, problem, draw, proposed, 0.0; conditional=true)
+  return _path_accept(rng, work, problem, draw, proposed, 0.0; conditional=true, source_block=block)
 end
 
 function _move_kind(::ConditionalPath, problem)

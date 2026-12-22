@@ -91,16 +91,6 @@ function _rejuvenate!(rng,fit,particles,schedule,power,sweeps)
   return changed
 end
 
-function _check_source_block(block, fit; sampling=false)
-  block === nothing || (block isa ResampleSources && block.children !== nothing) ||
-    throw(ArgumentError("Choose a named acquisition, a group or :all in source_block=ResampleSources(...)"))
-  if block !== nothing
-    iszero(block.proposals) || (sampling && length(block.children) == 2) ||
-      throw(ArgumentError("Only a pair in annealed_smc can use source proposals. For an exact sum use proposals=0."))
-    _check_source_indices(block,length(_roster(fit)))
-  end
-end
-
 # Hold each particle's dates, parameters and other parents fixed.
 # The incremental weight is a ratio of two sums over assignments.
 # The power-zero sum includes only genealogies with positive likelihood.

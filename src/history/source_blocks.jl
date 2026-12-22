@@ -1,3 +1,26 @@
+function _selected_block(block; sampling=false)
+  block === nothing || (block isa ResampleSources && block.children !== nothing) ||
+    throw(ArgumentError("Choose a named acquisition, a group or :all in source_block=ResampleSources(...)"))
+  if block !== nothing
+    iszero(block.proposals) || (sampling && length(block.children) == 2) ||
+      throw(ArgumentError("Only a pair in annealed_smc can use source proposals. For an exact sum use proposals=0."))
+  end
+  return block
+end
+
+function _check_source_block(block, fit; sampling=false)
+  _selected_block(block; sampling=sampling)
+  block === nothing || _check_source_indices(block,length(_roster(fit)))
+end
+
+function _path_source_block(m, block)
+  block === nothing && return nothing
+  m isa EpidemicModel{PhyloILM} ||
+    throw(ArgumentError("A path update already sums over all origins without sequence data"))
+  _check_source_indices(block,length(m.initial))
+  return block
+end
+
 function _check_source_indices(move,n)
   all(key -> first(key) <= n,move.children) || throw(ArgumentError("Child index outside the roster"))
 end

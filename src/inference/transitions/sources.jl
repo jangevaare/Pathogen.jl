@@ -25,6 +25,47 @@ function _propose_sources(rng, m::EpidemicModel{PhyloILM}, h, p, score, genetics
   return HistoryDraw(h, p, links, joint)
 end
 
+# Conditional on the other parents, integrate the selected origins at
+# this history. If an episode is absent or the table would be too large,
+# integrate none. This rule depends only on the history and parameters.
+function _path_evidence(block, model, draw, power, cache)
+  table = _source_table(block, model, draw, cache; initial=true)
+  table === nothing && return (table=nothing, peak=draw.score.genetic, relative=0.0)
+  return (table=table, peak=table.peak, relative=_source_logmass(table,power))
+end
+
+# Parents outside the block are proposed from their normalized epidemic
+# weights. Those weights cancel in both directions, even when the two
+# histories use different blocks. The remaining evidence is the sum of
+# parent probabilities times powered sequence likelihoods. A rejected
+# path still needs a conditional draw at the old history.
+function _integrated_path(rng, work, problem, draw, candidate, ratio, block)
+  m, power = problem.model, problem.target.power
+  cache = _genetic_cache(work, m, draw)
+  previous = _path_evidence(block, m, draw, power, cache)
+  state, table, decision = draw, previous.table, :infeasible
+  if candidate !== nothing
+    next = _path_evidence(block, m, candidate, power, cache)
+    if isfinite(next.peak)
+      ratio += power * (next.peak - previous.peak) + (next.relative - previous.relative)
+      if log(rand(rng)) < ratio
+        state, table, decision = candidate, next.table, :accepted
+      else
+        decision = :rejected
+      end
+    end
+  end
+  if table !== nothing
+    state = _draw_assignment(rng, table, state, m, power)
+  end
+  # Enumerating rows discarded the proposed forest. Stage exactly the
+  # selected state, including a new parent after a rejected path.
+  if state !== draw
+    _genetic_score(m, state.history, state.parameters, state.sources, cache)
+  end
+  return _outcome(work, state, decision; commit=state !== draw)
+end
+
 function apply_move(rng, move::ResampleSources, problem, draw, work)
   draw.sources === nothing && throw(ArgumentError("ResampleSources requires TNILM or PhyloILM"))
   m = problem.model

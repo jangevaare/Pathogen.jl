@@ -241,6 +241,24 @@ infectious before C, averaging over the parents at the end can still
 underestimate the shared source. This is why the example sums over
 parents during the fit as well.
 
+You can also integrate both parents inside a [trajectory update](trajectories.md).
+Each step proposes a path for A, averages over possible origins of C and D
+when weighing that path, and draws compatible links before saving a
+complete history. The same step works in a Markov chain or between
+particle stages. This small run illustrates the interface. Use longer
+independent runs to judge precision.
+
+```@example particles
+group = ResampleSources((2,3))
+updates = Schedule(ConditionalPath(1; source_block=group), ResampleSources())
+questions = (EverInfected(1; time=1.5),
+             InferenceQuestion("A infected both", CompetingSources.both_from_a))
+plan = recommend(contact.fit, questions...; schedule=updates)
+chains = infer(StableRNG(442), contact.fit, plan; history=contact.history,
+               chains=2, warmup=8, sweeps=32)
+posterior_estimates(chains)
+```
+
 !!! tip "Check the answer without sampling"
     Suppose A acquires at time ``t``. Until then, each recipient has
     only the outside rate of 1. Afterwards A adds rate ``s≈0.00481``.

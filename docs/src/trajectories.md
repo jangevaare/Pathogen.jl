@@ -90,6 +90,27 @@ This is an auxiliary-variable Gibbs update for fixed follow-up with scheduled te
 
 A PhyloILM proposes new episode links using epidemic source probabilities and corrects for the genetic likelihood of the resulting dated tree. This permits inserting or removing unsampled intermediaries while keeping the associated sequence observations.
 
+### Could an unobserved contact explain two matching sequences?
+
+When the contact is a plausible parent of two recipients, changing the contact's dates may require changing both transmissions at once. In a small PhyloILM, ask the path update to consider every possible pair of parents as it weighs that change.
+
+```julia
+pair = ResampleSources((2, 3); max_assignments=64)
+schedule = Schedule(ConditionalPath(1; source_block=pair), ResampleSources())
+```
+
+The recipients here are people 2 and 3. Person 1 is the unobserved contact. The final move also gives other recipients a chance to change parents. Use `ResamplePath(source_block=pair)` for the forward proposal. The [worked example](@ref "Was A infectious early enough?") checks the effect on the chance that 1 was infectious early enough.
+
+For each history, let ``B`` denote the selected links, ``z`` one assignment of those links, ``p(z)`` the product of their normalized epidemic probabilities and ``L(z)`` the sequence likelihood with the remaining links given. At sequence power ``β``, the correction uses the factor
+
+```math
+\sum_{z\, :\, L(z)>0} p(z)L(z)^β.
+```
+
+The other links are proposed from their epidemic probabilities. Their corresponding target terms cancel. The update draws the selected links in proportion to the summands at the resulting history, even after rejection. This restores a complete transmission network for the next move. At power zero an impossible tree still has zero weight.
+
+If a requested episode is absent or the number of assignments exceeds the limit, the update uses an empty block for that history. It proposes all parents and uses the sequence likelihood of that proposal. The rule depends on dates and risks, so the two sides can use different blocks. A small limit can lead to frequent rejection when only a few assignments explain the sequences. A sampled shortlist is valid for a [separate parent update](genetics.md) and has a different probability correction.
+
 ### Limits that matter for interpretation
 
 Conditional paths require fixed follow-up, rates that stay constant
