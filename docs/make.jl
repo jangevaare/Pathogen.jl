@@ -64,6 +64,7 @@ const pages = [
         "Origins of the methods" => "sampler-history.md",
     ],
     "Reference" => [
+        "Extend an analysis" => "extensions.md",
         "Plotting" => "plotting.md",
         "Glossary" => "glossary.md",
         "Julia API" => [

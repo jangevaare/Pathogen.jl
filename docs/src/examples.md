@@ -203,6 +203,8 @@ and [checking results](diagnostics.md) for comparing precision.
 
 ## Compare schedules and models
 
+- [Extend an analysis](extensions.md) using pooled screens, a mixture of two date
+  updates and a question about overlapping infectious periods.
 - [Query the planner](../examples/plans/questions.jl) for an example with
   visits, optional known dates and sequence data.
 - [Vary the study design](choosing.md) and try the
