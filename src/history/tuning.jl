@@ -75,17 +75,12 @@ function _freeze_steps(fit::MCMC,plan,steps,chains)
   return (pooled...,last(steps))
 end
 
-function _pilot_sweep!(rng,mc,problem::InferenceProblem,n,plan,moves,adapt,monitor)
+function _pilot_sweep!(rng,mc,model,n,plan,moves,adapt,monitor)
   interval = adapt ? max(1,div(n,3)) : 0
-  return _history_sweeps!(rng,mc,problem,n,moves,0,interval,adapt ? n : 0,
-                          1.e-6,false,nothing,monitor,plan.strategy !== :manual,plan.path_attempts)
-end
-
-function _pilot_sweep!(rng,mc,fit::MCMC,n,plan,moves,adapt,monitor)
-  interval = adapt ? max(1,div(n,3)) : 0
-  return _run_chain!(rng,mc,fit,n,Base.front(moves),last(moves); save_every=0,
-                     adapt_cov=interval,adapt_until=adapt ? n : 0,progress=false,
-                     monitor=monitor,plan.options...)
+  schedule = _schedule(plan.problem,moves,plan.options,plan.path_attempts,
+                       plan.schedule.automatic_rates,!adapt)
+  return _run_block!(rng,mc,model,schedule,GeneticTarget(),n,0;
+                     adapt_cov=interval,adapt_until=adapt ? n : 0,monitor=monitor)
 end
 
 function _benchmark_plan(fit,plan,seeds,warmup,sweeps)
@@ -433,7 +428,7 @@ function _pilot_strategies(fit::MCMC{DiseaseGraph},qs,risk_update)
     _hidden_pins(problem) || push!(choices,:forward)
     push!(choices,:conditional)
   end
-  if length(problem.hidden) > 1 && any(q -> q.kind in (:order,:source),qs) &&
+  if length(problem.hidden) > 1 && any(_direction_question,qs) &&
      any(t -> t.acquisition,problem.model.graph.transitions)
     push!(choices,:paired)
     _linked_possible(problem.model) && push!(choices,:linked)
@@ -452,7 +447,7 @@ function _pilot_strategies(fit::MCMC{S,M},qs,risk_update) where {S<:DiseaseState
   if M === PhyloILM
     risk_update === nothing && push!(choices,:joint)
   end
-  if any(q -> q.kind in (:order,:source),qs)
+  if any(_direction_question,qs)
     M === PhyloILM && push!(choices,:coupled)
     if _course_pairs(fit)
       M === ILM && push!(choices,:paired)

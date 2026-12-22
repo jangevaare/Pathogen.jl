@@ -241,6 +241,11 @@ end
   @test_throws ArgumentError sampling_plan(fit;strategy=:course,reversals=1)
   @test plan.strategy === :sir
   @test first(plan.moves).reversals == 2
+  @test plan.path_attempts == 0
+  @test plan.schedule isa Schedule
+  @test sampling_plan(fit,Schedule(first(plan.moves))).moves == plan.moves
+  @test_throws ArgumentError sampling_plan(fit,Schedule(ConditionalPath()))
+  @test_throws ArgumentError sampling_plan(fit,Schedule(0.1,ResamplePath()))
   zero_risk = RiskFunctions{SIR}((p,pop,i)->0.,constant,(p,pop,i,j)->0.,constant,constant)
   impossible = MCMC(obs,EventExtents{SIR}(1.,2.),pop,[:I,:S,:S],zero_risk,priors)
   for n in (1,2)
@@ -267,6 +272,8 @@ end
   start!(rng,fit;attempts=5,progress=false)
   iterate!(rng,fit,3,plan;progress=false)
   @test posterior_estimates(fit,plan).estimate[1] == 1.0
+  iterate!(rng,fit,1,Schedule(0.1;event_batches=0);progress=false)
+  @test first(fit.markov_chains).current.score ≈ replay(fit,first(fit.markov_chains).current)
 end
 
 @testset "Check rate assumptions before choosing a schedule" begin

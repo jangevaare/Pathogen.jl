@@ -199,13 +199,13 @@ end
 _model_only(m::MCMC{<:DiseaseStateSequence}) = typeof(m)(m.problem, similar(m.markov_chains, 0))
 
 function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true,
-                      distributed::Bool=length(mcmc.markov_chains)>1, _recorder=nothing, kwargs...)
-  model = _model_only(mcmc)
-  options = (; kwargs...)
-  return _advance_chains!(rng, mcmc, n, distributed, progress, _recorder) do stream, mc, show, channel, monitor
-    _run_chain!(stream, mc, model, n, initial, σ;
-                progress=show, progress_channel=channel, monitor=monitor, options...)
-  end
+                      distributed::Bool=length(mcmc.markov_chains)>1, _recorder=nothing,
+                      save_every::Integer=1, adapt_cov::Int=100, adapt_until::Int=typemax(Int),
+                      regularization::Real=1.e-6, kwargs...)
+  sweep = _case_schedule(σ,initial,false;kwargs...)
+  return _run_scheduled!(rng,mcmc,n,sweep;progress=progress,distributed=distributed,
+                         _recorder=_recorder,save_every=save_every,adapt_cov=adapt_cov,
+                         adapt_until=adapt_until,regularization=regularization)
 end
 
 # A caller can hand us a detached chain. Recheck its current score and

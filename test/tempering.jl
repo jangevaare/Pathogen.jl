@@ -311,3 +311,19 @@ Pathogen.generate(::ClockProposalRNG, ::Type{RiskParameters{SI}}, old::RiskParam
     @test next.score ≈ replay(fit,next)
   end
 end
+
+@testset "The same schedule runs at the posterior and intermediate powers" begin
+  fit,h,outside,_ = powered_fixture()
+  rng = StableRNG(7669)
+  schedule = Schedule(ResampleSources())
+  @test supports_tempering(schedule)
+  @test !supports_tempering(Schedule(UnweightedProposal()))
+  start!(rng,fit;history=h,sources=outside)
+  iterate!(rng,fit,2,schedule)
+  run = TemperedMCMC(rng,fit,schedule;powers=(1.,0.),swap_every=1)
+  iterate!(run,2)
+  particles = annealed_smc(rng,fit,schedule;particles=4,powers=(0.,1.))
+  @test all(d -> d.score ≈ replay(fit,d),particles.draws)
+  @test all(d -> d.score ≈ replay(fit,d),first(run.cold.markov_chains).draws)
+  @test first(fit.markov_chains).iterations == 2
+end

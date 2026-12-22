@@ -377,7 +377,7 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
       # Keep one proposal slot, tuning index and diagnostic counter even
       # for a large roster. Each draw conditions on the last complete state.
       move = step.move
-      random_path = move isa ResamplePath || (move isa ConditionalPath && move.individual == 0)
+      random_path = _random_path(move)
       for _ in 1:(random_path ? path_attempts : 1)
         state = _apply_step(rng, step, problem, state, work, interval)
       end
@@ -441,23 +441,13 @@ function _default_moves(problem, risk_update, split_parameters)
   return redraw ? (steps..., ResampleSources()) : steps
 end
 
-function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing, distributed=false,
-                           progress::Bool=false,
-                           save_every::Integer=1, adapt_cov::Int=100, adapt_until::Int=0,
-                           regularization::Real=1e-6, split_parameters::Bool=false,
-                           _automatic::Bool=false, _path_attempts::Int=1, _recorder=nothing)
-  save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
-  n >= 0 || throw(ArgumentError("Negative number of sweeps"))
-  adapt_cov >= 0 && adapt_until >= 0 || throw(ArgumentError("Invalid adaptation interval or cutoff"))
-  isfinite(regularization) && regularization >= 0 || throw(ArgumentError("Invalid regularization"))
+function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing,
+                           split_parameters::Bool=false,kwargs...)
   moves !== nothing && (risk_update !== nothing || split_parameters) &&
     throw(ArgumentError("Use explicit UpdateParameters moves or the default schedule options"))
-  problem = _model_only(fit)
-  steps = moves === nothing ? _default_moves(problem, risk_update, split_parameters) : moves
-  return _advance_chains!(rng, fit, n, distributed, progress, _recorder) do stream, mc, show, channel, monitor
-    _history_sweeps!(stream, mc, problem, n, steps, save_every, adapt_cov, adapt_until,
-                     Float64(regularization), show, channel, monitor, _automatic, _path_attempts)
-  end
+  steps = moves === nothing ? _default_moves(fit.problem,risk_update,split_parameters) : Tuple(moves)
+  s = Schedule{typeof(steps)}(steps,Int(any(_random_path,steps)),false,false)
+  return _run_scheduled!(rng,fit,n,s;kwargs...)
 end
 
 """

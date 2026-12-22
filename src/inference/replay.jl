@@ -10,19 +10,7 @@ end
 function _course_schedule(fit::MCMC{S,M}, mc, moves, target=GeneticTarget()) where {S,M}
   isempty(moves) && return nothing
   for move in moves
-    move isa WithSources && M !== ILM &&
-      throw(ArgumentError("WithSources needs a conventional ILM"))
-    (move isa Union{LinkedShift,ReverseTransmission,SubtreeMove,ResampleSources,
-                    JointIntroductions,ChangeSharedSource} ||
-     move isa PairTimeMove && move.linked) && M === ILM &&
-      throw(ArgumentError("This move needs retained links or WithSources"))
-    inner = move isa WithSources ? move.move : move
-    inner isa ClockShift && M !== PhyloILM &&
-      throw(ArgumentError("ClockShift needs a PhyloILM with an estimated clock"))
-    inner isa SIRTimeGibbs &&
-      throw(ArgumentError("Use SIRTimeGibbs in place of the time standard deviation on a one-pass SIR fit"))
-    inner isa Union{ResamplePath,ConditionalPath,UpdateParameters,RateScale,RateGibbs} &&
-      throw(ArgumentError("Use extra_moves for dates and sources only. One-pass reports fix the case set."))
+    _check_transition(fit.model,move,true)
   end
   problem = _with_target(_course_problem(fit, mc), target)
   steps = map(enumerate(moves)) do item

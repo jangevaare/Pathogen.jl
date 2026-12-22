@@ -125,6 +125,7 @@ module Pathogen
   include("history/sir_times.jl")
   include("history/summary.jl")
   include("analysis/questions.jl")
+  include("inference/schedule.jl")
   include("history/planning.jl")
   include("history/tuning.jl")
   include("history/transmission_diagnostics.jl")
@@ -172,7 +173,7 @@ module Pathogen
     EverInfected, InfectiousAt, EpisodeCount, InfectionDate, Before, InfectedBy,
     IntroductionCount, TransmissionRoute, ReproductionNumber, ParameterValue, ClockRate,
     model_capabilities, outbreak_profile,
-    InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates,
+    InferenceQuestion, Schedule, sampling_plan, question_draws, question_draws!, posterior_estimates,
     tune_sampler, tune_transmission,
     TemperedMCMC, tempering_diagnostics, tune_tempering, supports_tempering,
     ParticleFit, annealed_smc, particle_estimate,

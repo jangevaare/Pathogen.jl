@@ -1,24 +1,33 @@
-# A plan holds the problem but no chain, stream, adaptation state or
-# saved draws. Any composition below is a sequence of complete kernels.
-struct SamplingPlan{P,T,O}
+# Plans bind a reusable sweep and estimators to a particular analysis.
+# Neither the schedule nor the plan owns any adaptation state or draws.
+struct SamplingPlan{P,S,A}
   problem::P
   strategy::Symbol
-  path_attempts::Int
-  moves::T
-  options::O
+  schedule::S
   questions::Vector{InferenceQuestion}
   estimators::Vector{Symbol}
   notes::Vector{String}
-  frozen::Bool
+  assessment::A
 end
+
+function SamplingPlan(problem,strategy,attempts,moves,options,questions,estimators,notes,frozen)
+  schedule = _schedule(problem,moves,options,attempts,strategy !== :manual,frozen)
+  return SamplingPlan(problem,strategy,schedule,questions,estimators,notes,nothing)
+end
+
+function Base.getproperty(plan::SamplingPlan,k::Symbol)
+  k === :moves && return _schedule_arguments(plan.schedule)
+  k === :options && return _schedule_options(plan.schedule)
+  k === :path_attempts && return plan.schedule.path_attempts
+  k === :frozen && return plan.schedule.frozen
+  return getfield(plan,k)
+end
+Base.propertynames(plan::SamplingPlan,private::Bool=false) =
+  (fieldnames(typeof(plan))...,:moves,:options,:path_attempts,:frozen)
 
 function Base.show(io::IO, plan::SamplingPlan)
   print(io, "Sampling plan (",plan.strategy,plan.frozen ? ", frozen)" : ")")
-  for move in plan.moves
-    move isa AbstractMatrix && continue
-    desc = move isa Union{Float64,SIRTimeGibbs} ? string(move) : _move_name(move)
-    print(io, "\n  ",desc)
-  end
+  _show_schedule(io,plan.schedule)
   for (q,estimator) in zip(plan.questions,plan.estimators)
     print(io, "\n  ",_question_label(q),"  ",estimator)
   end
@@ -199,14 +208,20 @@ end
 # Choose the people once from the questions and fixed study inputs.
 # Choosing only among currently present or linked cases would change
 # the probability of selecting the pair after a path edit.
+_direction_question(q) = q.kind in (:order,:source,:route)
+
 function _question_pair(qs, eligible)
   pair = nothing
   for q in qs
-    q.kind in (:order,:source) && q.other > 0 || continue
-    eligible(q.person) && eligible(q.other) || continue
-    candidate = minmax(q.person,q.other)
-    pair === nothing || pair == candidate || return nothing
-    pair = candidate
+    _direction_question(q) || continue
+    people = q.kind === :route ? first.(first(q.detail)) : (q.person,q.other)
+    for j in 2:length(people)
+      a,b = people[j-1],people[j]
+      a > 0 && b > 0 && eligible(a) && eligible(b) || continue
+      candidate = minmax(a,b)
+      pair === nothing || pair == candidate || return nothing
+      pair = candidate
+    end
   end
   return pair
 end
@@ -281,7 +296,7 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
   n = length(problem.hidden)
   fixed = m.conditioning === :fixed
   pin = _hidden_pins(problem)
-  order = any(q -> q.kind in (:source,:order),questions)
+  order = any(_direction_question,questions)
   paired = n >= 2 && any(t -> t.acquisition,m.graph.transitions)
   max_grid > 0 || throw(ArgumentError("Use a positive max_grid"))
   crowded = fixed && n > 0 && strategy !== :forward && _fixed_grid_exceeds(problem,max_grid)
@@ -361,15 +376,18 @@ function _plan_estimates(fit,questions,notes;prefer_draw=false)
          eachindex(methods))
     push!(notes,"Status probabilities average over the person's compatible paths using all visits.")
   end
-  if any(q -> q.kind in (:date,:order,:source),questions)
-    push!(notes,"Check occurrence separately. Dates, order and sources condition on the requested episodes.")
+  if any(q -> q.kind in (:date,:order,:source,:route),questions)
+    push!(notes,"Check occurrence separately. Dates, order, sources and routes condition on the requested episodes.")
   end
+  any(q -> q.kind === :reproduction,questions) &&
+    push!(notes,"Realized offspring per episode condition on a nonempty cohort. Check the cutoff for incomplete follow-up.")
   return methods
 end
 
 """
     sampling_plan(fit, questions...; strategy=:auto, risk_update=nothing,
                   max_grid=100000, path_attempts=nothing)
+    sampling_plan(fit, schedule::Schedule, questions...)
     sampling_plan(fit, moves::Tuple, questions...)
     sampling_plan(one_pass_fit, questions...; strategy=:auto, event_batches=nothing,
                   link_rate=nothing, reversals=nothing, risk_update=nothing)
@@ -457,13 +475,17 @@ function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
   return SamplingPlan(problem,choice,attempts,steps,NamedTuple(),questions,estimators,notes,false)
 end
 
-function sampling_plan(fit::MCMC{DiseaseGraph}, moves::Tuple, qs::InferenceQuestion...)
-  isempty(moves) && throw(ArgumentError("Supply a nonempty schedule of complete moves"))
+function sampling_plan(fit::MCMC, schedule::Schedule, qs::InferenceQuestion...)
+  sweep = _for_fit(fit,schedule)
   notes = ["Manual schedule. Check coverage of dates, links, parameters and episode counts."]
   questions = InferenceQuestion[qs...]
   estimators = _plan_estimates(fit,questions,notes)
-  random = any(m -> m isa ResamplePath || (m isa ConditionalPath && m.individual == 0), moves)
-  return SamplingPlan(fit.problem,:manual,Int(random),moves,NamedTuple(),questions,estimators,notes,false)
+  return SamplingPlan(fit.problem,:manual,sweep,questions,estimators,notes,nothing)
+end
+
+function sampling_plan(fit::MCMC{DiseaseGraph}, moves::Tuple, qs::InferenceQuestion...)
+  isempty(moves) && throw(ArgumentError("Supply a nonempty schedule of complete moves"))
+  return sampling_plan(fit,Schedule(moves...),qs...)
 end
 
 function _course_pairs(fit)
@@ -535,12 +557,12 @@ function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
       reversals, link_rate = 0, Inf
     end
     n = count(isfinite,fit.event_observations.infection)
-    order = any(q -> q.kind in (:source,:order),questions)
+    order = any(_direction_question,questions)
     width = ext.infection[2]-ext.infection[1]
     rate = link_rate === nothing ? (width > 0 ? inv(width) : Inf) : link_rate
-    attempts = reversals === nothing ? (order ? min(n,100) : 0) : reversals
-    proposal = SIRTimeGibbs(link_rate=rate,reversals=attempts)
-    push!(notes,"Use a dense table and $attempts reversal attempts per sweep. Check all potential rates are static and finite.")
+    swaps = reversals === nothing ? (order ? min(n,100) : 0) : reversals
+    proposal = SIRTimeGibbs(link_rate=rate,reversals=swaps)
+    push!(notes,"Use a dense table and $swaps reversal attempts per sweep. Check all potential rates are static and finite.")
   else
     link_rate === nothing && reversals === nothing ||
       throw(ArgumentError("Only :sir accepts link_rate and reversals"))
@@ -590,18 +612,20 @@ function _plan_options(fit,plan,kwargs)
   return merge((adapt_until=0,),plan.options,given)
 end
 
-function _run_plan!(rng,fit,n,plan,kwargs)
+function _run_plan!(rng,fit::MCMC{DiseaseGraph},n,plan,kwargs)
   options = _plan_options(fit,plan,kwargs)
   haskey(options,:moves) && throw(ArgumentError("Pass either a plan or a tuple of moves"))
-  return _iterate_history!(rng,fit,n;moves=plan.moves,_automatic=plan.strategy !== :manual,
-                           _path_attempts=plan.path_attempts,options...)
+  return _run_scheduled!(rng,fit,n,plan.schedule;options...)
 end
-iterate!(rng::AbstractRNG,fit::MCMC{DiseaseGraph},n::Integer,plan::SamplingPlan;kwargs...) =
-  _run_plan!(rng,fit,n,plan,kwargs)
-iterate!(fit::MCMC{DiseaseGraph},n::Integer,plan::SamplingPlan;kwargs...) =
-  _run_plan!(nothing,fit,n,plan,kwargs)
-function iterate!(rng::Union{Nothing,AbstractRNG},fit::MCMC{S},n::Integer,plan::SamplingPlan;
-                  kwargs...) where S<:DiseaseStateSequence
+
+function _run_plan!(rng,fit::MCMC{<:DiseaseStateSequence},n,plan,kwargs)
   options = _plan_options(fit,plan,kwargs)
   return iterate!(rng,fit,Int(n),plan.moves...;options...)
 end
+
+iterate!(rng::Union{Nothing,AbstractRNG},fit::MCMC,n::Integer,plan::SamplingPlan;kwargs...) =
+  _run_plan!(rng,fit,n,plan,kwargs)
+iterate!(rng::Union{Nothing,AbstractRNG},fit::MCMC,n::Integer,s::Schedule;kwargs...) =
+  _run_plan!(rng,fit,n,sampling_plan(fit,s),kwargs)
+iterate!(fit::MCMC{DiseaseGraph},n::Integer,p::Union{Schedule,SamplingPlan};kwargs...) =
+  iterate!(nothing,fit,n,p;kwargs...)

@@ -247,7 +247,7 @@ end
 Random.rand(result::ParticleFit) = rand(_default_rng(),result)
 
 """
-    annealed_smc([rng,] fit, [plan]; particles=128, sweeps=1, powers=nothing,
+    annealed_smc([rng,] fit, [plan or schedule]; particles=128, sweeps=1, powers=nothing,
                  conditional_ess=0.8, resample_threshold=0.5, max_stages=128,
                  history=nothing, proposal=nothing, source_mix=0.0, source_block=nothing)
 
@@ -331,6 +331,10 @@ end
 
 annealed_smc(fit::MCMC, plan::SamplingPlan=sampling_plan(fit); kwargs...) =
   annealed_smc(_default_rng(),fit,plan;kwargs...)
+
+annealed_smc(rng::AbstractRNG,fit::MCMC,s::Schedule;kwargs...) =
+  annealed_smc(rng,fit,sampling_plan(fit,s);kwargs...)
+annealed_smc(fit::MCMC,s::Schedule;kwargs...) = annealed_smc(_default_rng(),fit,s;kwargs...)
 
 """
     particle_estimate(f, result::ParticleFit; source_block=nothing)
