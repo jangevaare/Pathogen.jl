@@ -7,9 +7,10 @@ function _propose_edit(work, problem, draw, h, q=draw.parameters)
   if q !== p && problem.priors isa NamedTuple
     # Never let a joint edit change a fixed input or introduce an
     # unmodelled parameter alongside the coordinates with priors.
-    keys(q) == keys(p) || return nothing
+    # Both dispatch and signed bit patterns can matter to a callback.
+    typeof(q) === typeof(p) || return nothing
     for k in keys(p)
-      haskey(problem.priors, k) || isequal(getproperty(q,k), getproperty(p,k)) || return nothing
+      haskey(problem.priors, k) || getproperty(q,k) === getproperty(p,k) || return nothing
     end
   end
   if h !== old

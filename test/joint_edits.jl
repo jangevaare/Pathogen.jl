@@ -8,7 +8,7 @@
   h = History(model.graph,model.initial,model.window,[Event(9,2,:acquire,1.),Event(6,3,:acquire,2.)])
   g, a, b = EpisodeID(1,0), EpisodeID(2,9), EpisodeID(3,6)
   links = [Transmission(a,g),Transmission(b,a)]
-  fit = MCMC(model;data=[true],parameters=(clock=.25,fixed=2.),priors=(clock=Uniform(.01,1.),),
+  fit = MCMC(model;data=[true],parameters=(clock=.25,fixed=2.,flag=NaN),priors=(clock=Uniform(.01,1.),),
              hidden=[2,3])
   rng = StableRNG(8891)
   start!(rng,fit;history=h,sources=links)
@@ -24,6 +24,11 @@
   @test trial(current,dates) === nothing       # parent not infectious
   @test trial(current,parents) === nothing
   @test trial(current,(Pathogen.SetParameter(:fixed,3.),)) === nothing
+  @test trial(current,(Pathogen.SetParameter(:flag,-NaN),)) === nothing
+  integer, _ = trial(current,(Pathogen.SetParameter(:clock,1),))
+  @test integer.parameters.clock === 1.0
+  @test typeof(integer) === typeof(current)
+  @test integer.score ≈ replay(fit,integer)
   rejected = Pathogen._accept_edit(rng,work,problem,current,change,-Inf)
   @test rejected === current && work.outcome === :rejected
   @test saved.score ≈ replay(fit,current)

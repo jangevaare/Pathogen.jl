@@ -88,7 +88,9 @@ end
 function _set_parameter(p::NamedTuple, change::SetParameter)
   name = change.name
   haskey(p, name) || throw(ArgumentError("Unknown parameter $name"))
-  return merge(p, NamedTuple{(name,)}((change.value,)))
+  # Scalar coordinates with priors use Float64 at initialization and replay.
+  x = getproperty(p,name) isa Float64 && change.value isa Real ? Float64(change.value) : change.value
+  return merge(p, NamedTuple{(name,)}((x,)))
 end
 
 # Applying the edit never mutates its inputs. Replacing the same path,
