@@ -192,3 +192,31 @@ end
     @test draw.score == replay(fit, draw)
   end
 end
+
+@testset "Forward path corrections keep only the effects on others" begin
+  g = DiseaseGraph([:S,:I,:D],
+      [Transition(:acquire,:S,:I;acquisition=true), Transition(:exit_S,:S,:D),
+       Transition(:exit_I,:I,:D)];infectious=[:I])
+  for n in (1,2)
+    rates = (acquire=SourceRates(1.,fill(.5,n,n)),
+             exit_S=[2.0^60; zeros(n-1)],exit_I=fill(2.0^60,n))
+    m = ILM(Population(DataFrame(id=1:n)),g,rates;initial=fill(:S,n),window=(0.,1.))
+    old = History(g,m.initial,m.window)
+    new = History(g,m.initial,m.window,[Event(1,1,:acquire,.5)])
+    work = LikelihoodWorkspace(m)
+    problem = MCMC(m;hidden=[1]).problem
+    for (a,b,sign) in ((old,new,1),(new,old,-1))
+      d = HistoryDraw(a,NamedTuple(),nothing,replay(m,a))
+      delta = Pathogen._propose_edit(work,problem,d,b).epidemic
+      # The large competing hazard is present throughout. Changing
+      # state halfway saves a focal cost of .5 in the forward direction.
+      bystander = n == 1 ? 0. : -.25
+      @test delta ≈ sign * (.5 + bystander)
+      @test Pathogen._forward_difference(work,m,a,b,NamedTuple(),1,delta) ≈ sign * bystander
+      next = Pathogen._path_accept(EditTestRNG(),work,problem,d,b,0.;forward_person=1)
+      # log(.8) lies between -.25 and 0.
+      @test (next.history === b) == (sign * bystander > log(.8))
+      @test next.score ≈ replay(m,next.history)
+    end
+  end
+end

@@ -219,15 +219,30 @@ function _accept_edit(rng, work, problem, draw, h, links, logcorrection)
   return _accept_edit(rng, work, problem, draw, state, logcorrection)
 end
 
+# A forward path already includes every focal jump and waiting time.
+# Only the effects on the other people survive in this epidemic ratio.
+# For extreme rates, subtract before rounding either log density.
+function _forward_difference(work,m,h,proposed,p,i,epidemic)
+  length(m.initial) == 1 && return 0.0
+  reverse = _path_logdensity!(work,m,h,p,i)
+  forward = _path_logdensity!(work,m,proposed,p,i)
+  if _wide_replay(reverse) || _wide_replay(forward)
+    others(path) = _path_logdensity!(work,m,path,p;accumulator=_ExactRate) -
+                   _path_logdensity!(work,m,path,p,i;accumulator=_ExactRate)
+    return Float64(others(proposed) - others(h))
+  end
+  return epidemic + (reverse - forward)
+end
+
 # The path proposal sees no links. With genetic data it proposes all
 # assignments from the normalized epidemic weights in each direction.
 # Exactly those joint source terms cancel. The genetic likelihood remains.
-function _path_accept(rng, work, problem, draw, proposed, logcorrection; conditional=false)
+function _path_accept(rng, work, problem, draw, proposed, correction::Real;
+                      conditional=false, forward_person=0)
   m, p, old = problem.model, draw.parameters, draw.score
   change = _propose_edit(work, problem, draw, proposed)
   change === nothing && return _infeasible(work, _after_collapse(rng, m, draw))
   score = change.score
-  correction = logcorrection isa Real ? logcorrection : logcorrection()
   isfinite(correction) || return _infeasible(work, _after_collapse(rng, m, draw))
   if m isa EpidemicModel{PhyloILM}
     candidate = _propose_sources(rng, m, proposed, p, score, _genetic_cache(work, m, draw))
@@ -239,7 +254,9 @@ function _path_accept(rng, work, problem, draw, proposed, logcorrection; conditi
   if conditional
     ratio = _observation_difference(problem, draw.history, p, proposed, p; skip_visits=true)
   else
-    ratio = change.epidemic + correction + change.observation
+    epidemic = forward_person == 0 ? change.epidemic :
+      _forward_difference(work,m,draw.history,proposed,p,forward_person,change.epidemic)
+    ratio = epidemic + correction + change.observation
   end
   ratio += _genetic_difference(problem, score.genetic, old.genetic)
   if log(rand(rng)) < ratio
@@ -274,12 +291,7 @@ function apply_move(rng, ::ResamplePath, problem, draw, work)
   proposed = _propagate(rng, work, m, p, problem.nmax, i, h; fitting=true)
   # The fixed person-selection probability cancels. Jump times are
   # already ordered and marks discrete, so no Jacobian is needed.
-  function correction()
-    forward = _path_logdensity!(work, m, proposed, p, i)
-    reverse = _path_logdensity!(work, m, h, p, i)
-    return reverse - forward
-  end
-  return _path_accept(rng, work, problem, draw, proposed, correction)
+  return _path_accept(rng, work, problem, draw, proposed, 0.; forward_person=i)
 end
 
 function _parameter_score(work, problem, draw, q)
