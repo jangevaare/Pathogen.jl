@@ -123,7 +123,8 @@ function _advance_chains!(run, rng, fit, n, distributed, progress, recorder)
   jobs = distributed || recorder !== nothing ? _checkpoint.(chains) : chains
   if length(chains) == 1 && !distributed
     mc = first(jobs)
-    result = _run_recorded!(run, rng === nothing ? mc.chain_rng : rng, mc, progress, nothing, recorder)
+    stream = rng === nothing ? mc.chain_rng : rng
+    result = _run_recorded!(run,stream,mc,progress,nothing,recorder)
     recorder === nothing && return fit
     _append_chunk!(first(chains),mc)
     return [last(result)]
@@ -207,6 +208,19 @@ function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true,
   end
 end
 
+# A caller can hand us a detached chain. Recheck its current score and
+# conditional parent probabilities before appending to its saved draws.
+function _continue_chain!(rng, mc, fit, n, args...; kwargs...)
+  if n > 0 && !any(chain -> chain === mc,fit.markov_chains)
+    score = replay(fit,mc.current)
+    terms = _source_terms(fit,mc.current)
+    isfinite(sum(score)) && isapprox(score,mc.current.score) &&
+      (terms === nothing || isapprox(terms,mc.network_logprobabilities)) ||
+      throw(ArgumentError("The receiving fit changes the target. Use start!(fit,chain.current.state) for a new analysis."))
+  end
+  return _run_chain!(rng,mc,fit,n,args...;kwargs...)
+end
+
 function _initial_covariances(m, risk_update=nothing)
   # A custom kernel need not have a Gaussian proposal or a prior with a known variance.
   risk = risk_update === nothing ? _initial_Σrp(m) : zeros(0, 0)
@@ -262,13 +276,13 @@ continues. `regularization` adds a fraction of the initial covariance to the
 scaled empirical covariance. `adapt_cov=0` uses the supplied or default fixed
 proposal throughout the call.
 
-For serial continuation, keep the same advancing RNG. With multiple chains
-the first call seeds a separate stream for each chain and later calls resume
-those streams. The default distributes multiple one-pass chains to Julia
+Each chain has a private stream from initialization. A supplied RNG
+overrides it for one serial chain. In that case keep using the same
+advancing RNG for continuation. The default distributes multiple one-pass chains to Julia
 workers. Set `distributed=false` to run them in order on this process.
 Use the same settings on both sides of a restart.
 """
-function iterate!(rng::AbstractRNG, mcmc::MCMC, n::Int, σ::Union{Float64,SIRTimeGibbs};
+function iterate!(rng::Union{Nothing,AbstractRNG}, mcmc::MCMC, n::Int, σ::Union{Float64,SIRTimeGibbs};
                   risk_update=nothing, kwargs...)
   return _run_chains!(rng, mcmc, n, _initial_covariances(mcmc, risk_update), σ;
                       risk_update=risk_update, kwargs...)
@@ -276,16 +290,16 @@ end
 
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
                   n::Int, σ::Union{Float64,SIRTimeGibbs}; risk_update=nothing, kwargs...) where {S,M}
-  return _run_chain!(rng, mc, mcmc, n, _initial_covariances(mcmc, risk_update), σ;
+  return _continue_chain!(rng, mc, mcmc, n, _initial_covariances(mcmc, risk_update), σ;
                      risk_update=risk_update, kwargs...)
 end
 
-function iterate!(rng::AbstractRNG, mcmc::MCMC{S,M}, n::Int, Σrp::Matrix{Float64},
+function iterate!(rng::Union{Nothing,AbstractRNG}, mcmc::MCMC{S,M}, n::Int, Σrp::Matrix{Float64},
                   σ::Union{Float64,SIRTimeGibbs}; kwargs...) where {S,M <: _NonSequenceILM}
   return _run_chains!(rng, mcmc, n, (Σrp,), σ; kwargs...)
 end
 
-function iterate!(rng::AbstractRNG, mcmc::MCMC{S,M}, n::Int,
+function iterate!(rng::Union{Nothing,AbstractRNG}, mcmc::MCMC{S,M}, n::Int,
                   Σrp::Matrix{Float64}, Σsm::Matrix{Float64}, σ::Float64;
                   condition_on_network::Bool=false, kwargs...) where {S,M <: PhyloILM}
   return _run_chains!(rng, mcmc, n, (Σrp, Σsm), σ; kwargs...)
@@ -294,14 +308,16 @@ end
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
                   n::Int, Σrp::Matrix{Float64}, σ::Union{Float64,SIRTimeGibbs},
                   channel::Union{Nothing,RemoteChannel}=nothing; kwargs...) where {S,M <: _NonSequenceILM}
-  return _run_chain!(rng, mc, mcmc, n, (Σrp,), σ; progress_channel=channel, kwargs...)
+  return _continue_chain!(rng, mc, mcmc, n, (Σrp,), σ; progress_channel=channel, kwargs...)
 end
 
 function iterate!(rng::AbstractRNG, mc::MarkovChain{S,M}, mcmc::MCMC{S,M},
                   n::Int, Σrp::Matrix{Float64}, Σsm::Matrix{Float64}, σ::Float64,
                   channel::Union{Nothing,RemoteChannel}=nothing; kwargs...) where {S,M <: PhyloILM}
-  return _run_chain!(rng, mc, mcmc, n, (Σrp, Σsm), σ; progress_channel=channel, kwargs...)
+  return _continue_chain!(rng, mc, mcmc, n, (Σrp, Σsm), σ; progress_channel=channel, kwargs...)
 end
 
-iterate!(mc::Union{MCMC, MarkovChain}, args...; kwargs...) =
-  iterate!(_default_rng(), mc, args...; kwargs...)
+iterate!(fit::MCMC{<:DiseaseStateSequence}, args...; kwargs...) =
+  iterate!(nothing, fit, args...; kwargs...)
+iterate!(mc::MarkovChain, args...; kwargs...) =
+  iterate!(mc.chain_rng === nothing ? _default_rng() : mc.chain_rng, mc, args...; kwargs...)

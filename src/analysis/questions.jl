@@ -548,9 +548,9 @@ stream or a callback with side effects may already have advanced.
 By default no new histories are saved. Set `save_every` to a positive interval to also keep complete
 draws for new questions, cluster summaries or retrospective attribution.
 Pass the same plan and settings when resuming. For one serial chain,
-keep any explicitly supplied RNG and reuse its advancing state. In the
-one-pass interface a single serial chain otherwise uses Julia's default
-RNG, which is outside the checkpoint. Other keywords go to [`iterate!`](@ref).
+keep any explicitly supplied RNG and reuse its advancing state. Without
+one, the chain resumes its own checkpointed stream. Other keywords go to
+[`iterate!`](@ref).
 For long runs, process the returned table in chunks.
 """
 question_draws!(rng::AbstractRNG,fit::MCMC,n::Integer,plan;every::Integer=1,

@@ -50,6 +50,9 @@ function initialize(rng::AbstractRNG, ::Type{MarkovChain},
     progress_channel === nothing || put!(progress_channel, true)
   end
   pmeter === nothing || finish!(pmeter)
+  if markov_chain !== nothing
+    markov_chain.chain_rng = MersenneTwister(rand(rng, UInt64))
+  end
   return markov_chain
 end
 

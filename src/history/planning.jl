@@ -600,7 +600,7 @@ iterate!(rng::AbstractRNG,fit::MCMC{DiseaseGraph},n::Integer,plan::SamplingPlan;
   _run_plan!(rng,fit,n,plan,kwargs)
 iterate!(fit::MCMC{DiseaseGraph},n::Integer,plan::SamplingPlan;kwargs...) =
   _run_plan!(nothing,fit,n,plan,kwargs)
-function iterate!(rng::AbstractRNG,fit::MCMC{S},n::Integer,plan::SamplingPlan;
+function iterate!(rng::Union{Nothing,AbstractRNG},fit::MCMC{S},n::Integer,plan::SamplingPlan;
                   kwargs...) where S<:DiseaseStateSequence
   options = _plan_options(fit,plan,kwargs)
   return iterate!(rng,fit,Int(n),plan.moves...;options...)

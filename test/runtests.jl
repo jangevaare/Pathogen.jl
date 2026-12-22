@@ -755,13 +755,15 @@ end
       iterate!(rb, mb.markov_chains[1], mb, 2, 0.1; adapt_cov=0, opts...)
       @test isequal(rng_snapshot(ma.markov_chains[1]), rng_snapshot(mb.markov_chains[1]))
 
-      # The default-RNG wrappers retain the same serial semantics.
+      # Without an override, the private stream travels with the checkpoint.
       mc = deepcopy(ma.markov_chains[1])
       md = deepcopy(mc)
       Random.seed!(123)
-      iterate!(mc, ma, 1, 0.1; adapt_cov=0)
+      next_default = rand()
       Random.seed!(123)
-      iterate!(Pathogen._default_rng(), md, ma, 1, 0.1; adapt_cov=0)
+      iterate!(mc, ma, 1, 0.1; adapt_cov=0)
+      @test rand() == next_default
+      iterate!(md.chain_rng, md, ma, 1, 0.1; adapt_cov=0)
       @test isequal(rng_snapshot(mc), rng_snapshot(md))
     end
   end
