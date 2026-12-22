@@ -128,6 +128,7 @@ module Pathogen
   include("history/annealing.jl")
   include("history/reproduction.jl")
   include("analysis/question_results.jl")
+  include("planning/capabilities.jl")
   include("inference/replay.jl")
 
   # Visualization
@@ -161,6 +162,7 @@ module Pathogen
     prepare_rates, rate_gradient, RateGibbs, RateScale,
     EverInfected, InfectiousAt, EpisodeCount, InfectionDate, Before, InfectedBy,
     IntroductionCount, TransmissionRoute, ReproductionNumber, ParameterValue, ClockRate,
+    model_capabilities, outbreak_profile,
     InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates,
     tune_sampler, tune_transmission,
     TemperedMCMC, tempering_diagnostics, tune_tempering, supports_tempering,
