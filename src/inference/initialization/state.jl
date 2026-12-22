@@ -28,28 +28,11 @@ function _stored_start(fit::MCMC{DiseaseGraph}, s)
 end
 
 function _stored_start(fit::MCMC{S,M}, s) where {S<:DiseaseStateSequence,M<:AbstractILM}
-  p = s.parameters
-  p isa NamedTuple && haskey(p,:risk) && p.risk isa RiskParameters{S} ||
-    throw(ArgumentError("Specify the risk parameters for this course"))
-  sm = haskey(p,:substitution) ? p.substitution : nothing
-  (M === PhyloILM ? sm isa fit.substitution_model : sm === nothing) ||
-    throw(ArgumentError("The initial substitution model must match the fit"))
-  for (group, priors) in zip(_risk_groups(p.risk), _risk_groups(fit.risk_priors))
-    _group_length(group) == _group_length(priors) ||
-      throw(DimensionMismatch("Each starting risk group needs one value per prior"))
-  end
-  # The transition and the checkpoint must use identical storage, even
-  # when the supplied values are views, ranges or Float32 inputs.
-  rp = _like(p.risk, convert(Vector{Float64},p.risk))
-  if M === PhyloILM
-    length(propertynames(sm)) == length(fit.substitution_model_prior) ||
-      throw(DimensionMismatch("Expected one substitution value per prior"))
-    _check_frequency_priors(fit.substitution_model,fit.substitution_model_prior)
-  end
+  p = _fit_parameters(fit.problem,s)
   h, links = s.history, s.transmissions
   _check_history(_draw_model(fit,h),h)
   net = links === nothing ? nothing : TransmissionNetwork(h,links)
-  return EpidemicState(Events{S}(h), net, (risk=rp, substitution=deepcopy(sm)))
+  return EpidemicState(Events{S}(h), net, deepcopy(p))
 end
 
 function _checked_chain(fit, state, rng; save_initial=true)

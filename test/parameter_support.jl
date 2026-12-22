@@ -32,7 +32,13 @@
   @test start.current.score ≈ replay(imported,start.current)
   @test start.draws[1].parameters.risk.sparks == [1.]
   extra = RiskParameters{SI}([1.,1.],nothing,nothing,nothing)
-  @test_throws DimensionMismatch start!(rng,model,EpidemicState(events,nothing,(risk=extra,)))
+  incompatible = EpidemicState(events,nothing,(risk=extra,))
+  @test_throws DimensionMismatch start!(rng,model,incompatible)
+  @test_throws DimensionMismatch replay(model,incompatible)
+  @test_throws DimensionMismatch Pathogen.logprior(extra,model.risk_priors)
+  absent = RiskParameters{SI}([1.],Float64[],nothing,nothing)
+  @test_throws DimensionMismatch replay(model,EpidemicState(events,nothing,(risk=absent,)))
+  @test replay(model,EpidemicState(events,nothing,(risk=short,))) ≈ start.draws[1].score
   start!(rng,model,EpidemicState(events,nothing,(risk=initial,)))
   mc = first(model.markov_chains)
   @test mc.current.score ≈ replay(model,mc.current)
@@ -100,6 +106,15 @@ ParameterSupportTestModel(rates::AbstractVector;safe::Bool=true) =
   chain = first(phy.markov_chains)
   @test all(model -> fields(model)[end-3:end] == values, chain.substitution_model)
   @test all(d -> replay(phy,d) ≈ d.score, chain.draws)
+
+  # A K80 state supplies a second rate that the JC69 fit has no prior for.
+  d = chain.current
+  wrong = EpidemicState(d.history,d.sources,(risk=d.parameters.risk,substitution=K80(.2,.3)))
+  @test_throws ArgumentError replay(base,wrong)
+  @test_throws ArgumentError logtarget(base,wrong;integrate_sources=:all)
+  @test_throws ArgumentError MarkovChain(StableRNG(12),base,wrong)
+  @test_throws DimensionMismatch Pathogen.logprior(wrong.parameters.substitution,
+                                                    base.substitution_model_prior)
 
   invalid = UnivariateDistribution[Uniform(.5,1.),Uniform(0.,.5),fixed[2:end]...]
   fit = (substitution_model=F81,substitution_model_prior=invalid)

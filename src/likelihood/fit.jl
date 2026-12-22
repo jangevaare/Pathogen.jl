@@ -23,7 +23,31 @@ function _fit_parameters(prob::InferenceProblem, d::Union{HistoryDraw,EpidemicSt
   return _parameters_from_vector(prob.parameters, prob.priors, x)
 end
 
-_fit_parameters(::_ReportedCases, d::Union{HistoryDraw,EpidemicState}) = d.parameters
+# One-pass priors determine the course, the callback argument layout
+# and the substitution family. A finite prior density alone cannot
+# distinguish two clocks with the same number of parameters.
+function _fit_parameters(prob::_ReportedCases, d::Union{HistoryDraw,EpidemicState})
+  return _case_parameters(prob.priors,d.parameters)
+end
+
+function _case_parameters(priors::_CoursePriors{S},p) where S
+  p isa NamedTuple && haskey(p,:risk) && p.risk isa RiskParameters{S} ||
+    throw(ArgumentError("Specify the risk parameters for this course"))
+  sm = haskey(p,:substitution) ? p.substitution : nothing
+  family = priors.substitution_model
+  (family === nothing ? sm === nothing : sm isa family) ||
+    throw(ArgumentError("The substitution model must match the fit"))
+  for (values,group) in zip(_risk_groups(p.risk), _risk_groups(priors.risk_priors))
+    _check_group(values,group)
+  end
+  if family !== nothing
+    _check_substitution_count(sm,priors.substitution_model_prior)
+    _check_frequency_priors(family,priors.substitution_model_prior)
+  end
+  rp = all(x -> x === nothing || x isa Vector{Float64}, _risk_groups(p.risk)) ?
+       p.risk : _like(p.risk,convert(Vector{Float64},p.risk))
+  return (risk=rp,substitution=sm)
+end
 
 """
     replay(fit::MCMC, state::EpidemicState; workspace=nothing)

@@ -201,7 +201,7 @@ function sample_sources(rng::AbstractRNG, fit::MCMC{S,M}, draw::HistoryDraw) whe
     return copy(draw.sources)
   end
   h = draw.history
-  p = S === DiseaseGraph ? _fit_parameters(fit.problem, draw) : draw.parameters
+  p = _fit_parameters(fit.problem, draw)
   return sample_sources(rng, _draw_model(fit, h), h, p)
 end
 sample_sources(fit::MCMC, draw::HistoryDraw) = sample_sources(_default_rng(), fit, draw)
@@ -215,9 +215,7 @@ conventional one-pass history and the matching risk parameters.
 function sample_sources(rng::AbstractRNG, m::MCMC{S,ILM},
                         mc::MarkovChain{S,ILM}, row::Integer=length(mc.draws)) where S<:DiseaseStateSequence
   d = mc.draws[row]
-  h, p = d.history, d.parameters
-  links = sample_sources(rng, _draw_model(m, h), h, p)
-  return TransmissionNetwork(h, links)
+  return TransmissionNetwork(d.history,sample_sources(rng,m,d))
 end
 
 sample_sources(m::MCMC{S,ILM}, mc::MarkovChain{S,ILM},
