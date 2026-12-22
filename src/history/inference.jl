@@ -363,7 +363,10 @@ end
 function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, until,
                           regularization, progress=false, channel=nothing, monitor=nothing,
                           automatic=false, path_attempts=1)
-  problem = _with_rate_cache(original)
+  caches = _FeatureCaches(IdDict(),Ref{Any}(mc.current.parameters))
+  problem = _with_rate_cache(original,caches)
+  accepted_parameters = any(r -> r.f.cache isa _ProposalFeatureCache,values(caches.rates)) ?
+                        caches.accepted : nothing
   work = LikelihoodWorkspace(problem.model)
   steps = map(enumerate(moves)) do pair
     _prepare_move(mc, problem, last(pair), first(pair))
@@ -380,6 +383,7 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
       random_path = _random_path(move)
       for _ in 1:(random_path ? path_attempts : 1)
         state = _apply_step(rng, step, problem, state, work, interval)
+        accepted_parameters === nothing || (accepted_parameters[] = state.parameters)
       end
     end
     # Limit rounding drift from local differences. Use the absolute sweep

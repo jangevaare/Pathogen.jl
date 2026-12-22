@@ -62,4 +62,5 @@ function _with_target(problem::InferenceProblem, target::GeneticTarget)
   return _problem_with(problem; target=target)
 end
 
-_with_rate_cache(p::InferenceProblem) = _problem_with(p; model=_with_rate_cache(p.specification))
+_with_rate_cache(p::InferenceProblem, caches=_FeatureCaches()) =
+  _problem_with(p; model=_with_rate_cache(p.specification,caches))
