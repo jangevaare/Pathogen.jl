@@ -33,6 +33,7 @@ mutable struct _CourseClock{S,R}
   disease_states::DiseaseStates
   transmission_rates::R
   event_rates::EventRates{S}
+  rates_dirty::Bool
 end
 
 function _course_simulation(::Type{M}, pop, states, rf::RiskFunctions{S}, rp, sm, time) where {S,M}
@@ -42,7 +43,7 @@ function _course_simulation(::Type{M}, pop, states, rf::RiskFunctions{S}, rp, sm
   tr = M === ILM ? nothing : TransmissionRates(length(states))
   rates = initialize(EventRates, tr, states, pop, rf, rp)
   net = M === ILM ? nothing : TransmissionNetwork(states)
-  clock = _CourseClock(time, 0, copy(states), tr, rates)
+  clock = _CourseClock(time, 0, copy(states), tr, rates, false)
   genetics = M === PhyloILM ? GeneticData(sm; root=:legacy) : nothing
   model = _one_pass_model(M, pop, states, rf, nothing, genetics, nothing)
   parameters = (risk=rp, substitution=sm)
@@ -71,7 +72,8 @@ end
 
 function Base.propertynames(sim::Simulation{S}, private::Bool=false) where S<:DiseaseStateSequence
   return (_simulation_fields..., :population, :risk_functions, :risk_parameters,
-          :substitution_model, :events, :transmission_network, fieldnames(typeof(sim.course))...)
+          :substitution_model, :events, :transmission_network,
+          :time, :iterations, :disease_states, :transmission_rates, :event_rates)
 end
 
 function Simulation(::Type{M}, pop::Population, states::DiseaseStates, rf::RiskFunctions{S},

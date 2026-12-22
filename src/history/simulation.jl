@@ -104,12 +104,12 @@ function _run_process!(rng, output, work, table, m, p, time, stop, nmax;
       fitting && return nothing
       throw(ArgumentError("Exceeded nmax before completing follow-up"))
     end
-    _record_jump!(output, event, link)
     if table === nothing
       work.states[i] = edge.to
     else
       _table_jump!(table, m, p, work.states, period, i, edge)
     end
+    _record_jump!(output, event, link)
     nextid += 1
     time = event.time
     if continuing && (proposed == nmax || (isfinite(deadline) && Base.time() >= deadline))
