@@ -50,7 +50,7 @@ function _course_simulation(::Type{M}, pop, states, rf::RiskFunctions{S}, rp, sm
     model, EpidemicState(Events{S}(states), net, parameters), clock)
 end
 
-function Base.getproperty(sim::Simulation{S,M}, name::Symbol) where {S<:DiseaseStateSequence,M}
+function Base.getproperty(sim::Simulation{S}, name::Symbol) where S<:DiseaseStateSequence
   name === :events && return _stored_history(sim.state)
   name === :history && return sim.state.history
   name === :parameters && return sim.state.parameters
