@@ -278,8 +278,11 @@ function _initial_particle(rng, fit, reference, proposal, mix, work, block=nothi
   correction = score.source - logq
   table = nothing
   if block !== nothing && all(isfinite,(score.epidemic,score.prior,score.observation,score.source))
-    table = _source_table(block,m,state)
+    # The original parents were drawn independently after the dates
+    # and parameters. Discard both, even if they could explain the data.
+    table = _source_table(block,m,state; rng=rng, initial=true)
     if table !== nothing
+      table.peak == -Inf && return nothing
       state, adjustment = _initial_block(rng,m,state,table,mix)
       correction += adjustment
       score = state.score
@@ -302,18 +305,20 @@ function _initial_particle(rng, fit, reference, proposal, mix, work, block=nothi
     logw = epidemic + score.observation + correction
   end
   isfinite(logw) || throw(ArgumentError("A particle has an undefined importance weight"))
-  return state, logw, table !== nothing
+  return state, logw, table !== nothing && table.candidates === nothing,
+         table !== nothing && table.candidates !== nothing
 end
 
 function _initial_particles(rng, fit, reference, proposal, mix, n, block)
   work = fit isa MCMC{DiseaseGraph} ? LikelihoodWorkspace(fit.problem.model) : nothing
-  particles, summed = nothing, 0
+  particles, summed, pooled = nothing, 0, 0
   logweights, ancestors = Union{Float64,_ExactRate}[], Int[]
   for i in 1:n
     first_draw = _initial_particle(rng,fit,reference,proposal,mix,work,block)
     first_draw === nothing && continue
-    state, logw, used = first_draw
-    summed += used
+    state, logw, exact, sampled = first_draw
+    summed += exact
+    pooled += sampled
     particles === nothing && (particles = typeof(state)[])
     push!(particles,state)
     push!(logweights,logw)
@@ -325,7 +330,7 @@ function _initial_particles(rng, fit, reference, proposal, mix, n, block)
     # Center first, then convert relative log weights to machine precision.
     offset = maximum(_ExactRate,logweights)
     relative = [Float64(_ExactRate(w)-offset) for w in logweights]
-    return particles, relative, ancestors, Float64(offset), summed
+    return particles, relative, ancestors, Float64(offset), summed, pooled
   end
-  return particles, collect(Float64,logweights), ancestors, 0.0, summed
+  return particles, collect(Float64,logweights), ancestors, 0.0, summed, pooled
 end

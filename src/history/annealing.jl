@@ -103,12 +103,12 @@ function _rejuvenate!(rng,fit,particles,schedule,power,sweeps)
   return changed
 end
 
-function _check_source_block(block, fit)
+function _check_source_block(block, fit; sampling=false)
   block === nothing || (block isa ResampleSources && block.children !== nothing) ||
     throw(ArgumentError("Choose a named acquisition, a group or :all in source_block=ResampleSources(...)"))
   if block !== nothing
-    iszero(block.proposals) ||
-      throw(ArgumentError("A source_block sums over all eligible parents. Use proposals=0."))
+    iszero(block.proposals) || (sampling && length(block.children) == 2) ||
+      throw(ArgumentError("Only a pair in annealed_smc can use source proposals. For an exact sum use proposals=0."))
     _check_source_indices(block,length(_roster(fit)))
   end
 end
@@ -116,16 +116,18 @@ end
 # Hold each particle's dates, parameters and other parents fixed.
 # The incremental weight is a ratio of two sums over assignments.
 # The power-zero sum includes only genealogies with positive likelihood.
-function _particle_tables(block, fit, particles)
+function _particle_tables(block, fit, particles, rng=nothing)
   rows = Union{Nothing,_SourceTable}[]
   for d in particles
     model = _draw_model(fit,d.history,d.parameters)
-    push!(rows,_source_table(block,model,d))
+    push!(rows,_source_table(block,model,d; rng=rng))
   end
   return rows
 end
 
 function _integrated_step!(logw,particles,tables,config,stage,power)
+  # Keep the candidate set fixed for both powers, including every trial
+  # power. For a sampled pair the current assignment is one of the slots.
   old = [t === nothing ? 0. : _source_logmass(t,power) for t in tables]
   peaks = [t === nothing ? d.score.genetic : t.peak for (t,d) in zip(tables,particles)]
   peak = maximum(peaks)
@@ -163,10 +165,10 @@ function _particle_stages()
   return DataFrame(power=Float64[], conditional_ess=Union{Missing,Float64}[],
                    particles=Int[], summed=Int[], ess=Float64[], largest_weight=Float64[],
                    resampled=Bool[], ancestors=Int[], moved=Int[],
-                   mean_loglikelihood=Float64[], log_increment=Float64[])
+                   mean_loglikelihood=Float64[], log_increment=Float64[], pooled=Int[])
 end
 
-function _anneal(rng,fit,schedule,particles,logw,ancestors,initial_offset,summed,config)
+function _anneal(rng,fit,schedule,particles,logw,ancestors,initial_offset,summed,pooled,config)
   n = config.particles
   stages = _particle_stages()
   power, logz = 0.0, 0.0
@@ -177,8 +179,9 @@ function _anneal(rng,fit,schedule,particles,logw,ancestors,initial_offset,summed
       increment = initial_offset + (_normalize_particles!(logw) - log(n))
       fraction = missing
     elseif config.block !== nothing
-      tables = _particle_tables(config.block,fit,particles)
-      summed = count(t -> t !== nothing,tables)
+      tables = _particle_tables(config.block,fit,particles,rng)
+      pooled = count(t -> t !== nothing && t.candidates !== nothing,tables)
+      summed = count(t -> t !== nothing,tables) - pooled
       power, fraction, increment = _integrated_step!(logw,particles,tables,config,stage,power)
     else
       likelihood = [d.score.genetic for d in particles]
@@ -208,7 +211,7 @@ function _anneal(rng,fit,schedule,particles,logw,ancestors,initial_offset,summed
     moved = _rejuvenate!(rng,fit,particles,schedule,power,config.sweeps)
     average = sum(weights[j]*particles[j].score.genetic for j in eachindex(weights))
     push!(stages,(power,fraction,before,summed,ess,largest,resample,length(unique(ancestors)),
-                  moved,average,increment))
+                  moved,average,increment,pooled))
     power == 1 && return (particles,weights,logw,ancestors,stages,logz)
   end
   throw(ArgumentError("Reached max_stages at power $power. Check weight collapse, increase the limit or lower conditional_ess."))
@@ -221,8 +224,9 @@ Weighted posterior histories from [`annealed_smc`](@ref). `weights[i]`
 belongs to `draws[i]`. `ancestors[i]` identifies the initial proposal
 that produced this lineage. Read `stages` to check for concentration and
 loss of diversity. `particles`, `ess` and `largest_weight` are measured
-before resampling. `summed` counts the particles for which the update
-integrated a group of sources. `ancestors` counts retained initial lineages and
+before resampling. `summed` counts particles using every possible parent
+assignment in a group. `pooled` counts those using sampled parent pairs.
+`ancestors` counts retained initial lineages and
 `moved` counts particles changed by rejuvenation at that power.
 
 Use [`posterior_estimates`](@ref) or [`particle_estimate`](@ref) for
@@ -297,6 +301,16 @@ counts above the block's `max_assignments` use the ordinary weight for
 that particle. Check `summed` in the stage table. Choosing the block
 using a pilot requires a separate run and a fixed choice here.
 
+For many infectious contacts, `source_block=ResampleSources((i,j); proposals=k)`
+uses at most `k+1` slots per table. Initialization scores the proposed
+history first. When more assignments are possible, it then replaces
+both parents using a table of independent proposals.
+Each later table keeps the current pair alongside `k` proposals. The
+update compares both powers on the same table, correcting for the
+proposal probability and retaining duplicates. Check `stages.pooled`.
+A small table can miss important pairs. Repeat with more proposals
+and compare to full sums where possible.
+
 Returns a [`ParticleFit`](@ref). Its `log_normalizer` estimates the log
 integral in the model's chosen time units and conditioning convention.
 Hard bounds can omit constants, fixed dates are conditioned upon, and
@@ -315,7 +329,7 @@ function annealed_smc(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampl
     throw(ArgumentError("Use fractions in [0,1], and conditional_ess strictly between zero and one"))
   S === DiseaseGraph || proposal === nothing ||
     throw(ArgumentError("A custom path proposal needs a graph fit"))
-  _check_source_block(source_block,fit)
+  _check_source_block(source_block,fit; sampling=true)
   settings = (particles=Int(particles), sweeps=Int(sweeps), max_stages=Int(max_stages), block=source_block,
               powers=_annealing_powers(powers,max_stages), conditional_ess=Float64(conditional_ess),
               resample_threshold=Float64(resample_threshold))
@@ -345,6 +359,8 @@ quantity is a count of independent posterior draws.
 To average over a small group of possible parents within each particle,
 set `source_block=ResampleSources((i,j))` or `ResampleSources(:all)`.
 A missing group or an oversized table uses the retained assignment.
+This summary needs an exact group (`proposals=0`), even when the fit
+used sampled pairs during weighting.
 """
 function particle_estimate(f, result::ParticleFit; source_block=nothing)
   source_block === nothing && return _particle_average([f(d) for d in result.draws], result)
