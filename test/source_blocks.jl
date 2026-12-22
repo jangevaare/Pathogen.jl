@@ -334,7 +334,7 @@ end
       h = d.history
       events = [Event(i+10j,i,:infection,t) for (i,r,t) in zip((3,4),s,(1.5,2.5)) if r>=0]
       path = History(h.graph,h.initial,h.window,events)
-      Pathogen._record_links!(starts[c],j,(history=path,sources=links))
+      Pathogen._record_links!(starts[c],j,EpidemicState(path;transmissions=links))
     end
   end
   shared = Pathogen._link_tables(starts,2,3).shared_parents
