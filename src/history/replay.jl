@@ -156,8 +156,9 @@ function _score!(work, m, h, p, law, data, priors; incremental=false, refresh=fa
 end
 
 """
+    replay(model, state::EpidemicState; kwargs...)
     replay(model, history, parameters=NamedTuple();
-           sources=nothing, law=nothing, data=nothing, priors=NamedTuple(),
+           sources=nothing, law=model.observations, data=nothing, priors=NamedTuple(),
            workspace=nothing, incremental=false)
 
 Recompute all terms from the original model, including endpoint survival
@@ -171,7 +172,7 @@ update only affected exits for arrays, constants and [`LocalRate`](@ref)
 callbacks. Bare callbacks always use the general calculation.
 """
 function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
-                sources=nothing, law=nothing, data=nothing, priors=NamedTuple(),
+                sources=nothing, law=m.observations, data=nothing, priors=NamedTuple(),
                 workspace=nothing, incremental::Bool=false) where M
   _check_history(m, h)
   law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
@@ -185,6 +186,9 @@ function replay(m::EpidemicModel{M}, h::History, p=NamedTuple();
   score = _score!(work, m, h, p, law, data, priors; incremental=incremental, refresh=true)
   return _joint_score(m, h, p, sources, score)
 end
+
+replay(m::EpidemicModel, s::EpidemicState; kwargs...) =
+  replay(m, s.history, s.parameters; sources=s.transmissions, kwargs...)
 
 function _joint_score(m::EpidemicModel{M}, h, p, sources, score, genetics=nothing) where M
   M === ILM && return score

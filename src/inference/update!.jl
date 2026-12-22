@@ -87,9 +87,9 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
   conventional == (work.course.transmission_rates === nothing) || throw(ArgumentError("Wrong workspace for $M"))
   new_terms = _ensure_course_score!(mc, mcmc)
   new_tr_cache = transmission_rate_cache
-  new_events = getfield(mc.current, :history)
+  new_events = _stored_history(mc.current)
   new_rp = mc.current.parameters.risk
-  new_network = conventional ? nothing : getfield(mc.current, :sources)
+  new_network = conventional ? nothing : _stored_links(mc.current)
   new_base = mc.log_base_posterior
   if σ isa SIRTimeGibbs
     plan = _sir_plan(rng, mcmc, new_events, condition_on_network, event_batches)
@@ -233,8 +233,8 @@ function _course_transition(rng::AbstractRNG, mc::MarkovChain{T, M},
   genetics = work.genetics
   new_terms = _ensure_course_score!(mc, mcmc)
   new_tr_cache = transmission_rate_cache
-  new_events, new_rp = getfield(mc.current, :history), mc.current.parameters.risk
-  new_sm, new_network = mc.current.parameters.substitution, getfield(mc.current, :sources)
+  new_events, new_rp = _stored_history(mc.current), mc.current.parameters.risk
+  new_sm, new_network = mc.current.parameters.substitution, _stored_links(mc.current)
   new_base = mc.log_base_posterior
   sequence = mc.current.score.genetic
   aug_order = _date_order(rng,new_events,mcmc.event_extents)

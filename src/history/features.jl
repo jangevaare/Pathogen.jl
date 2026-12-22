@@ -101,7 +101,5 @@ _cache_rate(r::SourceRates) = SourceRates(_cache_rate(r.external), _cache_rate(r
 
 function _with_rate_cache(m::EpidemicModel{M}) where M
   rates = NamedTuple{keys(m.rates)}(map(_cache_rate, values(m.rates)))
-  rates === m.rates && return m
-  return EpidemicModel{M,typeof(m.population),typeof(rates),typeof(m.tnprior),typeof(m.genetics)}(
-    m.graph, m.population, m.initial, m.window, rates, m.changes, m.tnprior, m.conditioning, m.genetics)
+  return _model_with(m; rates=rates)
 end

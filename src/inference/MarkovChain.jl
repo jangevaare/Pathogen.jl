@@ -1,47 +1,3 @@
-"""
-    HistoryScore
-
-Separate log contributions to a saved draw. `sum(score)` gives the target
-log density. Proposal corrections are never stored. A marginalized source
-or absent genetic term contributes zero.
-"""
-struct HistoryScore
-  epidemic::Float64
-  source::Float64
-  observation::Float64
-  prior::Float64
-  genetic::Float64
-end
-
-_marginal(s::HistoryScore) = s.epidemic + s.observation + s.prior + s.genetic
-Base.sum(s::HistoryScore) = _marginal(s) + s.source
-function Base.isapprox(a::HistoryScore, b::HistoryScore; kwargs...)
-  return all(k -> isapprox(getfield(a, k), getfield(b, k); kwargs...), fieldnames(HistoryScore))
-end
-_with_source(s::HistoryScore, v) = HistoryScore(s.epidemic, v, s.observation, s.prior, s.genetic)
-
-"""
-A supported draw of the history, parameters, any retained links and the
-five contributions to the target. Treat the contents as read-only.
-"""
-struct HistoryDraw{P,L,H}
-  history::H
-  parameters::P
-  sources::L
-  score::HistoryScore
-end
-
-# In a single-pass course, keep only the date columns and sparse person
-# network. Expand to the usual history and episode IDs on request.
-function Base.getproperty(d::HistoryDraw{P,L,H}, name::Symbol) where {P,L,H<:Events}
-  name === :history && return History(getfield(d, :history))
-  if name === :sources
-    net = getfield(d, :sources)
-    return net === nothing ? nothing : _episode_links(d.history, net)
-  end
-  return getfield(d, name)
-end
-
 # A chain's proposal settings never live in its saved draws.
 mutable struct _CourseTuning
   network_logprobabilities::Union{Nothing,Vector{Float64}}
@@ -117,8 +73,8 @@ function _chain(::Type{S}, ::Type{M}, state::D, rng, tuning::A; save_initial=tru
 end
 
 function _snapshot(d::HistoryDraw{P,L,H}) where {P,L,H<:Events}
-  return HistoryDraw(copy(getfield(d, :history)), (risk=copy(d.parameters.risk),
-                     substitution=d.parameters.substitution), deepcopy(getfield(d, :sources)), d.score)
+  return HistoryDraw(copy(_stored_history(d)), (risk=copy(d.parameters.risk),
+                     substitution=d.parameters.substitution), deepcopy(_stored_links(d)), d.score)
 end
 
 # Install source terms only once the whole sweep has returned. In
@@ -166,8 +122,8 @@ _column(::Type{T}, ::Val{K}, draws::V) where {T,K,V} = _DrawColumn{K,T,V}(draws)
 Base.size(x::_DrawColumn) = size(x.draws)
 Base.IndexStyle(::Type{<:_DrawColumn}) = IndexLinear()
 Base.getindex(x::_DrawColumn{:log_posterior}, i::Int) = sum(x.draws[i].score)
-Base.getindex(x::_DrawColumn{:events}, i::Int) = getfield(x.draws[i], :history)
-Base.getindex(x::_DrawColumn{:transmission_network}, i::Int) = getfield(x.draws[i], :sources)
+Base.getindex(x::_DrawColumn{:events}, i::Int) = _stored_history(x.draws[i])
+Base.getindex(x::_DrawColumn{:transmission_network}, i::Int) = _stored_links(x.draws[i])
 Base.getindex(x::_DrawColumn{:risk_parameters}, i::Int) = x.draws[i].parameters.risk
 Base.getindex(x::_DrawColumn{:substitution_model}, i::Int) = x.draws[i].parameters.substitution
 
@@ -243,7 +199,7 @@ function _ensure_course_score!(mc::MarkovChain{S,M}, fit) where {S,M}
     terms = zeros(length(h.initial))
     _source_score(_course_model(fit, h, p), h, p, d.sources, terms)
   end
-  mc.current = HistoryDraw(getfield(d, :history), d.parameters, getfield(d, :sources), score)
+  mc.current = HistoryDraw(_stored_history(d), d.parameters, _stored_links(d), score)
   mc.tuning.network_logprobabilities = terms
   if !isempty(mc.saved_sweeps) && last(mc.saved_sweeps) == mc.iterations
     mc.draws[end] = _snapshot(mc.current)

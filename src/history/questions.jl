@@ -118,7 +118,7 @@ function _sampled_answer(fit,d,q)
   end
   if q.kind in (:infectious,:ever,:episodes)
     t = q.time === nothing ? _summary_end(fit) : q.time
-    info = _person_draw(getfield(d,:history),q.person,t)
+    info = _person_draw(_stored_history(d),q.person,t)
     q.kind === :episodes && return Float64(info.episodes)
     return Float64(q.kind === :ever ? info.acquired : info.infectious)
   end

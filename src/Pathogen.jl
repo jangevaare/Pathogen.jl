@@ -42,6 +42,7 @@ module Pathogen
   include("history/history.jl")
   include("core/Events/Events.jl")
   include("history/courses.jl")
+  include("histories/state.jl")
   include("core/Events/EventRates.jl")
   include("core/Events/EventObservations.jl")
   include("core/Risks/AbstractRisk.jl")
@@ -70,6 +71,8 @@ module Pathogen
   include("inference/EventExtents.jl")
   include("history/genetic_partials.jl")
   include("inference/LikelihoodWorkspace.jl")
+  include("likelihood/score.jl")
+  include("inference/storage/draw.jl")
   include("inference/MarkovChain.jl")
   include("history/target.jl")
   include("inference/MCMC.jl")
@@ -153,7 +156,7 @@ module Pathogen
     DiseaseGraph, Transition, Event, History, transition,
     acquisitions, events_for, state_at, state_counts, retime,
     State_S, State_E, State_I, State_R,
-    EpidemicModel, LocalRate, SourceRates, FactorizedRates, RateFormula,
+    EpidemicModel, EpidemicState, LocalRate, SourceRates, FactorizedRates, RateFormula,
     prepare_rates, rate_gradient, RateGibbs, RateScale,
     InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates,
     tune_sampler, tune_transmission,

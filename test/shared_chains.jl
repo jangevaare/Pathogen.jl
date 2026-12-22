@@ -28,7 +28,10 @@
     @test length(chain) == 7
     @test chain.saved_sweeps == [0, 2, 4, 6]
     @test chain.log_posterior == first(other.markov_chains).log_posterior[1:2:7]
-    @test sum(chain.current.score) ≈ sum(replay(fit, chain.current))
+    @test sim.state isa EpidemicState
+    @test chain.current.state isa EpidemicState
+    @test chain.current.score ≈ replay(fit, chain.current.state)
+    @test logtarget(chain.current.score) ≈ sum(replay(fit, chain.current))
     @test sum(chain.current.score) ≈ sum(first(other.markov_chains).current.score)
     @test isempty(Pathogen._checkpoint(chain).draws)
     @test all(chain.draws) do draw
@@ -37,7 +40,7 @@
       all(k -> isapprox(getproperty(draw.score, k), getproperty(ref, k); atol=1e-9), fieldnames(HistoryScore))
     end
     @test first(chain.draws).history.events == History(first(chain.events)).events
-    @test chain.events[end].infection !== getfield(chain.current, :history).infection
+    @test chain.events[end].infection !== Pathogen._stored_history(chain.current).infection
     @test convert(Matrix{Float64}, chain.risk_parameters) isa Matrix
     @test convert(Matrix{Float64}, chain.events) isa Matrix
     @test summary(fit; burnin=1) isa DataFrame

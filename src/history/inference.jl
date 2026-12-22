@@ -85,7 +85,7 @@ values are never copied from a simulation by `MCMC(observations)`.
 In a PhyloILM, list the prior names for the substitution parameters in
 `substitution_parameters` to enable `split_parameters=true` during sampling.
 """
-function MCMC(m::EpidemicModel{M}, law=nothing, data=nothing;
+function MCMC(m::EpidemicModel{M}, law, data;
               parameters::NamedTuple=NamedTuple(), priors::NamedTuple=NamedTuple(),
               hidden=eachindex(m.initial), nmax::Integer=typemax(Int), constraints=EventWindow[], substitution_parameters=()) where M
   law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
@@ -114,6 +114,8 @@ function MCMC(m::EpidemicModel{M}, law=nothing, data=nothing;
   chain = MarkovChain{DiseaseGraph,M,HistoryDraw{typeof(p),links,History},_ParameterBlocks}
   return _fit(DiseaseGraph, M, problem, chain)
 end
+MCMC(m::EpidemicModel, law=m.observations; data=nothing, kwargs...) =
+  MCMC(m, law, data; kwargs...)
 MCMC(obs::HistoryObservations; kwargs...) = MCMC(obs.model, obs.law, obs.data; kwargs...)
 
 function _within_limit(problem, h)
@@ -312,7 +314,7 @@ start!(fit::MCMC{DiseaseGraph}, args...; kwargs...) = start!(_default_rng(), fit
 
 # Fixed inputs belong to the receiving fit, even when a draw originated
 # elsewhere. Read only the estimated parameters in the fit's prior order.
-function _fit_parameters(prob::InferenceProblem, d::HistoryDraw)
+function _fit_parameters(prob::InferenceProblem, d::Union{HistoryDraw,EpidemicState})
   isempty(prob.priors) && return prob.parameters
   for key in keys(prob.priors)
     haskey(d.parameters, key) || throw(ArgumentError("Draw is missing estimated parameter $key"))
@@ -322,19 +324,22 @@ function _fit_parameters(prob::InferenceProblem, d::HistoryDraw)
 end
 
 """
-    replay(fit::MCMC{DiseaseGraph}, draw::HistoryDraw; workspace=nothing)
+    replay(fit::MCMC, state::EpidemicState; workspace=nothing)
+    replay(fit::MCMC, draw::HistoryDraw; workspace=nothing)
 
 Independently replay a saved history with the fit's model, data, priors
 and fixed parameters. Only parameters with priors come from the draw.
 Use model-level replay to specify other fixed inputs.
 """
-function replay(fit::MCMC{DiseaseGraph}, d::HistoryDraw; workspace=nothing, incremental::Bool=false)
+replay(fit::MCMC, d::HistoryDraw; kwargs...) = replay(fit, d.state; kwargs...)
+
+function replay(fit::MCMC{DiseaseGraph}, d::EpidemicState; workspace=nothing, incremental::Bool=false)
   prob = fit.problem
   _within_limit(prob, d.history) && _satisfies(d.history, prob.constraints) &&
     _same_fixed_paths(fit, d.history) ||
     return HistoryScore(0, 0, 0, -Inf, 0)
   return replay(prob.model, d.history, _fit_parameters(prob, d); law=prob.law, data=prob.data,
-                priors=prob.priors, sources=d.sources, workspace=workspace, incremental=incremental)
+                priors=prob.priors, sources=d.transmissions, workspace=workspace, incremental=incremental)
 end
 
 _move_name(move) = string(nameof(typeof(move)))
@@ -379,8 +384,8 @@ end
 function _state_changed(a::HistoryDraw{P,L,H}, b::HistoryDraw{P,L,H}) where {P,L,H<:Events}
   return _changed_risks(a.parameters.risk,b.parameters.risk) ||
          !isequal(a.parameters.substitution,b.parameters.substitution) ||
-         _changed_dates(getfield(a,:history),getfield(b,:history)) ||
-         _changed_links(getfield(a,:sources),getfield(b,:sources))
+         _changed_dates(_stored_history(a),_stored_history(b)) ||
+         _changed_links(_stored_links(a),_stored_links(b))
 end
 
 function _state_changed(a, b)

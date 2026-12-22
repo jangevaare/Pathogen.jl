@@ -23,6 +23,7 @@ end
 _sequence_term(target::GeneticTarget, score) = isfinite(score) ? target.power * score : -Inf
 
 """
+    logtarget(score::HistoryScore)
     logtarget(target::GeneticTarget, score::HistoryScore)
     logtarget(problem, score::HistoryScore)
 
@@ -30,6 +31,7 @@ Evaluate the log density for an inference target, up to a constant.
 A move extending [`apply_move`](@ref) can use the second form for the
 target it receives. Proposal probabilities belong in the transition.
 """
+logtarget(score::HistoryScore) = sum(score)
 function logtarget(target::GeneticTarget, score::HistoryScore)
   target.power == 1 && return sum(score)
   return score.epidemic + score.observation + score.prior +

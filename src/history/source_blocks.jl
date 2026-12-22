@@ -205,7 +205,7 @@ function _assignment(t, row, draw, model, cache=nothing)
   genetic = cache === nothing ? t.genetic[row] : _genetic_score(model,h,p,links,cache)
   source = _source_score(model,h,p,links)
   score = HistoryScore(s.epidemic,source,s.observation,s.prior,genetic)
-  history = getfield(draw,:history)
+  history = _stored_history(draw)
   z = history isa Events ? TransmissionNetwork(h,links) : links
   return HistoryDraw(history,p,z,score)
 end

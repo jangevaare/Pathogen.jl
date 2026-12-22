@@ -85,7 +85,7 @@ function history_draws(fit::MCMC, person::Integer; time=_summary_end(fit),
   params = _draw_names(fit, first(fit.markov_chains).current.parameters)
   columns = Dict(k => Float64[] for k in params)
   for (c, sweep, d) in draws
-    row = _person_draw(getfield(d, :history), person, time)
+    row = _person_draw(_stored_history(d), person, time)
     push!(result, (c, sweep, row.state, row.infectious, row.acquired, row.events, row.episodes,
                    row.first_time, sum(d.score)))
     for (k, value) in zip(params, _draw_values(fit, d.parameters))

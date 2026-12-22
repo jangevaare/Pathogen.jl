@@ -20,7 +20,7 @@ _TransmissionTrace() = _TransmissionTrace(Int[], Int[], Int[], Dict{_EpisodeKey,
 
 function _record_links!(trace, sweep, draw)
   h = draw.history
-  links = getfield(draw, :sources)
+  links = _stored_links(draw)
   links isa TransmissionNetwork && (links = _episode_links(h, links))
   push!(trace.sweeps, sweep)
   push!(trace.introductions, count(t -> t.source === nothing, links))

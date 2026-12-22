@@ -8,7 +8,7 @@ for generating observations.
 function Simulation(m::EpidemicModel{M}, p=NamedTuple()) where M
   links = M === ILM ? nothing : Transmission[]
   return Simulation{DiseaseGraph,M,typeof(m),typeof(p),Union{Nothing,History},typeof(links),Nothing}(
-    m, p, nothing, links, nothing)
+    m, EpidemicState{Union{Nothing,History},typeof(links),typeof(p)}(nothing, links, p), nothing)
 end
 
 # Exponential competition, restarting only at an actual change of hazard.
@@ -174,8 +174,7 @@ function simulate!(rng::AbstractRNG, sim::Simulation{DiseaseGraph}; nmax::Intege
     h = _propagate(rng, work, m, p, nmax; prefix=prefix)
     _has_support(m, h, p) || continue
     links = sim.sources === nothing ? nothing : first(_draw_sources(rng, m, h, p, retained))
-    sim.history = h
-    sim.sources = links
+    sim.state = typeof(sim.state)(h, links, p)
     return sim
   end
   throw(ArgumentError("No history supported by the network prior after $attempts attempts"))
@@ -193,5 +192,10 @@ function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph}, law)
   return HistoryObservations(sim.model, law, observe(rng, sim.history, law, sim.parameters))
 end
 
-observe(sim::Simulation{DiseaseGraph}, law) = observe(_default_rng(), sim, law)
+function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph})
+  law = sim.model.observations
+  law === nothing && throw(ArgumentError("Supply an observation law to the model or to observe"))
+  return observe(rng, sim, law)
+end
+observe(sim::Simulation{DiseaseGraph}, args...) = observe(_default_rng(), sim, args...)
 observe(h::History, law, p=NamedTuple()) = observe(_default_rng(), h, law, p)

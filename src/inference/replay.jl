@@ -42,14 +42,14 @@ function _parameter_prior(p, reports::_CourseProblem{S,M}) where {S,M}
   return prior
 end
 
-function replay(fit::MCMC{S,M}, draw::HistoryDraw; workspace=nothing, incremental::Bool=false) where {S<:DiseaseStateSequence,M}
+function replay(fit::MCMC{S,M}, draw::EpidemicState; workspace=nothing, incremental::Bool=false) where {S<:DiseaseStateSequence,M}
   h, p = draw.history, draw.parameters
-  events = getfield(draw, :history) isa Events ? getfield(draw, :history) : Events{S}(h)
+  events = _stored_history(draw) isa Events ? _stored_history(draw) : Events{S}(h)
   observation = _course_observation_score(fit, events)
   prior = _parameter_prior(p, fit.problem)
   h.initial == fit.starting_states || return HistoryScore(-Inf, 0, observation, prior, 0)
   model = _course_model(fit, h, p)
-  score = replay(model, h, p; sources=draw.sources, workspace=workspace, incremental=incremental)
+  score = replay(model, h, p; sources=draw.transmissions, workspace=workspace, incremental=incremental)
   return HistoryScore(score.epidemic, score.source, observation, prior, score.genetic)
 end
 
@@ -153,7 +153,7 @@ function _report_windows(fit, events::Events{S}) where S
 end
 
 function _course_problem(fit, mc)
-  events = getfield(mc.current, :history)
+  events = _stored_history(mc.current)
   span, windows = _report_windows(fit, events)
   h = History(events, span)
   # Read the current clock at every proposal, including after a split
@@ -192,8 +192,8 @@ function _apply_course_moves(rng, mc::MarkovChain{S,M}, result, schedule) where 
   schedule === nothing && return result
   draw = first(result)
   problem = schedule.problem
-  h = History(getfield(draw, :history), problem.model.window)
-  links = M === ILM ? nothing : _episode_links(h, getfield(draw, :sources))
+  h = History(_stored_history(draw), problem.model.window)
+  links = M === ILM ? nothing : _episode_links(h, _stored_links(draw))
   state = HistoryDraw(h, draw.parameters, links, draw.score)
   for step in schedule.steps
     previous = state.parameters

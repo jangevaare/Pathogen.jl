@@ -11,11 +11,19 @@ with explicit process follow-up. Call [`simulate!`](@ref) to run.
 """
 mutable struct Simulation{S,M<:AbstractILM,E,P,H,Z,C}
   model::E
-  parameters::P
-  history::H
-  sources::Z
+  state::EpidemicState{H,Z,P}
   course::C
 end
+
+function Base.getproperty(sim::Simulation, name::Symbol)
+  name === :parameters && return sim.state.parameters
+  name === :history && return sim.state.history
+  name === :sources && return sim.state.transmissions
+  return getfield(sim, name)
+end
+
+const _simulation_fields = (:model, :state, :parameters, :history, :sources, :course)
+Base.propertynames(::Simulation, private::Bool=false) = _simulation_fields
 
 # A continuing one-pass simulation uses fixed date columns and optional
 # pair tables. The clock can stop at a jump count rather than a fixed date.
@@ -35,28 +43,23 @@ function _course_simulation(::Type{M}, pop, states, rf::RiskFunctions{S}, rp, sm
   rates = initialize(EventRates, tr, states, pop, rf, rp)
   net = M === ILM ? nothing : TransmissionNetwork(states)
   clock = _CourseClock(time, 0, copy(states), tr, rates)
-  model = (population=pop, risk_functions=rf)
+  genetics = M === PhyloILM ? GeneticData(sm; root=:legacy) : nothing
+  model = _one_pass_model(M, pop, states, rf, nothing, genetics, nothing)
   parameters = (risk=rp, substitution=sm)
   return Simulation{S,M,typeof(model),typeof(parameters),Events{S},typeof(net),typeof(clock)}(
-    model, parameters, Events{S}(states), net, clock)
+    model, EpidemicState(Events{S}(states), net, parameters), clock)
 end
 
 function Base.getproperty(sim::Simulation{S,M}, name::Symbol) where {S<:DiseaseStateSequence,M}
-  name === :events && return getfield(sim, :history)
-  name === :history && return History(sim.events)
-  name === :transmission_network && return getfield(sim, :sources)
-  if name === :sources
-    return M === ILM ? nothing : _episode_links(sim.history, sim.transmission_network)
-  end
-  if name === :model
-    h = sim.history
-    genetics = M === PhyloILM ? GeneticData(sim.substitution_model; root=:legacy) : nothing
-    return EpidemicModel(M, S, sim.population, h.initial, h.window, sim.risk_functions;
-                         conditioning=:legacy, genetics=genetics)
-  end
-  if name === :population || name === :risk_functions
-    return getfield(getfield(sim, :model), name)
-  end
+  name === :events && return _stored_history(sim.state)
+  name === :history && return sim.state.history
+  name === :parameters && return sim.state.parameters
+  name === :transmission_network && return _stored_links(sim.state)
+  name === :sources && return sim.state.transmissions
+  m = getfield(sim, :model)
+  name === :model && return _model_with(m; window=sim.history.window)
+  name === :population && return m.population
+  name === :risk_functions && return _risk_functions(m)
   name === :risk_parameters && return sim.parameters.risk
   name === :substitution_model && return sim.parameters.substitution
   if name === :time || name === :iterations || name === :disease_states ||
@@ -67,7 +70,7 @@ function Base.getproperty(sim::Simulation{S,M}, name::Symbol) where {S<:DiseaseS
 end
 
 function Base.propertynames(sim::Simulation{S}, private::Bool=false) where S<:DiseaseStateSequence
-  return (fieldnames(typeof(sim))..., :population, :risk_functions, :risk_parameters,
+  return (_simulation_fields..., :population, :risk_functions, :risk_parameters,
           :substitution_model, :events, :transmission_network, fieldnames(typeof(sim.course))...)
 end
 
