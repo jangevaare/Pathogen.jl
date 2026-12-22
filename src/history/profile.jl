@@ -21,7 +21,7 @@ _positive_inputs(keys,p) = all(k -> 0.0 < Float64(getproperty(p,k)) < Inf, keys)
 
 function _same_coefficients(fixed,p)
   q = _project_rate(p,keys(fixed))
-  return typeof(q) === typeof(fixed) && isequal(q,fixed)
+  return q === fixed
 end
 
 function _patch_statistics(profile, h, p)

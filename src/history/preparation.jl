@@ -354,7 +354,7 @@ end
 
 function _rate_input(plan, p; allowzero=false)
   q = _project_rate(p, keys(plan.fixed))
-  typeof(q) === typeof(plan.fixed) && isequal(q, plan.fixed) ||
+  q === plan.fixed ||
     throw(ArgumentError("A feature parameter changed. Prepare rates again."))
   x = Float64[_checked_rate(getproperty(p,k)) for k in plan.variables]
   all(v -> 0.0 < v < Inf || (allowzero && iszero(v)), x) ||

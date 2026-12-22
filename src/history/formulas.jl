@@ -97,8 +97,8 @@ _validate_pair(r::RateFormula, n) = _validate_formula(r, n, true)
 _local_rate(::RateFormula) = true
 _local_pair(::RateFormula) = true
 
-function _cache_rate(r::RateFormula)
-  return RateFormula(map(t -> _RateTerm(t.powers, t.scale, _cache_rate(t.coefficient)), r.terms))
+function _cache_rate(r::RateFormula, caches)
+  return RateFormula(map(t -> _RateTerm(t.powers, t.scale, _cache_rate(t.coefficient, caches)), r.terms))
 end
 
 function _sparse_pairs(r::RateFormula)

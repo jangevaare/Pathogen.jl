@@ -29,6 +29,15 @@
   typed = Pathogen._cache_rate(bytype)
   @test typed((x=1,),pop,2,states,1) == 0.0
   @test typed((x=1.,),pop,2,states,1) == 1.0
+
+  sign_rate = LocalRate((q,pop,i,s,k)->signbit(q.x) ? 1.0 : 0.0;parameters=:x,cache=1)
+  cached_sign = Pathogen._cache_rate(sign_rate)
+  positive_nan = reinterpret(Float64,0x7ff8000000000000)
+  negative_nan = reinterpret(Float64,0xfff8000000000000)
+  @test isequal(positive_nan,negative_nan)
+  @test cached_sign((x=positive_nan,),pop,2,states,1) == 0.0
+  @test cached_sign((x=negative_nan,),pop,2,states,1) == 1.0
+  @test cached_sign((x=positive_nan,),pop,2,states,1) == 0.0
   @test_throws ArgumentError LocalRate(kernel; cache=5)
   @test_throws ArgumentError LocalRate(kernel; cache=-1, parameters=())
   @test_throws ArgumentError LocalRate(kernel; parameters=(:distance,:distance))

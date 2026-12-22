@@ -51,3 +51,34 @@
   @test replay(lazy,h,p;incremental=true) ≈ replay(direct,h,p)
   @test replay(lazy,h,p) ≈ replay(direct,h,p)
 end
+
+@testset "Repeated formula terms share a bounded coefficient cache" begin
+  calls = Ref(0)
+  function coefficient(p,pop,i,states,period)
+    calls[] += 1
+    return signbit(p.x) ? 2.0 : 1.0
+  end
+  feature = LocalRate(coefficient;parameters=:x,states=false,period=false,cache=1)
+  acquire = (RateFormula(:outside) + RateFormula(:inside)) * feature
+  pop = Population(DataFrame(id=[1]))
+  graph = DiseaseGraph(:SIS)
+  model = EpidemicModel(ILM,graph,pop,[:S],(0.,2.),(acquire=acquire,recover=feature))
+  h = History(graph,[:S],(0.,2.),[Event(1,1,:acquire,1.)])
+  positive_nan = reinterpret(Float64,0x7ff8000000000000)
+  negative_nan = reinterpret(Float64,0xfff8000000000000)
+  p = (outside=.2, inside=.6, x=positive_nan)
+  q = merge(p,(x=negative_nan,))
+
+  cached = replay(model,h,p;incremental=true)
+  @test calls[] == 1
+  @test cached ≈ replay(model,h,p)
+  calls[] = 0
+  @test replay(model,h,q;incremental=true) ≈ replay(model,h,q)
+  @test !isapprox(cached,replay(model,h,q))
+
+  plan = prepare_rates(model,h,p)
+  @test plan(p) ≈ cached.epidemic
+  @test_throws ArgumentError plan(q)
+  @test !Pathogen._same_coefficients((x=positive_nan,),q)
+  @test prepare_rates(model,h,q)(q) ≈ replay(model,h,q).epidemic
+end

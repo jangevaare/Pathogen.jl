@@ -70,7 +70,8 @@ function _feature(r, p, pop, i, j, states, period)
     isbits(q) || throw(ArgumentError("Use immutable scalar parameters for a cached rate"))
     # The parameter tuple is shared by the entire table. Changing even
     # one declared parameter invalidates every entry, including on rollback.
-    if typeof(c.parameters) !== typeof(q) || !isequal(c.parameters, q)
+    # A callback can distinguish bit patterns that compare equal as values.
+    if c.parameters !== q
       empty!(c.values)
       empty!(c.order)
       c.next = 1
@@ -90,16 +91,24 @@ end
 (r::_DeclaredRate)(p, pop, i, states, period) = _feature(r, p, pop, i, 0, states, period)
 (r::_DeclaredRate)(p, pop, i, j, states, period) = _feature(r, p, pop, i, j, states, period)
 
-_cache_rate(r) = r
-function _cache_rate(r::LocalRate{<:_DeclaredRate})
+_cache_rate(r) = _cache_rate(r, IdDict())
+_cache_rate(r, caches) = r
+function _cache_rate(r::LocalRate{<:_DeclaredRate}, caches)
   x = r.f
   x.capacity == 0 && return r
-  return LocalRate(_DeclaredRate(x.f, x.parameters, x.states, x.period, x.capacity, _FeatureCache()))
+  # One declaration may appear in several formula terms or transitions.
+  # Its capacity and values belong to the declaration within this invocation.
+  return get!(caches, r) do
+    LocalRate(_DeclaredRate(x.f, x.parameters, x.states, x.period, x.capacity, _FeatureCache()))
+  end
 end
-_cache_rate(r::FactorizedRates) = FactorizedRates(_cache_rate(r.recipient), _cache_rate(r.source))
-_cache_rate(r::SourceRates) = SourceRates(_cache_rate(r.external), _cache_rate(r.pair), r.candidates)
+_cache_rate(r::FactorizedRates, caches) =
+  FactorizedRates(_cache_rate(r.recipient, caches), _cache_rate(r.source, caches))
+_cache_rate(r::SourceRates, caches) =
+  SourceRates(_cache_rate(r.external, caches), _cache_rate(r.pair, caches), r.candidates)
 
-function _with_rate_cache(m::EpidemicModel{M}) where M
-  rates = NamedTuple{keys(m.rates)}(map(_cache_rate, values(m.rates)))
+function _with_rate_cache(m::EpidemicModel)
+  caches = IdDict()
+  rates = NamedTuple{keys(m.rates)}(map(r -> _cache_rate(r, caches), values(m.rates)))
   return _model_with(m; rates=rates)
 end
