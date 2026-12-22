@@ -84,6 +84,11 @@ function MCMC(m::EpidemicModel{M}, law, data;
   model = _model_with(_with_alignment(m,nothing);observations=law)
   problem = InferenceProblem(model, priors, evidence, p, Int(nmax),
                              block, _observation_index(law, data), GeneticTarget())
+  return _graph_fit(problem)
+end
+
+function _graph_fit(problem::InferenceProblem{<:EpidemicModel{M}}) where M
+  p = problem.parameters
   links = M === ILM ? Nothing : Vector{Transmission}
   chain = MarkovChain{DiseaseGraph,M,HistoryDraw{typeof(p),links,History},_ParameterBlocks}
   return _fit(DiseaseGraph, M, problem, chain)

@@ -589,12 +589,13 @@ function _pilot_agreement!(notes,results,selected,nquestions)
   end
 end
 
-function _pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update,batches,attempts)
+function _pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update,batches,attempts,proposals)
   batches === nothing || throw(ArgumentError("event_batches applies to one-pass date proposals"))
   return sampling_plan(fit,qs...;strategy=s,max_grid=max_grid,risk_update=risk_update,
-                       path_attempts=attempts)
+                       path_attempts=attempts,source_proposals=proposals)
 end
-function _pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid,risk_update,batches,attempts)
+function _pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid,risk_update,batches,attempts,proposals)
+  proposals === nothing || throw(ArgumentError("Use source_proposals with a genetic history model"))
   if s in (:sir,:sir_dates) || (s === :auto && sampling_plan(fit,qs...).strategy === :sir)
     return sampling_plan(fit,qs...;strategy=s,risk_update=risk_update,path_attempts=attempts)
   end
@@ -610,7 +611,7 @@ _untouched(n,sweeps) = n == 1 ? 0.0 : exp(sweeps*log1p(-1.0/n))
 """
     tune_sampler([rng,] fit, questions...; warmup=64, sweeps=128, batches=8,
                  strategies=nothing, max_grid=100000, risk_update=nothing,
-                 event_batches=nothing, path_attempts=nothing)
+                 event_batches=nothing, path_attempts=nothing, source_proposals=nothing)
 
 Compare compatible schedules on disposable copies of the current
 chains. Use several dispersed starts. The caller's chains, stored draws
@@ -661,7 +662,7 @@ the same possibilities. Check mixing again on independent production draws.
 function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
                       warmup::Integer=64,sweeps::Integer=128,batches::Integer=8,
                       strategies=nothing,max_grid::Integer=100000,risk_update=nothing,
-                      event_batches=nothing,path_attempts=nothing)
+                      event_batches=nothing,path_attempts=nothing,source_proposals=nothing)
   isempty(qs) && throw(ArgumentError("Select quantities to monitor"))
   chains = length(fit.markov_chains)
   chains > 0 || throw(ArgumentError("Start the fit before comparing samplers"))
@@ -674,7 +675,7 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
   isempty(counts) && throw(ArgumentError("Choose at least one path attempt count"))
   for name in options, attempts in counts
     plan = try
-      _pilot_candidate(fit,qs,name,max_grid,risk_update,event_batches,attempts)
+      _pilot_candidate(fit,qs,name,max_grid,risk_update,event_batches,attempts,source_proposals)
     catch err
       _grid_capacity_error(err) || rethrow()
       push!(skipped,(name,_path_attempts(fit.problem,attempts),err.msg))

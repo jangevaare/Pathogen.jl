@@ -138,6 +138,8 @@ module Pathogen
   include("history/reproduction.jl")
   include("analysis/question_results.jl")
   include("planning/capabilities.jl")
+  include("planning/recommendations.jl")
+  include("inference/algorithms/infer.jl")
   include("likelihood/reports.jl")
   include("likelihood/fit.jl")
   include("simulation/predictive.jl")
@@ -174,7 +176,7 @@ module Pathogen
     prepare_rates, rate_gradient, RateGibbs, RateScale,
     EverInfected, InfectiousAt, EpisodeCount, InfectionDate, Before, InfectedBy,
     IntroductionCount, TransmissionRoute, ReproductionNumber, ParameterValue, ClockRate,
-    model_capabilities, outbreak_profile,
+    recommend, infer, model_capabilities, outbreak_profile,
     InferenceQuestion, Schedule, sampling_plan, question_draws, question_draws!, posterior_estimates,
     tune_sampler, tune_transmission,
     TemperedMCMC, tempering_diagnostics, tune_tempering, supports_tempering,

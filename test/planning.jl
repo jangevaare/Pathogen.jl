@@ -274,6 +274,12 @@ end
   @test posterior_estimates(fit,plan).estimate[1] == 1.0
   iterate!(rng,fit,1,Schedule(0.1;event_batches=0);progress=false)
   @test first(fit.markov_chains).current.score ≈ replay(fit,first(fit.markov_chains).current)
+  choice = recommend(fit,Before(2,3))
+  @test choice.assessment.capabilities.exact_sir_dates
+  sampled = infer(rng,fit,choice;warmup=1,sweeps=2)
+  @test first(posterior_estimates(sampled).estimate) == 1.
+  @test Pathogen._model_only(sampled).plan === nothing
+  @test first(sampled.markov_chains).saved_sweeps == [0,2,3]
 end
 
 @testset "Check rate assumptions before choosing a schedule" begin

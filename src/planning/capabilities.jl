@@ -377,22 +377,23 @@ function outbreak_profile(fit::MCMC; pilot_draws=(), household::Union{Nothing,Sy
           pilot=_planning_pilot(fit,pilot_draws,household,covariate_contrasts))
 end
 
-function _planning_recommendation(fit::MCMC, capabilities, profile, questions)
-  notes = copy(capabilities.rate_notes)
+function _planning_recommendation(fit::MCMC, capabilities, profile, questions;
+                                  path_attempts=nothing,event_batches=nothing,source_proposals=nothing)
+  notes = String[]
   n = capabilities.hidden_people
   attempts, batches, proposals = nothing, nothing, nothing
   if capabilities.conditioning === :fixed && n > 0
     # Half as many uniformly selected attempts as hidden people reaches
     # about 39% for large rosters. Each attempt may revisit the whole roster.
-    attempts = min(16,cld(n,2))
+    attempts = path_attempts === nothing ? min(16,cld(n,2)) : _path_attempts(fit.problem,path_attempts)
     percent = n == 1 ? 100 : round(Int,100*(-expm1(attempts*log1p(-1/n))))
     count = attempts == 1 ? "one whole-path attempt" : "$attempts whole-path attempts"
     people = n == 1 ? "one hidden person" : "$n hidden people"
     push!(notes,"Use $count per sweep for $people. " *
                 "Uniform selection reaches about $percent% per sweep before checking feasibility or acceptance.")
-    n > 32 && push!(notes,"The default caps path work at 16 attempts per sweep. Increase it for more coverage per sweep.")
+    n > 32 && path_attempts === nothing && push!(notes,"The default caps path work at 16 attempts per sweep. Increase it for more coverage per sweep.")
   elseif fit isa MCMC{<:DiseaseStateSequence}
-    batches = _course_batches(fit)
+    batches = event_batches === nothing ? _course_batches(fit) : event_batches
     ncases = profile.observed.fixed_followup_case_count
     count = batches == 1 ? "one date batch" : "$batches date batches"
     cases = ncases == 1 ? "one follow-up case" : "$ncases follow-up cases"
@@ -405,7 +406,11 @@ function _planning_recommendation(fit::MCMC, capabilities, profile, questions)
     typical = ismissing(pilot) ? missing : pilot.mean_origins_per_acquisition
     # Use a corrected auxiliary update when four alternatives and the current
     # choice would require less than half the typical number of tree scores.
-    if !ismissing(typical) && typical.median > 10
+    if source_proposals !== nothing
+      proposals = source_proposals
+      push!(notes,iszero(proposals) ? "You selected full conditional parent draws." :
+            "You selected up to $proposals parent proposals per update. Repeated parents count with multiplicity.")
+    elseif !ismissing(typical) && typical.median > 10
       proposals = 4
       center = round(typical.median;digits=1)
       push!(notes,"The median pilot draw averaged $center positive-rate origins per acquisition before sequence scoring. " *

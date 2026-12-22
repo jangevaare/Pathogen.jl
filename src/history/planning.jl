@@ -374,7 +374,7 @@ end
 
 """
     sampling_plan(fit, questions...; strategy=:auto, risk_update=nothing,
-                  max_grid=100000, path_attempts=nothing)
+                  max_grid=100000, path_attempts=nothing, source_proposals=nothing)
     sampling_plan(fit, schedule::Schedule, questions...)
     sampling_plan(fit, moves::Tuple, questions...)
     sampling_plan(one_pass_fit, questions...; strategy=:auto, event_batches=nothing,
@@ -389,6 +389,8 @@ set `adapt_until` to the number of warmup sweeps if desired. The one-pass
 default initializes from the prior variance or, for a heavy-tailed prior,
 its interquartile range.
 
+For a graph with sequences, `source_proposals=k` uses the corrected
+parent update with at most `k` alternative draws. Zero scores every parent.
 For a graph, supply a tuple of moves to use a manual schedule with the
 same estimators and pilot tools. Each listed move runs once in order.
 As with an explicit tuple in [`iterate!`](@ref), ensure it reaches all
@@ -441,7 +443,7 @@ on private pilots before sampling.
 """
 function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
                        strategy::Symbol=:auto, risk_update=nothing, max_grid::Integer=100000,
-                       path_attempts=nothing) where M
+                       path_attempts=nothing, source_proposals=nothing) where M
   problem = fit.problem
   attempts = _path_attempts(problem,path_attempts)
   notes = String[]
@@ -450,8 +452,13 @@ function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
   choice, paths = _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
   parameters = _plan_parameters(problem,notes,risk_update)
   steps = (paths...,parameters...)
+  if source_proposals !== nothing
+    M === PhyloILM && source_proposals isa Integer && !(source_proposals isa Bool) &&
+      0 <= source_proposals < typemax(Int) ||
+      throw(ArgumentError("Use a nonnegative source_proposals for a genetic history model"))
+  end
   if M === PhyloILM
-    steps = (steps...,ResampleSources())
+    steps = (steps...,ResampleSources(proposals=something(source_proposals,0)))
     push!(notes,"Parent updates include the sequences. Conditional parent probabilities hold the other links fixed.")
   elseif M === TNILM
     # Marginal path and risk updates already draw every link before
