@@ -24,7 +24,7 @@ function _fixed_gaussian_prior(d, i, block)
   d isa DiscreteUnivariateDistribution || return false
   _point_prior(d) && return true
   remedy = block === :risk ? "Supply a risk_update for discrete risk parameters." :
-           "Use a graph substitution callback and a compatible parameter move."
+           "Discrete substitution rates with multiple values require importance sampling with sweeps=0."
   throw(ArgumentError("Gaussian proposals require a continuous or singleton discrete prior " *
                       "for $block parameter $i. " * remedy))
 end

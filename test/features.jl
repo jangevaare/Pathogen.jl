@@ -88,18 +88,23 @@ end
     return p.x
   end
   rate = LocalRate(feature;parameters=:x,states=false,period=false,cache=2)
+  recovery = LocalRate((p,pop,i,s,k) -> p.y; parameters=:y)
   model = EpidemicModel(ILM,DiseaseGraph(:SIS),pop,[:I,:S],(0.,1.),
-                        (acquire=rate,recover=.5))
+                        (acquire=rate,recover=recovery))
   h = History(model.graph,model.initial,model.window)
   rng = StableRNG(46)
-  fit = MCMC(model;parameters=(x=.2,),priors=(x=Uniform(0.,1.),))
+  fit = MCMC(model;parameters=(x=.2,y=.5),priors=(x=Uniform(0.,1.),y=Uniform(0.,1.)))
   start!(rng,fit;history=h)
   empty!(calls)
   probe = UpdateParameters() do rng, target, current
     score = target(current)
+    # An unchanged parameter vector already has a score. Vary recovery
+    # to force a real probe at the accepted acquisition rate.
+    @test target([.2,.6]) ≈ score - .1
     before = calls[first(current)]
-    @test isfinite(target([.4]))
-    @test isfinite(target([.6]))
+    @test isfinite(target([.4,.5]))
+    @test isfinite(target([.6,.5]))
+    @test target([.2,.4]) ≈ score + .1
     @test target(current) == score
     @test calls[first(current)] == before
     return current
