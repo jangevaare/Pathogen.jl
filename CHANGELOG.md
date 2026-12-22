@@ -49,7 +49,9 @@
   acquisition dates and a sequence clock with `ClockShift`.
 - Run PhyloILM replicas with different weights on sequence evidence using
   `TemperedMCMC`. Inspect exchanges and round trips, and optionally choose
-  the intermediate weights with a separate pilot.
+  the intermediate weights with a separate pilot. When a gap has no
+  successful exchanges, `tune_tempering` can use the sequence scores
+  to decide where to place the intermediate weights.
 - Fit weighted PhyloILM histories with `annealed_smc`. Check how many
   starting histories remain and use `particle_estimate` to trace routes
   through people without samples. `ResampleSources((i,j))` can draw two

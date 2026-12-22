@@ -328,6 +328,20 @@
     <p>Each sample is collected from a different person. The distance along the two branches is 3.5 days for a shared parent. With the <a href="#genetics">JC69 model</a> and clock 0.02 per day, the eight matching sites are about 43,220 times as likely with a shared parent as with independent roots. Each bar gives a calculated probability. No simulation is required.</p>
   </details>
 </section>
+<section data-lesson="spacing" id="spacing" data-topic="Choosing sequence weights">
+  <h2 tabindex="-1">Where does a chain stop trading histories?</h2>
+  <p>Suppose C and D each had 25 times as much exposure from outside as from A. Their DNA matches at 80 sites. With the full sequences A is a convincing common source. Near zero weight the evidence from exposure takes over. A big step there can make it hard to exchange histories.</p>
+  <p>Press <strong>Play</strong> to move the intermediate weights. Look at the least likely exchange after each adjustment. Repeat with eight matching sites.</p>
+  <div class="pg-lab" data-activity="spacing"></div>
+  <details><summary>What would Pathogen do with my outbreak?</summary>
+    <p><code>tune_tempering</code> runs short trials on private copies of the chains. It uses exchange counts. When a gap has no successes, it tries the change in mean sequence score as a guide to spacing. Inspect the final counts before starting a fresh run with those weights. Also look for trips from full weight to the lowest weight and back. Even successful trips can leave the inferred sources unchanged.</p>
+  </details>
+  <details><summary>How can we calculate this example exactly?</summary>
+    <p>As in the <a href="#tempering">previous example</a>, each matching site multiplies the likelihood for a shared source by about 3.80. Let F be the product over all matching sites. At weight b the four possibilities have relative weights F<sup>b</sup>, 25, 25 and 625. Only the first has A infecting both people. Call its probability p(b).</p>
+    <p>For neighbours with weights b above c, the expected fraction of exchanges rejected at equilibrium is p(b) − p(c). For this example we know the mean log sequence score at each weight up to a common constant. It is p(b) times log F. To estimate distance we multiply the change in weight by the change in mean score and take the square root. Each adjustment spaces levels equally along that distance by linear interpolation.</p>
+    <p>This illustration uses exact calculations for two adjustments. A pilot estimates the scores and can miss an explanation entirely. The idea of using symmetric divergence in tempering also appears in <a href="https://proceedings.mlr.press/v139/syed21a.html">Syed and colleagues (2021)</a>.</p>
+  </details>
+</section>
 <section data-lesson="candidates" id="candidates" data-topic="Choosing among many sources">
   <h2 tabindex="-1">Do we need to check every contact on each step?</h2>
   <p>A, B and C were infectious when a fourth person acquired infection. Another possibility was exposure outside the group. The reported contacts and dates give A just 10% of the source probability. A’s sequence matches the recipient’s. How much does that change the answer?</p>

@@ -1802,6 +1802,64 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
     animateCursor(root,draw,70)
   }
 
+  function spacing(root){
+    root.innerHTML=title("Same contacts and sequences throughout a fit","Where can histories cross?")+
+      '<div class="pg-form">'+select("Matching sites","sites",[["80","80 matching sites"],["40","40 matching sites"],["8","8 matching sites"]])+
+      select("Number of chains in one group","levels",[["6","Six weights"],["4","Four weights"],["10","Ten weights"]])+'</div>'+
+      legend([["■","rust","Least likely exchange"],["●","blue","Other exchanges"]])+
+      wrap("plot","pg-figure")+wrap("numbers","pg-stats")+steps()+
+      details("table","See the transmission and exchange probabilities")
+    const format=x=>x>=.99995?">99.99%":x<.00005?"&lt;0.01%":frac(x,2)
+    const reset=walk(root,3,step=>{
+      const n=Number(val(root,"levels")), gain=Number(val(root,"sites"))*Math.log(1+3*Math.exp(-.07))
+      // Outside pressure is 25 times the local contribution. The three
+      // alternatives to A infecting both have combined weight 25² + 2 × 25.
+      const shared=b=>1/(1+675*Math.exp(-gain*b))
+      const distance=(a,b)=>Math.sqrt((a-b)*gain*(shared(a)-shared(b)))
+      let b=Array.from({length:n},(_,i)=>(n-1-i)/(n-1))
+      for(let k=0;k<step;k++){
+        const costs=b.slice(1).map((x,i)=>distance(b[i],x))
+        const total=costs.reduce((x,y)=>x+y,0)
+        b=b.map((v,i)=>{
+          if(i===0||i===n-1)return v
+          let j=0, gap=total*i/(n-1)
+          while(j<n-2&&costs[j]<gap)gap-=costs[j++]
+          return b[j]+(b[j+1]-b[j])*gap/costs[j]
+        })
+      }
+      // Split assignments and two introductions have equal likelihood.
+      // On average a swap fails with probability p(high)-p(low).
+      const chance=b.slice(1).map((x,i)=>1-shared(b[i])+shared(x))
+      const slow=chance.indexOf(Math.min(...chance)), w=wChart(root)
+      const wide=w>=560, start=wide?162:104, end=w-(wide?87:70), dy=n===10?32:42
+      let art=text(2,14,wide?"Sequence weights":"Weights","start","label")+
+        text(w-2,14,wide?"Expected share of accepted exchanges":"Swap chance","end","label")
+      const pairs=chance.map((p,i)=>show(b[i],3)+" ↔ "+show(b[i+1],3))
+      chance.forEach((p,i)=>{
+        const y=42+i*dy, x=start+p*(end-start), color=i===slow?"rust":"blue"
+        art+=text(2,y+4,pairs[i],"start",wide?"label":"note")+
+          line(start,y,end,y,"rule",2)+line(start,y,x,y,color,5)+
+          (i===slow?rect(x-5,y-5,10,10,color):dot(x,y,5,color))+
+          text(w-2,y+4,p>=.99995?"over 99%":format(p),"end",wide?"label":"note")
+      })
+      const desc=chance.map((p,i)=>pairs[i]+" "+format(p)).join(". ")
+      set(root,"plot",svg(w,59+(n-2)*dy,"Average exchange probabilities. "+desc,art))
+      set(root,"numbers",stats([["Slowest exchange",format(chance[slow]),"Acceptance probability","rust"],
+        ["No successes",format((1-chance[slow])**100),"In 100 independent tries at this gap","blue"],
+        ["A infected both",format(shared(1)),"Full sequence evidence","teal"]]))
+      const explain=[
+        "All weights are equally spaced. Look for a short bar. The two chains on either side favour different sources even though they use the same contact data.",
+        "Put more levels where the mean sequence scores differ most. Check every exchange again. The hardest one can move.",
+        "Repeat with the new weights. The full probability that A infected both people stays the same. A chain can still get stuck on the dates."
+      ]
+      stage(root,step,3,["Equal steps","First adjustment","Second adjustment"][step],explain[step])
+      set(root,"table",table("Each chain and the next lower weight",["Weight","A infected both","Distance","Accept exchange"],
+        b.map((x,i)=>[show(x,4),format(shared(x)),i<n-1?show(distance(x,b[i+1]),3):"—",i<n-1?format(chance[i]):"—"]))+
+        '<p class="pg-note">These are exact calculations at equilibrium. In a real run successive attempts can be correlated. The chance of no successes is a comparison for independent attempts.</p>')
+    })
+    for(const part of ["levels","sites"])el(root,part).onchange=reset
+  }
+
   function summedParents(root,step,initial,names,truth,outside,pct){
     const w=wChart(root), left=34, width=w-left-74
     const colour=k=>k===0?"blue":k===3?"rust":"teal"
@@ -2365,7 +2423,7 @@ start!(StableRNG(212), fit, 4; ${isFixed?"history=Plans.recorded()":"initializer
   }
 
   function setUp(){
-    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, overlap, origins, temper, parentPool, pairPool, particles, intermediary, lineage}
+    const activities={status, interaction, exposure, renewal, moves, rates, order, reports, coverage, bridge, planner, duration, household, ancestry, sources, notifications, contacts, panels, ward, traces, voyages, overlap, origins, temper, spacing, parentPool, pairPool, particles, intermediary, lineage}
     const areas=all(document,".pg-lab")
     const pause=()=>areas.forEach(r=>r.dispatchEvent(new Event("pg-pause")))
     const lessons=all(document,"[data-lesson]")

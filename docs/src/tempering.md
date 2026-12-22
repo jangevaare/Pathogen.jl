@@ -140,6 +140,32 @@ movement between powers. The epidemiological question here is whether
 **each cold chain** visited both sources. Also check dates, other
 links, rates and [Monte Carlo uncertainty](diagnostics.md).
 
+### Can the chains travel and still disagree?
+
+Suppose one chain puts two infections on days 10 and 11 and another
+puts them on days 18 and 19. Both give a gap of one day. The calendar
+dates would lead to different weeks of contact tracing.
+
+We tried tempering with a [transmission pilot](transmission-pilots.md)
+on the simulated [outbreak of 100 people](../examples/phylo/phylo.ipynb).
+Cases 35 and 82 were close together and had reports less than two days
+apart. Across four groups, 97 round trips finished during recording.
+Did the four cold chains agree?
+
+| What we checked | R̂ | Bulk ESS |
+| --- | ---: | ---: |
+| Acquisition date of 82 minus that of 35 | 1.008 | 1,262 |
+| Midpoint of the same two dates | 1.087 | 44 |
+| Log likelihood of the sequences | 1.127 | 30 |
+
+[R̂ and effective sample size](diagnostics.md) check agreement and
+precision for each quantity. The chains moved the two dates together.
+We would withhold the pooled date estimates. When two nearby cases
+may be linked, check the gap, both dates and the source of each case.
+The [comparison settings](https://github.com/jangevaare/Pathogen.jl/pull/66)
+include 6,950 recorded sweeps per chain at fixed powers of 1, 0.86, 0.70
+and 0.52. These results describe one simulation.
+
 ### Ask a pilot to choose the intermediate weights
 
 ```@example hot
@@ -160,12 +186,75 @@ fresh = TemperedMCMC(StableRNG(682), ex.fit, trial.plan;
 fresh
 ```
 
-For each gap the pilot adds one success and one failure to the counts.
-It uses minus the log of this smoothed success fraction as a measure
-of difficulty. It finds powers that split the cumulative difficulty
-evenly by linear interpolation, then moves halfway to those powers.
-This heuristic avoids extreme responses to short pilots. It can miss
-a bottleneck when no chain has visited the other explanation.
+### What if two neighbours never exchange?
+
+C and D have matching sequences. For each, outside exposure is 25 times
+as strong as exposure from A. With 80 matching bases the full model
+strongly favours A as a shared source. With no sequence evidence, two
+introductions are much more plausible. The change in explanation occurs
+close to zero weight. Evenly spaced weights can miss it.
+
+```@raw html
+<div class="pg-lab" data-activity="spacing"></div>
+```
+
+Try **8 matching sites**. Now the change occurs closer to the middle.
+The figure uses exact probabilities and two successive adjustments
+based on the sequence scores. A real pilot has to estimate them.
+
+With the default `spacing=:auto`, the pilot normally uses the observed
+fraction of exchanges that succeeded. If any neighbouring pair had
+**no successful exchanges** after warmup, the pilot tries to estimate
+the separation between levels using the sequence scores instead. Each
+row in `trial.exchanges` reports the rule applied after that pass.
+
+- `:swaps` adds one success and one failure at each gap. Take minus
+  the log of this adjusted success fraction, split the total evenly
+  by linear interpolation and move halfway to the suggested powers.
+- `:distance` places more levels where the mean log likelihood changes
+  sharply. It interpolates at equal distances along the current series
+  of powers. A wide gap can hide where a change occurs.
+- `:fixed` leaves two endpoints alone. `:measure` checks the final powers.
+
+Set `spacing=:swaps` to reproduce the original count rule. Use
+`spacing=:distance` to try the second rule even when all gaps have
+successful exchanges. Both options use the same posterior in the
+subsequent fit. A change in powers can change the sampled histories.
+
+Inspect **every gap** on the last pass. The counts pool independent
+groups. In production, check the groups separately. A gap with zero
+exchanges after a short run can reflect chance. Try another pilot with
+more sweeps, an extra intermediate power or a joint change of sources.
+Compare how often the cold chains change the answer to your question
+per minute, including the cost of any extra replicas.
+
+#### Why compare sequence scores?
+
+For neighbouring powers ``b>c``, write ``m_b`` for the mean log sequence
+likelihood at power ``b``. At equilibrium the expected log ratio of a
+proposed exchange, before capping the acceptance probability at one, is
+
+``-J = -(b-c)(m_b-m_c).``
+
+The normalizing constants cancel when adding the two directions of
+Kullback–Leibler divergence, a measure of how much two probability
+distributions differ. Their sum is ``J``. We use ``\sqrt{J}`` to measure
+separation. The pilot averages scores at exchange times after warmup.
+If sampling noise reverses the expected order of the means, the table
+shows `missing` and that gap contributes zero distance. The pilot uses
+the count rule if all distances vanish or any gap with no successes
+lacks a positive distance. The distance does not determine a swap rate.
+See the [statistical background](sampler-history.md).
+
+The illustration has just two distinct sequence likelihoods. If
+``F=(1+3\exp(-0.02\times3.5))^s`` for ``s`` matching sites, the
+probability A infected both is
+``p_b=F^b/(F^b+25^2+2\times25)``. Compare histories independently
+drawn at powers ``b`` and ``c``. The only exchange with a chance of
+rejection has A infecting both in the higher group alone.
+Its probability is ``p_b(1-p_c)``, and the probability of proposing
+the reverse is ``p_c(1-p_b)``. Subtract to obtain the average chance
+of rejection, ``p_b-p_c``.
 
 ## Which outbreaks are worth the extra work?
 
