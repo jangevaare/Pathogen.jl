@@ -169,7 +169,8 @@ function _course_schedule(fit::MCMC{S,M}, mc, moves, target=GeneticTarget()) whe
   for move in moves
     move isa WithSources && M !== ILM &&
       throw(ArgumentError("WithSources needs a conventional ILM"))
-    (move isa Union{LinkedShift,ReverseTransmission,SubtreeMove,ResampleSources,JointIntroductions} ||
+    (move isa Union{LinkedShift,ReverseTransmission,SubtreeMove,ResampleSources,
+                    JointIntroductions,ChangeSharedSource} ||
      move isa PairTimeMove && move.linked) && M === ILM &&
       throw(ArgumentError("This move needs retained links or WithSources"))
     inner = move isa WithSources ? move.move : move

@@ -121,7 +121,7 @@ end
 # disagree about who that parent is. Keep the strongest opposing gaps
 # for two distinct parents in the same comparison. Include split and
 # external assignments in the denominator whenever both episodes exist.
-function _shared_conflict!(table, counts, a, b, threshold)
+function _shared_conflict(counts, a, b, threshold, eligible=nothing)
   best, row = 0.0, nothing
   for j in 2:length(counts), i in 1:(j-1)
     x, y = counts[i], counts[j]
@@ -131,6 +131,7 @@ function _shared_conflict!(table, counts, a, b, threshold)
     up = down = 0.
     first_parent = second_parent = _outside
     for key in union(keys(x.common),keys(y.common))
+      eligible === nothing || eligible(key) || continue
       change = get(x.common,key,0)/x.present - get(y.common,key,0)/y.present
       if change > up || (change == up && key < first_parent)
         up, first_parent = change, key
@@ -144,7 +145,7 @@ function _shared_conflict!(table, counts, a, b, threshold)
              first_parent..., second_parent..., up, down, best)
     end
   end
-  row === nothing || push!(table,row)
+  return row
 end
 
 function _pair_screen(traces, candidates, threshold, shared_parents=nothing)
@@ -161,7 +162,10 @@ function _pair_screen(traces, candidates, threshold, shared_parents=nothing)
   for i in 1:length(candidates), j in 1:(i-1)
     a, b = minmax(candidates[i], candidates[j])
     counts = [_pair_counts(t, a, b, direction) for t in traces]
-    direction && _shared_conflict!(shared_parents,counts,a,b,threshold)
+    if direction
+      common = _shared_conflict(counts,a,b,threshold)
+      common === nothing || push!(shared_parents,common)
+    end
     best, row = 0.0, nothing
     for (c,x) in enumerate(counts), (d,y) in enumerate(counts)
       min(x.present,y.present) >= threshold || continue

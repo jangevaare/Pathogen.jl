@@ -12,7 +12,7 @@ supports_tempering(move) = false
 supports_tempering(::Union{ResamplePath, ConditionalPath, SwapPaths, UpdateParameters,
                            RateGibbs, RateScale, ShiftEventTime, EventTimeGibbs,
                            ResampleSources, LinkedShift, ReverseTransmission, SubtreeMove,
-                           PairTimeMove, JointIntroductions, ClockShift}) = true
+                           PairTimeMove, JointIntroductions, ChangeSharedSource, ClockShift}) = true
 
 function _powered_schedule(fit, plan)
   _check_plan(fit, plan)

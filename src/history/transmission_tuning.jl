@@ -90,7 +90,16 @@ function _direction_moves(rows, hidden, threshold, max_pairs)
   return Tuple(ReverseTransmission(pair=p) for p in pairs)
 end
 
-function _targeted_links(tables, threshold, max_pairs, max_sources)
+function _targeted_links(tables, threshold, max_pairs, max_sources, groups=(), steps=())
+  # A shared-parent change cannot split a pair. Skip the extra single
+  # draws only if a broad redraw already covers both recipients.
+  paired = Set{_EpisodeKey}()
+  if any(m -> m isa ResampleSources && m.children === nothing, steps)
+    for move in groups
+      children = move isa ChangeSharedSource ? zip(move.pair,move.episodes) : move.children
+      union!(paired,children)
+    end
+  end
   extra = Union{JointIntroductions,ResampleSources}[]
   for row in eachrow(tables.pairs)
     length(extra) < max_pairs && row.contrast >= threshold || break
@@ -99,6 +108,7 @@ function _targeted_links(tables, threshold, max_pairs, max_sources)
   end
   ranks = Tuple{Float64,Int,Int}[]
   for row in eachrow(tables.conflicts)
+    (row.person,row.episode) in paired && continue
     if !ismissing(row.source_gap) && row.source_gap >= threshold && row.source_gap > 0
       push!(ranks, (-row.source_gap,row.person,row.episode))
     end
@@ -114,13 +124,14 @@ end
 # different dates. Check that both alternatives are eligible for both
 # children together in at least one final pilot history. Do this before
 # evaluating any sequence likelihood for the proposed group.
-function _can_share(fit, draw, move, row)
+function _shared_assignment_count(fit, draw, move, row, traces=nothing, min_present=1, threshold=0.)
   h = draw.history
   model = _draw_model(fit,h,draw.parameters)
   choices = _source_choices(move,model,draw)
-  choices === nothing && return false
-  length(choices.options) == 2 || return false
-  for (i,k) in ((row.source1,row.source_episode1),(row.source2,row.source_episode2))
+  choices === nothing && return 0
+  length(choices.options) == 2 || return 0
+  function eligible(key)
+    i,k = key
     id = 0
     if k > 0
       e = _acquired_event(h,i,k)
@@ -128,28 +139,49 @@ function _can_share(fit, draw, move, row)
       id = e.id
     end
     parent = EpisodeID(i,id)
-    all(logs -> any(option -> first(option) == parent,logs),choices.options) || return false
+    return all(logs -> any(option -> first(option) == parent,logs),choices.options)
   end
-  return true
+  if !eligible((row.source1,row.source_episode1)) || !eligible((row.source2,row.source_episode2))
+    traces === nothing && return 0
+    # A third possible source can still explain a difference. Recheck
+    # the contrasts restricted to the jointly eligible local sources.
+    a, b = (row.person1,row.episode1), (row.person2,row.episode2)
+    counts = [_pair_counts(t,a,b,true) for t in traces]
+    alt = _shared_conflict(counts,a,b,min_present,eligible)
+    alt !== nothing && last(alt) >= threshold || return 0
+  end
+  return choices.rows
 end
 
-function _shared_moves(fit, pilots, rows, threshold, max_pairs, max_assignments, notes)
+function _shared_moves(fit, pilots, rows, threshold, max_pairs, max_assignments, notes,
+                       traces, min_present)
   max_assignments == 0 && return ()
-  steps = ResampleSources[]
+  steps = Union{ResampleSources,ChangeSharedSource}[]
   skipped = 0
   for row in eachrow(rows)
     length(steps) < max_pairs && row.contrast >= threshold || break
     people = (row.person1,row.person2)
     episodes = (row.episode1,row.episode2)
-    move = ResampleSources(people; episodes=episodes, max_assignments=max_assignments)
-    if any(mc -> _can_share(fit, mc.current, move, row), pilots)
-      push!(steps,move)
-    else
+    # Counting does not allocate the Cartesian product or score any trees.
+    check = ResampleSources(people; episodes=episodes, max_assignments=typemax(Int))
+    feasible = 0
+    for mc in pilots
+      n = _shared_assignment_count(fit,mc.current,check,row,traces,min_present,threshold)
+      n == 0 && continue
+      feasible = n
+      n <= max_assignments && break
+    end
+    if feasible == 0
       skipped += 1
+    elseif feasible <= max_assignments
+      push!(steps,ResampleSources(people; episodes=episodes, max_assignments=max_assignments))
+    else
+      push!(steps,ChangeSharedSource(people; episodes=episodes))
+      push!(notes,"The parent table for $people exceeded the limit. Try one shared source at a time.")
     end
   end
   if skipped > 0
-    push!(notes,"Skipped $skipped joint redraws. No final pilot history allowed both parents within the assignment limit.")
+    push!(notes,"Skipped $skipped joint redraws. No final pilot history allowed two competing parents meeting the contrast threshold.")
   end
   return Tuple(steps)
 end
@@ -223,13 +255,15 @@ and parameters. The pilot requires a contrast or source gap of at least
 (default 10% of sweeps, minimum two). These rules screen for disagreement.
 Use dispersed starts and check fresh chains.
 
-If two chains favour different shared local parents, add joint redraws
-for up to `max_pairs` recipient pairs. Choose pairs where both parents
-were eligible to infect both recipients in at least one final pilot
-history, within `max_assignments` possible combinations. This is a
-limit on computation. Use zero to disable these joint redraws. With
-variable dates or status the same checks on episode presence and table
-size still apply at each redraw.
+If two chains favour different shared local parents, try a joint move
+for up to `max_pairs` recipient pairs. Both parents must be eligible to
+infect both recipients in at least one final pilot history. Up to
+`max_assignments` combinations, add a joint Gibbs redraw. If all such
+histories exceed this limit, add [`ChangeSharedSource`](@ref) to test
+one parent at a time. Zero disables both additions. If the plan already
+has a broad `ResampleSources()` update, skip extra single-parent draws
+for these recipients. Always keep the original schedule. Every update
+checks the current dates and eligibility.
 
 For a graph clock named `clock` with a nonnegative prior support or
 an absolute JC69 rate in a one-pass fit, try a
@@ -288,8 +322,9 @@ function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=
   else
     extra = _direction_moves(tables.directions, problem.hidden, threshold, max_pairs)
     if M === PhyloILM
-      targets = _targeted_links(tables, threshold, max_pairs, max_sources)
-      groups = _shared_moves(fit, pilots, tables.shared_parents, threshold, max_pairs, max_assignments, notes)
+      groups = _shared_moves(fit, pilots, tables.shared_parents, threshold, max_pairs,
+                             max_assignments, notes, traces, min_present)
+      targets = _targeted_links(tables, threshold, max_pairs, max_sources, groups, steps)
       extra = (extra..., targets..., groups...)
       if maximum(tables.trace.acquisitions) >= 2
         if any(mc -> _possible_introductions(fit,mc.current),pilots)

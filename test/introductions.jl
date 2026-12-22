@@ -177,3 +177,111 @@ end
   @test all(d -> d.history.events == h.events && operator_scores_match(d.score, replay(fit, d)),
             first(fit.markov_chains).draws)
 end
+
+@testset "Change a common parent without splitting the pair" begin
+  # Three local sources plus outside. One parent and one recipient
+  # have matching samples. If 1 infected 4, they share 1.5 days of
+  # total branch length. Otherwise the two observations are independent.
+  pair = zeros(5,5)
+  pair[1:3,4] = [0.25,0.5,1.]
+  pair[1:3,5] = [1.25,0.5,0.25]
+  samples = [SequenceSample(7,1,1.5,DNASeq("A")),SequenceSample(8,4,2.,DNASeq("A"))]
+  m = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:5)),[:I,:I,:I,:S,:S],(0.,3.),
+                    (infection=SourceRates(0.2,pair),); genetics=GeneticData(JC69(0.4),samples))
+  h = History(m.graph,m.initial,m.window,[Event(42,4,:infection,1.),Event(24,5,:infection,2.)])
+  fit = MCMC(m;hidden=Int[])
+  parent(i) = i == 0 ? nothing : EpisodeID(i,0)
+  links(i,j) = [Transmission(EpisodeID(5,24),parent(j)),Transmission(EpisodeID(4,42),parent(i))]
+  origins = vec(collect(Iterators.product(0:3,0:3)))
+  draws = [operator_draw(fit,h,links(i,j)) for (i,j) in origins]
+  step = ChangeSharedSource((5,4))
+  @test step.pair == (4,5) && step.episodes == (1,1)
+  @test supports_tempering(step)
+  rate(i,c) = i == 0 ? 0.2 : pair[i,c]
+  for beta in (0.,0.3,1.)
+    target = Pathogen._with_target(fit.problem,GeneticTarget(beta))
+    p = [rate(i,4)*rate(j,5)*(i == 1 ? (1+3exp(-1.5*0.4))^beta : 1.)
+         for (i,j) in origins]
+    p ./= sum(p)
+    K = zeros(length(p),length(p))
+    for (x,(i,j)) in enumerate(origins)
+      d = draws[x]
+      work = LikelihoodWorkspace(m)
+      if i == j && i > 0
+        # Propose any of the three local parents uniformly. Check
+        # both sides of every nontrivial acceptance threshold.
+        for k in 1:3
+          y = findfirst(==((k,k)),origins)
+          a = min(1.,p[y]/p[x])
+          if a < 1 - 1.e-8
+            rng = IntroductionTestRNG(0,parent(k),a + (1-a)*1.e-4)
+            @test apply_move(rng,step,target,d,work) === d
+            @test work.outcome === :rejected
+          end
+          rng = IntroductionTestRNG(0,parent(k),a*(1-1.e-4))
+          after = apply_move(rng,step,target,d,work)
+          @test after.sources == draws[y].sources && work.outcome === :accepted
+          @test after.score ≈ replay(fit,after)
+          @test d.sources == links(i,j)
+          K[x,y] += a/3
+          K[x,x] += (1-a)/3
+        end
+      else
+        @test apply_move(StableRNG(681),step,target,d,work) === d
+        @test work.outcome === :infeasible
+        K[x,x] = 1.
+      end
+    end
+    @test vec(sum(K,dims=2)) ≈ ones(length(p))
+    @test p .* K ≈ transpose(p .* K)
+    @test K' * p ≈ p
+  end
+end
+
+@testset "Test parent eligibility at both acquisition times" begin
+  fit, d, (a,b,c,renewed,entry) = introduction_recurrence(outside6=0.)
+  work = LikelihoodWorkspace(fit.problem.model)
+  # Entry of person 1 cannot explain both acquisitions. The later
+  # episode can explain the second acquisition of 5 and the first of 6.
+  @test apply_move(StableRNG(542),ChangeSharedSource((5,6)),fit.problem,d,work) === d
+  @test work.outcome === :infeasible
+  step = ChangeSharedSource((6,5);episodes=(1,2))
+  after = apply_move(IntroductionTestRNG(0,renewed,0.),step,fit.problem,d,work)
+  @test after.sources == [t.child in (b,c) ? Transmission(t.child,renewed) : t for t in d.sources]
+  @test after.score ≈ replay(fit,after)
+  back = apply_move(IntroductionTestRNG(0,entry,0.),step,fit.problem,after,work)
+  @test back.sources == d.sources && back.score ≈ d.score
+  @test_throws ArgumentError ChangeSharedSource((1,1))
+  @test_throws ArgumentError ChangeSharedSource((1,2);episodes=(1,0))
+  @test_throws ArgumentError ChangeSharedSource((1,2);episodes=nothing)
+  @test_throws ArgumentError apply_move(StableRNG(42),ChangeSharedSource((6,8)),fit.problem,d,work)
+end
+
+@testset "A shared parent change restores one-pass source probabilities" begin
+  pop = Population(DataFrame(id=1:4))
+  initial = [State_I, State_I, State_S, State_S]
+  seq = Union{Nothing,RNASeq}[nothing,nothing,RNASeq("A"),RNASeq("C")]
+  obs = EventObservations{SI}([-Inf,-Inf,1.75,2.75],seq)
+  unit(p,pop,i) = 1.
+  rf = RiskFunctions{SI}((p,pop,i) -> p[1],unit,(p,pop,i,j) -> 0.1 * (i+j),unit)
+  none = UnivariateDistribution[]
+  priors = RiskPriors{SI}(UnivariateDistribution[Uniform(0.1,0.3)],none,none,none)
+  fit = MCMC(obs,EventExtents{SI}(1.),pop,initial,rf,priors,JC69,
+             UnivariateDistribution[Uniform(0.25,4.)])
+  events = Events{SI}([-Inf,-Inf,1.,2.])
+  links = [Transmission(EpisodeID(i,i),EpisodeID(1,0)) for i in (3,4)]
+  network = TransmissionNetwork(History(events),links)
+  risk = RiskParameters{SI}([0.2],Float64[],Float64[],Float64[])
+  p = (risk=risk,substitution=JC69(1.))
+  score = replay(fit,HistoryDraw(events,p,network,HistoryScore(0,0,0,0,0)))
+  old = HistoryDraw(events,p,network,score)
+  chain = Pathogen._chain(SI,PhyloILM,old,nothing,nothing)
+  step = ChangeSharedSource((3,4))
+  schedule = Pathogen._course_schedule(fit,chain,(step,),GeneticTarget(0.4))
+  rng = IntroductionTestRNG(0,EpisodeID(2,0),0.)
+  after, terms = Pathogen._apply_course_moves(rng,chain,(old,nothing),schedule)
+  @test all(t -> t.source == EpisodeID(2,0),after.sources)
+  @test after.score ≈ replay(fit,after)
+  @test sum(terms) ≈ after.score.source
+  @test old.sources == links && old.score.source != after.score.source
+end

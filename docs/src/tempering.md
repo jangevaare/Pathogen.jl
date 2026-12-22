@@ -88,7 +88,18 @@ iterate!(joint, 200, pilot.plan)
 compare_sources(joint)
 ```
 
-For a separate comparison, give each of the four starting points a group of four
+When many people were infectious at once, we can instead propose
+one common source at a time. This choice needs both recipients to
+share a local parent in the current history. Keep the ordinary
+update so the two can also have different parents.
+
+```@example hot
+pair = deepcopy(ex.fit)
+iterate!(pair, 200; moves=(ResampleSources(), ChangeSharedSource((ex.c,ex.d))))
+compare_sources(pair)
+```
+
+For a separate comparison, give each starting point a group of four
 replicas. A **replica** has a complete state and an independent random
 stream. Here we try exchanges every second sweep. The initial state
 is row one. Skip it when reading the saved draws.

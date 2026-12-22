@@ -56,6 +56,7 @@ Pathogen.ReverseTransmission
 Pathogen.SubtreeMove
 Pathogen.PairTimeMove
 Pathogen.JointIntroductions
+Pathogen.ChangeSharedSource
 Pathogen.ClockShift
 Pathogen.ResampleSources
 Pathogen.WithSources

@@ -169,7 +169,7 @@ module Pathogen
     apply_move, ResamplePath, UpdateParameters,
     ShiftEventTime, SwapPaths, ResampleSources, WithSources,
     GuidedStart, ConditionalPath, EventTimeGibbs, LinkedShift, ReverseTransmission, SubtreeMove,
-    PairTimeMove, JointIntroductions, ClockShift,
+    PairTimeMove, JointIntroductions, ChangeSharedSource, ClockShift,
     RiskFunctions, RiskParameters, RiskPriors,
     Population,
     AbstractTransmissionNetwork,

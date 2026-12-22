@@ -251,7 +251,19 @@ end
   @test pilot.diagnostics.shared_parents.contrast == [1.]
   @test pilot.plan.moves == (base.moves...,ResampleSources((3,4);max_assignments=4))
   @test trial(0).plan.moves == base.moves
-  @test trial(3).plan.moves == base.moves
+  cheap = trial(3)
+  @test cheap.plan.moves == (base.moves...,ChangeSharedSource((3,4)))
+  @test any(note -> occursin("exceeded the limit",note),cheap.plan.notes)
+  # A move between two common parents cannot split the pair. Keep
+  # single-parent draws unless a broad one is already scheduled.
+  small = tune_transmission(rng,fit,base;warmup=0,sweeps=3,max_assignments=3)
+  @test small.plan.moves == (base.moves...,ResampleSources(3),ResampleSources(4),
+                             ChangeSharedSource((3,4)))
+  @test isempty(Pathogen._targeted_links(report,0.2,1,2,(ChangeSharedSource((3,4)),),
+                                        (ResampleSources(),)))
+  tempered = TemperedMCMC(rng,fit,small.plan;powers=(1.,0.),swap_every=1)
+  iterate!(tempered,2)
+  @test all(mc -> all(x -> x.score ≈ replay(fit,x), mc.draws), tempered.cold.markov_chains)
   @test_throws ArgumentError trial(-1)
   @test all(mc -> length(mc.draws) == 1, fit.markov_chains)
   iterate!(rng,fit,5,pilot.plan)
@@ -287,7 +299,7 @@ end
   # These illustrative runs include a second common source that has
   # zero risk in this model. The pilot must decline the joint move.
   row = shared[1,:]
-  @test !Pathogen._can_share(fit,d,ResampleSources((3,4)),row)
+  @test Pathogen._shared_assignment_count(fit,d,ResampleSources((3,4)),row) == 0
 end
 
 @testset "Match proposed common parents by acquisition number across histories" begin
@@ -306,9 +318,39 @@ end
   @test (row.source2,row.source_episode2) == (1,1)
   @test (row.person1,row.episode1,row.person2,row.episode2) == (5,2,6,1)
   for draw in (d,other)
-    @test Pathogen._can_share(fit,draw,ResampleSources((5,6);episodes=(2,1)),row)
+    @test Pathogen._shared_assignment_count(fit,draw,ResampleSources((5,6);episodes=(2,1)),row) > 0
     # At the first acquisition of 5, person 1 was infectious in the entry
     # episode. The later episode of person 1 cannot explain that event.
-    @test !Pathogen._can_share(fit,draw,ResampleSources((5,6)),row)
+    @test Pathogen._shared_assignment_count(fit,draw,ResampleSources((5,6)),row) == 0
   end
+end
+
+@testset "Check other disputed parents if the strongest pair is no longer eligible" begin
+  pop = Population(DataFrame(id=1:5))
+  g = DiseaseGraph(:SIS)
+  pair = zeros(5,5)
+  pair[1:3,4:5] .= 1.
+  m = EpidemicModel(PhyloILM,g,pop,[:I,:I,:I,:S,:S],(0.,4.),
+                    (acquire=SourceRates(0.,pair),recover=1.);
+                    genetics=GeneticData(JC69(0.2),[SequenceSample(55,5,3.5,DNASeq("A"))]))
+  fit = MCMC(m;hidden=[3])
+  function from(parent)
+    endtime = parent == 3 ? 3.0 : 1.0
+    h = History(g,m.initial,m.window,[Event(31,3,:recover,endtime),
+                Event(42,4,:acquire,1.5),Event(62,5,:acquire,2.5)])
+    return operator_draw(fit,h,[Transmission(EpisodeID(i,k),EpisodeID(parent,0))
+                                for (i,k) in ((4,42),(5,62))])
+  end
+  candidates = from.(1:3)
+  traces = [Pathogen._TransmissionTrace() for i in 1:3]
+  for (i,origins) in enumerate(((1,1,1,1),(3,3,3,1),(2,2,1,1))), (j,origin) in enumerate(origins)
+    Pathogen._record_links!(traces[i],j,candidates[origin])
+  end
+  shared = Pathogen._link_tables(traces,2,2).shared_parents
+  @test shared.contrast == [0.75] && shared.source2 == [3]
+  # Only 1 and 2 could infect both recipients at the final pilot dates.
+  pilots = [(current=candidates[1],) for _ in 1:3]
+  selection(cutoff) = Pathogen._shared_moves(fit,pilots,shared,cutoff,1,4,String[],traces,2)
+  @test selection(0.5) == (ResampleSources((4,5);max_assignments=4),)
+  @test isempty(selection(0.6))
 end

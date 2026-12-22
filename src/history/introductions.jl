@@ -36,7 +36,37 @@ struct JointIntroductions
   end
 end
 
-_move_kind(::JointIntroductions, problem) = :mh
+"""
+    ChangeSharedSource((i,j); episodes=(1,1))
+
+Propose one local parent for two acquisitions that already share a
+local parent. Choose uniformly among the episodes infectious and
+supported at both acquisition times, including the current parent.
+The same set is available in reverse. Accept using the full target
+ratio, including source probabilities and any sequence evidence.
+
+Use this Metropolis step when testing all pairs of possible parents
+with [`ResampleSources`](@ref) would be expensive. It needs at most
+one proposed genealogy. Keep other updates that can split the pair
+or change whether the infections came from outside. Missing episodes,
+different parents and introductions leave this step with no proposal.
+
+By default the move considers each person's first acquisition during
+follow-up. Use `episodes=(k,l)` to specify the acquisition numbers.
+The two acquisitions can belong to the same person.
+"""
+struct ChangeSharedSource
+  pair::Tuple{Int,Int}
+  episodes::Tuple{Int,Int}
+  function ChangeSharedSource(pair::Tuple{Integer,Integer}; episodes=(1,1))
+    episodes === nothing && throw(ArgumentError("Give two acquisition numbers"))
+    selection = JointIntroductions(pair=pair,episodes=episodes)
+    return new(selection.pair,selection.episodes)
+  end
+end
+
+_move_kind(::Union{JointIntroductions,ChangeSharedSource}, problem) = :mh
+_move_name(move::ChangeSharedSource) = "ChangeSharedSource($(move.pair), episodes=$(move.episodes))"
 
 function _move_name(move::JointIntroductions)
   move.pair === nothing && return "JointIntroductions"
@@ -103,7 +133,7 @@ function _introduction_sources(m, h, p, a, b)
   return false, EpisodeID[]
 end
 
-function apply_move(rng, move::JointIntroductions, problem, draw, work)
+function apply_move(rng, move::Union{JointIntroductions,ChangeSharedSource}, problem, draw, work)
   links = _joint_links(draw)
   h = draw.history
   if move.pair === nothing
@@ -121,14 +151,23 @@ function apply_move(rng, move::JointIntroductions, problem, draw, work)
   source === links[j].source || return _infeasible(work, draw)
   external, parents = _introduction_sources(problem.model, h, draw.parameters,
                                             links[i].child, links[j].child)
-  external && !isempty(parents) || return _infeasible(work, draw)
-  if source === nothing
+  if move isa ChangeSharedSource
+    # Dates, rates and the selected recipients stay fixed. Each common
+    # parent has the same proposal probability in both directions.
+    length(parents) >= 2 && source in parents || return _infeasible(work, draw)
     destination = rand(rng, parents)
-    correction = log(length(parents))
+    destination === source && return _accepted(work, draw)
+    correction = 0.0
   else
-    source in parents || return _infeasible(work, draw)
-    destination = nothing
-    correction = -log(length(parents))
+    external && !isempty(parents) || return _infeasible(work, draw)
+    if source === nothing
+      destination = rand(rng, parents)
+      correction = log(length(parents))
+    else
+      source in parents || return _infeasible(work, draw)
+      destination = nothing
+      correction = -log(length(parents))
+    end
   end
   if move.pair === nothing
     # The old group loses two members and the new group gains two.

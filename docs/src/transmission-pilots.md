@@ -103,7 +103,7 @@ each saved history use [source probabilities](genetics.md) instead.
 | --- | --- | --- |
 | A → B in one chain and B → A in another | A reversal that changes both dates and direction | Exact dates, long latent periods or children outside the pair can prevent the reversal. |
 | One local source for B and C versus two introductions | Change both sources together with `JointIntroductions()` | Low outside pressure, few shared infectious contacts or an unsupported sample ancestry can preclude one direction. |
-| Two cases share a parent in every chain, but the chains name different people | [Draw both parents together](genetics.md) when both explanations fit the dates and contact histories | The number of pairs grows as the product of the two candidate counts. |
+| Two cases share a parent in every chain, but the chains name different people | [Draw both parents together](genetics.md) or try one new common source with `ChangeSharedSource((i,j))` | Checking every combination can be costly at peak prevalence. The cheaper move needs an existing shared parent. |
 | One case has many plausible sources | Redraw its parent with `ResampleSources(i; episode=k)` | In a large group near peak prevalence, scoring all infectious contacts against the sequences can cost more than it saves. |
 | Clock rates rise as acquisition dates get later, or fall as they get later | Propose a common date shift and a change of clock together | One narrow date window can limit the entire group. Try a subset of people. |
 
@@ -133,7 +133,8 @@ trial.clock
 both acquired outside. `directions` compares the two directions of a
 direct link. `shared_parents` compares two different common local
 sources. For example, one chain assigns both recipients to A more
-often and the other assigns both to B more often. Each comparison uses draws containing **both** episodes.
+often and the other assigns both to B more often. Each comparison uses
+draws containing **both** episodes.
 The pilot looks for one fraction to rise and the other to fall between
 the same two chains. The smaller change is the **contrast**. It looks
 among up to 24 episodes per screen by default. The screens start from
@@ -144,16 +145,29 @@ some pair in a final pilot history has both possibilities, after
 checking the network prior. For instance, a closed ward with no outside
 pressure has no need for a move that adds introductions.
 
-For competing local sources, the pilot checks the final history in
-each pilot chain. It adds a joint parent draw if both alternatives are
-eligible for both recipients in at least one of these histories and the
-number of possible assignments is at most `max_assignments` (default 16
-for the pilot). The update checks eligibility and the count again at
-each use. The tree can still rule out an assignment. With several
-competing sources the screen keeps the strongest contrast per pair.
-It can miss alternatives that occur only at other dates. Set
-`max_assignments=0` in `tune_transmission` to turn this selection off.
-[Compare this move with genetic tempering](tempering.md).
+For competing local sources the pilot keeps the strongest contrast
+for each pair. It checks that both parents could have infected both
+recipients in at least one final pilot history. Suppose each recipient
+had four possible sources. The pilot can add a joint draw over all
+16 assignments, including the ones in which the pair splits up.
+That is its default limit, `max_assignments=16`.
+
+In a crowded ward, 16 possible sources per person would mean checking
+256 assignments. If every eligible history exceeds the limit, the
+pilot instead tries one shared local source at a time. It keeps the
+original updates. If the plan includes `ResampleSources()`, the pilot
+avoids adding extra single-parent draws for the same two recipients.
+Use `max_assignments=0` in `tune_transmission` to disable both joint
+additions. Each update checks the current dates and sources again.
+If the recipients have different parents, this cheaper step waits
+until another update gives them a shared local source.
+
+The tree can still rule out an assignment. If the strongest contrast
+involves parents that were never eligible together, the pilot also
+checks other pairs of eligible sources for the same recipients, at
+the same threshold. It can miss sources that were eligible only at
+other dates.
+[Compare these moves with genetic tempering](tempering.md).
 
 A pilot can mistake noise for a pattern, especially with rare infections
 or many potential parents. Its default 0.25 threshold is a practical
@@ -181,6 +195,17 @@ outside sources, multiply the new-to-old joint density ratio by
 the forward probability. Reverse the ratio to go back. For a fixed
 pair and episode numbers, the pair-selection terms cancel. Parent
 eligibility is checked separately at both acquisition times.
+
+**Changing a shared local source.** `ChangeSharedSource((i,j))`
+acts only if the two selected acquisitions already share a local
+parent. Suppose `m` local episodes could have infected both. Choose
+one of the `m` uniformly, including the current parent. Keep the
+dates, parameters and other links fixed. The proposal probability
+is `1/m` in both directions, so the acceptance ratio uses the full
+target ratio. Both parent probabilities and the sequence likelihood
+can change. With very different household or distance risks, a
+uniformly chosen parent can have little support. Keep ordinary
+updates to allow two different parents or outside infection.
 
 **Dates and clock.** A later infection leaves less time for sequence
 change before sampling. A faster clock can compensate. The pilot

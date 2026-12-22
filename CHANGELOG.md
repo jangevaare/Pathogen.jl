@@ -54,7 +54,8 @@
   starting histories remain and use `particle_estimate` to trace routes
   through people without samples. `ResampleSources((i,j))` can draw two
   parents together in MCMC or sum over them in a weighted fit. The
-  transmission pilot can flag competing shared parents and try a joint draw.
+  transmission pilot can flag competing shared parents and choose a
+  joint draw or test one alternative with `ChangeSharedSource`.
 - Count acquisitions and imports with `episode_incidence`. Estimate an
   instantaneous reproduction number with `estimate_Rt` or count the
   transmissions caused by each cohort with `cohort_reproduction`.
