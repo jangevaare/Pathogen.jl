@@ -93,7 +93,7 @@ function _parent_sum(m, h, p, links, group, limit, target)
   include_child(child) = selected === nothing || child in selected
   retained = links === nothing ? Transmission[] : links
   genetic = m isa EpidemicModel{PhyloILM}
-  z = genetic ? [l for l in retained if !include_child(l.child)] : Transmission[]
+  z = genetic ? Transmission[l for l in retained if !include_child(l.child)] : Transmission[]
   positions, options = Int[], Vector{_SourceLog}[]
   rows = 1
   function integrate(child, origins)
