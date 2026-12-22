@@ -118,7 +118,7 @@ module Pathogen
   include("history/clock_shift.jl")
   include("history/sir_times.jl")
   include("history/summary.jl")
-  include("history/questions.jl")
+  include("analysis/questions.jl")
   include("history/planning.jl")
   include("history/tuning.jl")
   include("history/transmission_diagnostics.jl")
@@ -127,6 +127,7 @@ module Pathogen
   include("history/particle_proposals.jl")
   include("history/annealing.jl")
   include("history/reproduction.jl")
+  include("analysis/question_results.jl")
   include("inference/replay.jl")
 
   # Visualization
@@ -158,6 +159,8 @@ module Pathogen
     State_S, State_E, State_I, State_R,
     EpidemicModel, EpidemicState, LocalRate, SourceRates, FactorizedRates, RateFormula,
     prepare_rates, rate_gradient, RateGibbs, RateScale,
+    EverInfected, InfectiousAt, EpisodeCount, InfectionDate, Before, InfectedBy,
+    IntroductionCount, TransmissionRoute, ReproductionNumber, ParameterValue, ClockRate,
     InferenceQuestion, sampling_plan, question_draws, question_draws!, posterior_estimates,
     tune_sampler, tune_transmission,
     TemperedMCMC, tempering_diagnostics, tune_tempering, supports_tempering,

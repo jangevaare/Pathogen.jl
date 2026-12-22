@@ -1,0 +1,90 @@
+@testset "Questions about a realized recurrent route" begin
+  rng = StableRNG(903)
+  g = DiseaseGraph(:SIS)
+  pop = Population(DataFrame(id=1:3))
+  initial,window = [:I,:S,:S],(0.,5.)
+  rates = (acquire=SourceRates(1.,ones(3,3)),recover=1.)
+  model = EpidemicModel(TNILM,g,pop,initial,window,rates)
+  events = [Event(12,2,:acquire,1.),Event(13,1,:recover,2.),Event(23,3,:acquire,2.5),
+            Event(53,2,:recover,3.),Event(99,2,:acquire,4.)]
+  h = History(g,initial,window,events)
+  short = History(g,initial,window,events[1:end-1])
+  links = [Transmission(EpisodeID(2,12),EpisodeID(1,0)),
+           Transmission(EpisodeID(3,23),EpisodeID(2,12)),
+           Transmission(EpisodeID(2,99),EpisodeID(3,23))]
+  alternative = copy(links)
+  alternative[2] = Transmission(EpisodeID(3,23),nothing)
+  fit = MCMC(model)
+  start!(rng,fit;history=h,sources=links)
+  start!(rng,fit;history=short,sources=links[1:2])
+  start!(rng,fit;history=h,sources=alternative)
+
+  route = TransmissionRoute((1,0),2,3,(2,2))
+  cohort = ReproductionNumber(from=0.,to=1.,cutoff=5.)
+  callback = InferenceQuestion("total events",d -> length(d.history))
+  questions = (EverInfected(1),InfectiousAt(1,0.),EpisodeCount(2),InfectionDate(2;episode=2),
+               Before(2,3;episode=2),InfectedBy(2,3;episode=2,estimator=:draw),
+               IntroductionCount(),route,cohort,callback)
+  plan = sampling_plan(fit,questions...)
+  rows = question_draws(fit,questions;burnin=0)
+  @test isequal(rows,question_draws(fit,plan;burnin=0))
+  @test rows.chain == repeat(1:3;inner=length(questions))
+  @test all(iszero,rows.sweep)
+  @test isequal(rows.value[rows.chain .== 1],[0.,1.,2.,4.,0.,1.,0.,1.,1.,5.])
+  @test rows.value[9] == only(cohort_reproduction(h,links,[0.,1.];cutoff=5.).realized_R)
+  @test isequal(rows.value[rows.index .== 8],[1.,missing,0.])
+  @test posterior_estimates(fit,route;burnin=0).occurrence == [2/3]
+  @test posterior_estimates(fit,route;burnin=0).estimate == [0.5]
+  @test ismissing(only(posterior_estimates(fit,ReproductionNumber(from=4.5);burnin=0).estimate))
+  @test_throws ArgumentError TransmissionRoute(1,(2,0))
+  @test_throws ArgumentError ReproductionNumber(to=4.,cutoff=3.)
+  @test_throws ArgumentError posterior_estimates(fit,InferenceQuestion("invalid",d -> Inf);burnin=0)
+
+  draws = [mc.current for mc in fit.markov_chains]
+  weights = [0.2,0.4,0.4,0.0]
+  particles = ParticleFit(fit,plan,3,[draws;draws[1]],weights,log.(weights),[1,2,1,3],DataFrame(),0.)
+  particle_rows = question_draws(particles,route)
+  @test particle_rows.ancestor == [1,2,1,3]
+  @test particle_rows.particle == [1,2,3,4]
+  @test particle_rows.weight == weights
+  @test isequal(particle_rows.value,[1.,missing,0.,missing])
+  weighted = posterior_estimates(particles)
+  @test weighted.estimate[[3,4,7,8,9]] ≈ [1.6,4.,0.4,1/3,0.6]
+  @test weighted.occurrence[8] ≈ 0.6
+  @test weighted.used[8] == 2
+  @test weighted.effective_particles[8] ≈ 9/5
+  @test weighted.effective_lineages[8] ≈ 1.
+
+  rare = ParticleFit(fit,plan,2,draws[[2,1]],[1.,0.],[0.,-800.],[1,2],DataFrame(),0.)
+  rare_route = posterior_estimates(rare,route)
+  @test rare_route.occurrence == [0.]
+  @test rare_route.log_occurrence == [-800.]
+  @test rare_route.estimate == [1.]
+
+  marginal = MCMC(EpidemicModel(ILM,g,pop,initial,window,rates))
+  start!(rng,marginal;history=h)
+  introduced = TransmissionRoute(2,3,(2,2);introduced=true)
+  estimates = posterior_estimates(marginal,(route,introduced,IntroductionCount(),cohort);burnin=0)
+  @test estimates.estimate ≈ [1/8,1/8,1.5,0.5]
+  @test estimates.estimator == fill(:conditional,4)
+  total = MCMC(EpidemicModel(ILM,g,pop,initial,window,(acquire=1.,recover=1.)))
+  @test_throws ArgumentError sampling_plan(total,route)
+end
+
+@testset "Question results use the cold draw of a tempered run" begin
+  rng = StableRNG(904)
+  g = DiseaseGraph(SI)
+  genetic = GeneticData(p -> JC69(p.clock),[SequenceSample(1,1,2.,DNASeq("A"))])
+  model = EpidemicModel(PhyloILM,g,Population(DataFrame(id=1:2)),[:I,:S],(0.,4.),
+                        (infection=SourceRates(1.,ones(2,2)),);genetics=genetic)
+  fit = MCMC(model;parameters=(clock=0.25,),priors=(clock=Gamma(2,0.2),),hidden=Int[])
+  h = History(g,[:I,:S],(0.,4.),[Event(42,2,:infection,1.)])
+  links = [Transmission(EpisodeID(2,42),EpisodeID(1,0))]
+  start!(rng,fit;history=h,sources=links)
+  questions = (ClockRate(),TransmissionRoute((1,0),2))
+  plan = sampling_plan(fit,(ResampleSources(),),questions...)
+  result = TemperedMCMC(rng,fit,plan;powers=(1.,0.))
+  @test isequal(question_draws(result;burnin=0),question_draws(result.cold,questions;burnin=0))
+  @test posterior_estimates(result;burnin=0).estimate ≈ [0.25,1.]
+  @test_throws ArgumentError sampling_plan(fit,TransmissionRoute((1,0),2;estimator=:conditional))
+end

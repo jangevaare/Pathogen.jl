@@ -6,6 +6,7 @@
     InferenceQuestion(:order, i, j; episode=1, other_episode=1)
     InferenceQuestion(:source, i, j; episode=1, estimator=:auto)
     InferenceQuestion(:parameter, :beta)
+    InferenceQuestion(label, f)
 
 A quantity to estimate from a fit. Person indices refer to the roster.
 Count acquisitions during follow-up, excluding infections already present
@@ -18,8 +19,13 @@ external pressure. A source question needs decomposed rates.
 Choose `estimator=:draw` for a sampled value or `:conditional` for averaging
 over a supported person path or parent. The default `:auto` uses a
 conditional calculation when available. See [`sampling_plan`](@ref).
+
+For a custom question, provide a string label and a callable `f(draw)`
+that returns a finite real number or `missing` when the question is
+undefined. The callable must treat the draw as read-only and be usable on
+the worker when recording there. Keep its calculation deterministic.
 """
-struct InferenceQuestion
+struct InferenceQuestion{T}
   kind::Symbol
   person::Int
   other::Int
@@ -28,6 +34,7 @@ struct InferenceQuestion
   other_episode::Int
   parameter::Union{Nothing,Symbol}
   estimator::Symbol
+  detail::T
   function InferenceQuestion(kind::Symbol, i::Integer, j::Integer=-1;
                              time=nothing, episode::Integer=1, other_episode::Integer=1,
                              estimator::Symbol=:auto)
@@ -48,16 +55,120 @@ struct InferenceQuestion
       throw(ArgumentError("Status and count questions refer to all episodes through the query time"))
     other_episode == 1 || kind === :order || throw(ArgumentError("Use other_episode only for order"))
     when = time === nothing ? nothing : time == Float64(time) ? Float64(time) : convert(BigFloat,time)
-    return new(kind,i,j,when,episode,other_episode,nothing,estimator)
+    return new{Nothing}(kind,i,j,when,episode,other_episode,nothing,estimator,nothing)
   end
   function InferenceQuestion(kind::Symbol, name::Symbol)
     kind === :parameter || throw(ArgumentError("Specify :parameter and a prior name"))
-    return new(kind,0,0,nothing,1,1,name,:draw)
+    return new{Nothing}(kind,0,0,nothing,1,1,name,:draw,nothing)
+  end
+  function InferenceQuestion(label::AbstractString, f::F) where F
+    isempty(label) && throw(ArgumentError("Supply a label for the question"))
+    detail = (label=String(label), f=f)
+    return new{typeof(detail)}(:callback,0,0,nothing,1,1,nothing,:draw,detail)
+  end
+  function InferenceQuestion(::Val{kind}, detail::Tuple, estimator::Symbol) where kind
+    estimator in (:auto,:conditional,:draw) || throw(ArgumentError("Unknown estimator"))
+    return new{typeof(detail)}(kind,0,0,nothing,1,1,nothing,estimator,detail)
   end
 end
 
+"""Whether person `i` acquired at least once during follow-up, through `time`."""
+EverInfected(i::Integer; time=nothing, estimator::Symbol=:auto) =
+  InferenceQuestion(:ever,i;time=time,estimator=estimator)
+
+"""Whether person `i` was infectious at `time`, after events at that time."""
+InfectiousAt(i::Integer,time;estimator::Symbol=:auto) =
+  InferenceQuestion(:infectious,i;time=time,estimator=estimator)
+
+"""Number of follow-up acquisitions by `i` through `time`, including repeats."""
+EpisodeCount(i::Integer;time=nothing) = InferenceQuestion(:episodes,i;time=time)
+
+"""Acquisition date of the `episode`th follow-up episode of `i`, if it exists."""
+InfectionDate(i::Integer;episode::Integer=1) = InferenceQuestion(:date,i;episode=episode)
+
+"""Whether `i` acquired strictly before `j`, given that both specified episodes exist."""
+Before(i::Integer,j::Integer;episode::Integer=1,other_episode::Integer=1) =
+  InferenceQuestion(:order,i,j;episode=episode,other_episode=other_episode)
+
+"""
+    InfectedBy(recipient, source; episode=1, estimator=:auto)
+
+Whether `source` (any episode) infected `recipient`, given the recipient's
+specified follow-up episode. Use source `0` for acquisition from outside.
+"""
+InfectedBy(recipient::Integer,source::Integer;episode::Integer=1,estimator::Symbol=:auto) =
+  InferenceQuestion(:source,recipient,source;episode=episode,estimator=estimator)
+
+"""Number of follow-up acquisitions attributed to outside pressure. Excludes entry episodes."""
+IntroductionCount(;estimator::Symbol=:auto) = InferenceQuestion(Val(:introductions),(),estimator)
+
+_route_episode(i::Integer) = _route_episode((i,1))
+function _route_episode(pair)
+  pair isa Tuple{Integer,Integer} && pair[1] > 0 && pair[2] >= 0 ||
+    throw(ArgumentError("Use a positive person index or a (person, episode) pair with episode ≥ 0"))
+  return (Int(pair[1]),Int(pair[2]))
+end
+
+"""
+    TransmissionRoute(source, recipient, rest...; introduced=false, estimator=:auto)
+
+Whether all consecutive links in the ordered route occurred in one history,
+given that all specified episodes exist. Each argument is a person (first
+follow-up episode) or a tuple `(person, episode)`. Use `(person, 0)` for an
+episode already active at entry, only at the start of the route. Set
+`introduced=true` to also require the first episode to have an outside
+source. A history's event order determines source eligibility at ties.
+"""
+function TransmissionRoute(source,recipient,rest...;introduced::Bool=false,estimator::Symbol=:auto)
+  route = map(_route_episode,(source,recipient,rest...))
+  allunique(route) && all(i -> route[i][1] != route[i-1][1] && route[i][2] > 0,2:length(route)) ||
+    throw(ArgumentError("Use distinct episodes, changing person for every link"))
+  introduced && iszero(first(route)[2]) && throw(ArgumentError("An entry episode has no incoming link"))
+  return InferenceQuestion(Val(:route),(route,introduced),estimator)
+end
+
+"""
+    ReproductionNumber(; from=nothing, to=nothing, cutoff=nothing, estimator=:auto)
+
+Realized direct child acquisitions through `cutoff` per episode acquired
+in `(from, to]`, averaging equally over episodes in each nonempty cohort.
+Omitting `from` includes all follow-up acquisitions. `to` defaults to
+`cutoff`. The default cutoff is the end of fixed follow-up or, for a
+one-pass fit, the final recorded event in each history.
+Entry episodes are excluded from the cohort. Episodes still active at the
+cutoff can have later children. A draw with an empty cohort is undefined.
+For a renewal-model reproduction number, see [`estimate_Rt`](@ref).
+"""
+function ReproductionNumber(;from=nothing,to=nothing,cutoff=nothing,estimator::Symbol=:auto)
+  all(t -> t === nothing || t isa Real && isfinite(t),(from,to,cutoff)) ||
+    throw(ArgumentError("Supply finite cohort limits and cutoff"))
+  stop = to === nothing ? cutoff : to
+  (from === nothing || stop === nothing || from < stop) &&
+    (to === nothing || cutoff === nothing || to <= cutoff) ||
+    throw(ArgumentError("Use an increasing cohort interval ending on or before the cutoff"))
+  return InferenceQuestion(Val(:reproduction),(from,to,cutoff),estimator)
+end
+
+"""Value of an estimated parameter, using its prior name or the name shown in `summary`."""
+ParameterValue(name::Symbol) = InferenceQuestion(:parameter,name)
+
+"""Value of the named clock parameter. Use `:λ` for the one-pass absolute JC69 rate."""
+ClockRate(name::Symbol=:clock) = ParameterValue(name)
+
 function _question_label(q)
   q.kind === :parameter && return string(q.parameter)
+  q.kind === :callback && return q.detail.label
+  q.kind === :introductions && return "introduction count"
+  if q.kind === :route
+    route,introduced = q.detail
+    episodes = join((string(i,"#",n) for (i,n) in route)," → ")
+    return introduced ? "outside → "*episodes : episodes
+  end
+  if q.kind === :reproduction
+    from,to,cutoff = q.detail
+    all(isnothing,q.detail) && return "realized reproduction"
+    return "realized reproduction ($(something(from,"start")), $(something(to,cutoff,"cutoff"))] through $(something(cutoff,"end"))"
+  end
   label = string(q.kind,"(",q.person)
   if q.kind in (:date,:order,:source)
     label *= string("#",q.episode)
@@ -111,7 +222,107 @@ function _conditional_parents(fit,d,q)
   return result
 end
 
+const _MULTI_SOURCE_QUESTIONS = (:introductions,:route,:reproduction)
+_multi_source_question(q) = q.kind in _MULTI_SOURCE_QUESTIONS
+
+function _route_links(h,q)
+  route,introduced = q.detail
+  episodes = EpisodeID[]
+  for (i,n) in route
+    if n == 0
+      h.initial[i] in h.graph.episode_states || return nothing
+      push!(episodes,EpisodeID(i,0))
+    else
+      e = _acquired_event(h,i,n)
+      e === nothing && return nothing
+      push!(episodes,EpisodeID(i,e.id))
+    end
+  end
+  incoming = Dict{EpisodeID,_Source}(episodes[j] => episodes[j-1] for j in 2:length(episodes))
+  introduced && (incoming[first(episodes)] = nothing)
+  return incoming
+end
+
+function _route_answer(fit,d,q,method)
+  h = d.history
+  incoming = _route_links(h,q)
+  incoming === nothing && return missing
+  if method === :draw
+    n = count(link -> haskey(incoming,link.child) && incoming[link.child] === link.source,d.sources)
+    return Float64(n == length(incoming))
+  end
+  # Without genetic evidence, source assignments factor by child within
+  # this history. The route is the intersection of its required links.
+  m = _draw_model(fit,h,d.parameters)
+  ids = Set(child.id for child in keys(incoming))
+  logprobability = 0.0
+  supported = _each_source(m,h,d.parameters;ids=ids) do child,logs
+    expected = incoming[child]
+    slot = findfirst(row -> first(row) === expected,logs)
+    logprobability += slot === nothing ? -Inf : last(logs[slot])
+    return true
+  end
+  supported || throw(ArgumentError("No supported source for an acquisition"))
+  return exp(logprobability)
+end
+
+function _cohort_question_limits(fit,q)
+  from,to,cutoff = q.detail
+  stop = cutoff === nothing ? _summary_end(fit) : cutoff
+  upper = to === nothing ? stop : to
+  upper <= stop && (from === nothing || from < upper) ||
+    throw(ArgumentError("Use an increasing cohort interval ending on or before the cutoff"))
+  return from,upper,stop
+end
+
+function _offspring_answer(fit,d,q,method)
+  h = d.history
+  from,to,cutoff = _cohort_question_limits(fit,q)
+  cohort = Set{EpisodeID}()
+  children = Set{Int}()
+  for e in acquisitions(h)
+    e.time > cutoff && break
+    push!(children,e.id)
+    if (from === nothing || from < e.time) && e.time <= to
+      push!(cohort,EpisodeID(e.individual,e.id))
+    end
+  end
+  isempty(cohort) && return missing
+  if method === :draw
+    total = count(link -> link.child.id in children && link.source in cohort,d.sources)
+    return total/length(cohort)
+  end
+  return _conditional_source_count(fit,d,h,cohort;ids=children)/length(cohort)
+end
+
+function _conditional_source_count(fit,d,h,origins;ids=nothing)
+  m = _draw_model(fit,h,d.parameters)
+  total = 0.0
+  supported = _each_source(m,h,d.parameters;ids=ids) do _,logs
+    for (source,logprobability) in logs
+      source in origins && (total += exp(logprobability))
+    end
+    return true
+  end
+  supported || throw(ArgumentError("No supported source for an acquisition"))
+  return total
+end
+
+function _multi_source_answer(fit,d,q,method)
+  q.kind === :route && return _route_answer(fit,d,q,method)
+  q.kind === :reproduction && return _offspring_answer(fit,d,q,method)
+  method === :draw && return Float64(count(link -> link.source === nothing,d.sources))
+  return _conditional_source_count(fit,d,d.history,(nothing,))
+end
+
 function _sampled_answer(fit,d,q)
+  if q.kind === :callback
+    result = q.detail.f(d)
+    ismissing(result) && return missing
+    result isa Real && isfinite(Float64(result)) ||
+      throw(ArgumentError("Return a finite real or missing from $(q.detail.label)"))
+    return Float64(result)
+  end
   if q.kind === :parameter
     j = findfirst(==(q.parameter),_draw_names(fit,d.parameters))
     return _draw_values(fit,d.parameters)[j]
@@ -133,6 +344,7 @@ function _sampled_answer(fit,d,q)
 end
 
 function _check_question(fit::MCMC{S,M}, q) where {S,M}
+  q.kind === :callback && return
   if q.kind === :parameter
     if S === DiseaseGraph
       names = keys(fit.problem.priors)
@@ -149,21 +361,45 @@ function _check_question(fit::MCMC{S,M}, q) where {S,M}
     q.parameter in names || throw(ArgumentError("No estimated parameter named $(q.parameter)"))
     return
   end
-  checkbounds(_roster(fit),q.person)
-  q.other > 0 && checkbounds(_roster(fit),q.other)
+  needs_sources = q.kind === :source || q.kind in _MULTI_SOURCE_QUESTIONS
+  if q.kind === :route
+    route,_ = q.detail
+    for (i,n) in route
+      checkbounds(_roster(fit),i)
+      S !== DiseaseGraph && n > 1 &&
+        throw(ArgumentError("One-pass fits have at most one follow-up episode per person"))
+    end
+  elseif q.kind === :reproduction
+    from,to,cutoff = _cohort_question_limits(fit,q)
+    if S === DiseaseGraph
+      for t in (from,to,cutoff)
+        t === nothing || _check_time(fit.problem.model,t,:right)
+      end
+    end
+  elseif q.kind !== :introductions
+    checkbounds(_roster(fit),q.person)
+    q.other > 0 && checkbounds(_roster(fit),q.other)
+  end
   if S === DiseaseGraph
     q.time === nothing || _check_time(fit.problem.model,q.time,:right)
-    q.kind === :source && _require_sources(fit.problem.model)
+    needs_sources && _require_sources(fit.problem.model)
   elseif q.episode != 1 || q.other_episode != 1
     throw(ArgumentError("One-pass fits have at most one follow-up episode per person"))
   end
-  if q.kind === :source && q.estimator === :draw && M === ILM
+  if needs_sources && q.estimator === :draw && M === ILM
     throw(ArgumentError("Use conditional source probabilities or sample_sources for an ILM"))
   end
 end
 
 function _estimator(fit::MCMC{S,M}, q, prefer_draw=false) where {S,M}
   _check_question(fit,q)
+  if q.kind in _MULTI_SOURCE_QUESTIONS
+    if q.estimator === :conditional && M === PhyloILM
+      throw(ArgumentError("Sequence evidence couples source assignments. Use retained links for this question"))
+    end
+    q.estimator === :auto || return q.estimator
+    return M === ILM ? :conditional : :draw
+  end
   allowed = q.kind === :source ||
             (q.kind in (:ever,:infectious) && _conditional_status_support(fit,q.person))
   if q.estimator === :conditional && !allowed
@@ -187,11 +423,11 @@ function _question_groups(fit,questions,methods,skip=nothing)
   groups = Vector{Int}[]
   for j in eachindex(questions)
     skip === nothing || methods[j] !== skip[j] || continue
-    if methods[j] === :draw
+    q = questions[j]
+    if methods[j] === :draw || _multi_source_question(q)
       push!(groups,[j])
       continue
     end
-    q = questions[j]
     key = q.kind === :source ? (:source,q.person,q.episode) :
           (:status,q.person,q.time === nothing ? _summary_end(fit) : q.time)
     slot = get!(index,key,length(groups)+1)
@@ -204,7 +440,9 @@ end
 function _answer_group!(out,fit,d,questions,methods,group)
   j = first(group)
   q = questions[j]
-  if methods[j] === :draw
+  if _multi_source_question(q)
+    out[j] = _multi_source_answer(fit,d,q,methods[j])
+  elseif methods[j] === :draw
     out[j] = _sampled_answer(fit,d,q)
   elseif q.kind === :source
     probabilities = _conditional_parents(fit,d,q)
@@ -227,7 +465,7 @@ function _answer_reader(fit,questions,methods; skip=nothing)
   fixed = map(groups) do group
     # A positive visit can settle whether infection ever occurred while
     # the chance of still being infectious depends on the recovery rate.
-    all(j -> methods[j] === :conditional &&
+    all(j -> !_multi_source_question(questions[j]) && methods[j] === :conditional &&
              _known_constant(fit.problem,questions[j],methods[j]), group)
   end
   out = fill!(Vector{Union{Missing,Float64}}(undef,length(questions)),missing)
@@ -244,36 +482,10 @@ function _answer_reader(fit,questions,methods; skip=nothing)
   end
 end
 
-"""
-    question_draws(fit, plan; burnin=1, thin=1)
-
-Return one row per question and saved state. Use `chain` and `sweep`
-for diagnostics. A missing value means that a conditioning episode was
-absent in that draw. Preserve these rows when estimating its probability
-or computing Monte Carlo errors for conditional means.
-"""
-function question_draws(fit::MCMC,plan;burnin::Integer=1,thin::Integer=1)
-  _check_plan(fit,plan)
-  isempty(plan.questions) && throw(ArgumentError("Select at least one question"))
-  chain, sweep, index = Int[], Int[], Int[]
-  results = Union{Missing,Float64}[]
-  answers = _answer_reader(fit,plan.questions,plan.estimators)
-  for (c,s,d) in _retained(fit,burnin,thin)
-    v = answers(d)
-    for j in eachindex(v)
-      push!(chain,c)
-      push!(sweep,s)
-      push!(index,j)
-      push!(results,v[j])
-    end
-  end
-  return _question_frame(plan,chain,sweep,index,results)
-end
-
-function _question_frame(plan,chain,sweep,index,values)
-  labels = map(_question_label,plan.questions)
+function _question_frame(questions,estimators,chain,sweep,index,values)
+  labels = map(_question_label,questions)
   return DataFrame(chain=chain,sweep=sweep,index=index,question=labels[index],
-                   estimator=plan.estimators[index],value=values)
+                   estimator=estimators[index],value=values)
 end
 
 # Record numeric answers on the worker. Neither the worker specification
@@ -317,7 +529,7 @@ function _stream_questions!(rng,fit,n,plan,every,save_every,kwargs)
       push!(index,j)
     end
   end
-  return _question_frame(plan,chain,sweep,index,values)
+  return _question_frame(plan.questions,plan.estimators,chain,sweep,index,values)
 end
 
 """
@@ -342,40 +554,3 @@ question_draws!(rng::AbstractRNG,fit::MCMC,n::Integer,plan;every::Integer=1,
   _stream_questions!(rng,fit,n,plan,every,save_every,kwargs)
 question_draws!(fit::MCMC,n::Integer,plan;every::Integer=1,save_every::Integer=0,kwargs...) =
   _stream_questions!(nothing,fit,n,plan,every,save_every,kwargs)
-
-"""
-    posterior_estimates(fit, plan; burnin=1, thin=1)
-
-Estimate each quantity in a [`sampling_plan`](@ref). `occurrence` is
-the fraction of draws in which the required episodes exist. The estimate
-averages over those draws. A flat trace can be a known probability, a
-fixed path or a warning that a chain is stuck. Check individual traces
-and agreement across chains before interpreting estimates.
-"""
-function posterior_estimates(fit::MCMC,plan;burnin::Integer=1,thin::Integer=1)
-  _check_plan(fit,plan)
-  n = length(plan.questions)
-  n > 0 || throw(ArgumentError("Select at least one question"))
-  means = zeros(n)
-  counts = zeros(Int,n)
-  changed = falses(n)
-  ndraws = 0
-  answers = _answer_reader(fit,plan.questions,plan.estimators)
-  for (_,_,d) in _retained(fit,burnin,thin)
-    ndraws += 1
-    vals = answers(d)
-    for j in 1:n
-      x = vals[j]
-      ismissing(x) && continue
-      changed[j] |= counts[j] > 0 && x != means[j]
-      counts[j] += 1
-      delta = x - means[j]
-      means[j] += isfinite(delta) ? delta/counts[j] : x/counts[j] - means[j]/counts[j]
-    end
-  end
-  estimates = Union{Missing,Float64}[counts[j]==0 ? missing : means[j] for j in 1:n]
-  status = [counts[j]==0 ? :absent : changed[j] ? :varied : :constant for j in 1:n]
-  return DataFrame(question=map(_question_label,plan.questions),estimator=copy(plan.estimators),
-                   estimate=estimates,occurrence=counts ./ ndraws,used=counts,
-                   draws=fill(ndraws,n),trace=status)
-end

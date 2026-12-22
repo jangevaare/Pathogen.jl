@@ -414,27 +414,3 @@ function _particle_average(values,result,logs=result.logweights)
   return (estimate=mean, occurrence=exp(logmass), log_occurrence=logmass, used=used,
           effective_particles=particles, effective_lineages=families)
 end
-
-"""
-    posterior_estimates(result::ParticleFit, [plan=result.plan])
-
-Use the stored questions or create a new plan with
-`sampling_plan(result.fit, questions...)`. A one-pass result has a
-private copy of the model settings. Source,
-date and order estimates condition on the required episodes existing.
-See [`particle_estimate`](@ref) for arbitrary functions of a history.
-"""
-function posterior_estimates(result::ParticleFit, plan::SamplingPlan=result.plan)
-  _check_plan(result.fit,plan)
-  isempty(plan.questions) && throw(ArgumentError("Include questions in your sampling plan"))
-  reader = _answer_reader(result.fit,plan.questions,plan.estimators)
-  answers = [copy(reader(d)) for d in result.draws]
-  rows = DataFrame(question=String[],estimator=Symbol[],estimate=Union{Missing,Float64}[],
-                   occurrence=Float64[],log_occurrence=Float64[],used=Int[],
-                   effective_particles=Float64[],effective_lineages=Float64[])
-  for j in eachindex(plan.questions)
-    stats = _particle_average([a[j] for a in answers], result)
-    push!(rows,(_question_label(plan.questions[j]),plan.estimators[j],values(stats)...))
-  end
-  return rows
-end

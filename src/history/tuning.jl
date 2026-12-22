@@ -309,8 +309,9 @@ end
 # Dates and attributions condition on an acquisition. A one-pass
 # analysis fixes the cases. In a graph fit we need evidence that each
 # required episode is present, independently of this pilot's draws.
-_known_denominator(::_CourseProblem, q) = true
+_known_denominator(::_CourseProblem, q) = !(q.kind in (:route,:reproduction,:callback))
 function _known_denominator(problem::InferenceProblem, q)
+  q.kind in (:route,:reproduction,:callback) && return false
   q.kind in (:date,:order,:source) || return true
   problem.model.conditioning === :legacy && return true
   fixed(i,n) = !(i in problem.hidden) || _acquisition_required(problem,i,n)
@@ -320,7 +321,7 @@ end
 # A truly integrated one-person answer can be constant by construction.
 # Do not reward a sampled indicator merely for staying on one side.
 function _known_constant(problem::InferenceProblem,q,method)
-  q.kind === :parameter && return false
+  (q.kind in (:parameter,:callback) || _multi_source_question(q)) && return false
   q.kind in (:date,:order) && _fixed_dates(problem,q) && return true
   q.kind === :ever && _acquisition_required(problem,q.person,1,q.time) && return true
   if q.kind === :source
