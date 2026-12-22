@@ -19,6 +19,29 @@ function source_block_fixture(; outside=true, sites=8)
   return fit, operator_draw(fit,h,links), both
 end
 
+@testset "Exact sums retain fixed parents and their evidence" begin
+  fit, d, factor = source_block_fixture()
+  a, b = EpisodeID(3,72), EpisodeID(4,63)
+  all_unknown = EpidemicState(d.history)
+  fixed_b = EpidemicState(d.history; transmissions=[Transmission(b,nothing)])
+  r = sqrt(factor)
+  for power in (0.,0.3,1.)
+    target = GeneticTarget(power)
+    base = d.score.epidemic - 8 * power * log(16)
+    full = base + log((factor + 2r + factor^power)/(1+r)^2)
+    @test logtarget(fit, all_unknown; integrate_sources=:all, target=target) ≈ full
+    @test logtarget(fit, d; integrate_sources=(b,a), target=target) ≈ full
+    # The remaining external introduction means the two observations
+    # are independent under both choices for the integrated parent.
+    @test logtarget(fit, fixed_b; integrate_sources=(a,), target=target) ≈ base + log(r/(1+r))
+    @test logtarget(fit, all_unknown; integrate_sources=(a,), target=target) == -Inf
+  end
+  for children in ((), (a,a), (EpisodeID(1,0),), :none)
+    @test_throws ArgumentError logtarget(fit, d; integrate_sources=children)
+  end
+  @test_throws ArgumentError logtarget(fit, d; integrate_sources=:all, max_assignments=3)
+end
+
 @testset "Draw competing sources together at any sequence power" begin
   for outside in (false,true)
     fit, d, factor = source_block_fixture(; outside=outside)

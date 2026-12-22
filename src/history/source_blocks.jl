@@ -1,16 +1,3 @@
-# A block varies only the parents of the selected acquisitions. The list of
-# children and the size check depend on the history and parameters, never
-# on which of the possible parents the chain happens to have retained.
-struct _SourceTable
-  positions::Vector{Int}
-  options::Vector{Vector{_SourceLog}}
-  candidates::Union{Nothing,Vector{Tuple{Int,Int}}}
-  # For sampled pairs logprob includes the proposal and multiplicity.
-  logprob::Vector{Float64}
-  genetic::Vector{Float64}
-  peak::Float64
-end
-
 function _check_source_indices(move,n)
   all(key -> first(key) <= n,move.children) || throw(ArgumentError("Child index outside the roster"))
 end
@@ -24,26 +11,6 @@ function _source_block_indices(move, h)
     push!(children,e.id)
   end
   return children
-end
-
-# Index a row of the Cartesian product without keeping a copy of every
-# network. Change only the incoming links and preserve the supplied order.
-function _assign_row!(links, positions, options, row, candidates)
-  value = 0.
-  k = row - 1
-  for j in eachindex(positions)
-    index = positions[j]
-    if candidates === nothing
-      k, digit = divrem(k, length(options[j]))
-      option = 1+digit
-    else
-      option = candidates[row][j]
-    end
-    source, weight = options[j][option]
-    links[index] = Transmission(links[index].child, source)
-    value += weight
-  end
-  return value
 end
 
 function _source_choices(move::ResampleSources, model, draw)
@@ -158,41 +125,9 @@ function _source_table(move::ResampleSources, model, draw, cache=nothing;
     candidates, adjustment = _pair_pool(rng,options,links,positions,move.max_assignments,initial)
     rows = length(candidates)
   end
-  # During MCMC preserve the accepted cache until we select a new state.
-  # A standalone calculation can reuse the last valid tree instead.
-  genetic = model isa EpidemicModel{PhyloILM}
-  private = genetic && cache === nothing
-  private && (cache = _GeneticCache())
-  probs, scores = Vector{Float64}(undef,rows), zeros(rows)
-  for row in 1:rows
-    probs[row] = _assign_row!(links,positions,options,row,candidates)
-    adjustment === nothing || (probs[row] += adjustment[row])
-    if genetic
-      scores[row] = _genetic_score(model,h,p,links,cache)
-      _finish_genetic_proposal!(cache,private && isfinite(scores[row]))
-    end
-  end
-  peak = maximum(scores)
-  # No supported initial proposal means zero importance weight. This is
-  # different from a missing pair, which uses the original assignment.
-  isfinite(peak) || (initial && peak == -Inf) ||
-    throw(ArgumentError("Undefined sequence likelihood for a source assignment"))
-  return _SourceTable(positions,options,candidates,probs,scores,peak)
-end
-
-# Subtract the same log likelihood from every row before scaling by
-# power. A zero probability at a tied sample stays zero even at power zero.
-function _row_logweight(t, power, row)
-  score = t.genetic[row]
-  return score == -Inf ? -Inf : t.logprob[row] + power*(score - t.peak)
-end
-
-function _source_logmass(t, power)
-  value = -Inf
-  for row in eachindex(t.logprob)
-    value = _report_logadd(value, _row_logweight(t,power,row))
-  end
-  return value
+  return _assignment_scores(model,h,p,links,positions,options,rows;
+                            candidates=candidates,adjustment=adjustment,
+                            cache=cache,allow_zero=initial)
 end
 
 function _assignment(t, row, draw, model, cache=nothing)

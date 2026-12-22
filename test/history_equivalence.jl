@@ -225,6 +225,12 @@ end
   prior = TNPrior(zeros(3), prior_weights)
   constrained = EpidemicModel(TNILM, graph, population, initial, followup, rates; tnprior=prior)
   direct = replay(constrained, history; sources=[Transmission(a, c), Transmission(b, a)])
+  state = EpidemicState(history)
+  @test logtarget(MCMC(joint), state; integrate_sources=:all, max_assignments=1) ≈ marginal_scores[1]
+  @test_throws ArgumentError logtarget(MCMC(marginal), state; integrate_sources=:all)
+  fixed = EpidemicState(history; transmissions=[Transmission(a,c)])
+  @test logtarget(MCMC(constrained), fixed; integrate_sources=[b]) ≈ marginal_scores[1]
+  @test logtarget(MCMC(constrained), state; integrate_sources=[b]) == -Inf
   @test sum(direct) ≈ marginal_scores[1]
   @test direct.source == 0.0
   @test replay(constrained, history; sources=[Transmission(a, c), Transmission(b, c)]).source == -Inf

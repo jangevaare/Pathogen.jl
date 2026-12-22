@@ -125,22 +125,6 @@ function _candidate(work, problem, h, p)
   return _supported(problem, h, p, score) ? score : nothing
 end
 
-# A collapsed update in a joint chain must restore the current conditional
-# before another transition, diagnostic or saved draw can see the result.
-function _complete(rng, m::EpidemicModel{TNILM}, h, p, score)
-  links, term = _draw_sources(rng, m, h, p)
-  return HistoryDraw(h, p, links, _with_source(score, term))
-end
-function _complete(rng, m::EpidemicModel{PhyloILM}, h, p, score, genetics=nothing)
-  links, term = _draw_sources(rng, m, h, p)
-  joint = HistoryScore(score.epidemic, term, score.observation, score.prior,
-                       _genetic_score(m, h, p, links, genetics))
-  return HistoryDraw(h, p, links, joint)
-end
-function _complete(rng, m::EpidemicModel{ILM}, h, p, score)
-  return HistoryDraw(h, p, nothing, _with_source(score, 0.0))
-end
-
 _snapshot(draw) = HistoryDraw(copy(draw.history), deepcopy(draw.parameters),
   draw.sources === nothing ? nothing : copy(draw.sources), draw.score)
 
@@ -214,7 +198,8 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
       continue
     end
     if sources === nothing
-      draw = _complete(rng, m, h, p, score)
+      draw = m isa EpidemicModel{PhyloILM} ? _propose_sources(rng, m, h, p, score) :
+                                           _restore_sources(rng, m, h, p, score)
     else
       z = collect(Transmission, sources)
       draw = HistoryDraw(h, p, z, _joint_score(m, h, p, z, score))

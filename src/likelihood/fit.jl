@@ -35,19 +35,56 @@ Use model-level replay to specify other fixed inputs.
 """
 replay(fit::MCMC, d::HistoryDraw; kwargs...) = replay(fit, d.state; kwargs...)
 
-function replay(fit::MCMC, s::EpidemicState; workspace=nothing, incremental::Bool=false)
-  prob, h = fit.problem, s.history
+function _fit_support(fit, h)
+  prob = fit.problem
   if prob isa _ReportedCases
     h.initial == fit.model.initial || return HistoryScore(-Inf, 0, 0, 0, 0)
   elseif !_allowed_path(prob, h) || !_same_fixed_paths(fit, h)
     return HistoryScore(0, 0, 0, -Inf, 0)
   end
+  return nothing
+end
+
+function replay(fit::MCMC, s::EpidemicState; workspace=nothing, incremental::Bool=false)
+  prob, h = fit.problem, s.history
+  unsupported = _fit_support(fit,h)
+  unsupported === nothing || return unsupported
   return replay(_draw_model(fit, h), h, _fit_parameters(prob, s);
                 data=prob.data, priors=prob.priors, sources=s.transmissions,
                 workspace=workspace, incremental=incremental)
 end
 
-logtarget(fit::MCMC, state::EpidemicState) = logtarget(fit.problem, replay(fit, state))
+"""
+    logtarget(fit, state; integrate_sources=nothing, max_assignments=64,
+              target=GeneticTarget())
+
+Recompute the log density of a state or saved draw. To sum over all
+incoming parents in a TNILM or PhyloILM, use `integrate_sources=:all`.
+To integrate selected parents, supply a tuple or vector of child
+[`EpisodeID`](@ref)s from this history. Retain every unselected link.
+The supplied values of integrated parents are ignored and can be omitted.
+All dates, parameters, observations and other assignments stay fixed.
+
+For a TNILM, normalized parent probabilities sum to one on their support.
+For a PhyloILM every combination is scored, including the sequence term
+at the requested power. The function throws if exact enumeration would
+exceed `max_assignments`. A corrected candidate pool in a sampler does
+not give the exact sum. Use [`replay`](@ref) for separate log components
+at specified assignments.
+"""
+function logtarget(fit::MCMC, s::EpidemicState; integrate_sources=nothing,
+                   max_assignments::Int=64, target::GeneticTarget=fit.problem.target)
+  integrate_sources === nothing && return logtarget(target,replay(fit,s))
+  prob, h = fit.problem, s.history
+  _fit_support(fit,h) === nothing || return -Inf
+  m, p = _draw_model(fit,h), _fit_parameters(prob,s)
+  _check_history(m,h)
+  score = _score!(LikelihoodWorkspace(m),m,h,p,prob.law,prob.data,prob.priors)
+  base = _marginal(score)
+  isfinite(base) || return -Inf
+  return base + _parent_sum(m,h,p,s.transmissions,integrate_sources,max_assignments,target)
+end
+logtarget(fit::MCMC, d::HistoryDraw; kwargs...) = logtarget(fit,d.state;kwargs...)
 
 """
     replay(fit, chain, row=length(chain.draws))

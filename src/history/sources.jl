@@ -140,7 +140,7 @@ function sample_sources(rng::AbstractRNG, m::EpidemicModel, h::History, p=NamedT
 end
 sample_sources(m::EpidemicModel, h::History, p=NamedTuple()) = sample_sources(_default_rng(), m, h, p)
 
-function _source_score(m, h, p, links, by_person=nothing)
+function _source_score(m, h, p, links, by_person=nothing; integrate=nothing)
   assignments = Dict{EpisodeID,_Source}()
   for link in links
     haskey(assignments, link.child) && return -Inf
@@ -148,6 +148,10 @@ function _source_score(m, h, p, links, by_person=nothing)
   end
   total = 0.0
   supported = _each_source(m, h, p) do child, logs
+    if integrate !== nothing && integrate(child, logs)
+      pop!(assignments, child, nothing)
+      return true
+    end
     haskey(assignments, child) || return false
     source = pop!(assignments, child)
     for (candidate, value) in logs
