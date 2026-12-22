@@ -254,6 +254,13 @@ assessing convergence from a rapidly changing cold chain. Pathogen's
 alone. Its optional pilot chooses intermediate weights on separate
 chains before the analysis.
 
+[Syed and colleagues (2021)](https://proceedings.mlr.press/v139/syed21a.html)
+used symmetric Kullback–Leibler divergence to help design the path
+between distributions, including situations where almost every proposed
+exchange fails. Pathogen keeps the path fixed and uses a related
+distance to choose intermediate powers when a pilot finds a gap with
+no successful exchanges.
+
 ## Add information to weighted histories
 
 [Del Moral, Doucet and Jasra (2006)](https://www.stats.ox.ac.uk/~doucet/delmoral_doucet_jasra_sequentialmontecarlosamplersJRSSB.pdf)
