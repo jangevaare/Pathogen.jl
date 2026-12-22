@@ -274,6 +274,15 @@ end
   @test posterior_estimates(fit,plan).estimate[1] == 1.0
   iterate!(rng,fit,1,Schedule(0.1;event_batches=0);progress=false)
   @test first(fit.markov_chains).current.score ≈ replay(fit,first(fit.markov_chains).current)
+  offered = fill(.02,1,1)
+  manual_sweep = Schedule(.1;risk_covariance=offered,event_batches=2)
+  offered[1] = 0.
+  @test first(sampling_plan(fit,manual_sweep).moves)[1] == .02
+  @test_throws ArgumentError Schedule(0.1;risk_covariance=offered)
+  @test_throws DimensionMismatch sampling_plan(fit,Schedule(.1;risk_covariance=ones(0,0)))
+  @test_throws ArgumentError iterate!(fit,1,manual_sweep;extra_moves=())
+  iterate!(rng,first(fit.markov_chains),fit,1,manual_sweep;adapt_cov=0,progress=false)
+  @test first(fit.markov_chains).current.score ≈ replay(fit,first(fit.markov_chains).current)
   choice = recommend(fit,Before(2,3))
   @test choice.assessment.capabilities.exact_sir_dates
   sampled = infer(rng,fit,choice;warmup=1,sweeps=2)

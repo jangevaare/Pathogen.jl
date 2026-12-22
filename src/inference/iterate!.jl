@@ -221,11 +221,7 @@ function _continue_chain!(rng, mc, fit, n, args...; kwargs...)
   return _run_chain!(rng,mc,fit,n,args...;kwargs...)
 end
 
-function _initial_covariances(m, risk_update=nothing)
-  # A custom kernel need not have a Gaussian proposal or a prior with a known variance.
-  risk = risk_update === nothing ? _initial_Σrp(m) : zeros(0, 0)
-  return m.substitution_model === nothing ? (risk,) : (risk, _initial_Σsm(m))
-end
+_initial_covariances(m,risk_update=nothing) = _case_matrices(m,(),risk_update)
 
 """
     iterate!([rng,] mcmc, n, σ; event_batches=1, risk_update=nothing, adapt_cov=100,

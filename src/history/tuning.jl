@@ -65,7 +65,7 @@ end
 _pilot_steps(problem::InferenceProblem,plan) = plan.moves
 
 function _pilot_steps(fit::MCMC,plan)
-  return (_initial_covariances(fit,plan.options.risk_update)...,first(plan.moves))
+  return _schedule_arguments(_ready_schedule(fit,plan.schedule))
 end
 
 function _freeze_steps(fit::MCMC,plan,steps,chains)

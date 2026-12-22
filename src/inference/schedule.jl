@@ -8,9 +8,12 @@ end
 
 _random_path(m) = m isa ResamplePath || (m isa ConditionalPath && m.individual == 0)
 
+_random_path(m::WithSources) = _random_path(m.move)
+
 """
     Schedule(moves...; path_attempts=nothing)
-    Schedule(width::Real, extra_moves...; event_batches=1, risk_update=nothing, ...)
+    Schedule(width::Real, extra_moves...; event_batches=1, risk_update=nothing,
+             risk_covariance=nothing, substitution_covariance=nothing, ...)
 
 Apply complete transitions in order. A random-person path move runs
 `path_attempts` times at its position (default once). A targeted
@@ -23,6 +26,10 @@ For fixed one-pass reports, start with the date proposal width or
 complete step. Extra time and transmission moves follow it. The options
 `condition_on_network` for TNILM and `DA_couple`, `split_parameters` for
 PhyloILM have the meanings documented for [`iterate!`](@ref).
+Supply proposal covariance matrices in prior order to replace the default
+starting scales. The substitution block includes only free rates. Set
+`adapt_cov=0` when running to keep those matrices fixed. Use
+`iterate!(rng, chain, fit, n, schedule)` for one one-pass chain.
 
 Pass a schedule to `iterate!(fit, n, schedule)`, [`TemperedMCMC`](@ref) or
 [`annealed_smc`](@ref), or attach questions with
@@ -54,16 +61,32 @@ function _case_schedule(date,covariance,frozen; extra_moves=(),risk_update=nothi
   return Schedule{typeof(moves)}(moves,0,false,frozen)
 end
 
+function _checked_covariance(matrix)
+  matrix === nothing && return nothing
+  matrix isa AbstractMatrix || throw(ArgumentError("Supply a proposal covariance matrix"))
+  cov = Matrix{Float64}(matrix)
+  size(cov) == (0,0) && return cov
+  all(isfinite,cov) && issymmetric(cov) && isposdef(cov) ||
+    throw(ArgumentError("Use a finite symmetric positive definite proposal covariance"))
+  return cov
+end
+
 function Schedule(width::Real, extra_moves...; event_batches::Integer=1,
                   risk_update=nothing, condition_on_network=nothing,
-                  split_parameters=nothing, DA_couple=nothing)
+                  split_parameters=nothing, DA_couple=nothing,
+                  risk_covariance=nothing, substitution_covariance=nothing)
   0 < Float64(width) < Inf || throw(ArgumentError("Use a positive finite date width"))
   event_batches >= 0 || throw(ArgumentError("Use a nonnegative number of date batches"))
+  risk_update === nothing || risk_covariance === nothing ||
+    throw(ArgumentError("A custom risk update supplies its own proposal"))
   options = (event_batches=Int(event_batches),risk_update=risk_update)
   condition_on_network === nothing || (options = merge(options,(condition_on_network=Bool(condition_on_network),)))
   split_parameters === nothing || (options = merge(options,(split_parameters=Bool(split_parameters),)))
   DA_couple === nothing || (options = merge(options,(DA_couple=Bool(DA_couple),)))
-  return _case_schedule(Float64(width),(),false;extra_moves=extra_moves,options...)
+  risk = _checked_covariance(risk_covariance)
+  genetic = _checked_covariance(substitution_covariance)
+  cov = genetic !== nothing ? (risk,genetic) : risk !== nothing ? (risk,) : ()
+  return _case_schedule(Float64(width),cov,false;extra_moves=extra_moves,options...)
 end
 
 _reported(s::Schedule) = !isempty(s.moves) && first(s.moves) isa _ReportedSweep
@@ -135,6 +158,21 @@ function _for_fit(fit::MCMC{DiseaseGraph},s::Schedule)
   return s
 end
 
+function _case_matrices(fit,cov,update)
+  risk = isempty(cov) || first(cov) === nothing ?
+         (update === nothing ? _initial_Σrp(fit) : zeros(0,0)) : first(cov)
+  n = update === nothing ? length(fit.risk_priors) : 0
+  size(risk) == (n,n) || throw(DimensionMismatch("Check the risk covariance against the prior order"))
+  if fit.substitution_model === nothing
+    length(cov) < 2 || throw(ArgumentError("Only a PhyloILM uses a substitution covariance"))
+    return (risk,)
+  end
+  sm = length(cov) < 2 ? _initial_Σsm(fit) : last(cov)
+  k = _substitution_rate_count(fit.substitution_model,length(fit.substitution_model_prior))
+  size(sm) == (k,k) || throw(DimensionMismatch("Use a covariance for the substitution rates"))
+  return risk,sm
+end
+
 function _for_fit(fit::MCMC{S,M},s::Schedule) where {S<:DiseaseStateSequence,M}
   if !isempty(s.moves) && first(s.moves) isa SIRTimeGibbs
     s = _case_schedule(first(s.moves),(),s.frozen;extra_moves=Base.tail(s.moves))
@@ -148,6 +186,13 @@ function _for_fit(fit::MCMC{S,M},s::Schedule) where {S<:DiseaseStateSequence,M}
     throw(ArgumentError("Only a TNILM can choose whether to condition date batches on parents"))
   (haskey(opts,:DA_couple) || haskey(opts,:split_parameters)) && M !== PhyloILM &&
     throw(ArgumentError("Use DA_couple and split_parameters with a PhyloILM"))
+  M === PhyloILM && opts.risk_update !== nothing &&
+    (!haskey(opts,:split_parameters) || !opts.split_parameters) &&
+    throw(ArgumentError("A PhyloILM risk_update requires split_parameters=true"))
+  if !isempty(sweep.covariance)
+    cov = _case_matrices(fit,sweep.covariance,opts.risk_update)
+    s = _case_schedule(sweep.dates,cov,s.frozen;_schedule_options(s)...)
+  end
   for move in Base.tail(s.moves)
     _check_transition(fit.model,move,true)
   end

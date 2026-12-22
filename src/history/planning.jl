@@ -596,27 +596,35 @@ end
 function _plan_options(fit,plan,kwargs)
   _check_plan(fit,plan)
   given = (;kwargs...)
-  if plan.frozen
-    for k in keys(given)
-      k in (:distributed,:progress,:save_every,:_recorder) && continue
-      k in (:adapt_cov,:adapt_until) && given[k] == 0 && continue
-      throw(ArgumentError("Pilot settings are frozen. Use a new plan to change $k."))
-    end
-    return merge(plan.options,(adapt_cov=0,adapt_until=0),given)
+  for k in keys(given)
+    k in (:distributed,:progress,:save_every,:_recorder) && continue
+    k in (:adapt_cov,:adapt_until) && (!plan.frozen || given[k] == 0) && continue
+    k === :regularization && !plan.frozen && continue
+    throw(ArgumentError("Use a new schedule to change $k"))
   end
-  return merge((adapt_until=0,),plan.options,given)
+  defaults = plan.frozen ? (adapt_cov=0,adapt_until=0) : (adapt_until=0,)
+  return merge(defaults,given)
 end
 
-function _run_plan!(rng,fit::MCMC{DiseaseGraph},n,plan,kwargs)
+function _run_plan!(rng,fit,n,plan,kwargs)
   options = _plan_options(fit,plan,kwargs)
-  haskey(options,:moves) && throw(ArgumentError("Pass either a plan or a tuple of moves"))
+  if _reported(plan.schedule)
+    defaults = (progress=true,distributed=length(fit.markov_chains)>1)
+    options = merge(defaults,options)
+  end
   return _run_scheduled!(rng,fit,n,plan.schedule;options...)
 end
 
-function _run_plan!(rng,fit::MCMC{<:DiseaseStateSequence},n,plan,kwargs)
+function iterate!(rng::AbstractRNG,mc::MarkovChain{S,M},fit::MCMC{S,M},n::Integer,
+                  plan::SamplingPlan;kwargs...) where {S<:DiseaseStateSequence,M}
   options = _plan_options(fit,plan,kwargs)
-  return iterate!(rng,fit,Int(n),plan.moves...;options...)
+  sweep = _ready_schedule(fit,plan.schedule)
+  return _continue_chain!(rng,mc,fit,Int(n),first(sweep.moves).covariance,
+                          first(sweep.moves).dates;_schedule_options(sweep)...,options...)
 end
+iterate!(rng::AbstractRNG,mc::MarkovChain{S,M},fit::MCMC{S,M},n::Integer,
+         s::Schedule;kwargs...) where {S<:DiseaseStateSequence,M} =
+  iterate!(rng,mc,fit,n,sampling_plan(fit,s);kwargs...)
 
 iterate!(rng::Union{Nothing,AbstractRNG},fit::MCMC,n::Integer,plan::SamplingPlan;kwargs...) =
   _run_plan!(rng,fit,n,plan,kwargs)

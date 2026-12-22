@@ -439,4 +439,10 @@ end
   start!(StableRNG(181),fit)
   iterate!(fit,2,schedule)
   @test sort(move_diagnostics(fit).attempts) == [2,6]
+  paired = ILM(model.population,:SIS,(acquire=SourceRates(.1,ones(2,2)),recover=.5);
+               initial=model.initial,window=model.window)
+  other = MCMC(paired)
+  start!(StableRNG(183),other)
+  iterate!(other,2,Schedule(WithSources(ResamplePath());path_attempts=3))
+  @test move_diagnostics(other).attempts == [6]
 end
