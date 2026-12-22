@@ -31,7 +31,9 @@ function _initial_Σsm(mcmc::MCMC{S, M}) where {
                       S <: DiseaseStateSequence,
                       M <: PhyloILM}
   smp = mcmc.substitution_model_prior
-  return Float64[i == j ? _proposal_variance(smp[i]) : 0.0 for i in 1:length(smp), j in 1:length(smp)]/(10 * length(smp))
+  n = _substitution_rate_count(mcmc.substitution_model, length(smp))
+  n == 0 && return zeros(0,0)
+  return Matrix(Diagonal([_proposal_variance(smp[i]) / (10*n) for i in 1:n]))
 end
 
 function Base.convert(::Type{Matrix{Float64}}, sm::AbstractVector{<:NucleicAcidSubstitutionModel})
@@ -62,7 +64,9 @@ function _adapt!(mc, initial, refresh, regularization, adapt_risk)
   end
   if mc.Σsm !== nothing && !isempty(initial[2])
     sm = mc.current.parameters.substitution
-    OnlineStats.fit!(mc.Σsm, Float64[getproperty(sm, θ) for θ in propertynames(sm)])
+    # Fixed equilibrium frequencies never enter the rate proposal.
+    names = propertynames(sm)
+    OnlineStats.fit!(mc.Σsm, Float64[getproperty(sm, names[j]) for j in axes(initial[2],1)])
   end
   if refresh
     if adapt_risk
