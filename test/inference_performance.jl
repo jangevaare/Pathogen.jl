@@ -296,8 +296,8 @@ end
 
 @testset "Cache follows accepted parameters across iterations" begin
   for phylo in (false, true)
-    # The documented tree diagnostic can occur during setup or iteration,
-    # depending on the Julia version. Verify every warning from this fixture.
+    # Sampled networks need not contain multiple introductions. Check the
+    # diagnostic deterministically below and verify any warnings here.
     logger = Test.TestLogger(min_level=Logging.Warn)
     Logging.with_logger(logger) do
       _, mcmc = perf_fixture(SIR; phylo=phylo)
@@ -322,7 +322,16 @@ end
         @test rand(copy(a)) == rand(copy(b))
       end
     end
-    @test !isempty(logger.logs) == phylo
+    @test phylo || isempty(logger.logs)
+    if phylo
+      net = TransmissionNetwork(2)
+      net.external .= true
+      count_before = length(logger.logs)
+      Logging.with_logger(logger) do
+        generate(Tree, Events{SI}([-Inf,1.]), [2.,3.], net)
+      end
+      @test length(logger.logs) == count_before + 1
+    end
     for record in logger.logs
       @test record.level == Logging.Warn
       @test record._module === Pathogen
