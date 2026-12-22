@@ -18,14 +18,25 @@ end
 
 clock(p) = JC69(p.clock)
 
-function build(; seed=484, chains=4, root=-14.0, outside=0.01, clock_mean=1e-4)
+function build(; seed=484, chains=4, root=-14.0, outside=0.01, clock_mean=1e-4,
+               sequenced=nothing)
   rng = StableRNG(seed)
   samples = observed()
   n = length(samples)
   g = DiseaseGraph(SI)
   pop = Population(DataFrame(id=1:n))
+  # Only the sequence evidence changes. Collection dates still constrain
+  # all 30 infections, including people who may link two sequenced cases.
+  retained = samples
+  if sequenced !== nothing
+    ids = collect(sequenced)
+    !isempty(ids) && allunique(ids) &&
+      all(i -> i isa Integer && !(i isa Bool) && 1 <= i <= n, ids) ||
+      throw(ArgumentError("Choose one or more distinct case numbers from 1 to $n"))
+    retained = [s for s in samples if s.individual in ids]
+  end
   # A common ancestor before follow-up allows related introductions.
-  data = GeneticData(clock, samples; root)
+  data = GeneticData(clock, retained; root)
   pressure = SourceRates(outside, fill(1/(n-1), n, n))
   m = EpidemicModel(PhyloILM, g, pop, fill(:S,n), (-1, 14),
                     (infection=pressure,); genetics=data)

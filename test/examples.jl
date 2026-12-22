@@ -104,6 +104,13 @@ function check_examples()
     @assert size(links.matches) == size(links.support) == (3,1)
     @assert sum(links.support)/3 ≈ sum(checked.support[.!checked.introduction])/27
     @assert sum(DatesAndParents.case_summary(records, 1).delay) ≈ 1
+    # Mask the other 29 sequences but keep all their acquisition windows.
+    single = DatesAndParents.run_fit(; sequenced=[19], warmup=1, sweeps=2, every=1, chains=1)
+    @assert nrow(DatesAndParents.records(single)) == 2 * 30
+    for draw in only(single.markov_chains).draws
+        @assert draw.score.genetic ≈ -10_000 * log(4)
+        @assert draw.score ≈ replay(single, draw)
+    end
     # In the planner's recorded outbreak, A's two sequences belong to
     # different episodes. The dates stay fixed as the rates change.
     complete = Plans.fit(:phylo, :complete)

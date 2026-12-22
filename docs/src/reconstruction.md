@@ -189,6 +189,33 @@ and total number of introductions. Use a whole retained tree for a
 cluster question. Choosing each person's most likely parent separately
 can give an impossible combination.
 
+### What if only some specimens have usable sequences?
+
+Keep all 30 acquisition windows and allow everyone to transmit. For
+example, suppose only the specimens from cases 1 through 10 yielded
+usable sequences. Continue in the same Julia session.
+
+```julia
+partial = DatesAndParents.run_fit(sequenced=1:10)
+records = DatesAndParents.records(partial)
+DatesAndParents.case_summary(records, 19)
+```
+
+Case 19 can still be a source. Compare its proposed parents and dates
+across chains as well as between fits. Changing which people have
+sequences changes the evidence, even at the same percentage sequenced.
+
+This comparison assumes the absence of a sequence carries no further
+information about the history once we know the recorded observations.
+For example, if success depends on unobserved time since infection,
+the probability of a usable sequence may need its own
+[observation model](surveillance.md).
+
+With just **one sequence** and the stationary JC69 model, every base
+has probability one quarter on its own. The genetic likelihood then
+has the same value for every permitted history and clock rate. You can
+check that fit against the [exact distribution of introductions](tempering.md#An-exact-count-at-weight-zero).
+
 ## Run the R analysis
 
 Use R 3.6 or newer with `outbreaker2` 1.1.4 and `ape`. Run these commands from

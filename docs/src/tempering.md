@@ -207,6 +207,50 @@ pressure to ``r=\sqrt{F}``. The four weights become
 For a real outbreak the analyst must justify the root and exposure
 models separately.
 
+### An exact count at weight zero
+
+In the [30-case example](reconstruction.md) everyone starts susceptible,
+everyone eventually acquires infection and no one recovers during
+follow-up. Each infectious person contributes a rate of 1/29 per day
+to every susceptible person. Outside exposure adds 0.01 per day.
+The first infection must come from outside.
+
+After ``k`` acquisitions, the next infection comes from outside with
+probability ``q_k = 0.01/(0.01+k/29)``. This depends only on how many
+people are infectious. The names of the earlier cases, their sources
+and the exact dates drop out. At weight zero the sequence data impose
+no further restrictions here. All allowed histories have positive
+sequence likelihood with this clock, root and sampling schedule.
+
+We can therefore calculate the distribution of the number of
+introductions by hand. Start with probability one on zero introductions.
+For each infection, add one to the count with probability ``q_k`` and
+leave it unchanged otherwise.
+
+```@example introduction_count
+function introduction_count()
+    probability = [1.0]
+    for k in 0:29
+        q = 0.01 / (0.01 + k / 29)
+        unchanged = [probability; 0.0]
+        one_more = [0.0; probability]
+        probability = (1 - q) .* unchanged .+ q .* one_more
+    end
+    return probability
+end
+p = introduction_count() # p[j+1] gives the probability of j introductions
+@assert sum(p) ≈ 1 && p[1] == 0
+@assert sum((0:30) .* p) ≈ sum(0.01 / (0.01 + k / 29) for k in 0:29)
+(; mean=sum((0:30) .* p), one=p[2], three=p[4])
+```
+
+The expected count is 2.04. Exactly one introduction has probability
+33.6% and exactly three have probability 19.9%. These are checks for
+the auxiliary chains at **zero** weight. At full weight, related
+sequences can change which introductions are plausible. Repeat the
+derivation if people recover, contacts differ or the observations
+supply direct evidence about the source.
+
 ### Why does the cold chain still target the posterior?
 
 Let ``L(x)`` be the **log** sequence likelihood of a complete state.
