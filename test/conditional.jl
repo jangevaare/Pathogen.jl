@@ -208,6 +208,47 @@ end
   end
 end
 
+@testset "Conditional survival retains a third scale of transmission pressure" begin
+  pop = Population(DataFrame(id=1:4))
+  g = DiseaseGraph([:carrier, :active], [Transition(:acquire, :carrier, :active; acquisition=true)];
+                   infectious=[:carrier, :active])
+  function across_recipients(p, pop, i, j, states, period)
+    i == 2 && return 2.0^120
+    i == 3 && return 2.0^60
+    return states[j] === :active ? 1.0 : 0.0
+  end
+  function within_recipient(p, pop, i, j, states, period)
+    j == 3 && return 2.0^120
+    j == 4 && return 2.0^60
+    return states[j] === :active ? 1.0 : 0.0
+  end
+  for (pair, candidates) in ((across_recipients, [Int[], [1], [1], [1]]),
+                             (within_recipient, [Int[], [1, 3, 4], Int[], Int[]]))
+    for risk in (pair, LocalRate(pair))
+      rate = SourceRates([1.0, 0.0, 0.0, 0.0], risk; candidates=candidates)
+      m = EpidemicModel(ILM, g, pop, fill(:carrier, 4), (0, 1), (acquire=rate,))
+      h = History(g, m.initial, m.window)
+      work = LikelihoodWorkspace(m)
+      rates, exits, other = Pathogen._trajectory_rates!(work, m, NamedTuple(), 1, 1, true)
+      @test rates == [1.0]
+      @test exits == [1.0, 0.0]
+      @test other == [0.0, 1.0]
+      visits = Dict{Float64,Vector{Float64}}()
+      steps = Pathogen._path_steps(StableRNG(31), work, m, h, NamedTuple(), 1,
+                                   Dict(:carrier => 1, :active => 2), (), visits)
+      @test sum(step.gap * step.other_exit[2] for step in steps) ≈ 1.0
+
+      fit = MCMC(m; hidden=[1])
+      start!(StableRNG(32), fit; history=h)
+      draw = first(fit.markov_chains).current
+      # The no-jump mass and the acquisition density at any t are both
+      # exp(-1) after removing the two common bystander costs.
+      @test conditional_status(fit, draw, 1, 0.5).ever ≈ 0.25
+      @test conditional_status(fit, draw, 1).ever ≈ 0.5
+    end
+  end
+end
+
 @testset "The focal survival term survives cancellation" begin
   # A third person has a very large, constant hazard. It has no bearing
   # on the first person's path. Only a rate of 2 to person 2 varies.
