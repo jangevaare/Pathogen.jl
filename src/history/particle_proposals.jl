@@ -205,8 +205,6 @@ function _particle_parameters(rng, fit::MCMC{S}) where S<:DiseaseStateSequence
   return sm === nothing ? nothing : (risk=risk,substitution=sm)
 end
 
-_mixed_origin(value,choices,mix) = _report_logadd(log(mix)-log(choices),log1p(-mix)+value)
-
 # Draw independently for each acquisition before adding sequences.
 # Mixing in a uniform component can expose rare parents. Use the
 # probability under the entire mixture, regardless of which parent wins.

@@ -104,7 +104,7 @@ each saved history use [source probabilities](genetics.md) instead.
 | A → B in one chain and B → A in another | A reversal that changes both dates and direction | Exact dates, long latent periods or children outside the pair can prevent the reversal. |
 | One local source for B and C versus two introductions | Change both sources together with `JointIntroductions()` | Low outside pressure, few shared infectious contacts or an unsupported sample ancestry can preclude one direction. |
 | Two cases share a parent in every chain, but the chains name different people | [Draw both parents together](genetics.md) or try one new common source with `ChangeSharedSource((i,j))` | Checking every combination can be costly at peak prevalence. The cheaper move needs an existing shared parent. |
-| One case has many plausible sources | Redraw its parent with `ResampleSources(i; episode=k)` | In a large group near peak prevalence, scoring all infectious contacts against the sequences can cost more than it saves. |
+| One case has many plausible sources | Compare a few parents at a time with `ResampleSources(i; proposals=4)` | A parent rarely proposed can take a long time to appear. Moving a link alone cannot change the order of infection. |
 | Clock rates rise as acquisition dates get later, or fall as they get later | Propose a common date shift and a change of clock together | One narrow date window can limit the entire group. Try a subset of people. |
 
 The pilot reserves the last four choices for PhyloILMs. In an ordinary TNILM,
@@ -169,6 +169,28 @@ the same threshold. It can miss sources that were eligible only at
 other dates.
 [Compare these moves with genetic tempering](tempering.md).
 
+### What if many contacts were infectious at once?
+
+A large roster need not be expensive if only a few people could
+have infected each case. Check how many people were infectious
+at the possible acquisition times. A slow recovery or a sharp peak
+in incidence can give each case many possible parents.
+
+The pilot adds up to two single-parent updates per sweep. Each
+compares the current source with **up to four alternatives**. This
+limits how many different trees it needs to score. Check how often
+the recorded parent changes and what the step costs with
+`move_diagnostics(fit)`. Keep the broad updates too.
+
+* To check every eligible parent, use
+  `tune_transmission(rng, fit; source_proposals=0)`.
+* To skip the extra single-parent steps, use `max_sources=0`.
+* If the chains disagree about which case came first, inspect
+  `trial.diagnostics.directions`. Try more reversals with
+  `max_pairs=4`. This also raises the limit for each kind of pair
+  update. Check the notes in `trial.plan` before committing to a
+  long run.
+
 A pilot can mistake noise for a pattern, especially with rare infections
 or many potential parents. Its default 0.25 threshold is a practical
 screen. Use more than one starting explanation. Check [precision and
@@ -206,6 +228,36 @@ target ratio. Both parent probabilities and the sequence likelihood
 can change. With very different household or distance risks, a
 uniformly chosen parent can have little support. Keep ordinary
 updates to allow two different parents or outside infection.
+
+**One parent among many.** Suppose ten contacts were infectious.
+One lived in the same household. We want to try that contact often
+while still giving a distant contact a chance. Keep the current parent
+and propose four more, independently. Each proposal flips a fair coin.
+One side uses the source probabilities given the epidemic and the
+network prior. The other gives every eligible source the same chance.
+Outside exposure is an option when supported. If there are at most
+five choices, simply draw from the full conditional.
+
+For the calculation, let ``p_j`` be the source probability before
+sequences, ``m`` the number of options and ``q_j=(p_j+1/m)/2`` the
+proposal probability. Let ``L_j`` be the likelihood of all sequences
+under parent ``j``. Choose one of the five slots with weights
+``p_j L_j^β / q_j``. Here ``β=1`` for an ordinary chain. Impossible
+trees always have zero weight. Two copies of a parent give it two
+slots. Repeated slots share one likelihood in the comparison.
+If the parent changes, the sampler rebuilds the chosen tree once
+to update its cache. This saves storing all candidate trees.
+
+Why keep the current parent? Imagine hiding it in a uniformly
+chosen slot and filling the others from ``q``. Given all the slots,
+the probability a particular one held the original is proportional
+to its target probability times the proposal probabilities of all
+the others. Dividing by the product over **all** slots gives the
+weights above. Redrawing the hidden slot is a Gibbs update. It
+preserves the target, but successive parents can be strongly
+correlated. This is **iterated sampling–importance–resampling**.
+See [Cardoso and colleagues, Section 2.1](https://proceedings.neurips.cc/paper_files/paper/2022/file/04bd683d5428d91c5fbb5a7d2c27064d-Paper-Conference.pdf)
+and the earlier [multiple-proposal construction](https://www.math.ntnu.no/preprint/statistics/2004/S4-2004.pdf).
 
 **Dates and clock.** A later infection leaves less time for sequence
 change before sampling. A faster clock can compensate. The pilot

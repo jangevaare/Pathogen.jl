@@ -78,19 +78,26 @@ function _learn_clock(moments, move, threshold)
           slope=slope, width=width, move=step)
 end
 
-function _direction_moves(rows, hidden, threshold, max_pairs)
+function _direction_moves(rows, hidden, threshold, max_pairs, notes=nothing)
+  max_pairs == 0 && return ()
   pairs = Tuple{Int,Int}[]
   for row in eachrow(rows)
-    length(pairs) < max_pairs && row.contrast >= threshold || break
+    row.contrast >= threshold || break
     pair = (row.person1,row.person2)
-    all(i -> i in hidden, pair) && !(pair in pairs) && push!(pairs, pair)
+    all(i -> i in hidden, pair) && push!(pairs, pair)
+  end
+  unique!(pairs)
+  if notes !== nothing && length(pairs) > max_pairs
+    push!(notes,"Found $(length(pairs)) disputed directions. Added $max_pairs reversals. " *
+                "Consider increasing max_pairs if order still differs between chains.")
   end
   # Choose people once. At runtime, let the regular reversible proposal
   # select episodes. It can fail when one of the episodes is absent.
-  return Tuple(ReverseTransmission(pair=p) for p in pairs)
+  return Tuple(ReverseTransmission(pair=p) for p in Iterators.take(pairs,min(max_pairs,length(pairs))))
 end
 
-function _targeted_links(tables, threshold, max_pairs, max_sources, groups=(), steps=())
+function _targeted_links(tables, threshold, max_pairs, max_sources, groups=(), steps=(),
+                         proposals=0)
   # A shared-parent change cannot split a pair. Skip the extra single
   # draws only if a broad redraw already covers both recipients.
   paired = Set{_EpisodeKey}()
@@ -115,7 +122,7 @@ function _targeted_links(tables, threshold, max_pairs, max_sources, groups=(), s
   end
   sort!(ranks)
   for (_, i, k) in ranks[1:min(max_sources,length(ranks))]
-    push!(extra, ResampleSources(i; episode=k))
+    push!(extra, ResampleSources(i; episode=k, proposals=proposals))
   end
   return Tuple(extra)
 end
@@ -234,7 +241,7 @@ end
 """
     tune_transmission([rng,] fit, [plan]; warmup=64, sweeps=128, max_pairs=2,
                       max_sources=2, max_cases=24, max_assignments=16,
-                      min_present=..., threshold=0.25,
+                      source_proposals=4, min_present=..., threshold=0.25,
                       clock=:auto, people=nothing, min_correlation=0.3)
 
 Start with a TNILM or PhyloILM `sampling_plan(fit)` or supply your own
@@ -254,6 +261,12 @@ and parameters. The pilot requires a contrast or source gap of at least
 `threshold` and at least `min_present` occurrences per compared chain
 (default 10% of sweeps, minimum two). These rules screen for disagreement.
 Use dispersed starts and check fresh chains.
+
+For each extra single-parent redraw in a PhyloILM, compare the current
+source with up to `source_proposals` alternatives. With many infectious
+contacts this bounds the number of alternative trees to score.
+Use `source_proposals=0` to check every parent or `max_sources=0` to
+skip these extra moves. See [`ResampleSources`](@ref).
 
 If two chains favour different shared local parents, try a joint move
 for up to `max_pairs` recipient pairs. Both parents must be eligible to
@@ -277,7 +290,7 @@ diagnostics and keeps the one-pass moves without adding graph proposals.
 function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampling_plan(fit);
                            warmup::Integer=64, sweeps::Integer=128, max_pairs::Integer=2,
                            max_sources::Integer=2, max_cases::Integer=24,
-                           max_assignments::Integer=16,
+                           max_assignments::Integer=16, source_proposals::Integer=4,
                            min_present::Integer=max(2,cld(sweeps,10)), threshold::Real=0.25,
                            clock=:auto, people=nothing, min_correlation::Real=0.3) where {S,M}
   M === ILM && throw(ArgumentError("A transmission pilot requires retained sources"))
@@ -286,7 +299,8 @@ function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=
   warmup >= 0 && sweeps >= 2 || throw(ArgumentError("Use nonnegative warmup and at least two sweeps"))
   0 <= threshold <= 1 && 0 <= min_correlation <= 1 ||
     throw(ArgumentError("Use thresholds between zero and one"))
-  min(max_cases,max_pairs,max_sources,max_assignments) >= 0 && 1 <= min_present <= sweeps ||
+  min(max_cases,max_pairs,max_sources,max_assignments,source_proposals) >= 0 &&
+    1 <= min_present <= sweeps ||
     throw(ArgumentError("Check the screening limits and minimum number of draws"))
   model = _model_only(fit)
   pilots = _pilot_copy.(fit.markov_chains)
@@ -320,11 +334,12 @@ function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=
   if problem === nothing
     push!(notes,"Keep one-pass updates. Graph moves require finite report windows and distinct dates.")
   else
-    extra = _direction_moves(tables.directions, problem.hidden, threshold, max_pairs)
+    extra = _direction_moves(tables.directions, problem.hidden, threshold, max_pairs, notes)
     if M === PhyloILM
       groups = _shared_moves(fit, pilots, tables.shared_parents, threshold, max_pairs,
                              max_assignments, notes, traces, min_present)
-      targets = _targeted_links(tables, threshold, max_pairs, max_sources, groups, steps)
+      targets = _targeted_links(tables, threshold, max_pairs, max_sources, groups,
+                                steps, source_proposals)
       extra = (extra..., targets..., groups...)
       if maximum(tables.trace.acquisitions) >= 2
         if any(mc -> _possible_introductions(fit,mc.current),pilots)

@@ -228,6 +228,13 @@ questions about a cluster. The fit summary averages conditional source
 probabilities over draws containing the requested acquisition and
 reports its occurrence probability separately.
 
+For a long alignment with many infectious contacts, try
+`ResampleSources(proposals=4)` or name a particular recipient with
+`ResampleSources(i; episode=k, proposals=4)`. This compares the current
+parent with [a few alternatives](transmission-pilots.md). The current
+parent can persist for several steps. The default remains a draw
+from the full conditional. Either choice holds infection dates fixed.
+
 ### When two parents need to change together
 
 If two people have matching sequences, changing the parent of just

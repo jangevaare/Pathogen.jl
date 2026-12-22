@@ -56,6 +56,8 @@
   parents together in MCMC or sum over them in a weighted fit. The
   transmission pilot can flag competing shared parents and choose a
   joint draw or test one alternative with `ChangeSharedSource`.
+  For a single recipient with many possible sources, use
+  `ResampleSources(i; proposals=4)` to compare a few alternatives at a time.
 - Count acquisitions and imports with `episode_incidence`. Estimate an
   instantaneous reproduction number with `estimate_Rt` or count the
   transmissions caused by each cohort with `cohort_reproduction`.

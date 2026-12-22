@@ -106,7 +106,11 @@ end
 function _check_source_block(block, fit)
   block === nothing || (block isa ResampleSources && block.children !== nothing) ||
     throw(ArgumentError("Choose a named acquisition, a group or :all in source_block=ResampleSources(...)"))
-  block === nothing || _check_source_indices(block,length(_roster(fit)))
+  if block !== nothing
+    iszero(block.proposals) ||
+      throw(ArgumentError("A source_block sums over all eligible parents. Use proposals=0."))
+    _check_source_indices(block,length(_roster(fit)))
+  end
 end
 
 # Hold each particle's dates, parameters and other parents fixed.

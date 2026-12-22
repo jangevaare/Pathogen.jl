@@ -204,6 +204,9 @@ No low-probability parent gets cut from the model.
 
 For ordinary MCMC you can also [redraw the group together](genetics.md).
 Use that move alongside updates that cover everyone else.
+A [limited parent comparison](transmission-pilots.md) such as
+`ResampleSources(i; proposals=4)` can also run as an MCMC move
+between stages. It cannot compute the sum needed for `source_block`.
 
 ### Was A infectious early enough?
 

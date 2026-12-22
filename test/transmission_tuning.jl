@@ -131,4 +131,9 @@ end
   @test Pathogen._direction_moves(report.directions,[1,2],0.2,1) === (target,)
   @test isempty(Pathogen._direction_moves(report.directions,[2],0.2,1))
   @test isempty(Pathogen._direction_moves(report.directions,[1,2],0.2,0))
+  rows = DataFrame(person1=[1,1,2,1],person2=[2,2,3,3],contrast=[0.9,0.8,0.6,0.1])
+  notes = String[]
+  @test Pathogen._direction_moves(rows,1:3,0.2,1,notes) === (target,)
+  @test occursin("2 disputed directions",first(notes))
+  @test length(Pathogen._direction_moves(rows,1:3,0.2,typemax(UInt))) == 2
 end

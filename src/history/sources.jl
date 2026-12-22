@@ -2,6 +2,9 @@ const _Source = Union{Nothing,EpisodeID}
 const _SourceWeights = Dict{_Source,Float64}
 const _SourceLog = Pair{_Source,Float64}
 
+# A uniform component gives even a low-pressure origin a chance.
+_mixed_origin(value,choices,mix) = _report_logadd(log(mix)-log(choices),log1p(-mix)+value)
+
 function _require_sources(m)
   for (edge, rate) in zip(m.graph.transitions, values(m.rates))
     if edge.acquisition && !(rate isa SourceRates)

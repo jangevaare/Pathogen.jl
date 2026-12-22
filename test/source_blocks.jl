@@ -124,6 +124,7 @@ end
   @test partial.log_normalizer ≈ d.score.epidemic - 8log(16) + log(2r/(1+r))
   @test_throws ArgumentError annealed_smc(fit;history=d.history,source_block=ResampleSources())
   @test_throws ArgumentError particle_estimate(both,partial;source_block=(3,4))
+  @test_throws ArgumentError particle_estimate(both,partial;source_block=ResampleSources(3;proposals=1))
 end
 
 @testset "Assignment support at power zero" begin
@@ -257,8 +258,12 @@ end
   # A move between two common parents cannot split the pair. Keep
   # single-parent draws unless a broad one is already scheduled.
   small = tune_transmission(rng,fit,base;warmup=0,sweeps=3,max_assignments=3)
-  @test small.plan.moves == (base.moves...,ResampleSources(3),ResampleSources(4),
-                             ChangeSharedSource((3,4)))
+  @test small.plan.moves == (base.moves...,ResampleSources(3; proposals=4),
+                             ResampleSources(4; proposals=4),ChangeSharedSource((3,4)))
+  full = tune_transmission(rng,fit,base;warmup=0,sweeps=3,max_assignments=0,
+                           source_proposals=0)
+  @test full.plan.moves == (base.moves...,ResampleSources(3),ResampleSources(4))
+  @test_throws ArgumentError tune_transmission(rng,fit,base;source_proposals=-1)
   @test isempty(Pathogen._targeted_links(report,0.2,1,2,(ChangeSharedSource((3,4)),),
                                         (ResampleSources(),)))
   tempered = TemperedMCMC(rng,fit,small.plan;powers=(1.,0.),swap_every=1)
@@ -353,4 +358,92 @@ end
   selection(cutoff) = Pathogen._shared_moves(fit,pilots,shared,cutoff,1,4,String[],traces,2)
   @test selection(0.5) == (ResampleSources((4,5);max_assignments=4),)
   @test isempty(selection(0.6))
+end
+
+@testset "A limited comparison retains the full conditional distribution" begin
+  # Four possible origins including outside. Source 1 and the recipient
+  # have identical sequences. The network prior changes their odds.
+  samples = [SequenceSample(12,1,3.,DNASeq("AA")),SequenceSample(13,4,3.5,DNASeq("AA"))]
+  prior = TNPrior(ones(4),[0. 0. 0. 0.5; 0. 0. 0. 1.; 0. 0. 0. 1.5; 0. 0. 0. 0.])
+  m = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:4)),[:I,:I,:I,:S],(0.,4.),
+                    (infection=SourceRates(2.,ones(4,4)),);
+                    tnprior=prior,genetics=GeneticData(JC69(0.02),samples))
+  h = History(m.graph,m.initial,m.window,[Event(18,4,:infection,1.5)])
+  fit = MCMC(m;hidden=Int[])
+  child = EpisodeID(4,18)
+  sources = [nothing,EpisodeID(1,0),EpisodeID(2,0),EpisodeID(3,0)]
+  draw = operator_draw(fit,h,[Transmission(child,nothing)])
+  logs = Pathogen._source_logs(m,m.rates.infection,NamedTuple(),h.initial,zeros(Int,4),4,1)
+  p = [0.4,0.1,0.2,0.3]
+  q = p ./ 2 .+ 1/8
+  u = cumsum(q) .- q ./ 2
+  @test first.(logs) == sources && exp.(last.(logs)) ≈ p
+  @test Pathogen._parent_pool(ParticleTape(Float64[]),logs,nothing,3) === logs
+  move = ResampleSources(4; proposals=2)
+  @test_throws ArgumentError ResampleSources(4; proposals=-1)
+  @test_throws ArgumentError ResampleSources(proposals=-1)
+  @test_throws ArgumentError annealed_smc(fit;history=h,source_block=move)
+  @test occursin("proposals=2",Pathogen._move_name(move))
+  @test occursin("proposals=2",Pathogen._move_name(ResampleSources(proposals=2)))
+  @test Pathogen._move_kind(move,fit.problem) == :gibbs
+  # Enumerate both proposal slots, including duplicates and the current
+  # parent. Independently compute the score of each JC69 alternative.
+  ratio = (1 + 3exp(-3.5 * 0.02))^2
+  for beta in (0.,0.3,1.)
+    evidence = [1.,ratio^beta,1.,1.]
+    truth = p .* evidence
+    transition = zeros(4,4)
+    for i in 1:4, a in 1:4, b in 1:4
+      pool = Pathogen._parent_pool(ParticleTape([u[a],u[b]]),logs,sources[i],2)
+      links = [Transmission(child,sources[i])]
+      terms = Pathogen._genetic_source_logs(m,h,draw.parameters,links,child,pool,
+                                           nothing,GeneticTarget(beta))
+      for (parent,logw) in terms
+        j = findfirst(x -> x == parent,sources)
+        transition[i,j] += q[a]*q[b]*exp(logw)
+      end
+    end
+    @test vec(sum(transition,dims=2)) ≈ ones(4)
+    flow = Diagonal(truth) * transition
+    @test all(flow .> 0) && flow ≈ transpose(flow)
+    work = LikelihoodWorkspace(m)
+    problem = Pathogen._with_target(fit.problem,GeneticTarget(beta))
+    # Compare the current outside source with two copies of parent 1.
+    cut = (p[1]/q[1])/(p[1]/q[1]+2truth[2]/q[2])
+    for (x,parent) in ((cut-1.e-7,nothing),(cut+1.e-7,sources[2]))
+      result = apply_move(ParticleTape([u[2],u[2],x]),move,problem,draw,work)
+      @test first(result.sources).source == parent
+      @test result.score ≈ replay(fit,result)
+      @test work.outcome === :accepted && work.genetics.proposed === nothing
+      @test apply_move(ParticleTape(fill(u[parent === nothing ? 1 : 2],2)),
+                       move,problem,result,work) === result
+    end
+    @test first(draw.sources).source === nothing
+  end
+  rng = StableRNG(829)
+  plan = sampling_plan(fit,(ResampleSources(; proposals=1),))
+  run = annealed_smc(rng,fit,plan;history=h,particles=8,sweeps=2)
+  @test all(d -> d.score ≈ replay(fit,d),run.draws)
+
+  # Start the pilot at opposite explanations. One acquisition has
+  # four eligible origins, so two proposals invoke the limited update.
+  for parent in (nothing,sources[2])
+    start!(rng,fit;history=h,sources=[Transmission(child,parent)])
+  end
+  base = sampling_plan(fit,(ResampleSources(4; episode=2),))
+  pilot = tune_transmission(rng,fit,base;warmup=0,sweeps=3,source_proposals=2)
+  @test last(pilot.plan.moves) === move
+  run2 = TemperedMCMC(rng,fit,pilot.plan;powers=(1.,0.),swap_every=1)
+  iterate!(run2,4)
+  @test all(d.score ≈ replay(fit,d) for mc in run2.cold.markov_chains for d in mc.draws)
+
+  # An impossible candidate has zero weight even at sequence power zero.
+  seq = [SequenceSample(1,1,1.5,DNASeq("A")),SequenceSample(2,4,1.5,DNASeq("C"))]
+  tied = EpidemicModel(PhyloILM,SI,m.population,h.initial,h.window,m.rates;
+                       tnprior=prior,genetics=GeneticData(JC69(0.02),seq))
+  fit0 = MCMC(tied;hidden=Int[])
+  d = operator_draw(fit0,h,[Transmission(child,sources[4])])
+  problem = Pathogen._with_target(fit0.problem,GeneticTarget(0.))
+  tape = ParticleTape([u[2],u[2],0.])
+  @test apply_move(tape,move,problem,d,LikelihoodWorkspace(tied)) === d
 end

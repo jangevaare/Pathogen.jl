@@ -84,8 +84,8 @@ struct ShiftEventTime
 end
 
 """
-    ResampleSources()
-    ResampleSources(person; episode=1)
+    ResampleSources(; proposals=0)
+    ResampleSources(person; episode=1, proposals=0)
     ResampleSources((i,j,...); episodes=(1,1,...), max_assignments=64)
     ResampleSources(:all; max_assignments=64)
 
@@ -94,6 +94,15 @@ uniformly, score all its possible parents and draw from their conditional
 distribution holding the other links fixed.
 
 Specify a person and acquisition number to redraw that parent alone.
+When many parents are possible, set `proposals=k` to compare the current
+one with at most `k` others per step. This is a Gibbs update with
+auxiliary draws. Each proposal has an equal chance of using the epidemic
+source probabilities or choosing uniformly. Repeated proposals count
+with multiplicity. The update corrects for how sources were proposed.
+It may leave the current parent in place for many sweeps. The update
+draws directly from the full conditional if `proposals=0` (the default),
+there are at most `k+1` eligible parents, or the fit has no sequences.
+
 For a small group, give a tuple of people and optionally their follow-up
 acquisition numbers. The group can include two episodes of the same
 person. Use `:all` for all acquisitions. Draw the selected sources
@@ -110,11 +119,16 @@ as the `source_block` in [`annealed_smc`](@ref).
 struct ResampleSources
   children::Union{Nothing,Tuple{Vararg{Tuple{Int,Int}}}}
   max_assignments::Int
+  proposals::Int
 
-  ResampleSources() = new(nothing,0)
-  function ResampleSources(person::Integer; episode::Integer=1)
+  function ResampleSources(; proposals::Integer=0)
+    proposals >= 0 || throw(ArgumentError("Use a nonnegative number of source proposals"))
+    return new(nothing,0,Int(proposals))
+  end
+  function ResampleSources(person::Integer; episode::Integer=1, proposals::Integer=0)
     person > 0 && episode > 0 || throw(ArgumentError("Use positive person and episode indices"))
-    return new(((Int(person),Int(episode)),),typemax(Int))
+    proposals >= 0 || throw(ArgumentError("Use a nonnegative number of source proposals"))
+    return new(((Int(person),Int(episode)),),typemax(Int),Int(proposals))
   end
   function ResampleSources(people::Tuple; episodes=ntuple(i -> 1,length(people)),
                            max_assignments::Integer=64)
@@ -124,21 +138,24 @@ struct ResampleSources
     children = Tuple(zip(Int.(people),Int.(episodes)))
     allunique(children) || throw(ArgumentError("Choose distinct acquisitions"))
     max_assignments > 0 || throw(ArgumentError("Use a positive limit on assignments"))
-    return new(children,Int(max_assignments))
+    return new(children,Int(max_assignments),0)
   end
   function ResampleSources(group::Symbol; max_assignments::Integer=64)
     group === :all && max_assignments > 0 ||
       throw(ArgumentError("Use :all and a positive limit on assignments"))
-    return new((),Int(max_assignments))
+    return new((),Int(max_assignments),0)
   end
 end
 
 function _move_name(move::ResampleSources)
   children = move.children
-  children === nothing && return "ResampleSources"
-  if length(children) == 1
+  budget = move.proposals == 0 ? "" : "proposals=$(move.proposals)"
+  if children === nothing
+    return isempty(budget) ? "ResampleSources" : "ResampleSources($budget)"
+  elseif length(children) == 1
     i, k = first(children)
-    return "ResampleSources($i, episode=$k)"
+    suffix = isempty(budget) ? "" : ", $budget"
+    return "ResampleSources($i, episode=$k$suffix)"
   end
   label = isempty(children) ? ":all" : "$(first.(children)), episodes=$(last.(children))"
   return "ResampleSources($label, max_assignments=$(move.max_assignments))"
@@ -389,7 +406,7 @@ function apply_move(rng, move::ResampleSources, problem, draw, work)
     return _accepted(work, _draw_assignment(rng, block, draw, m, problem.target.power, cache))
   end
   cache = _genetic_cache(work, m, draw)
-  state = _resample_parent(rng, m, draw, cache, problem.target, index)
+  state = _resample_parent(rng, m, draw, cache, problem.target, index, move.proposals)
   return _accepted(work, state)
 end
 
