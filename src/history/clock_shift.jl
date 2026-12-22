@@ -82,8 +82,8 @@ function _clock_value(move, problem, p)
 end
 
 _clock_parameters(move, p, clock, ::NamedTuple) =
-  merge(p, NamedTuple{(move.clock,)}((clock,)))
-_clock_parameters(move, p, clock, ::_CoursePriors) = merge(p, (substitution=JC69(clock),))
+  _set_parameter(p, SetParameter(move.clock, clock))
+_clock_parameters(move, p, clock, ::_CoursePriors) = _set_parameter(p, SetParameter(:substitution, JC69(clock)))
 
 function _move_kind(move::ClockShift, problem)
   _clock_value(move, problem, problem.parameters) > 0 ||
@@ -183,16 +183,5 @@ function apply_move(rng, move::ClockShift, problem, draw, work)
   proposal === nothing && return _infeasible(work, draw)
   path, rate = proposal
   p = _clock_parameters(move, draw.parameters, rate, problem.priors)
-  score = _candidate(work, problem, path, p)
-  score === nothing && return _infeasible(work, draw)
-  m = problem.model
-  score = _joint_score(m, path, p, links, score, _genetic_cache(work, m, draw))
-  isfinite(sum(score)) || return _infeasible(work, draw)
-  epidemic = _epidemic_difference(work, m, h, draw.parameters, draw.score.epidemic,
-                                 path, p, score.epidemic)
-  observation = _observation_change(problem, draw, path, p, score.observation)
-  ratio = _target_difference(problem, score, draw.score;
-                             epidemic=epidemic, observation=observation) + correction
-  log(rand(rng)) < ratio || return _rejected(work, draw)
-  return _accepted(work, HistoryDraw(path, p, links, score))
+  return _accept_edit(rng, work, problem, draw, EpidemicState(path,links,p), correction)
 end

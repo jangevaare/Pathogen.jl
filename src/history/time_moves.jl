@@ -232,7 +232,7 @@ function apply_move(rng, ::EventTimeGibbs, problem, draw, work)
   pieces = _time_pieces(problem, draw, work, e, lower, upper)
   time = _draw_conditional_time(rng, _time_segments(pieces))
   (time === nothing || time == e.time) && return _infeasible(work, draw)
-  proposed = _rescore(work, problem, draw, retime(h, e.id, time))
+  proposed = _rescore(work, problem, draw, _retime(h, Retime(e, time)))
   proposed === nothing && return _infeasible(work, draw)
   if _move_kind(EventTimeGibbs(), problem) === :mh
     ratio = _genetic_difference(problem, proposed.score.genetic, draw.score.genetic)

@@ -154,7 +154,6 @@ function _time_rewrite(h, dates)
   previous = fill(h.window[1], individuals(h))
   previous_changed = falses(individuals(h))
   occupied = Set(_time_key(e.time) for e in h if !haskey(dates, e.id))
-  events = Event[]
   for e in h
     t = get(dates, e.id, e.time)
     changed = haskey(dates, e.id)
@@ -166,13 +165,10 @@ function _time_rewrite(h, dates)
       key = _time_key(t)
       key in occupied && return nothing
       push!(occupied, key)
-      push!(events, Event(e.id, i, e.transition, t))
-    else
-      push!(events, e)
     end
     previous[i], previous_changed[i] = t, changed
   end
-  return _with_events(h, events)
+  return _edited_history(h, dates, Dict{Int,Vector{Event}}())
 end
 
 function _translation_bounds(problem, h, selected, width)
@@ -414,8 +410,8 @@ function apply_move(rng, move::SubtreeMove, problem, draw, work)
   parent = rand(rng, options)
   reverse_options = _subtree_parents(m, h, p, root, subtree, parent)
   link.source in reverse_options || return _infeasible(work, draw)
-  revised = copy(links)
-  revised[index] = Transmission(root, parent)
+  state = EpidemicState(proposed, links, p)
+  revised = _stage(state, (Reattach(root,parent),))
   correction += log(length(options)) - log(length(reverse_options))
-  return _accept_edit(rng, work, problem, draw, proposed, revised, correction)
+  return _accept_edit(rng, work, problem, draw, revised, correction)
 end

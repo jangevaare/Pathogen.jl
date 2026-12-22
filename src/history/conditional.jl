@@ -458,7 +458,7 @@ function _filter_trajectory(rng, g, steps, initial, indices, requirements::NTupl
 end
 
 function _path_history(h, g, i, events)
-  kept = [e for e in h if e.individual != i]
+  path = Event[]
   old = Dict((_time_key(e.time), e.transition) => e.id for e in events_for(h, i))
   used = Set(e.id for e in h)
   nextid = 1
@@ -472,9 +472,9 @@ function _path_history(h, g, i, events)
       id = nextid
       nextid += 1
     end
-    push!(kept, Event(id, i, name, time))
+    push!(path, Event(id, i, name, time))
   end
-  return History(g, h.initial, h.window, kept)
+  return _replace_path(h, ReplacePath(i, path))
 end
 
 function _conditional_history(rng, work, problem, h, p, i, indices, requirements, visits;

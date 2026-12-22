@@ -175,8 +175,6 @@ function apply_move(rng, move::Union{JointIntroductions,ChangeSharedSource}, pro
     reverse_total = total + 2 * (get(counts, destination, 0) - counts[source] + 2)
     correction += log(total) - log(reverse_total)
   end
-  revised = copy(links)
-  revised[i] = Transmission(links[i].child, destination)
-  revised[j] = Transmission(links[j].child, destination)
-  return _accept_edit(rng, work, problem, draw, h, revised, correction)
+  edits = (Reattach(links[i].child,destination), Reattach(links[j].child,destination))
+  return _accept_edit(rng, work, problem, draw, edits, correction)
 end

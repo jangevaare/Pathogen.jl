@@ -206,42 +206,17 @@ _move_kind(::ResampleSources, problem) = :gibbs
 _move_kind(move::WithSources, problem) = _move_kind(move.move, problem)
 _move_kind(move::UpdateParameters, problem) = move.update === nothing ? :mh : :callback
 
-function _propose_edit(work, problem, draw, h)
-  _allowed_path(problem, h) || return nothing
-  if problem.model.conditioning === :legacy
-    _same_marks(draw.history, h) || return nothing
-  end
-  change = _edit_score!(work, problem, draw, h)
-  change === nothing && return nothing
-  _supported(problem, h, draw.parameters, change.score) || return nothing
-  return change
-end
-
-# Check every component of an edit with specified parents. A proposal
-# never mutates the current state or installs its scratch data on rejection.
-function _joint_edit(work, problem, draw, h, links)
-  change = _propose_edit(work, problem, draw, h)
-  change === nothing && return nothing
-  p = draw.parameters
-  m = problem.model
-  joint = _joint_score(m, h, p, links, change.score, _genetic_cache(work, m, draw))
-  isfinite(sum(joint)) || return nothing
-  ratio = _target_difference(problem, joint, draw.score; epidemic=change.epidemic,
-                             observation=change.observation)
-  return HistoryDraw(h, p, links, joint), ratio
-end
-
-function _rescore(work, problem, draw, h, links=draw.sources)
-  result = _joint_edit(work, problem, draw, h, links)
-  return result === nothing ? nothing : first(result)
-end
-
-function _accept_edit(rng, work, problem, draw, h, links, logcorrection)
-  result = _joint_edit(work, problem, draw, h, links)
+function _accept_edit(rng, work, problem, draw, edit, logcorrection)
+  result = _joint_edit(work, problem, draw, edit)
   result === nothing && return _infeasible(work, draw)
   proposed, ratio = result
   log(rand(rng)) < ratio + logcorrection || return _rejected(work, draw)
   return _accepted(work, proposed)
+end
+
+function _accept_edit(rng, work, problem, draw, h, links, logcorrection)
+  state = h === nothing ? nothing : EpidemicState(h, links, draw.parameters)
+  return _accept_edit(rng, work, problem, draw, state, logcorrection)
 end
 
 # In a marginal update, the conditional distribution of TN links is
@@ -391,7 +366,7 @@ function _time_edit(h, e, time)
       return nothing
     end
   end
-  return retime(h, e.id, time)
+  return _retime(h, Retime(e, time))
 end
 
 function apply_move(rng, move::ShiftEventTime, problem, draw, work)
@@ -433,7 +408,7 @@ end
 function apply_move(rng, step::WithSources, problem, draw, work)
   draw.sources === nothing || throw(ArgumentError("WithSources needs a conventional ILM"))
   m = problem.model
-  _decomposed(m) || throw(ArgumentError("WithSources requires a source decomposition"))
+  _require_sources(m)
   joint = _build_model(TNILM, m.graph, m.population, m.initial, m.window, m.rates, m.changes,
                        nothing, m.conditioning, nothing, m.observations)
   spec = _problem_with(problem; model=joint)
@@ -456,15 +431,8 @@ _move_kind(::SwapPaths, problem) = :mh
 
 function _exchange(h, i, j)
   (i == j || h.initial[i] != h.initial[j]) && return nothing
-  events = copy(h.events)
-  for k in eachindex(events)
-    e = events[k]
-    who = e.individual
-    if who == i || who == j
-      events[k] = Event(e.id, who == i ? j : i, e.transition, e.time)
-    end
-  end
-  return _with_events(h, events)
+  path(a,b) = [Event(e.id,b,e.transition,e.time) for e in events_for(h, a)]
+  return _edited_history(h, Dict{Int,Float64}(), Dict(i => path(j,i), j => path(i,j)))
 end
 
 function apply_move(rng, ::SwapPaths, problem, draw, work)

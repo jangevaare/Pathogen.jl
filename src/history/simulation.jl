@@ -87,7 +87,7 @@ function _run_process!(rng, output, work, table, m, p, time, stop, nmax;
       if other == time
         e = fixed[j]
         guide === nothing || _scheduled_jump!(guide,m,work.states,e) || return nothing
-        push!(output, e)
+        person == 0 && push!(output, e)
         work.states[e.individual] = transition(m.graph, e.transition).to
         j += 1
       end
@@ -130,7 +130,9 @@ function _propagate(rng, work, m, p, nmax, person=0, fixed=nothing; fitting=fals
   table = person == 0 ? _configure!(work.updates, m) : nothing
   output = _run_process!(rng, events, work, table, m, p, time, m.window[2], nmax;
                          person=person, fixed=fixed, fitting=fitting)
-  return output === nothing ? nothing : History(m.graph, m.initial, m.window, events)
+  output === nothing && return nothing
+  person == 0 && return History(m.graph, m.initial, m.window, events)
+  return _replace_path(fixed, ReplacePath(person, events))
 end
 
 function _prefix!(work, m::EpidemicModel{M}, p, from, nmax) where M
