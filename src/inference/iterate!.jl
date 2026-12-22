@@ -196,7 +196,7 @@ function _run_chain!(rng, mc::MarkovChain{S,M}, mcmc, n, initial, σ,
   return _sweeps!(transition, adapt, mc, n, save_every, adapt_cov, adapt_until, progress, progress_channel)
 end
 
-_model_only(m::MCMC{<:DiseaseStateSequence}) = typeof(m)(m.problem, similar(m.markov_chains, 0))
+_model_only(m::MCMC{<:DiseaseStateSequence}) = _empty_fit(m)
 
 function _run_chains!(rng, mcmc, n, initial, σ; progress::Bool=true,
                       distributed::Bool=length(mcmc.markov_chains)>1, _recorder=nothing,

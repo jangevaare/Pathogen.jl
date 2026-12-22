@@ -1,3 +1,8 @@
+function _stored_plan(fit::MCMC)
+  fit.plan === nothing && throw(ArgumentError("Pass a question or sampling plan to summarize this fit"))
+  return fit.plan
+end
+
 function _question_spec(fit::MCMC,plan::SamplingPlan,parameters=nothing)
   _check_plan(fit,plan)
   isempty(plan.questions) && throw(ArgumentError("Select at least one question"))
@@ -18,11 +23,11 @@ _question_spec(result::ParticleFit,request) =
   _question_spec(result.fit,request,first(result.draws).parameters)
 
 """
-    question_draws(fit, questions; burnin=1, thin=1)
+    question_draws(fit, [questions]; burnin=1, thin=1)
     question_draws(result::Union{TemperedMCMC,ParticleFit}, [questions])
 
 Return one row per question and saved state. Supply a question, a tuple
-or vector of questions, or a [`sampling_plan`](@ref). A tempered run
+or vector of questions, or a [`sampling_plan`](@ref). For a fit from `infer`, omitting the questions selects its saved plan. A tempered run
 defaults to the stored plan and reads only the cold chains. `chain` and
 `sweep` identify chain draws. `burnin` and `thin` select retained draws
 within each chain, including for a tempered run.
@@ -34,7 +39,7 @@ when working with weights. Missing values indicate an undefined answer
 in that draw, including zero-mass particles. Keep missing rows to
 estimate the probability that the question is defined.
 """
-function question_draws(fit::MCMC,request;burnin::Integer=1,thin::Integer=1)
+function question_draws(fit::MCMC,request=_stored_plan(fit);burnin::Integer=1,thin::Integer=1)
   questions,estimators = _question_spec(fit,request)
   chain,sweep,index = Int[],Int[],Int[]
   values = Union{Missing,Float64}[]
@@ -75,7 +80,7 @@ function question_draws(result::ParticleFit,request=result.plan)
 end
 
 """
-    posterior_estimates(fit, questions; burnin=1, thin=1)
+    posterior_estimates(fit, [questions]; burnin=1, thin=1)
     posterior_estimates(result::Union{TemperedMCMC,ParticleFit}, [questions])
 
 Average the answers to [`question_draws`](@ref) over states where each
@@ -90,7 +95,7 @@ These are weight diagnostics. Compare independent fits for Monte Carlo
 error. A flat chain trace can be a known probability, a fixed path or a
 warning that a chain is stuck. Inspect traces and agreement across chains.
 """
-function posterior_estimates(fit::MCMC,request;burnin::Integer=1,thin::Integer=1)
+function posterior_estimates(fit::MCMC,request=_stored_plan(fit);burnin::Integer=1,thin::Integer=1)
   questions,estimators = _question_spec(fit,request)
   n = length(questions)
   means = zeros(n)

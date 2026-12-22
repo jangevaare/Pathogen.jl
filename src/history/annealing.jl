@@ -355,9 +355,13 @@ This summary needs an exact group (`proposals=0`), even when the fit
 used sampled pairs during weighting.
 """
 function particle_estimate(f, result::ParticleFit; source_block=nothing)
-  source_block === nothing && return _particle_average([f(d) for d in result.draws], result)
+  weighted = zip(result.draws,result.logweights)
+  if source_block === nothing
+    return _particle_average([w == -Inf ? missing : f(d) for (d,w) in weighted],result)
+  end
   _check_source_block(source_block,result.fit)
-  answers = [_source_average(f,result.fit,d,source_block) for d in result.draws]
+  answers = [w == -Inf ? (missing,-Inf) : _source_average(f,result.fit,d,source_block)
+             for (d,w) in weighted]
   return _particle_average(first.(answers),result,last.(answers) .+ result.logweights)
 end
 

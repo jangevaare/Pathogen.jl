@@ -12,7 +12,13 @@ to include survival through a specified endpoint or infer hidden paths.
 struct MCMC{S,M<:AbstractILM,P,C}
   problem::P
   markov_chains::Vector{C}
+  plan::Union{Nothing,SamplingPlan}
 end
+
+# Workers receive the scientific inputs alone. The analysis plan and
+# pilot summaries stay with the result returned to the analyst.
+MCMC{S,M,P,C}(p::P, chains::Vector{C}) where {S,M,P,C} = MCMC{S,M,P,C}(p,chains,nothing)
+_empty_fit(fit::MCMC) = typeof(fit)(fit.problem,similar(fit.markov_chains,0))
 
 function _fit(::Type{S}, ::Type{M}, problem::P, ::Type{C}) where {S,M,P,C}
   return MCMC{S,M,P,C}(problem, C[])
@@ -23,11 +29,12 @@ function Base.getproperty(fit::MCMC, name::Symbol)
   name === :evidence && return fit.problem.evidence
   return getfield(fit, name)
 end
-Base.propertynames(::MCMC, private::Bool=false) = (:problem, :markov_chains, :model, :evidence)
+Base.propertynames(::MCMC, private::Bool=false) = (:problem, :markov_chains, :plan, :model, :evidence)
 
 function Base.getproperty(fit::MCMC{S}, name::Symbol) where S<:DiseaseStateSequence
   name === :problem && return getfield(fit, :problem)
   name === :markov_chains && return getfield(fit, :markov_chains)
+  name === :plan && return getfield(fit, :plan)
   p = fit.problem
   name === :model && return p.specification
   name === :evidence && return p.evidence
@@ -40,7 +47,7 @@ function Base.getproperty(fit::MCMC{S}, name::Symbol) where S<:DiseaseStateSeque
   return getfield(p.priors, name)
 end
 Base.propertynames(fit::MCMC{S}, private::Bool=false) where S<:DiseaseStateSequence =
-  (:problem, :markov_chains, :model, :evidence, :event_observations, :event_extents,
+  (:problem, :markov_chains, :plan, :model, :evidence, :event_observations, :event_extents,
    :population, :starting_states, :risk_functions, :transmission_network_prior,
    fieldnames(typeof(fit.problem.priors))...)
 
