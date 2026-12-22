@@ -90,7 +90,8 @@ end
 
 # Count joint patterns on overlapping stretches only. Marginal external
 # probabilities cannot tell us how often two children share a parent.
-function _pair_counts(trace, a, b)
+function _pair_counts(trace, a, b, track_parents)
+  common = track_parents ? Dict{_EpisodeKey,Int}() : nothing
   x = get(trace.runs, a, _ParentRun[])
   y = get(trace.runs, b, _ParentRun[])
   i = j = 1
@@ -101,17 +102,53 @@ function _pair_counts(trace, a, b)
     present += n
     forward += v.source == a ? n : 0
     reverse += u.source == b ? n : 0
-    if u.source == v.source
-      external += u.source == _outside ? n : 0
-      shared += u.source == _outside ? 0 : n
+    if n > 0 && u.source == v.source
+      if u.source == _outside
+        external += n
+      else
+        shared += n
+        track_parents && (common[u.source] = get(common,u.source,0) + n)
+      end
     end
     i += u.last <= v.last
     j += v.last <= u.last
   end
-  return (present=present, shared=shared, external=external, forward=forward, reverse=reverse)
+  return (present=present, shared=shared, external=external, forward=forward, reverse=reverse,
+          common=common)
 end
 
-function _pair_screen(traces, candidates, threshold, direction)
+# Both chains may agree that two recipients share a local parent, yet
+# disagree about who that parent is. Keep the strongest opposing gaps
+# for two distinct parents in the same comparison. Include split and
+# external assignments in the denominator whenever both episodes exist.
+function _shared_conflict!(table, counts, a, b, threshold)
+  best, row = 0.0, nothing
+  for j in 2:length(counts), i in 1:(j-1)
+    x, y = counts[i], counts[j]
+    min(x.present,y.present) >= threshold || continue
+    isempty(x.common) && continue
+    isempty(y.common) && continue
+    up = down = 0.
+    first_parent = second_parent = _outside
+    for key in union(keys(x.common),keys(y.common))
+      change = get(x.common,key,0)/x.present - get(y.common,key,0)/y.present
+      if change > up || (change == up && key < first_parent)
+        up, first_parent = change, key
+      elseif -change > down || (-change == down && key < second_parent)
+        down, second_parent = -change, key
+      end
+    end
+    if min(up,down) > best
+      best = min(up,down)
+      row = (a..., b..., i, j, x.present, y.present,
+             first_parent..., second_parent..., up, down, best)
+    end
+  end
+  row === nothing || push!(table,row)
+end
+
+function _pair_screen(traces, candidates, threshold, shared_parents=nothing)
+  direction = shared_parents !== nothing
   pairs = if direction
     DataFrame(person1=Int[], episode1=Int[], person2=Int[], episode2=Int[],
               forward_chain=Int[], reverse_chain=Int[], forward_n=Int[], reverse_n=Int[],
@@ -123,7 +160,8 @@ function _pair_screen(traces, candidates, threshold, direction)
   end
   for i in 1:length(candidates), j in 1:(i-1)
     a, b = minmax(candidates[i], candidates[j])
-    counts = [_pair_counts(t, a, b) for t in traces]
+    counts = [_pair_counts(t, a, b, direction) for t in traces]
+    direction && _shared_conflict!(shared_parents,counts,a,b,threshold)
     best, row = 0.0, nothing
     for (c,x) in enumerate(counts), (d,y) in enumerate(counts)
       min(x.present,y.present) >= threshold || continue
@@ -199,10 +237,16 @@ function _link_tables(traces, max_cases, min_present)
     ismissing(tv) || push!(origins, (-tv, child))
   end
   candidates(x) = last.(sort!(x)[1:min(max_cases,length(x))])
-  pairs = _pair_screen(traces, candidates(shortlist), min_present, false)
-  directions = _pair_screen(traces, candidates(origins), min_present, true)
+  pairs = _pair_screen(traces, candidates(shortlist), min_present)
+  shared = DataFrame(person1=Int[], episode1=Int[], person2=Int[], episode2=Int[],
+                     chain1=Int[], chain2=Int[], n1=Int[], n2=Int[],
+                     source1=Int[], source_episode1=Int[], source2=Int[], source_episode2=Int[],
+                     gap1=Float64[], gap2=Float64[], contrast=Float64[])
+  directions = _pair_screen(traces, candidates(origins), min_present, shared)
+  sort!(shared, :contrast; rev=true)
   return (trace=trace, chains=chains, introductions=introductions, overlap=overlap,
-          episodes=episodes, parents=parents, conflicts=conflicts, pairs=pairs, directions=directions)
+          episodes=episodes, parents=parents, conflicts=conflicts, pairs=pairs,
+          directions=directions, shared_parents=shared)
 end
 
 """
@@ -236,6 +280,10 @@ A child or source is indexed by person and acquisition number. Source
 * `directions` instead ranks episodes by `source_gap` and checks opposing
   transmission directions on up to `max_cases` of them. Forward means
   person 1 infected person 2, reverse means person 2 infected person 1.
+* `shared_parents` uses that same shortlist. Chain 1 gives more weight to
+  both recipients sharing source 1. Chain 2 gives more to both sharing
+  source 2. Each gap conditions on both recipients acquiring infection.
+  The contrast is the smaller gap. Both alternatives are local episodes.
 
 These are descriptive checks. Short chains, rare episodes and many possible
 parents can give large differences by chance. Chains stuck in the same

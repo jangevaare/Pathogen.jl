@@ -27,6 +27,7 @@ and routes between them.
 | How does the observation process affect the estimate? | [Severity, reporting delays and coverage](docs/examples/progression/progression.ipynb) |
 | Who infected whom? | [Compare sources](docs/examples/attribution/attribution.ipynb) and [reconstruct a network](docs/examples/sir/sir.ipynb) |
 | What can dated sequences tell us? | [A phylodynamic fit](docs/examples/phylo/phylo.ipynb) |
+| Why do the chains disagree about a cluster? | [Compare sources](docs/src/transmission-pilots.md), [exchange whole histories](docs/src/tempering.md) or [weigh alternative routes](docs/src/annealing.md) |
 | How do I use individual records? | [Hagelloch measles](docs/examples/hagelloch/hagelloch.ipynb) and [greenhouse inspections](docs/examples/tomato/tomato.ipynb) |
 | Is transmission slowing? | [Estimate reproduction through an outbreak](docs/src/reproduction.md) |
 

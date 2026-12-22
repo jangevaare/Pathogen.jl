@@ -223,3 +223,92 @@ end
   updated = Pathogen._particle_tables(group,fit,copies)
   @test (updated .=== nothing) == [true,false,true,false]
 end
+
+@testset "Two chains agree on a cluster and disagree on its common parent" begin
+  fit, d, _ = source_block_fixture(outside=false,sites=64)
+  rng = StableRNG(6138)
+  for i in 1:2
+    links = [Transmission(t.child,EpisodeID(i,0)) for t in d.sources]
+    start!(rng,fit; history=d.history,sources=links)
+  end
+  report = transmission_diagnostics(fit;burnin=0)
+  @test isempty(report.pairs) && isempty(report.directions)
+  @test report.overlap.shared_mass == [1.]
+  shared = report.shared_parents
+  @test shared.person1 == [3] && shared.person2 == [4]
+  @test shared.chain1 == [1] && shared.chain2 == [2]
+  @test shared.source1 == [1] && shared.source2 == [2]
+  @test shared.source_episode1 == [0] && shared.source_episode2 == [0]
+  @test shared.n1 == [1] && shared.n2 == [1]
+  @test shared.contrast == [1.]
+  @test isempty(transmission_diagnostics(fit;burnin=0,max_cases=1).shared_parents)
+  @test isempty(transmission_diagnostics(fit;burnin=0,min_present=2).shared_parents)
+  # Fix the pilot schedule at each starting explanation while it records
+  # the discrepancy. Only a subsequent joint step can change both links.
+  base = sampling_plan(fit,(ResampleSources(3;episode=2),))
+  trial(n) = tune_transmission(rng,fit,base; warmup=0,sweeps=3,max_sources=0,max_assignments=n)
+  pilot = trial(4)
+  @test pilot.diagnostics.shared_parents.contrast == [1.]
+  @test pilot.plan.moves == (base.moves...,ResampleSources((3,4);max_assignments=4))
+  @test trial(0).plan.moves == base.moves
+  @test trial(3).plan.moves == base.moves
+  @test_throws ArgumentError trial(-1)
+  @test all(mc -> length(mc.draws) == 1, fit.markov_chains)
+  iterate!(rng,fit,5,pilot.plan)
+  stats = move_diagnostics(fit)
+  name = Pathogen._move_name(last(pilot.plan.moves))
+  grouped = [endswith(label,name) for label in stats.move]
+  @test stats.attempts[grouped] == [5,5] && all(iszero,stats.infeasible[grouped])
+  @test all(mc -> all(x -> x.score ≈ replay(fit,x), mc.draws),fit.markov_chains)
+end
+
+@testset "Compare individual shared parents conditional on both episodes" begin
+  # Three of five histories in the first chain contain both episodes.
+  # The third such history is split across the two parents. In the
+  # second chain one history has two outside sources.
+  fit,d,_ = source_block_fixture(outside=true)
+  starts = [Pathogen._TransmissionTrace() for i in 1:2]
+  for (c, assignments) in enumerate((((1,1),(1,1),(2,1),(1,-1),(-1,1)),
+                                     ((2,2),(2,2),(2,2),(0,0))))
+    for (j,s) in enumerate(assignments)
+      links = [Transmission(EpisodeID(i,i+10j),r==0 ? nothing : EpisodeID(r,0))
+               for (i,r) in zip((3,4),s) if r>=0]
+      h = d.history
+      events = [Event(i+10j,i,:infection,t) for (i,r,t) in zip((3,4),s,(1.5,2.5)) if r>=0]
+      path = History(h.graph,h.initial,h.window,events)
+      Pathogen._record_links!(starts[c],j,(history=path,sources=links))
+    end
+  end
+  shared = Pathogen._link_tables(starts,2,3).shared_parents
+  @test shared.n1 == [3] && shared.n2 == [4]
+  @test shared.gap1 ≈ [2/3] && shared.gap2 ≈ [3/4]
+  @test shared.contrast ≈ [2/3]
+  @test isempty(Pathogen._link_tables(starts,2,4).shared_parents)
+  # These illustrative runs include a second common source that has
+  # zero risk in this model. The pilot must decline the joint move.
+  row = shared[1,:]
+  @test !Pathogen._can_share(fit,d,ResampleSources((3,4)),row)
+end
+
+@testset "Match proposed common parents by acquisition number across histories" begin
+  fit,d,(a,b,c,parent,entry) = introduction_recurrence()
+  h = d.history
+  shifted = History(h.graph,h.initial,h.window,[Event(800-e.id,e.individual,e.transition,e.time) for e in h])
+  replace_id(k) = k === nothing || k.id == 0 ? k : EpisodeID(k.individual,800-k.id)
+  links = [Transmission(replace_id(t.child),replace_id(t.child in (b,c) ? parent : t.source))
+           for t in d.sources]
+  other = operator_draw(fit,shifted,links)
+  traces = [Pathogen._TransmissionTrace() for i in 1:2]
+  Pathogen._record_links!(traces[1],1,d)
+  Pathogen._record_links!(traces[2],1,other)
+  row = Pathogen._link_tables(traces,4,1).shared_parents[1,:]
+  @test (row.source1,row.source_episode1) == (2,0)
+  @test (row.source2,row.source_episode2) == (1,1)
+  @test (row.person1,row.episode1,row.person2,row.episode2) == (5,2,6,1)
+  for draw in (d,other)
+    @test Pathogen._can_share(fit,draw,ResampleSources((5,6);episodes=(2,1)),row)
+    # At the first acquisition of 5, person 1 was infectious in the entry
+    # episode. The later episode of person 1 cannot explain that event.
+    @test !Pathogen._can_share(fit,draw,ResampleSources((5,6)),row)
+  end
+end

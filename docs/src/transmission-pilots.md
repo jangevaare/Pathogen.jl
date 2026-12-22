@@ -103,10 +103,11 @@ each saved history use [source probabilities](genetics.md) instead.
 | --- | --- | --- |
 | A → B in one chain and B → A in another | A reversal that changes both dates and direction | Exact dates, long latent periods or children outside the pair can prevent the reversal. |
 | One local source for B and C versus two introductions | Change both sources together with `JointIntroductions()` | Low outside pressure, few shared infectious contacts or an unsupported sample ancestry can preclude one direction. |
+| Two cases share a parent in every chain, but the chains name different people | [Draw both parents together](genetics.md) when both explanations fit the dates and contact histories | The number of pairs grows as the product of the two candidate counts. |
 | One case has many plausible sources | Redraw its parent with `ResampleSources(i; episode=k)` | In a large group near peak prevalence, scoring all infectious contacts against the sequences can cost more than it saves. |
 | Clock rates rise as acquisition dates get later, or fall as they get later | Propose a common date shift and a change of clock together | One narrow date window can limit the entire group. Try a subset of people. |
 
-The pilot reserves the last three choices for PhyloILMs. In an ordinary TNILM,
+The pilot reserves the last four choices for PhyloILMs. In an ordinary TNILM,
 a full source draw already samples all parents given the dates and
 risks. A persistent disagreement can reflect **different infection
 histories**. Check dates, order and status. A conventional ILM has
@@ -130,13 +131,29 @@ trial.clock
 
 `pairs` compares the fraction sharing a local parent with the fraction
 both acquired outside. `directions` compares the two directions of a
-direct link. Each comparison uses draws containing **both** episodes.
+direct link. `shared_parents` compares two different common local
+sources. For example, one chain assigns both recipients to A more
+often and the other assigns both to B more often. Each comparison uses draws containing **both** episodes.
 The pilot looks for one fraction to rise and the other to fall between
 the same two chains. The smaller change is the **contrast**. It looks
 among up to 24 episodes per screen by default. The screens start from
 differences in outside probability and in the full source distribution,
 respectively. They can miss a conflict. The general two-source move
-also tries pairs outside the shortlist.
+also tries pairs outside the shortlist. The pilot adds it only when
+some pair in a final pilot history has both possibilities, after
+checking the network prior. For instance, a closed ward with no outside
+pressure has no need for a move that adds introductions.
+
+For competing local sources, the pilot checks the final history in
+each pilot chain. It adds a joint parent draw if both alternatives are
+eligible for both recipients in at least one of these histories and the
+number of possible assignments is at most `max_assignments` (default 16
+for the pilot). The update checks eligibility and the count again at
+each use. The tree can still rule out an assignment. With several
+competing sources the screen keeps the strongest contrast per pair.
+It can miss alternatives that occur only at other dates. Set
+`max_assignments=0` in `tune_transmission` to turn this selection off.
+[Compare this move with genetic tempering](tempering.md).
 
 A pilot can mistake noise for a pattern, especially with rare infections
 or many potential parents. Its default 0.25 threshold is a practical

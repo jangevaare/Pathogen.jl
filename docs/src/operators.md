@@ -36,6 +36,7 @@ is uncertain. A time move can update dates and durations between path moves.
 | `ClockShift(slope=0.1)` | Acquisition dates and a positive clock rate | Use with sequences when dates and clock move together. [Estimate a slope during warmup](transmission-pilots.md). |
 | `JointIntroductions()` | Two sources together | Try a common local source versus two external sources. Use with other parent updates. |
 | `ResampleSources()` | Parents in a joint fit | Redraws all parents for a TNILM. With sequences it draws one child's parent conditional on the other parents and the induced genealogy. Supply a person and episode to update that parent alone. |
+| `ResampleSources((i,j))` | A named group of parents | [Draw them together](genetics.md) when two cases could share different local sources. Keep ordinary moves in case the group is absent or exceeds `max_assignments`. |
 
 With only scheduled visits or no observation law,
 `EventTimeGibbs()` is a Gibbs step for an ILM or TNILM. It can use a TNILM

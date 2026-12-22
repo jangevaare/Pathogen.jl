@@ -110,6 +110,50 @@ function _targeted_links(tables, threshold, max_pairs, max_sources)
   return Tuple(extra)
 end
 
+# A disagreement about two common parents can come entirely from
+# different dates. Check that both alternatives are eligible for both
+# children together in at least one final pilot history. Do this before
+# evaluating any sequence likelihood for the proposed group.
+function _can_share(fit, draw, move, row)
+  h = draw.history
+  model = _draw_model(fit,h,draw.parameters)
+  choices = _source_choices(move,model,draw)
+  choices === nothing && return false
+  length(choices.options) == 2 || return false
+  for (i,k) in ((row.source1,row.source_episode1),(row.source2,row.source_episode2))
+    id = 0
+    if k > 0
+      e = _acquired_event(h,i,k)
+      e === nothing && return false
+      id = e.id
+    end
+    parent = EpisodeID(i,id)
+    all(logs -> any(option -> first(option) == parent,logs),choices.options) || return false
+  end
+  return true
+end
+
+function _shared_moves(fit, pilots, rows, threshold, max_pairs, max_assignments, notes)
+  max_assignments == 0 && return ()
+  steps = ResampleSources[]
+  skipped = 0
+  for row in eachrow(rows)
+    length(steps) < max_pairs && row.contrast >= threshold || break
+    people = (row.person1,row.person2)
+    episodes = (row.episode1,row.episode2)
+    move = ResampleSources(people; episodes=episodes, max_assignments=max_assignments)
+    if any(mc -> _can_share(fit, mc.current, move, row), pilots)
+      push!(steps,move)
+    else
+      skipped += 1
+    end
+  end
+  if skipped > 0
+    push!(notes,"Skipped $skipped joint redraws. No final pilot history allowed both parents within the assignment limit.")
+  end
+  return Tuple(steps)
+end
+
 # A one-pass analysis may allow tied latent dates or an unbounded
 # report lag. Keep its original transitions and still measure disagreement.
 function _pilot_problem(fit::MCMC, pilots)
@@ -133,20 +177,32 @@ function _transmission_plan(plan, steps, extras, notes)
                       plan.questions,plan.estimators,notes,true)
 end
 
-_allzero(x) = false
-_allzero(x::Real) = iszero(x)
-_allzero(x::AbstractArray{<:Real}) = all(iszero, x)
-
-function _possible_introductions(m)
-  _linked_possible(m) || return false
-  m.tnprior === nothing || !_allzero(m.tnprior.external) || return false
-  return any(edge.acquisition && !_allzero(rate.external)
-             for (edge,rate) in zip(m.graph.transitions,values(m.rates)))
+# A rate callback may return zero for every outside exposure. Check the
+# supported sources in the final pilot histories, including network priors.
+# Two acquisitions need both an outside origin and the same local episode.
+function _possible_introductions(fit, draw)
+  h, p = draw.history, draw.parameters
+  model = _draw_model(fit,h,p)
+  previous = Set{EpisodeID}()
+  found = Ref(false)
+  _each_source(model,h,p) do child, logs
+    any(pair -> first(pair) === nothing,logs) || return true
+    if any(pair -> first(pair) !== nothing && first(pair) in previous,logs)
+      found[] = true
+      return false
+    end
+    for (source,_) in logs
+      source === nothing || push!(previous,source)
+    end
+    return true
+  end
+  return found[]
 end
 
 """
     tune_transmission([rng,] fit, [plan]; warmup=64, sweeps=128, max_pairs=2,
-                      max_sources=2, max_cases=24, min_present=..., threshold=0.25,
+                      max_sources=2, max_cases=24, max_assignments=16,
+                      min_present=..., threshold=0.25,
                       clock=:auto, people=nothing, min_correlation=0.3)
 
 Start with a TNILM or PhyloILM `sampling_plan(fit)` or supply your own
@@ -157,14 +213,23 @@ chains, saved draws and their adaptation statistics stay untouched.
 
 Keep broad moves and try reversing transmissions for up to `max_pairs`
 pairs of people whose direction differs between chains. In a PhyloILM
-also try shared parents versus two introductions where structurally
-possible. Use [`transmission_diagnostics`](@ref) to select up to
+also try shared parents versus two introductions. The general pair
+move requires both alternatives for some pair in a final pilot history.
+Use [`transmission_diagnostics`](@ref) to select up to
 `max_pairs` fixed pairs for this move and `max_sources` individual
 parents. A TNILM can already draw all parents independently given dates
 and parameters. The pilot requires a contrast or source gap of at least
 `threshold` and at least `min_present` occurrences per compared chain
 (default 10% of sweeps, minimum two). These rules screen for disagreement.
 Use dispersed starts and check fresh chains.
+
+If two chains favour different shared local parents, add joint redraws
+for up to `max_pairs` recipient pairs. Choose pairs where both parents
+were eligible to infect both recipients in at least one final pilot
+history, within `max_assignments` possible combinations. This is a
+limit on computation. Use zero to disable these joint redraws. With
+variable dates or status the same checks on episode presence and table
+size still apply at each redraw.
 
 For a graph clock named `clock` with a nonnegative prior support or
 an absolute JC69 rate in a one-pass fit, try a
@@ -178,6 +243,7 @@ diagnostics and keeps the one-pass moves without adding graph proposals.
 function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampling_plan(fit);
                            warmup::Integer=64, sweeps::Integer=128, max_pairs::Integer=2,
                            max_sources::Integer=2, max_cases::Integer=24,
+                           max_assignments::Integer=16,
                            min_present::Integer=max(2,cld(sweeps,10)), threshold::Real=0.25,
                            clock=:auto, people=nothing, min_correlation::Real=0.3) where {S,M}
   M === ILM && throw(ArgumentError("A transmission pilot requires retained sources"))
@@ -186,7 +252,7 @@ function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=
   warmup >= 0 && sweeps >= 2 || throw(ArgumentError("Use nonnegative warmup and at least two sweeps"))
   0 <= threshold <= 1 && 0 <= min_correlation <= 1 ||
     throw(ArgumentError("Use thresholds between zero and one"))
-  min(max_cases,max_pairs,max_sources) >= 0 && 1 <= min_present <= sweeps ||
+  min(max_cases,max_pairs,max_sources,max_assignments) >= 0 && 1 <= min_present <= sweeps ||
     throw(ArgumentError("Check the screening limits and minimum number of draws"))
   model = _model_only(fit)
   pilots = _pilot_copy.(fit.markov_chains)
@@ -223,9 +289,14 @@ function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=
     extra = _direction_moves(tables.directions, problem.hidden, threshold, max_pairs)
     if M === PhyloILM
       targets = _targeted_links(tables, threshold, max_pairs, max_sources)
-      extra = (extra..., targets...)
-      if _possible_introductions(problem.model) && maximum(tables.trace.acquisitions) >= 2
-        extra = (JointIntroductions(), extra...)
+      groups = _shared_moves(fit, pilots, tables.shared_parents, threshold, max_pairs, max_assignments, notes)
+      extra = (extra..., targets..., groups...)
+      if maximum(tables.trace.acquisitions) >= 2
+        if any(mc -> _possible_introductions(fit,mc.current),pilots)
+          extra = (JointIntroductions(), extra...)
+        else
+          push!(notes,"No final pilot history supported both a shared parent and two outside sources for the same pair.")
+        end
       end
     else
       push!(notes,"With no sequences a full source draw already samples all parents given the history.")

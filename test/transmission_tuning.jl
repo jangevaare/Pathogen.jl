@@ -85,6 +85,16 @@ end
   @test transmission_diagnostics(fit).trace.sweep == [1,2,3,4,1,2,3,4]
 end
 
+@testset "A closed population cannot have two introductions" begin
+  fit = compact_clock_risk((p,pop,i) -> 0.)
+  rng = StableRNG(7350)
+  start!(rng, fit; attempts=10, progress=false)
+  @test !Pathogen._possible_introductions(fit,first(fit.markov_chains).current)
+  trial = tune_transmission(rng,fit; warmup=1, sweeps=2, clock=nothing)
+  @test !haskey(trial.plan.options,:extra_moves)
+  @test any(s -> occursin("No final pilot history",s), trial.plan.notes)
+end
+
 @testset "Preserve one-pass pilots with tied reports" begin
   pop = Population(DataFrame(id=1:2))
   unit(p,pop,i) = 1.

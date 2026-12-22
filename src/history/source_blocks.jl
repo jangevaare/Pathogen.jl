@@ -39,15 +39,14 @@ function _assign_row!(links, positions, options, row)
   return value
 end
 
-function _source_table(move::ResampleSources, model, draw, cache=nothing)
+function _source_choices(move::ResampleSources, model, draw)
   h, p = draw.history, draw.parameters
   selected = _source_block_indices(move,h)
   selected === nothing && return nothing
   positions, options = Int[], Vector{_SourceLog}[]
-  links = copy(draw.sources)
+  links = draw.sources
   rows = 1
-  ok = _each_source(model,h,p) do child, logs
-    !isempty(selected) && !(child.id in selected) && return true
+  ok = _each_source(model,h,p; ids=isempty(selected) ? nothing : selected) do child, logs
     length(logs) == 1 && return true
     rows <= div(move.max_assignments, length(logs)) || return false
     rows *= length(logs)
@@ -56,6 +55,14 @@ function _source_table(move::ResampleSources, model, draw, cache=nothing)
     return true
   end
   ok && rows > 1 || return nothing
+  return (positions=positions, options=options, rows=rows)
+end
+
+function _source_table(move::ResampleSources, model, draw, cache=nothing)
+  choices = _source_choices(move,model,draw)
+  choices === nothing && return nothing
+  positions, options, rows = choices.positions, choices.options, choices.rows
+  h, p, links = draw.history, draw.parameters, copy(draw.sources)
   # During MCMC preserve the accepted cache until we select a new state.
   # A standalone calculation can reuse the last valid tree instead.
   genetic = model isa EpidemicModel{PhyloILM}

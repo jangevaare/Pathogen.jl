@@ -64,7 +64,31 @@ iterate!(ordinary, 200)
 compare_sources(ordinary)
 ```
 
-Next, give each of the four starting points its own group of four
+Both starting explanations have zero introductions during follow-up.
+To see where the disagreement lies, ask the
+[transmission pilot](transmission-pilots.md) to look for two cases
+who share different parents in different chains.
+
+```@example hot
+joint = deepcopy(ex.fit)
+pilot = tune_transmission(StableRNG(861), joint; warmup=16, sweeps=32)
+pilot.diagnostics.shared_parents
+```
+
+For this pair, only four combinations need checking. The pilot can
+include a joint parent draw. Check its plan and run it from the same
+four starting points.
+
+```@example hot
+pilot.plan
+```
+
+```@example hot
+iterate!(joint, 200, pilot.plan)
+compare_sources(joint)
+```
+
+For a separate comparison, give each of the four starting points a group of four
 replicas. A **replica** has a complete state and an independent random
 stream. Here we try exchanges every second sweep. The initial state
 is row one. Skip it when reading the saved draws.
