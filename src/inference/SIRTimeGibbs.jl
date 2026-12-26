@@ -27,6 +27,11 @@ no network prior and only hard [`EventWindow`](@ref) constraints.
 Both fixed follow-up and first-jump conditioning are supported. This
 schedule uses a dense scratch table. Include a path move if counts
 are unknown and a parameter move if any parameters are uncertain.
+
+See [One uncertain date](@ref) for earlier conditional date updates,
+including the first infection in
+[O’Neill and Roberts (1999)](https://doi.org/10.1111/1467-985X.00125).
+The linked shifts and reversals are separate steps in this sweep.
 """
 struct SIRTimeGibbs
   link_rate::Float64

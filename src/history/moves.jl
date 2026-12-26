@@ -78,9 +78,13 @@ end
     ResampleSources((i,j); episodes=(1,1), proposals=k)
     ResampleSources(:all; max_assignments=64)
 
-Draw all parents in a TNILM. With sequence evidence select one child
-uniformly, score all its possible parents and draw from their conditional
-distribution holding the other links fixed.
+Draw all parents in a TNILM. Without a network prior, each source's
+probability is its share of the total hazard at acquisition, including
+external pressure. See
+[Kenah, Lipsitch and Robins (2008)](https://doi.org/10.1016/j.mbs.2008.02.007).
+With sequence evidence, select one child uniformly, score all its
+possible parents and draw from their conditional distribution holding
+the other links fixed.
 
 Specify a person and acquisition number to redraw that parent alone.
 When many parents are possible, set `proposals=k` to compare the current
@@ -106,6 +110,11 @@ chance to try a shared local source or to propose the two parents
 independently as above. When there is no common local source only
 the independent proposal applies. The weights account for both ways
 of proposing a pair. Without sequences, draw both parents directly.
+
+The sampled updates use iterated sampling–importance–resampling.
+[Cardoso et al. (2022)](https://arxiv.org/abs/2207.06364) explain why
+resampling from the weighted candidates, including the current choice,
+is a Gibbs update. See the [calculation for two recipients](@ref "Why can we sample just a few pairs?").
 
 A missing acquisition or exceeding the limit on an exact group
 leaves the state unchanged. Keep regular updates for the rest of
@@ -176,6 +185,11 @@ both proposal densities and the change in every person's risk. This can
 change the number of events, including to or from zero. A forward draw
 cannot move a path with exact date constraints. Use [`ConditionalPath`](@ref)
 for those people.
+
+[Fintzi et al. (2017)](https://doi.org/10.1080/10618600.2017.1328365)
+used prevalence observations to propose individual paths. Here the
+forward simulation uses the epidemic rates and the acceptance step
+accounts for the observations.
 
 In a PhyloILM, use `source_block=ResampleSources((i,j))` to integrate
 selected parents during this update. See [`ConditionalPath`](@ref).

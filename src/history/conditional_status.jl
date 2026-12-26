@@ -322,6 +322,10 @@ present at entry contributes to the state probabilities. Only a subsequent
 acquisition counts toward `ever`. Observations throughout follow-up inform
 all three probabilities.
 
+This conditional expectation is an example of the estimation strategy
+described by [Gelfand and Smith (1990)](https://doi.org/10.1080/01621459.1990.10476213).
+See [Average over an uncertain answer](@ref) for epidemic examples.
+
 Supports fixed follow-up graph ILM and TNILM fits with visit observations or
 no observation law. For TNILM the calculation averages over all source links.
 The selected path must have unrestricted event counts and dates. Genetic

@@ -8,6 +8,12 @@ the hidden roster, or supply a fixed hidden index. The continuous-time draw
 can change the number of jumps. Other evidence, including delayed reports
 and sequence data, can require a Metropolis correction.
 
+The proposal uses the virtual jumps of
+[Rao and Teh (2013)](https://www.jmlr.org/papers/v14/rao13a.html).
+It adds possible jump times to the current path, filters forward over
+the resulting times and samples states backward. See
+[Conditional trajectory updates](@ref) for a worked example.
+
 In a PhyloILM, use `source_block=ResampleSources((i,j))` to sum over
 the possible parents of those acquisitions during the correction. Use
 `ResampleSources(:all; max_assignments=64)` for all links in a small

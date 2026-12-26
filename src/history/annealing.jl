@@ -252,6 +252,12 @@ Keep the final weighted sample. Use the fixed schedule from a
 [`sampling_plan`](@ref) for `sweeps` transitions per particle at each
 power, including both endpoints. Set `sweeps=0` to omit these transitions.
 
+For the general sampler see
+[Del Moral, Doucet and Jasra (2006)](https://doi.org/10.1111/j.1467-9868.2006.00553.x).
+The automatic power choice uses the conditional effective sample size of
+[Zhou, Johansen and Aston (2016)](https://doi.org/10.1080/10618600.2015.1060885)
+divided by the particle count. See [How the weights are calculated](@ref).
+
 A fit need not be started. For a graph with fixed people, provide their
 paths in `history`. For legacy graph conditioning include all event marks.
 If omitted these inputs come from the first chain. Estimated parameters

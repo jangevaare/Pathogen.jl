@@ -622,6 +622,11 @@ squared error times elapsed seconds, including estimation. Errors use
 probability or count units, the follow-up length for dates, and prior
 standard deviations for parameters where available.
 
+For a related search over parameter blocks in NIMBLE, see
+[Turek et al. (2017)](https://doi.org/10.1214/16-BA1008).
+Pathogen compares complete schedules for specified questions. See
+[Let the computer try several strategies](@ref).
+
 The pilot compares sampled and conditional estimators on the same draws.
 It can choose a different method per question. For random path updates,
 pass `path_attempts=6` or compare counts with `path_attempts=(1,6)`.

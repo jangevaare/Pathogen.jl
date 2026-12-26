@@ -67,6 +67,12 @@ is the desired posterior. At zero, the epidemic, observations, parents,
 prior and all hard support checks still apply, including the requirement
 that the sequence likelihood be positive.
 
+Every `swap_every` sweeps, propose exchanges of complete states between
+neighbouring replicas. The Metropolis ratio in
+[Geyer (1991, equation 7)](https://www2.stat.duke.edu/~scs/Courses/Stat376/Papers/TemperAnneal/Geyer.1991.pdf#page=4)
+depends here only on the two powers and sequence log likelihoods.
+See the [exchange calculation](@ref "Why does the cold chain still target the posterior?").
+
 Supply a [`sampling_plan`](@ref), optionally from a private pilot. Its
 proposal settings stay fixed. A plan from [`recommend`](@ref) with a
 tempering pilot supplies the powers and exchange interval unless you

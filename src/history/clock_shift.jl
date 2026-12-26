@@ -16,6 +16,12 @@ the forward and reverse displacement densities, clock Jacobian and the
 complete joint score. A proposal needs a reversible date shift and a
 supported joint state.
 
+For a related time and rate proposal, see the
+[RevBayes up-down move](https://revbayes.github.io/documentation/mvUpDownScale.html).
+That move rescales two sets of variables reciprocally. Here dates shift
+by a common amount and the clock changes on the log scale. See
+[Travel together or exchange places](@ref).
+
 In a graph fit the clock is a named parameter with a prior, used by a
 substitution callback such as `p -> JC69(p.clock)`. In a one-pass fit with
 finite report windows and distinct dates, use `:clock` with an absolute

@@ -40,6 +40,10 @@ during follow-up and belong to hidden people. Invalid paths, links, or
 observations reject the proposal. A swap that cannot restore the original
 dates in floating-point arithmetic also fails.
 
+The related swap in BadTrIP selects the parent's first recipient
+([De Maio et al., 2018, proposal 4](https://doi.org/10.1371/journal.pcbi.1006117)).
+Here a later recipient can also become the parent.
+
 Set `pair=(i,j)` to focus on a question about two specific people.
 Select one follow-up acquisition uniformly for each person. If either
 is absent or the two selected episodes are not directly linked, leave
@@ -102,6 +106,10 @@ displacement as in [`LinkedShift`](@ref). A width of `Inf` uses the
 whole truncated interval. All translated events must belong to hidden
 people. The correction includes the candidate parent counts, both
 displacement interval lengths, and the complete target density.
+
+[Montazeri et al. (2020, move 1)](https://doi.org/10.1515/sagmb-2019-0026)
+describe pruning and regrafting a transmission subtree at fixed dates.
+Use `width=0` to keep dates fixed here.
 """
 struct SubtreeMove
   width::Float64
