@@ -466,7 +466,6 @@
       const changed=k>1&&!rejected
       const frame=changed?after:before, rows=frame.episodes, old=before.episodes
       const linked=family!=="ILM", genetic=family==="PhyloILM"
-      const compare=k===2||k===3&&!invalid
       set(root,"family",family+" · "+(genetic?"Dates, links and samples":linked?"Retained links":"Target sums over sources"))
       set(root,"number",invalid?"Counterexample":"Selected outcome")
       set(root,"command",call)
@@ -479,15 +478,18 @@
       }
       const changedRow=(a,list)=>!list.some(b=>a.person===b.person&&a.start===b.start&&a.stop===b.stop&&a.parent===b.parent)
       const stop=r=>r.stop==null?12:r.stop
-      for(const r of old) if(changedRow(r,after.episodes)){
-        const x=X(r.start), end=X(stop(r)), y=Y(r.person)
-        if(compare) ink+=line(x,y+10,end,y+10,"axis",3.4,'stroke-dasharray="5 4"')
-        if(focus) ink+=rect(x-8,y-13,end-x+16,26,"warm",'rx="8"')
-      }
-      if(focus&&["forward","conditional"].includes(key)) ink+=rect(X(0),Y(4)-12,X(12)-X(0),24,"wash",'rx="5"')
+      const previous=old.filter(r=>changedRow(r,after.episodes))
+      const marked=focus ? previous : changed ? rows.filter(r=>changedRow(r,old)) : []
+      // An outline remains visible in greyscale, even for a subpixel duration.
+      const outline=(x,end,y)=>rect(x-8,y-12,end-x+16,24,"panel",
+        `rx="6" stroke="var(--${focus?"rust":"teal"})" stroke-width="1.6" fill-opacity="0"`)
+      if(changed) for(const r of previous)
+        ink+=line(X(r.start),Y(r.person)+18,X(stop(r)),Y(r.person)+18,"axis",3.4,'stroke-dasharray="5 4"')
+      if(focus&&["forward","conditional"].includes(key)) ink+=outline(X(0),X(12),Y(4))
       for(const r of rows) {
         const x=X(r.start), y=Y(r.person), end=X(stop(r))
-        const fresh=compare&&changedRow(r,old)
+        if(marked.includes(r)) ink+=outline(x,end,y)
+        const fresh=changed&&marked.includes(r)
         ink+=line(x,y,end,y,fresh?"teal":"blue",8,fresh?'class="pg-appear"':"")+
           dot(x,y,5,fresh?"teal":"blue")
         if(r.stop!=null) ink+=line(end,y-7,end,y+7,"ink",2.2)
@@ -502,7 +504,7 @@
         const from=Y(parent.person), dir=y>from?1:-1
         const valid=parent.start<r.start&&stop(parent)>=r.start
         const colour=valid?"ink":"rust"
-        const fresh=compare&&changedRow(r,old)
+        const fresh=changed&&marked.includes(r)
         // Offset overlapping generations slightly toward empty space.
         const mid=(from+y)/2, shift=Math.abs(from-y)>60?12:0
         ink+=`<path d="M ${x} ${from} Q ${x+shift} ${mid}, ${x} ${y-dir*9}" stroke="var(--panel)" stroke-width="4.8" fill="none"/>`
@@ -521,7 +523,9 @@
       set(root,"key",legend([["━","blue","Infectious"],["┅","axis","Susceptible"],["⊖","purple","Negative test"],
         ...(linked?[["↓","ink","Parent to child"],["◇","rust","Outside"]]:[]),
         ...(genetic?[["□","ink","Sample"]]:[]),
-        ...(compare?[["━","teal","Changed"],["┅","axis","Previous episode below"]]:[])]))
+        ...(focus?[["▭","rust","Selected"]]:[]),
+        ...(changed?[["▭","teal","Changed episode"]]:[]),
+        ...(changed&&previous.length?[["┅","axis","Previous episode below"]]:[])]))
       const heading=["Starting state","Select parts to change",invalid?"Check the proposed link":"Score the proposed state",rejected?"Original state restored":"New state retained"][k]
       stage(root,k,4,heading,k===0?"An <code>EpidemicState</code> holds one possible history, any retained links and its parameters. Here A has two episodes. B acquires infection on day 2 and C on day 3.25. D’s negative tests are fixed evidence used to score the state.":captions[k-1])
       const score=frame.score
@@ -531,7 +535,8 @@
         ["Log target",score.total==null?"−∞":show(score.total),score.total==null?"Impossible link":"All score terms",score.total==null?"rust":"purple"]
       ]))
       const name=e=>names[e.person-1]+" "+(1+rows.filter(v=>v.person===e.person&&v.start<e.start).length)
-      set(root,"events",table(when,["Episode","Acquired","Recovered","Parent"],rows.map(r=>[name(r),show(r.start),r.stop==null?"After day 12":show(r.stop),linked?(r.parent?name(rows.find(v=>v.id===r.parent)):"Outside"):"Summed over"])))
+      const label=r=>marked.includes(r) ? name(r)+(focus?" (selected)":" (changed)") : name(r)
+      set(root,"events",table(when,["Episode","Acquired","Recovered","Parent"],rows.map(r=>[label(r),show(r.start),r.stop==null?"After day 12":show(r.stop),linked?(r.parent?name(rows.find(v=>v.id===r.parent)):"Outside"):"Summed over"])))
       const scores=["epidemic","observation","source","genetic","prior","total"]
       const labels=["Epidemic","Tests","Source","Sequences","Prior","Total"]
       const format=x=>x==null?"−∞":show(x,3)

@@ -1,16 +1,18 @@
 # Show the two observed samples on alternative histories for the same hosts.
 function episode_panel(draw, title)
     h = draw.history
-    colors = Dict(:well => "#E0E8F0", :latent => "#EFBD5B", :spreading => "#B64518")
+    # The bar grows thicker from well to latent to infectious, even in greyscale.
+    bars = Dict(:well => ("#E0E8F0", 0.04), :latent => ("#EFBD5B", 0.11),
+                :spreading => ("#B64518", 0.18))
     panel = plot(; title, xlims=(-0.1, 6.1), ylims=(0.5, 2.5), xticks=0:6,
                  yticks=(1:2, ["B", "A"]), ygrid=false, legend=false, framestyle=:axes)
     for person in 1:2
         y = 3 - person
         dates = [first(h.window); [e.time for e in events_for(h, person)]; last(h.window)]
         for (a, b) in zip(dates, dates[2:end])
-            state = state_at(h, person, a)
-            bar = Shape([a, b, b, a], y .+ [-0.15, -0.15, 0.15, 0.15])
-            plot!(panel, bar; fillcolor=colors[state], linealpha=0, label="")
+            color, halfheight = bars[state_at(h, person, a)]
+            bar = Shape([a, b, b, a], y .+ [-halfheight, -halfheight, halfheight, halfheight])
+            plot!(panel, bar; fillcolor=color, linecolor="#526477", linewidth=0.7, label="")
         end
     end
     entry = Dict(e.id => e.time for e in acquisitions(h))
