@@ -22,7 +22,9 @@
   route = TransmissionRoute((1,0),2,3,(2,2))
   cohort = ReproductionNumber(from=0.,to=1.,cutoff=5.)
   callback = InferenceQuestion("total events",d -> length(d.history))
-  questions = (EverInfected(1),InfectiousAt(1,0.),EpisodeCount(2),InfectionDate(2;episode=2),
+  # Person 1 was infectious at entry but never reacquired in this draw.
+  questions = (EverInfected(1;estimator=:draw),InfectiousAt(1,0.;estimator=:draw),
+               EpisodeCount(2),InfectionDate(2;episode=2),
                Before(2,3;episode=2),InfectedBy(2,3;episode=2,estimator=:draw),
                IntroductionCount(),route,cohort,callback)
   plan = sampling_plan(fit,questions...)
@@ -31,6 +33,11 @@
   @test rows.chain == repeat(1:3;inner=length(questions))
   @test all(iszero,rows.sweep)
   @test isequal(rows.value[rows.chain .== 1],[0.,1.,2.,4.,0.,1.,0.,1.,1.,5.])
+  # The default averages over person 1's paths given the other two paths.
+  # A four-state calculation tracks I and S before and after reacquisition.
+  averaged = question_draws(fit,EverInfected(1);burnin=0)
+  @test all(==(:conditional),averaged.estimator)
+  @test averaged.value[[1,3]] ≈ fill(0.9963878697332768,2)
   @test rows.value[9] == first(cohort_reproduction(h,links,[0.,1.];cutoff=5.).realized_R)
   @test isequal(rows.value[rows.index .== 8],[1.,missing,0.])
   @test posterior_estimates(fit,route;burnin=0).occurrence == [2/3]
