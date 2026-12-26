@@ -10,6 +10,13 @@
   marginal inference without sampling networks.
   Reconstruct sources on demand when individual contributions are available.
   Existing one-pass constructors still select TN-ILM or PhyloILM.
+- Inspect the same `EpidemicState` in a simulation or a posterior draw.
+  Use `replay(fit, draw.state)` for the score components and `logtarget`
+  to sum over selected possible sources. Rebuild a one-pass fit with
+  `MCMC(fit; tnprior=prior)` to change its assumptions.
+- Ask questions such as `EverInfected` and `InfectiousAt`, inspect the
+  plan from `recommend` and run it with `infer`. Use `posterior_estimates`
+  across chains, cold replicas and weighted particles.
 - Simulate and replay complete fixed windows with piecewise-constant rates,
   including empty paths and survival after the last jump. Supply totals,
   lazy pair functions, matrices, structural zeros or factorized rates.

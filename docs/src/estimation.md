@@ -366,9 +366,8 @@ analysis so you can continue it.
 For one serial chain, keep the [random number generator](computation.md)
 with the fit if you supply one. Pass it again as the first argument to
 `question_draws!`. Recreating it with the original seed would repeat the
-beginning of its stream. In the one-pass interface, a single serial
-chain uses Julia's default generator when you omit that argument.
-Unrelated random draws can then change the continuation.
+beginning of its stream. If you omit the generator, both one-pass
+and fixed-window chains continue their own stored streams.
 
 In a [fixed-history comparison](https://github.com/jangevaare/Pathogen.jl/pull/63)
 with 73 people, four chains and 2,048 sweeps each, we estimated two

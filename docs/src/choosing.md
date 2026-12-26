@@ -52,13 +52,15 @@ samples, including one from each of A’s episodes in that history.
 
 These schedules come from [calls to the Julia planner](../examples/plans/questions.jl)
 made when the manual is built. Change the question, then read the printed
-plan and try the Julia code. When all histories are known, the call to
-`start!` supplies them using `Plans.recorded()`. In other cases
-`GuidedStart` uses the available evidence to find possible paths.
+plan and try the Julia code. With all histories known, `infer` takes
+`history=Plans.recorded()` and keeps those paths fixed. Visits, pinned
+dates or sequence samples guide the search for starting histories.
+Without those records, the model can simulate paths forward.
 
-The function `sampling_plan` knows which evidence and rates you supplied. It
-cannot tell whether an outbreak was fast or slow from the disease graph
-alone. Use the following checks to decide which eligible plans to compare.
+`recommend` uses the declared rates and records. Inspect
+`plan.assessment.outbreak.observed` to see which evidence informed the
+plan. The disease graph alone cannot tell you how fast an outbreak
+spread. Use the following checks to decide which schedules to compare.
 
 ## Match the schedule to the study
 

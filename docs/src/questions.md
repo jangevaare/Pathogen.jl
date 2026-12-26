@@ -1,7 +1,9 @@
 # Epidemiological questions
 
-Use the same questions when planning a fit, inspecting traces, and reporting
+Use the same questions when planning a fit, inspecting traces and reporting
 posterior estimates. You can also ask new questions of saved histories.
+For example, suppose `fit` has draws for at least 17 people, provides
+rates by source and covers day 30.
 
 ```julia
 questions = [
@@ -16,7 +18,7 @@ questions = [
 
 plan = sampling_plan(fit, questions...)
 rows = question_draws(fit, plan)
-estimates = posterior_estimates(fit, questions)
+estimates = posterior_estimates(fit, plan)
 ```
 
 `EverInfected` refers to acquisition during follow-up. Someone infectious
@@ -25,6 +27,12 @@ reacquisitions, and `InfectionDate(i; episode=2)` identifies the second
 follow-up acquisition by chronological order. `Before(i, j)` tests strict
 ordering of the requested acquisitions, so a tie yields zero. `ClockRate`
 and `ParameterValue` read estimated parameters by name.
+
+Questions count acquisitions in time order within each history. In the
+[shared room example](histories.md#Record-a-particular-history), person 1
+acquires infection twice, at events 11 and 14. Use `InfectionDate(1; episode=2)`
+to ask about the second acquisition across draws. Use `EpisodeID(1, 14)`
+to identify that episode when inspecting links in this particular history.
 
 `InfectedBy(recipient, source)` conditions on a recipient acquisition.
 A source of `0` means outside the roster. `IntroductionCount` counts all

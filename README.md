@@ -60,15 +60,14 @@ using Pathogen, Random
 
 T = log(4.0)
 people = Population(DataFrame(id=[1]))
-model = EpidemicModel(ILM, DiseaseGraph(:SIS), people, [:S], (0, T),
-                      (acquire=0.5, recover=0.5))
 visit = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
-fit = MCMC(model, visit, [false])
-start!(MersenneTwister(601), fit, 4)
-plan = sampling_plan(fit, InferenceQuestion(:ever, 1),
-                     InferenceQuestion(:infectious, 1))
-iterate!(fit, 600, plan)
-posterior_estimates(fit, plan; burnin=101)
+model = ILM(people, :SIS, (acquire=0.5, recover=0.5);
+            initial=[:S], window=(0.0, T), observations=visit)
+records = HistoryObservations(model, [false])
+plan = recommend(records, EverInfected(1), InfectiousAt(1, T))
+display(plan)
+fit = infer(MersenneTwister(601), records, plan; chains=4, warmup=100, sweeps=500)
+posterior_estimates(fit)
 ```
 
 Given this negative test, the probability of **ever acquiring infection**

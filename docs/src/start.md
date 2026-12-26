@@ -7,11 +7,11 @@ first result.
 ## Set up Julia
 
 Use Julia 1.13 or later for the complete guide. During review the
-0.6 interface is on the [guide branch](https://github.com/jangevaare/Pathogen.jl/tree/epidemiology-guide-v0.6).
+0.6 interface described here is on the [review branch](https://github.com/jangevaare/Pathogen.jl/tree/consolidate-pathogen-v0.6).
 If you have Git, run these commands in a terminal.
 
 ```sh
-git clone --branch epidemiology-guide-v0.6 https://github.com/jangevaare/Pathogen.jl.git
+git clone --branch consolidate-pathogen-v0.6 https://github.com/jangevaare/Pathogen.jl.git
 cd Pathogen.jl
 ```
 
@@ -90,11 +90,10 @@ we can supply the total rate without assigning a transmission source.
 using Pathogen, Random
 T = log(4.0)
 people = Population(DataFrame(name=["A"]))
-graph = DiseaseGraph(:SIS)
-model = EpidemicModel(ILM, graph, people, [:S], (0.0, T),
-                      (acquire=0.5, recover=0.5))
 visit = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
-fit = MCMC(model, visit, [false])
+model = ILM(people, :SIS, (acquire=0.5, recover=0.5);
+            initial=[:S], window=(0.0, T), observations=visit)
+records = HistoryObservations(model, [false])
 nothing # hide
 ```
 
@@ -110,24 +109,22 @@ a different meaning, which we will check below.
 We start four separate sequences, or **chains**. A plan combines the moves
 used to generate histories with a way of estimating each quantity. It can
 average over one person's possible paths when the model allows it.
-`:ever` asks about acquisition at any point in follow-up. `:infectious`
-asks about the state at the end.
+`EverInfected(1)` asks about acquisition at any point in follow-up.
+`InfectiousAt(1, T)` asks about the state at the visit.
+
+```@example firstfit
+plan = recommend(records, EverInfected(1), InfectiousAt(1, T))
+```
+
+A **sweep** applies the updates in that plan. Use `infer` to run four
+chains for 100 warmup sweeps followed by 500 production sweeps each.
+It saves the starting state and the production draws. The default
+`burnin=1` skips the starting state.
 
 ```@example firstfit
 rng = MersenneTwister(314)
-start!(rng, fit, 4; initializer=GuidedStart())
-plan = sampling_plan(fit, InferenceQuestion(:ever, 1),
-                     InferenceQuestion(:infectious, 1))
-```
-
-A **sweep** applies the updates in that plan. Let the chains run for
-100 sweeps before keeping results from the next 500. The initial state
-is saved as row 1. For this run `burnin=101` skips that row and the first
-100 sweeps.
-
-```@example firstfit
-iterate!(fit, 600, plan)
-answers = posterior_estimates(fit, plan; burnin=101)
+fit = infer(rng, records, plan; chains=4, warmup=100, sweeps=500)
+answers = posterior_estimates(fit)
 @assert answers.estimate ≈ [5/17, 2/17]
 answers
 ```
@@ -140,7 +137,7 @@ changes needs investigation. Check that the chains actually explore both
 empty and nonempty histories.
 
 ```@example firstfit
-samples = history_draws(fit, 1; burnin=101)
+samples = history_draws(fit, 1)
 checks = DataFrame(chain=Int[], draws=Int[], ever=Int[], final=Int[], switches=Int[])
 for rows in groupby(samples, :chain)
     status = rows.acquired
@@ -160,6 +157,24 @@ If two chains always said yes and two always said no, the pooled answer
 would be 50% with **zero** switches in every chain. Here each chain
 should switch many times. This short check cannot tell us how well a
 more complex analysis will work.
+
+## Check one possible history
+
+Take the last draw of the first chain. Its `state` holds one possible
+history. Use `replay` to check the score against the model and records.
+
+```@example firstfit
+draw = first(fit.markov_chains).current
+score = replay(fit, draw.state)
+@assert score ≈ draw.score
+@assert logtarget(fit, draw.state) ≈ sum(score)
+(at_visit=state_at(draw.history, 1, T), observation=score.observation)
+```
+
+If the person was susceptible at the visit, the negative test contributes
+`log(0.9)`. If they were infectious, it contributes `log(0.2)`. Both
+histories can explain the observed result. The [sampler illustrations](sampling.md)
+show how a change in one person's history can affect other scores too.
 
 ## What if the visit was missed?
 
@@ -194,7 +209,7 @@ to check the fit afterwards.
 ```@example firstfit
 data_rng = MersenneTwister(618)
 simulation = simulate!(data_rng, Simulation(model))
-observed = observe(data_rng, simulation, visit)
+observed = observe(data_rng, simulation)
 new_fit = MCMC(observed)
 observed.data
 ```

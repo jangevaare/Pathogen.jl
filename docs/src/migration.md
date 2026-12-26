@@ -142,10 +142,17 @@ when the moves support those targets.
 | PR #69 call or convention | Consolidated call | Reason |
 | --- | --- | --- |
 | `sampling_plan(fit, (ResamplePath(), UpdateParameters()), q)` | `sampling_plan(fit, Schedule(ResamplePath(), UpdateParameters()), q)` | Reuse the schedule with different questions for the same fit. |
-| `iterate!(fit, n, Σ, 0.5; event_batches=10)` for one-pass TNILM | `iterate!(fit, n, Schedule(0.5; risk_covariance=Σ, event_batches=10))` | Package dates, parameters and sources into a complete sweep. The positional call still works. |
+| `iterate!(fit, n, Σ, 0.5; event_batches=10, adapt_until=b)` for one-pass TNILM | `s = Schedule(0.5; risk_covariance=Σ, event_batches=10)` then `iterate!(fit, n, s; adapt_until=b)` | Keep the same date batches and proposal adaptation through sweep `b`. The positional call still works. |
 | `InferenceQuestion(:source, i, j)` | `InfectedBy(i, j)` | Ask whether person `j` infected person `i`, given that the specified episode of `i` occurred. The symbolic form still works. |
 | Build a plan, start chains and run warmup and production separately | `plan = recommend(fit, q)` and `result = infer(rng, fit, plan; warmup=250, sweeps=1000)` | Inspect the model assessment and chosen schedule, then run the plan with fresh tuning. |
 | `posterior_estimates(fit, plan)` | `posterior_estimates(result)` for a result that keeps the plan | Reuse the saved questions for chain draws, cold tempering draws or weighted particles. You can also pass questions directly. |
+
+Check the adaptation cutoff when switching calls. The positional
+one-pass call with a date width adapts throughout the run by default.
+With a schedule or plan, `iterate!` defaults to `adapt_until=0`.
+Set `adapt_until` to the last warmup sweep, counted from initialization.
+An ordinary `infer` run does this for you unless a pilot has already
+fixed the proposals.
 
 Use `Schedule` with `path_attempts` to control how many random-person
 path updates are attempted per sweep. Include path updates when episode

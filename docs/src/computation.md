@@ -188,18 +188,13 @@ methods on the same data, keep the actual records alongside the seeds.
 - `simulate!`, `observe`, `start!` and `iterate!` accept an RNG as
   the first argument. The generator controls event times, reports,
   simulated sequences, proposals and accept or reject decisions.
-- For a history fit with several chains, `start!(rng,fit,4)` seeds
-  independent streams. `iterate!(fit,n)` continues those streams. An
-  extra generator passed to `iterate!` cannot reseed these chains.
-  For one serial chain you may also supply an explicit generator
-  to drive each call. Keep that generator for continuation.
-- The one-pass interface seeds separate initialization streams for
-  multiple chains. The first call to `iterate!` draws a seed per chain
-  in chain order. Later calls use a separate Mersenne Twister per chain.
-  A single serial one-pass chain uses the supplied RNG directly.
-  Omit it and the chain uses Julia's default RNG, which the fit does
-  not store. This also applies to `question_draws!`. For reproducible
-  continuation, keep and reuse an explicit generator.
+- For both one-pass and fixed-window fits, `start!(rng, fit, 4)` seeds
+  a private stream for each chain. Both `iterate!(fit, n, plan)` and
+  `question_draws!(fit, n, plan)` continue those streams.
+- For one serial chain, supplying an RNG to either call overrides the
+  chain's private stream. Keep that generator and pass it again for
+  continuation. Multiple chains and distributed runs always use the
+  streams stored with the chains.
 - For `distributed=true`, load Pathogen and any callbacks on the
   workers. Give each concurrent evaluation its own `LikelihoodWorkspace`.
   Include the memory used by each worker's copy of the population.

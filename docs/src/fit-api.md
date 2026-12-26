@@ -7,8 +7,10 @@ Use [the worked example](estimation.md) to build a schedule and [the guide to up
 Use `plan = recommend(model, questions...; data=records, ...)`, inspect
 `plan.schedule` and `plan.assessment`, and run
 `fit = infer(rng, model, plan; chains=4)`. Either call also accepts
-`HistoryObservations` or a configured `MCMC`. To fit with defaults in
-one call, give `infer` the input, questions and any model settings.
+`HistoryObservations` or a configured `MCMC`. To plan and fit in one
+call, use `infer(rng, model; data=records, questions=questions)`.
+When you supply a plan, it already holds the evidence, priors and
+questions. Make a new plan if any of them change before fitting.
 
 Recommendations use model declarations and recorded evidence. Private
 pilots are optional. Run independent production chains and check the
@@ -28,6 +30,8 @@ Use `start!(rng, fit, state)` to import a supported starting state.
 Use `iterate!` on the existing chain or fit to continue its tuning
 and sweep count. A plan supplied to `iterate!` must match the fit.
 For an ordinary fit from `infer`, use `iterate!(fit, n, fit.plan)`.
+Calling `infer` again on a started fit uses its current states to
+start fresh chains with new streams and tuning.
 
 ```@docs
 Pathogen.MCMC
@@ -44,7 +48,9 @@ change episode counts when occurrence is uncertain. For a schedule you
 supply, `sampling_plan(fit, schedule, questions...)` attaches questions
 and selects estimators. For a one-pass schedule, use `risk_covariance`
 or `substitution_covariance` to set initial proposal matrices. Pass
-`adapt_cov=0` when running to keep those matrices fixed. To run a
+`adapt_cov=0` when running to keep those matrices fixed. With a schedule
+or plan, `iterate!` defaults to no further adaptation. To adapt during
+warmup, set `adapt_until` to the last warmup sweep. To run a
 particular one-pass chain, call `iterate!(rng, chain, fit, n, schedule)`.
 `TemperedMCMC` and `annealed_smc` check that the moves support their
 intermediate sequence targets.
