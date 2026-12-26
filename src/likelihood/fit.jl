@@ -61,9 +61,15 @@ replay(fit::MCMC, d::HistoryDraw; kwargs...) = replay(fit, d.state; kwargs...)
 
 function _fit_support(fit, h)
   prob = fit.problem
+  h isa History || throw(ArgumentError("Supply a completed history for replay"))
   if prob isa _ReportedCases
     h.initial == fit.model.initial || return HistoryScore(-Inf, 0, 0, 0, 0)
-  elseif !_allowed_path(prob, h) || !_same_fixed_paths(fit, h)
+    return nothing
+  end
+  # Windows and jump limits index the history by the fit's roster.
+  individuals(h) == length(fit.model.initial) ||
+    throw(ArgumentError("History and model need the same roster"))
+  if !_allowed_path(prob, h) || !_same_fixed_paths(fit, h)
     return HistoryScore(0, 0, 0, -Inf, 0)
   end
   return nothing
@@ -74,7 +80,7 @@ function replay(fit::MCMC, s::EpidemicState; workspace=nothing, incremental::Boo
   unsupported = _fit_support(fit,h)
   unsupported === nothing || return unsupported
   return replay(_draw_model(fit, h), h, _fit_parameters(prob, s);
-                law=prob.law, data=prob.data, priors=prob.priors, sources=s.transmissions,
+                law=prob.law, data=prob.data, priors=prob.priors, sources=_state_links(s,h),
                 workspace=workspace, incremental=incremental)
 end
 
@@ -106,7 +112,7 @@ function logtarget(fit::MCMC, s::EpidemicState; integrate_sources=nothing,
   score = _score!(LikelihoodWorkspace(m),m,h,p,prob.law,prob.data,prob.priors)
   base = _marginal(score)
   isfinite(base) || return -Inf
-  return base + _parent_sum(m,h,p,s.transmissions,integrate_sources,max_assignments,target)
+  return base + _parent_sum(m,h,p,_state_links(s,h),integrate_sources,max_assignments,target)
 end
 logtarget(fit::MCMC, d::HistoryDraw; kwargs...) = logtarget(fit,d.state;kwargs...)
 

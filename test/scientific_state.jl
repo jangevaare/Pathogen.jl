@@ -105,3 +105,17 @@ end
   events[1] = Event(3,1,:removal,1.5)
   @test replay(m,path(g)) ≈ replay(m,path(other))
 end
+
+@testset "Replay checks the roster before indexing constrained paths" begin
+  m = TNILM(Population(DataFrame(id=1:2)), SI, (infection=SourceRates(1.,ones(2,2)),);
+            initial=[:I,:S],window=(0.,2.))
+  fit = MCMC(m; constraints=[EventWindow(2,:infection,1.)])
+  short = EpidemicState(History(m.graph,[:I],m.window); transmissions=Transmission[])
+  @test_throws ArgumentError replay(fit,short)
+  @test_throws ArgumentError logtarget(fit,short; integrate_sources=:all)
+  @test_throws ArgumentError replay(fit,Simulation(m).state)
+  # With the right roster a missing event really does have zero support.
+  missing_event = EpidemicState(History(m.graph,m.initial,m.window); transmissions=Transmission[])
+  @test logtarget(fit,missing_event) == -Inf
+  @test logtarget(fit,missing_event; integrate_sources=:all) == -Inf
+end

@@ -23,6 +23,9 @@
   @test trial(current,(dates[1],)) === nothing  # tied
   @test trial(current,dates) === nothing       # parent not infectious
   @test trial(current,parents) === nothing
+  for edit in change
+    @test trial(current,(change...,edit)) === nothing
+  end
   @test trial(current,(Pathogen.SetParameter(:fixed,3.),)) === nothing
   @test trial(current,(Pathogen.SetParameter(:flag,-NaN),)) === nothing
   integer, _ = trial(current,(Pathogen.SetParameter(:clock,1),))
@@ -36,7 +39,11 @@
   proposed, ratio = trial(current,change)
   @test proposed.score ≈ replay(fit,proposed.state)
   @test proposed.score.observation ≈ log(.1)
-  @test proposed.score.genetic != current.score.genetic
+  # Both histories split at time 2. The two sites give one match and
+  # one mismatch at a distance of (3.25 - 2) + (3.5 - 2) days.
+  sites(x) = log1p(3 * exp(-2.75*x)) + log(-expm1(-2.75*x)) - 2 * log(16.)
+  @test proposed.score.genetic ≈ sites(.3)
+  @test ratio ≈ log(.1/.8) + sites(.3) - sites(.25)
   @test ratio ≈ logtarget(fit,proposed.state) - logtarget(current.score)
   inverse = (Pathogen.Retime(9,1.),Pathogen.Retime(6,2.),Pathogen.Reattach(a,g),
              Pathogen.Reattach(b,a),Pathogen.SetParameter(:clock,.25))
@@ -62,6 +69,7 @@ end
   work = LikelihoodWorkspace(m)
   trial(d, changes) = Pathogen._joint_edit(work,fit.problem,d,changes)
   delete_a = Pathogen.ReplacePath(2,Event[])
+  @test trial(current,(delete_a,delete_a,Pathogen.Reattach(b,g))) === nothing
   @test trial(current,(delete_a,)) === nothing
   @test trial(current,(Pathogen.Retime(8,2.5),)) === nothing
   without, ratio = trial(current,(delete_a,Pathogen.Reattach(b,g)))

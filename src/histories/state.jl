@@ -21,11 +21,18 @@ EpidemicState(h::History; transmissions=nothing, parameters=NamedTuple()) =
 _stored_history(s::EpidemicState) = getfield(s, :history)
 _stored_links(s::EpidemicState) = getfield(s, :transmissions)
 
+# Reuse the history already sorted for replay when converting a person
+# network to episode links.
+_state_links(s::EpidemicState, h) = _stored_links(s)
+function _state_links(s::EpidemicState{<:Events}, h)
+  net = _stored_links(s)
+  return net === nothing ? nothing : _episode_links(h, net)
+end
+
 function Base.getproperty(s::EpidemicState{<:Events}, key::Symbol)
   key === :history && return History(_stored_history(s))
-  if key === :transmissions
-    net = _stored_links(s)
-    return net === nothing ? nothing : _episode_links(s.history, net)
+  if key === :transmissions && _stored_links(s) !== nothing
+    return _state_links(s, s.history)
   end
   return getfield(s, key)
 end

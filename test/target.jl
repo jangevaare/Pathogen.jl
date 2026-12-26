@@ -90,9 +90,20 @@ Random.rand(rng::OriginEndpointRNG) = rng.u
   d = HistoryDraw(h,NamedTuple(),links,replay(m,h;sources=links))
   @test isfinite(d.score.genetic)
   @test source_probabilities(m,h;sources=links)[EpisodeID(3,6)][EpisodeID(1,0)] == 0
-  for power in (0.,0.5,1.), u in (0.,prevfloat(1.))
-    p = Pathogen._with_target(fit.problem,GeneticTarget(power))
-    @test apply_move(OriginEndpointRNG(u),ResampleSources(3),p,d,LikelihoodWorkspace(m)) === d
+  child = EpisodeID(3,6)
+  impossible = EpidemicState(h; transmissions=[Transmission(child,EpisodeID(1,0))])
+  for power in (0.,0.5,1.)
+    target = GeneticTarget(power)
+    @test logtarget(fit,impossible; target=target) == -Inf
+    # Two unit hazards act until time 1. Only parent 2 is possible,
+    # leaving two independent samples even at sequence power zero.
+    expected = -2. - power * log(16.)
+    @test logtarget(fit,impossible; integrate_sources=[child],target=target) ≈ expected
+    @test logtarget(fit,EpidemicState(h); integrate_sources=:all,target=target) ≈ expected
+    p = Pathogen._with_target(fit.problem,target)
+    for u in (0.,prevfloat(1.))
+      @test apply_move(OriginEndpointRNG(u),ResampleSources(3),p,d,LikelihoodWorkspace(m)) === d
+    end
   end
   rates = Pathogen.TransmissionRates(zeros(3), [0. 0. 0.; 0. 0. 1.; 0. 0. 0.])
   @test generate(OriginEndpointRNG(0.),Transmission,rates,nothing,3) == EndogenousTransmission(3,2)
