@@ -21,7 +21,11 @@
   @test capabilities.conditional_path
   @test Pathogen.model_capabilities(fit;max_grid=1).fixed_boundaries_exceed_grid
   @test Pathogen.model_capabilities(MCMC(m;hidden=Int[])).episode_counts === :fixed
-  @test Pathogen.model_capabilities(MCMC(m;nmax=0)).episode_counts === :fixed
+  @test capabilities.potentially_movable_dates
+  capped = model_capabilities(MCMC(m;nmax=0))
+  @test capped.episode_counts === :fixed && !capped.potentially_movable_dates
+  absorbing = ILM(pop,SI,(infection=.5,);initial=initial,window=(0.,2.))
+  @test !model_capabilities(MCMC(absorbing;hidden=[1])).potentially_movable_dates
 
   profile = Pathogen.outbreak_profile(fit;household=:household)
   @test ismissing(profile.pilot) && isempty(fit.markov_chains)
@@ -169,6 +173,7 @@ end
   prof = Pathogen.outbreak_profile(fit)
   @test cap.conditioning === :legacy && cap.episode_counts === :fixed
   @test cap.exact_sir_dates && cap.linked_moves
+  @test cap.potentially_movable_dates
   @test cap.exact_sir_table_bytes == 4^2 * sizeof(Float64)
   @test !cap.conditional_path && !cap.recurrence
   @test prof.observed.fixed_followup_case_count == 2
@@ -179,4 +184,16 @@ end
   rec = Pathogen._planning_recommendation(fit,cap,prof,())
   @test rec.path_attempts === nothing
   @test rec.event_batches == 1
+
+  tied = EventObservations{SIR}([-Inf,2.,NaN,NaN],[NaN,2.,NaN,NaN])
+  pinned = MCMC(fit;event_observations=tied,event_extents=EventExtents{SIR}(0.,2.))
+  @test !model_capabilities(pinned).potentially_movable_dates
+
+  latent = RiskFunctions{SEI}(constant,constant,(p,pop,i,j) -> 1.,constant,constant)
+  fixed = RiskPriors{SEI}((UnivariateDistribution[] for _ in 1:5)...)
+  onset = EventObservations{SEI}([1.,NaN,NaN,NaN])
+  for first_state in (:E,:S)
+    sei = MCMC(onset,EventExtents{SEI}(1.,0.),pop,[first_state,:S,:S,:S],latent,fixed)
+    @test model_capabilities(sei).potentially_movable_dates == (first_state === :S)
+  end
 end

@@ -59,6 +59,7 @@ function model_capabilities(fit::MCMC{DiseaseGraph,M};max_grid::Integer=100000) 
   decomposed = !isempty(acquires) && _decomposed(m)
   recurrent = _can_reach_acquisition(g,(e.to for e in acquires),length(g.states))
   variable = fixed && _can_reach_acquisition(g,view(m.initial,p.hidden),p.nmax)
+  movable = p.nmax > 0 && any(i -> !isempty(g.outgoing[m.initial[i]]),p.hidden)
   full_grid = fixed && has_paths && _fixed_grid_exceeds(p,max_grid)
   rate_notes = String[]
   blocks = _direct_blocks(p,rate_notes)
@@ -67,7 +68,7 @@ function model_capabilities(fit::MCMC{DiseaseGraph,M};max_grid::Integer=100000) 
           transitions=length(g.transitions), branching_states=count(ks -> length(ks) > 1,values(g.outgoing)),
           recurrence=recurrent, hidden_people=length(p.hidden),
           episode_counts=variable ? :potentially_variable : :fixed,
-          potentially_movable_dates=has_paths && !isempty(g.transitions),
+          potentially_movable_dates=movable,
           decomposed_sources=decomposed, retained_sources=M !== ILM,
           network_prior=m.tnprior !== nothing, sequences=M === PhyloILM,
           source_integration=!decomposed ? :unavailable :
@@ -83,18 +84,31 @@ function model_capabilities(fit::MCMC{DiseaseGraph,M};max_grid::Integer=100000) 
           fixed_boundaries_exceed_grid=full_grid, pinned_hidden_dates=_hidden_pins(p))
 end
 
+# Check the same date intervals used at initialization. An exposure
+# before entry has no date to move, and the onset report can pin a
+# removal even when the declared removal delay has positive width.
+function _movable_course_date(dates,ext,initial,i)
+  if isfinite(dates.infection[i])
+    lower,upper = _onset_bounds(i,ext,dates)
+    lower < upper && return true
+    if initial[i] === State_S && ext.exposure !== nothing
+      a,b = _exposure_bounds(lower,ext)
+      a < b && return true
+    end
+  end
+  if dates.removal !== nothing && isfinite(dates.removal[i])
+    lower,upper = _removal_report_bounds(i,ext,dates)
+    lower < upper && return true
+  end
+  return false
+end
+
 function model_capabilities(fit::MCMC{S,M};max_grid::Integer=100000) where {S<:DiseaseStateSequence,M}
   max_grid > 0 || throw(ArgumentError("Use a positive max_grid"))
   ext = fit.event_extents
   bounds = (ext.infection,ext.exposure,ext.removal)
   dates = fit.event_observations
-  movable = false
-  for (observations,bound) in zip((dates.infection,dates.infection,dates.removal),bounds)
-    if observations !== nothing && bound !== nothing && bound[1] < bound[2] && any(isfinite,observations)
-      movable = true
-      break
-    end
-  end
+  movable = any(i -> _movable_course_date(dates,ext,fit.starting_states,i),eachindex(dates.infection))
   n = length(fit.starting_states)
   exact_sir = S === SIR && M === TNILM && fit.transmission_network_prior === nothing &&
               all(b -> b === nothing || 0 <= b[1] <= b[2] < Inf,bounds)
