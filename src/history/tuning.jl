@@ -646,6 +646,11 @@ occurrence error of zero. Dates or orders fixed by observation bounds and
 parameters with point priors can be identified as constants. If no
 comparison is conclusive, the first compatible choice is kept with a warning.
 
+A custom question can return `missing` on an unseen history. If it has
+an answer on every pilot draw, the pilot still marks its occurrence
+error as unknown. To compare schedules in that case, use related built-in
+questions and check the custom quantity on the production draws.
+
 A ranking compares estimated precision per second. Inspect `result.plan.notes`
 for disagreement with another candidate. A gap larger than three times
 the sum of the two estimated standard errors triggers a warning for the

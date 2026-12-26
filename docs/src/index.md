@@ -50,7 +50,8 @@ is a **posterior distribution** over histories and parameters. A sample
 from this distribution is called a **draw**. Different draws can give
 different explanations of the same outbreak. The
 [guide to estimates](estimation.md) shows how to turn these draws into
-answers and [the glossary](glossary.md) explains the terminology.
+answers. [Choose a posterior question](questions.md) to see which
+histories contribute to each answer.
 
 To understand a proposal, [step through a reversal](sampling.md), then
 [follow the change through the code](sampling.md#Follow-one-reversal-through-the-code).

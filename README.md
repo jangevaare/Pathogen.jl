@@ -18,6 +18,7 @@ and routes between them.
 
 [Get started](docs/src/start.md) ·
 [Choose an analysis](docs/src/decisions.md) ·
+[Ask a posterior question](docs/src/questions.md) ·
 [Run the examples](docs/src/examples.md) ·
 [Migrate to 0.6](docs/src/migration.md)
 
@@ -100,7 +101,10 @@ open `docs/build/atlas.html`. The manual includes
 
 ## Citation
 
-Justin Angevaare, Zeny Feng and Rob Deardon describe the original models in [Pathogen.jl: Infectious Disease Transmission Network Modeling with Julia](https://doi.org/10.18637/jss.v104.i04), in the Journal of Statistical Software.
+Justin Angevaare, Zeny Feng and Rob Deardon describe the
+[transmission network model](https://doi.org/10.1016/j.sste.2021.100410)
+and its [Julia implementation](https://doi.org/10.18637/jss.v104.i04)
+in separate papers. For the software, cite the latter.
 
     @article{pathogenjl,
       title   = {Pathogen.jl: Infectious Disease Transmission Network Modeling with Julia},

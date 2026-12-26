@@ -2,8 +2,22 @@
 
 Use the same questions when planning a fit, inspecting traces and reporting
 posterior estimates. You can also ask new questions of saved histories.
-For example, suppose `fit` has draws for at least 17 people, provides
-rates by source and covers day 30.
+Choose the unit first. A person can contribute several episodes, and
+one episode can lead to several transmissions.
+
+| What do you want to know? | Ask Pathogen |
+|:--|:--|
+| Did A acquire infection by day 5? Were they infectious **on** day 5? | `EverInfected(a; time=5)` and `InfectiousAt(a, 5)` |
+| How many infections did A acquire? When was the second? | `EpisodeCount(a)` and `InfectionDate(a; episode=2)` |
+| Did A acquire before B? Did A infect B? | `Before(a, b)` and `InfectedBy(b, a)` |
+| Did B acquire from outside? How many introductions were there in total? | `InfectedBy(b, 0)` and `IntroductionCount()` |
+| Could an untested person B have linked A to C? | `TransmissionRoute(a, b, c)` with B on the roster |
+| How many direct infections did each episode in a cohort cause on average? | `ReproductionNumber(from=10, to=20, cutoff=30)` |
+| How did transmission potential change over time? | [`estimate_Rt`](reproduction.md) with incidence and an assumed generation interval |
+| What are the contact rate and molecular clock rate? | `ParameterValue(:contact)` and `ClockRate(:clock)` when estimated under those names |
+
+Here `a`, `b` and `c` are roster indices. For example, suppose `fit`
+has draws for at least 17 people, provides rates by source and covers day 30.
 
 ```julia
 questions = [
@@ -236,16 +250,38 @@ Run the helper's checks from the repository root.
 GKSwstype=100 julia --project=docs docs/examples/plans/check_question_diagnostics.jl
 ```
 
-### Add a custom question
+### How many people did surveillance miss?
 
-Add a question by providing any deterministic calculation of one saved draw.
-Keep the draw read-only and return `missing` for an undefined answer.
+In the [four-person study](choosing.md#Ask-the-planner), A and D tested
+negative at every visit. B and C had no visits. How many of the two
+tested people acquired infection during follow-up? Count a person with
+two episodes only once. Compute the total **within each draw** to preserve
+dependence between people.
 
-```julia
-total_acquisitions = InferenceQuestion("total acquisitions", draw ->
-    count(_ -> true, acquisitions(draw.history)))
-posterior_estimates(fit, total_acquisitions)
+```@example missed
+using Pathogen, StableRNGs
+include("docs/examples/plans/questions.jl")
+study = Plans.fit(:network, :visits)
+fit = infer(StableRNG(543), study; chains=2, warmup=20, sweeps=80)
+no_positive = (1, 4)
+missed = InferenceQuestion("People missed", d ->
+    length(Set(e.individual for e in acquisitions(d.history)
+               if e.individual in no_positive)))
+rows = question_draws(fit, missed)
+@assert all(x -> x in 0:2, rows.value) # hide
+[(people=n, probability=count(==(n), rows.value) / nrow(rows)) for n in 0:2]
 ```
+
+Adding up individual infection probabilities gives the expected count.
+The rows also tell you how often neither, one or both acquired infection.
+This short run illustrates the calculation. For a particle fit, sum the
+weights for each count instead of counting rows.
+
+If you compare schedules with `tune_sampler`, a custom question with an
+answer on every pilot draw leaves the ranking inconclusive. The planner
+cannot tell whether the function could return `missing` on another history.
+Compare schedules on related built-in questions, then check precision for
+the count itself.
 
 See the [question constructors and their arguments](results-api.md#Questions-about-an-outbreak)
 for the full list, or [extend the model](extensions.md) to combine a custom question with your own surveillance rules.
