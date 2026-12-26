@@ -278,7 +278,15 @@ end
   manual_sweep = Schedule(.1;risk_covariance=offered,event_batches=2)
   offered[1] = 0.
   @test first(sampling_plan(fit,manual_sweep).moves)[1] == .02
-  @test_throws ArgumentError Schedule(0.1;risk_covariance=offered)
+  # Only the fit tells us whether zero variance fixes a parameter by mistake.
+  zero_variance = Schedule(0.1;risk_covariance=offered)
+  @test_throws ArgumentError sampling_plan(fit,zero_variance)
+  fixed = DiscreteNonParametric([0.4],[1.0])
+  fixed_priors = RiskPriors{SIR}(UnivariateDistribution[fixed],
+                                (UnivariateDistribution[] for _ in 1:4)...)
+  fixed_fit = MCMC(fit;risk_priors=fixed_priors)
+  @test iszero(first(sampling_plan(fixed_fit,zero_variance).moves)[1])
+  @test_throws ArgumentError sampling_plan(fixed_fit,manual_sweep)
   @test_throws DimensionMismatch sampling_plan(fit,Schedule(.1;risk_covariance=ones(0,0)))
   @test_throws ArgumentError iterate!(fit,1,manual_sweep;extra_moves=())
   iterate!(rng,first(fit.markov_chains),fit,1,manual_sweep;adapt_cov=0,progress=false)
