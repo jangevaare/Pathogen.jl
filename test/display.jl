@@ -50,6 +50,7 @@ end
     @test reports.plotattributes[key] == curve.plotattributes[key] == band.plotattributes[key]
   end
   @test band.plotattributes[:fillcolor] == curve.plotattributes[:linecolor]
+  @test band.plotattributes[:linealpha] == 1.0
   @test first(band.args)[1:4] == collect(zip(times, [0, 0, 1, 2]))
   @test_throws ArgumentError Pathogen._epidemic_curve(events, State_I, 3.0, 1.0)
   for (dist, expected) in ((TNDistribution(zeros(2), zeros(2, 2)), Float64[]),
@@ -248,4 +249,25 @@ function check_phylo_recipes(fit)
   events = vcat([c.events[2:end] for c in chains]...)
   @test first(band.args) == Pathogen._epidemic_curve_distribution(events, :I, times)
   @test band.plotattributes[:fillcolor] == Pathogen._state_style(SEIR, :I).color
+  @test band.plotattributes[:linealpha] == 1.0
+
+  # Check both edges against the pointwise counts in the saved draws.
+  for (k, t) in enumerate(times)
+    counts = [Pathogen._count_by_state(e, :I, t) for e in events]
+    lo, hi = quantile(counts, [0.025, 0.975])
+    @test first(band.args)[k][2] ≈ lo
+    @test first(band.args)[end-k+1][2] ≈ hi
+  end
+
+  separate = recipe(Dict{Symbol,Any}(:bychain=>true, :burnin=>1), fit, :I, times)
+  @test length(separate) == length(chains)
+  for (i, request) in enumerate(separate)
+    series = first(recipe(request.plotattributes, request.args...))
+    attrs = series.plotattributes
+    @test attrs[:label] == "I (chain $i)"
+    @test attrs[:linecolor] == risk[i].plotattributes[:seriescolor]
+    @test attrs[:linestyle] == risk[i].plotattributes[:linestyle]
+    @test attrs[:fillcolor] == band.plotattributes[:fillcolor]
+    @test first(series.args) == Pathogen._epidemic_curve_distribution(chains[i].events[2:end], :I, times)
+  end
 end

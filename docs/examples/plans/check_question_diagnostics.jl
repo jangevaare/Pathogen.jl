@@ -38,6 +38,12 @@ import .QuestionDiagnostics as QD
     shortened = filter(row -> row.chain == 1 || row.sweep > 20,rows)
     @test_throws ArgumentError QD.chain_precision(shortened;sweeps=1:4:17)
     @test length(QD.question_trace(rows,1).subplots) == 2
+    five = DataFrame(index=fill(1,5), question=fill("Date",5), chain=1:5,
+                     sweep=fill(1,5), value=1.0:5.0)
+    answers, presence = QD.question_trace(five,1).subplots
+    shapes(panel) = [s[:markershape] for s in panel.series_list]
+    @test shapes(answers) == shapes(presence)
+    @test length(unique(shapes(answers))) == 5
 end
 
 @testset "Compare independent particle estimates and keep undefined fits" begin

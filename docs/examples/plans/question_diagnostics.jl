@@ -131,14 +131,15 @@ function question_trace(rows,index::Integer)
                          ylims=(-0.32,1.32),legend=false)
     palette = ("#0072B2", "#D55E00", "#008568", "#A64D79")
     styles = (:solid, :dash, :dot, :dashdot)
-    markers = (:circle, :utriangle, :rect, :diamond)
+    # Cycle shapes independently so chain 5 remains distinct from chain 1.
+    markers = (:circle, :utriangle, :rect, :diamond, :cross, :dtriangle, :xcross)
     spacing = min(0.16, 0.4 / max(1,length(chains)-1))
     for (j,chain) in enumerate(chains)
-        k = mod1(j,4)
-        point = (color=palette[k],markershape=markers[k],markersize=3,markerstrokewidth=0.4)
+        point = (color=palette[mod1(j,length(palette))],markershape=markers[mod1(j,length(markers))],
+                 markersize=3,markerstrokewidth=0.4)
         # A line alone hides a single defined answer between two gaps.
         Plots.plot!(answer,chain.sweep,coalesce.(chain.value,NaN);
-                    point...,linestyle=styles[k],label="Chain $(first(chain.chain))")
+                    point...,linestyle=styles[mod1(j,length(styles))],label="Chain $(first(chain.chain))")
         # Separate chains within each category, keeping sweep numbers exact.
         offset = ((length(chains)+1)/2 - j) * spacing
         Plots.scatter!(presence,chain.sweep,(.!ismissing.(chain.value)) .+ offset; point...)

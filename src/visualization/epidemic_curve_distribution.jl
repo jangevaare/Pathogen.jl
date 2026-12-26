@@ -5,19 +5,21 @@ function _epidemic_curve_distribution(
   credibleinterval::Float64=0.95)
   !(0.0 <= credibleinterval <= 1.0) && error("`credibleinterval` must be between 0 and 1")
   ci = (1-credibleinterval)/2
-  
-  lwr  = Array{Tuple{Float64,Float64}, 1}(undef, length(times))
-  upr  = Array{Tuple{Float64,Float64}, 1}(undef, length(times))
-  for t in eachindex(times)
-    y = Array{Int64, 1}(undef, length(x))
+  probabilities = [ci, 1-ci]
+  q = similar(probabilities)
+  # Only the counts are reordered. Reuse them at each time, leaving the
+  # saved histories untouched and tracing the upper boundary backwards.
+  counts = Vector{Int}(undef, length(x))
+  band = Vector{Tuple{Float64,Float64}}(undef, 2 * length(times))
+  for (t, time) in enumerate(times)
     @simd for i in eachindex(x)
-      y[i] = _count_by_state(x[i], state, times[t])
+      counts[i] = _count_by_state(x[i], state, time)
     end
-    q = quantile(y, [ci, 1-ci])
-    lwr[t] = (times[t], q[1])
-    upr[t] = (times[t], q[2])
+    Statistics.quantile!(q, counts, probabilities)
+    band[t] = (time, q[1])
+    band[end-t+1] = (time, q[2])
   end
-  return [lwr; reverse(upr)]
+  return band
 end
 
 @recipe function f(
@@ -36,7 +38,7 @@ end
   linecolor --> get(plotattributes, :seriescolor, _state_color(S, state))
   linestyle --> _state_style(S, state).line
   fillalpha --> 0.5
-  linealpha --> 0.7
+  linealpha --> 1.0
   seriestype := :shape
   _epidemic_curve_distribution(x[1+burnin:thin:end], state, times, credibleinterval=credibleinterval)
 end
@@ -80,18 +82,21 @@ end
       linecolor --> get(plotattributes, :seriescolor, _state_color(S, state))
       linestyle --> _state_style(S, state).line
       fillalpha --> 0.5
-      linealpha --> 0.7
+      linealpha --> 1.0
       seriestype := :shape
       _epidemic_curve_distribution(y, state, times, credibleinterval=credibleinterval)
     end
   else
-    label --> string(state)
     for i in eachindex(x.markov_chains)
       @series begin
         burnin := burnin
         thin := thin
         credibleinterval := credibleinterval
-        label := :none
+        # Keep the state fill and match each outline to its chain trace.
+        label --> "$state (chain $i)"
+        linecolor --> get(plotattributes, :seriescolor, _style(i).color)
+        linestyle --> _style(i).line
+        fillalpha --> 0.2
         x.markov_chains[i].events, state, times
       end
     end

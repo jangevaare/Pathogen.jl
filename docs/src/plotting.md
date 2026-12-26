@@ -182,7 +182,12 @@ plot(example, :ill; xlabel="Day", yticks=0:2, ylim=(-0.1,2),
 manual_figure("custom-states", "One person is ill during days 1 to 4. The count is zero before and after.") # hide
 ```
 
-One person is ill from day 1 until day 4. For many states, draw a few
+One person is ill from day 1 until day 4. For a one-pass fit, try
+`plot(fit, :I, times; bychain=true)` to compare chains. The band fill
+identifies the state. Each outline uses the colour and line pattern of
+the corresponding chain trace. The labels identify the chains in print.
+
+For many states, draw a few
 at a time or use a separate panel for each state. Line styles, colours
 and markers eventually repeat. Check a grayscale copy at the intended
 print size. Use higher contrast against a dark background and supply
