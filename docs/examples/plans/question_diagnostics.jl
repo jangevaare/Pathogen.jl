@@ -123,20 +123,25 @@ end
 """Plot a question's saved answers and their presence on the original sweeps."""
 function question_trace(rows,index::Integer)
     selected = sort(select_question(rows,index),[:chain,:sweep])
-    answer = Plots.plot(; title=first(selected.question),ylabel="Answer")
+    answer = Plots.plot(; title=first(selected.question),ylabel="Answer",legend=:outerright)
     presence = Plots.plot(; xlabel="Saved sweep",yticks=([0,1],["Undefined","Defined"]),
-                         ylims=(-0.25,1.25),legend=false)
+                         ylims=(-0.32,1.32),legend=false)
     palette = ("#0072B2", "#D55E00", "#008568", "#A64D79")
     styles = (:solid, :dash, :dot, :dashdot)
     markers = (:circle, :utriangle, :rect, :diamond)
-    for (j,chain) in enumerate(groupby(selected,:chain))
-        line = (color=palette[mod1(j,4)],linestyle=styles[mod1(j,4)])
+    chains = groupby(selected,:chain)
+    spacing = min(0.16, 0.4 / max(1,length(chains)-1))
+    for (j,chain) in enumerate(chains)
+        k = mod1(j,4)
+        point = (color=palette[k],markershape=markers[k],markersize=3,markerstrokewidth=0.4)
+        # A line alone hides a single defined answer between two gaps.
         Plots.plot!(answer,chain.sweep,coalesce.(chain.value,NaN);
-                    line...,label="Chain $(first(chain.chain))")
-        Plots.scatter!(presence,chain.sweep,Int.(.!ismissing.(chain.value));
-                       color=line.color,markershape=markers[mod1(j,4)],markersize=3)
+                    point...,linestyle=styles[k],label="Chain $(first(chain.chain))")
+        # Separate chains within each category, keeping sweep numbers exact.
+        offset = ((length(chains)+1)/2 - j) * spacing
+        Plots.scatter!(presence,chain.sweep,(.!ismissing.(chain.value)) .+ offset; point...)
     end
-    return Plots.plot(answer,presence;layout=(2,1),link=:x)
+    return Plots.plot(answer,presence;layout=(2,1),link=:x,size=(760,480))
 end
 
 function particle_cdf(rows)

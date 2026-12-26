@@ -131,8 +131,12 @@ rows = question_draws(demo, demo_plan)
 QD.question_trace(rows, 2)
 ```
 
-An undefined date leaves a gap in the answer trace. The lower panel marks
-whether an answer exists at each saved sweep. `chain_precision` reports
+Each point marks a defined date, even when the dates on either side are
+missing. The line breaks at each gap. In the lower panel, each chain has
+its own row within the **Defined** and **Undefined** categories. Read the
+two panels at the same saved sweep to see which dates were sampled.
+
+`chain_precision` reports
 rank-normalized split R̂, bulk ESS, tail ESS for fully defined nonbinary
 quantities, and MCSE where these are defined. For a conditional mean, its
 diagnostics use the ratio's influence series. The occurrence indicator has
