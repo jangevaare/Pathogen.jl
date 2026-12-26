@@ -254,8 +254,11 @@ calculating particle weights or reporting the final answer.
 
 ## Reusing parts of a tree
 
-Moving a date or changing a parent can change the genealogy. Pathogen
-reconstructs that genealogy for scoring. For supported substitution models,
+For each alignment column, [Felsenstein's pruning algorithm](https://doi.org/10.1007/BF01734359)
+works from the sampled tips towards the root. At each branch point it
+computes how likely the observations below it would be for each possible
+ancestral base. Moving a date or changing a parent can change the
+genealogy. Pathogen reconstructs it for scoring. For supported substitution models,
 it can reuse a calculation below a branch when the samples, sequences,
 structure and child branch lengths agree. Each chain keeps its accepted
 calculation separate from a proposal. A rejected change cannot replace it.

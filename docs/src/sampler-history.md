@@ -48,9 +48,17 @@ combining the observations with the model and prior information.
   called the study of these links between epidemiology and evolution
   **phylodynamics**. Identifying individual transmission routes is a further step.
 - Today, [EpiILMCT](https://cran.r-project.org/web/packages/EpiILMCT/refman/EpiILMCT.html#epictmcmc) offers epidemic inference with missing dates, and
-  [BEAST 2](https://www.beast2.org/xml/beast.base.evolution.operator.Exchange.html) provides operators that propose changes to trees. The
-  [Pathogen software paper (2022)](https://www.jstatsoft.org/article/view/v104i04)
-  describes updating dates and transmission links from epidemic data.
+  [BEAST 2](https://www.beast2.org/xml/beast.base.evolution.operator.Exchange.html) provides operators that propose changes to trees.
+
+**Where did the individual-level models come from?**
+[Deardon and colleagues (2010)](https://www3.stat.sinica.edu.tw/statistica/j20n1/J20N18/J20N18.html)
+modelled individual infection risks in discrete time.
+[Angevaare, Feng and Deardon (2021)](https://doi.org/10.1016/j.sste.2021.100410)
+introduced continuous-time transmission network ILMs. Each possible
+source competes to cause the next acquisition. Their
+[software paper (2022)](https://doi.org/10.18637/jss.v104.i04) describes
+the original Pathogen.jl sampler. Today a retained link identifies
+which episode of the source infected which episode of the recipient.
 
 **When did genetic evidence enter Pathogen?** Angevaare, Feng and
 Deardon presented phylodynamic individual-level models at
@@ -138,7 +146,7 @@ as its descendant. Read the meaning of an edge before comparing packages.
 
 [Britton and O’Neill (2002)](https://staff.math.su.se/tom.britton/papers/J14.pdf#page=7) drew uniformly among eligible neighbours
 when their rates were equal. [Kenah, Lipsitch and Robins
-(2008, equation 5)](https://arxiv.org/html/0706.2024#S5.SS1)
+(2008, equation 5)](https://arxiv.org/pdf/0706.2024#page=12)
 gave the relative hazard formula including outside infection.
 [Wallinga and Teunis (2004)](https://doi.org/10.1093/aje/kwh255) used relative weights based on the time
 between symptom onsets. Their approach is available in
@@ -229,7 +237,7 @@ through a genealogy partitioned by host. The
 [BEASTLIER repository](https://github.com/mdhall272/beastlier)
 describes the BEAST 1 workflow and work towards a BEAST 2 package.
 Montazeri and colleagues described pruning and regrafting directly on
-a transmission tree in a [2018 preprint, move 1](https://arxiv.org/pdf/1801.07660#page=6)
+a transmission tree in a [2018 preprint, move 1](https://arxiv.org/pdf/1801.07660#page=7)
 and a [2020 paper](https://doi.org/10.1515/sagmb-2019-0026).
 
 `SubtreeMove` changes the incoming source of a group of connected

@@ -133,9 +133,11 @@ sim = simulate!(rng, Simulation(model, p))
 collect(sim.history)
 ```
 
-The simulator draws a waiting time from the total rate and chooses the
-next jump in proportion to its contribution. A total of zero means
-nothing can happen until a declared rate change, or the end of follow-up.
+The simulator uses [Gillespie's direct method](https://www.sciencedirect.com/science/article/pii/0021999176900413).
+It draws an exponential waiting time at the total rate and chooses the
+next jump in proportion to its contribution. A scheduled change before
+that jump restarts the calculation. At zero total rate, the simulator
+advances to the next change or the end of follow-up.
 
 - Supply a scalar, vector in roster order or callback per transition.
   Rates must be finite and nonnegative. Treat all inputs as read-only.

@@ -159,6 +159,11 @@ incomplete follow-up would have a different likelihood. When a TN prior
 rules out every source at a jump, retry the whole path up to `attempts`
 times. At fixed parameters this conditions on source support.
 
+Between scheduled rate changes, [Gillespie's direct method (1976)](https://www.sciencedirect.com/science/article/pii/0021999176900413)
+draws an exponential waiting time at the total rate and chooses a jump
+in proportion to its rate. If a rate change comes first, draw again
+using the new rates.
+
 To extend follow-up, construct a model with the same entry conditions
 and a later endpoint, then supply the previous simulation as `from`.
 The earlier history and sources stay fixed. Only the continuation is

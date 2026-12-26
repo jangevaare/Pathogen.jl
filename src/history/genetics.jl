@@ -68,6 +68,10 @@ Keep the model reusable by supplying dated [`SequenceSample`](@ref)s to
 `MCMC(model; samples=records)`. The shorter `GeneticData(substitution,
 samples)` form binds those measurements in advance. Both forms use the
 same data in the likelihood. Omit samples for a simulation.
+
+The likelihood sums over ancestral bases by pruning each tree from
+tips to root. See Felsenstein on [discrete characters (1973)](https://doi.org/10.1093/sysbio/22.3.240)
+and [DNA sequences (1981)](https://doi.org/10.1007/BF01734359).
 """
 struct GeneticData{M,A}
   substitution::M

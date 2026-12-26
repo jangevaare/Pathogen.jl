@@ -10,6 +10,10 @@ a rate proportional to one selected rate or a sum of the two. Mixed
 denominators, such as an initial competing hazard in a legacy fit, can
 rule out this update. Use [`UpdateParameters`](@ref) for general models.
 
+For Gamma updates with known epidemic histories, see
+[O’Neill and Roberts (1999)](https://doi.org/10.1111/1467-985X.00125).
+[Learn the rates](@ref) explains how two competing rates enter this update.
+
 TNILM normally integrates out parents and restores them immediately.
 Set `condition_on_network=true` to hold every parent fixed. This is
 required for PhyloILM, together with a fixed substitution model. At an

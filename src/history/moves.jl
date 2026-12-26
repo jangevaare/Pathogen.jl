@@ -209,8 +209,11 @@ _move_name(move::ResamplePath) = _path_name(move)
 """
     WithSources(move)
 
-Temporarily draw sources for a decomposable conventional ILM, apply a
-joint invariant transition and discard the sources before returning.
+For a conventional ILM with decomposed hazards, draw a temporary network
+given the current dates and rates. Use each source's share of the hazard
+at acquisition, as in [Angevaare et al. (2022, eq. 2)](https://doi.org/10.18637/jss.v104.i04).
+Apply a joint move such as `WithSources(ReverseTransmission())` and
+discard the links before returning. Use [`TNILM`](@ref) to retain them.
 """
 struct WithSources{T}
   move::T
