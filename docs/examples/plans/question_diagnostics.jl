@@ -123,13 +123,15 @@ end
 """Plot a question's saved answers and their presence on the original sweeps."""
 function question_trace(rows,index::Integer)
     selected = sort(select_question(rows,index),[:chain,:sweep])
-    answer = Plots.plot(; title=first(selected.question),ylabel="Answer",legend=:outerright)
+    chains = groupby(selected,:chain)
+    # A side legend shortens only the top axis and misaligns equal sweeps.
+    answer = Plots.plot(; title=first(selected.question),ylabel="Answer",
+                        legend=:outerbottom,legend_column=min(length(chains),4))
     presence = Plots.plot(; xlabel="Saved sweep",yticks=([0,1],["Undefined","Defined"]),
                          ylims=(-0.32,1.32),legend=false)
     palette = ("#0072B2", "#D55E00", "#008568", "#A64D79")
     styles = (:solid, :dash, :dot, :dashdot)
     markers = (:circle, :utriangle, :rect, :diamond)
-    chains = groupby(selected,:chain)
     spacing = min(0.16, 0.4 / max(1,length(chains)-1))
     for (j,chain) in enumerate(chains)
         k = mod1(j,4)
