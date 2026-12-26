@@ -68,6 +68,39 @@ histories unchanged.
 
 ## Read uncertainty and precision
 
+### What is the distribution of the answer?
+
+Use `posterior_estimates` for a mean or probability and `question_draws`
+for the underlying rows. Check the `estimator` column before plotting.
+For example, a negative test gives a probability of 5/17 in the
+[one-person example](start.md). A histogram of the conditional answers
+has a single spike at 5/17. The infection indicator itself takes values
+zero and one. Use `EverInfected(1; estimator=:draw)` to see those values.
+Likewise, a distribution of expected introduction counts can have a
+different spread from the distribution of realized counts. The latter
+needs a network for each history.
+
+For a question without a named constructor, give `InferenceQuestion`
+a deterministic function returning a number or `missing`. In an SIS
+model, these questions give the distribution of infectious prevalence
+on day 5 and the probability that at least two people were infectious.
+They require a follow-up window that covers day 5.
+
+```julia
+infectious_count(d) = state_counts(d.history, 5.0)[:I]
+counts = InferenceQuestion("Infectious on day 5", infectious_count)
+two_or_more = InferenceQuestion("At least two", d -> infectious_count(d) >= 2)
+rows = question_draws(fit, counts)
+posterior_estimates(fit, two_or_more)
+```
+
+For ordinary chains, each retained row contributes equally. For
+particles, weight each value by its `weight` and normalize within
+the defined answers. A custom question reads one realized draw. If it
+depends on multiple links, use a fit with retained transmission links.
+
+### Which histories count?
+
 `occurrence` is the posterior fraction or weight for which a question is
 defined. `estimate` averages over those states.
 

@@ -52,6 +52,11 @@ different explanations of the same outbreak. The
 [guide to estimates](estimation.md) shows how to turn these draws into
 answers and [the glossary](glossary.md) explains the terminology.
 
+To understand a proposal, [step through a reversal](sampling.md), then
+[follow the change through the code](sampling.md#Follow-one-reversal-through-the-code).
+The [history of the samplers](sampler-history.md) compares the epidemic
+and phylogenetic literature with implementations in other software.
+
 For a classroom demonstration, open the [interactive presentation](../presentation.html).
 For a reproducible analysis, use the [notebooks and scripts](examples.md).
 For a comparison with other software, try the

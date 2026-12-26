@@ -95,19 +95,43 @@ specific pair, `:focused` adds extra attempts for those two people.
 It keeps the broader moves, including a path update when the number
 of episodes can change.
 
-Here is a comparison for two people with uncertain dates. You can
-build both plans before fitting. Switch `:total` to `:network` and
-`:paired` to `:linked` to use rates for individual sources.
+Here is a comparison for two people with uncertain dates. Keep the
+visit records fixed. First change the question, then supply rates by
+source. You can inspect all three recommendations before fitting.
 
 ```@example orderplans
 using Pathogen
 include("docs/examples/plans/questions.jl")
 fit = Plans.fit(:total, :visits)
-order = InferenceQuestion(:order, 2, 3)
-broad = sampling_plan(fit, order; strategy=:paired)
-focused = sampling_plan(fit, order; strategy=:focused)
-focused
+order = Before(2, 3)
+status = recommend(fit, EverInfected(2))
+broad = recommend(fit, order)
+linked = recommend(Plans.fit(:network, :visits), order)
+choices = (status.strategy, broad.strategy, linked.strategy)
+@assert choices == (:conditional, :paired, :linked)
+choices
 ```
+
+With visits, the status question selects a conditional path update.
+The order question adds paired date moves. With individual source rates,
+the planner can also use links to decide which episodes to move together.
+To concentrate additional attempts on people 2 and 3, request a focused
+plan and inspect its moves and estimators.
+
+```@example orderplans
+focused = recommend(fit, order; strategy=:focused)
+display(focused)
+focused.estimators
+```
+
+These defaults use rules. They cannot tell which proposal mixes best
+on the observed data. By default, a sweep of a fixed-window fit attempts
+paths for half the hidden roster, rounded up and capped at 16. Sampling
+with replacement can select a person twice. Check `plan.notes` for the
+expected coverage when choosing `path_attempts`.
+Use [a pilot comparison](estimation.md) to measure cost and precision.
+Choose tempering or particles explicitly when those methods suit the
+question. The planner never switches inference algorithms on its own.
 
 A **source indicator** is 1 in a draw with the specified link and 0 if
 the episode occurred with a different source. If the episode is absent,

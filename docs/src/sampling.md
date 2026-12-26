@@ -48,6 +48,46 @@ proposal is rejected, the path stays as it was. An update that averaged
 over possible parents can still redraw them after the decision.
 See the [assumptions for each move](operators.md).
 
+### Follow one reversal through the code
+
+Select **Reverse a transmission** above, then compare the score
+contributions. The proposed history changes A → B → C into A → C → B.
+B and C exchange their acquisition dates, days 2 and 3.25. Their
+recoveries move with them, so each keeps the same infectious duration.
+B can still infect A on day 6.25. Reversing the arrow alone would
+require C to infect B before C acquired infection.
+
+The epidemic log likelihood falls by 0.30. The observations, source
+probabilities and priors have the same scores in this example. There
+are no sequences. The forward and reverse selection probabilities
+match and the swap preserves volume. The chance of accepting **this**
+proposal is therefore `exp(-0.30)`, about 74%. This differs from the
+fraction of proposals accepted over a run.
+
+| Step | What happens in Pathogen | Where to look under `src/` |
+|:--|:--|:--|
+| Choose a move | `recommend` checks the model, evidence and questions. A schedule bundles the updates for one sweep. | `planning/recommendations.jl`, `history/planning.jl` |
+| Propose dates and sources | `apply_move` for `ReverseTransmission` constructs a candidate history and repairs affected links together. It checks that the inverse can recover the original dates. | `history/network_moves.jl` |
+| Score the candidate | The joint edit checks the fixed paths and constraints, computes changed likelihood terms and checks each proposed source. A PhyloILM can require a different genealogy. | `likelihood/changes.jl`, `history/genetics.jl` |
+| Accept or reject | The move supplies the proposal correction separately from the model score. A rejected reversal returns the previous draw. | `history/moves.jl`, `likelihood/score.jl` |
+| Save and summarize | `EpidemicState` holds the history, links and parameters. The chain records selected sweeps. `question_draws` reads each retained state so related questions refer to the same reconstruction. | `histories/state.jl`, `inference/MarkovChain.jl`, `analysis/answers.jl` |
+
+Two details matter when extending this code. First, keep scratch data
+in a `LikelihoodWorkspace` private to each evaluation. The [rate
+guide](computation.md) explains when an edit can reuse a calculation.
+Check a saved score independently with `replay(fit, draw.state)`.
+Second, decide which links are being averaged out. With `WithSources`
+a marginal ILM can draw temporary links, move dates and links together,
+then discard the links. Genetic evidence can couple several links.
+`logtarget(fit, state; integrate_sources=[child])` sums over one child's
+eligible parents while retaining the other assignments. The joint
+calculation is in `likelihood/parent_sum.jl`.
+
+For the history of these ideas, compare [date exchanges](sampler-history.md#Travel-together-or-exchange-places)
+with [subtree moves](sampler-history.md#Detach-a-group-and-try-another-parent).
+To implement a move, use the [extension example](extensions.md). The
+file names above describe this version's implementation and can change.
+
 ## Change a rate
 
 Now suppose we have three recoveries in ten infectious person-days.

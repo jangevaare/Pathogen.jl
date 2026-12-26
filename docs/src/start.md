@@ -6,16 +6,19 @@ first result.
 
 ## Set up Julia
 
-Use Julia 1.13 or later for the complete guide. During review the
-0.6 interface described here is on the [review branch](https://github.com/jangevaare/Pathogen.jl/tree/consolidate-pathogen-v0.6).
-If you have Git, run these commands in a terminal.
+Use Julia 1.13 or later for the complete guide. If you have Git, run
+these commands in a terminal.
 
 ```sh
-git clone --branch consolidate-pathogen-v0.6 https://github.com/jangevaare/Pathogen.jl.git
+git clone https://github.com/jangevaare/Pathogen.jl.git
 cd Pathogen.jl
 ```
 
-You can also download the ZIP from the green **Code** button on that
+If [the 0.6 changes](https://github.com/jangevaare/Pathogen.jl/pull/70)
+are still under review, run `git switch consolidate-pathogen-v0.6`
+before installing dependencies.
+
+You can also download the ZIP from the green **Code** button on the chosen
 branch, extract it and open a terminal in the folder containing
 `Project.toml`, `src/` and `docs/`. This is the repository root.
 
