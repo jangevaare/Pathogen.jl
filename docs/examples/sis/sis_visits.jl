@@ -62,7 +62,7 @@ function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
     # Person 2's path is known from another record. Withhold person 1's
     # complete path, including whether any acquisition occurred.
     known = collect(events_for(sim.history, 2))
-    function infer(observations)
+    function fit_interaction(observations)
         chain = MCMC(observations; hidden=[1])
         start_paths!(chain, two, known)
         # Person 2's known jumps and time at risk inform person 1's path.
@@ -71,7 +71,7 @@ function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
         iterate!(chain, sweeps; moves=moves)
         return chain
     end
-    interaction = infer(obs)
+    interaction = fit_interaction(obs)
     println("Interacting SIS fit. Person 1 has unknown status.")
     display(summary(interaction; burnin=warmup+1))
     draws = history_draws(interaction, 1; burnin=warmup+1)
@@ -81,7 +81,7 @@ function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
     display(source_probabilities(interaction, 1; burnin=warmup+1))
 
     # Hold the realized observations fixed and change only the assumed sensitivity.
-    alternative = infer(HistoryObservations(two, schedule(0.6), obs.data))
+    alternative = fit_interaction(HistoryObservations(two, schedule(0.6), obs.data))
     println("Sensitivity 0.6 on the same visits")
     display(summary(alternative; burnin=warmup+1))
     println("Withheld simulation truth for comparison")

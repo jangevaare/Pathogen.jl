@@ -169,11 +169,26 @@ worked examples use 0.6. Cells that query the in-memory fits need a
 rerun on your machine. Plot styles and random draws can differ from
 the saved illustrations. Use fixed data when comparing versions.
 
+The SIS and reporting notebooks show the complete
+`recommend` → `infer` → `posterior_estimates` workflow. The other
+notebooks also ask questions of existing fits. They keep explicit
+schedules where the scientific comparison depends on the updates.
+For example, the attribution analysis exchanges two known dates. Adding
+a general path update would let the dates themselves change.
+
+Check which rows were saved before discarding warmup. With `infer`,
+the first row is initialization and the next saved rows are production
+draws. The default `burnin=1` skips initialization. When a manual loop
+also saved all warmup sweeps, use `burnin=warmup+1`. Displaying a new
+plan for an existing fit changes neither its draws nor the moves that
+produced them.
+
 All counts below are **per chain**. The short reruns check execution.
 
 | Example | Initialization attempts | Sweeps | Warmup | Retained draws |
 | --- | ---: | ---: | ---: | ---: |
 | SIS simulation and inference | Supplied paths | 21,000 | 1,000 | 20,000 |
+| Disease progression with hidden histories | Guided | 3,000 | 500 | 2,500 |
 | Source attribution | Supplied paths | 12,500 | 2,500 | 10,000 |
 | SIR transmission network | 5,000 | 10,000 | 2,000 | 8,000 |
 | SIR phylogeny | 5,000 | 5,000 | 1,000 | 4,000 |

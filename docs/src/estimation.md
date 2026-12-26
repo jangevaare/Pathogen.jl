@@ -42,7 +42,7 @@ pop = Population(DataFrame(id=1:2))
 g = DiseaseGraph(:SIS)
 pair = [0.0 1.0; 1.0 0.0]
 rates = (acquire=SourceRates(0.5, pair), recover=0.5)
-m = EpidemicModel(ILM, g, pop, [:S, :S], (0.0, T), rates)
+m = ILM(pop, g, rates; initial=[:S, :S], window=(0.0, T))
 visits = VisitSchedule([(1, T/3), (1, 2T/3), (1, T)];
                        sensitivity=0.8, specificity=0.9, missed=[false, true, false])
 fit = MCMC(m, visits, [false, missing, false]; hidden=[1])
@@ -72,22 +72,21 @@ length(fit.markov_chains)
 
 | Question | Meaning |
 |:--|:--|
-| `:ever, 1` | Did A acquire infection at least once **during follow-up**? |
-| `:infectious, 1` | Is A infectious at the end? Use `time=t` for an earlier visit. |
-| `:episodes, 1` | How many times did A acquire infection? |
-| `:source, 2, 1` | Given B’s first follow-up acquisition, was A the source? Use `0` for outside pressure. |
-| `:date, 1` | When did A first acquire infection, given it happened? |
-| `:order, 1, 2` | Did A acquire infection before B, among histories where both did? |
-| `:parameter, :beta` | What value did the unknown parameter `beta` take, in a fit that estimates it? |
+| `EverInfected(1)` | Did A acquire infection at least once **during follow-up**? |
+| `InfectiousAt(1, T)` | Is A infectious at the end? Use `InfectiousAt(1, t)` for an earlier visit. |
+| `EpisodeCount(1)` | How many times did A acquire infection? |
+| `InfectedBy(2, 1)` | Given B’s first follow-up acquisition, was A the source? Use `0` for outside pressure. |
+| `InfectionDate(1)` | When did A first acquire infection, given it happened? |
+| `Before(1, 2)` | Did A acquire infection before B, among histories where both did? |
+| `ParameterValue(:beta)` | What value did the unknown parameter `beta` take, in a fit that estimates it? |
 
-Request one or several answers. `sampling_plan` combines a schedule
+Request one or several answers. `recommend` combines a schedule
 of moves with an **estimator**, the calculation applied to the resulting
 draws. Each sweep applies the schedule once to every chain.
 
 ```@example estimate
-questions = (InferenceQuestion(:ever, 1), InferenceQuestion(:infectious, 1),
-             InferenceQuestion(:source, 2, 1), InferenceQuestion(:date, 1))
-plan = sampling_plan(fit, questions...)
+questions = (EverInfected(1), InfectiousAt(1, T), InfectedBy(2, 1), InfectionDate(1))
+plan = recommend(fit, questions...)
 plan
 ```
 
@@ -119,7 +118,7 @@ The third question asks whether A infected B. B’s first acquisition
 is certain, so the overall probability and the probability given that
 acquisition are both about 13.55%.
 
-For a second episode, `InferenceQuestion(:source, 2, 1; episode=2)`
+For a second episode, `InfectedBy(2, 1; episode=2)`
 asks whether A was the source **given that B had a second acquisition
 during follow-up**. Suppose it occurs in 40% of histories and A is the
 source in 60% of those. Then the overall probability of this transmission
@@ -131,7 +130,7 @@ The fourth question gives the mean first acquisition
 date among histories with at least one acquisition by person 1. Read
 `occurrence` beside the date. `question_draws(fit, plan)` keeps missing
 dates on the original sweep numbers. Specify an estimator in the question,
-for example `InferenceQuestion(:ever, 1; estimator=:draw)`, to inspect
+for example `EverInfected(1; estimator=:draw)`, to inspect
 sampled indicators. An ILM keeps no sampled source. Use matched histories
 and parents for questions about transmission chains.
 
