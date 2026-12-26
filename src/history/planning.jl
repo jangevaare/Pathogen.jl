@@ -33,9 +33,11 @@ function _decomposed(m)
              for (edge,r) in zip(m.graph.transitions,values(m.rates)))
 end
 
-# A zero matrix and empty candidate lists can never supply a linked pair.
-# An opaque pair function may have positive support on another history.
+# Rule out structural zeros without probing a callback on one history.
 _has_pairs(x) = true
+_has_pairs(x::Real) = !iszero(x)
+_has_pairs(x::Vector{<:Real}) = any(v -> !iszero(v),x)
+_has_pairs(x::FactorizedRates) = _has_pairs(x.recipient) && _has_pairs(x.source)
 _has_pairs(x::Matrix{<:Real}) = any(i != j && !iszero(x[j,i]) for i in axes(x,2) for j in axes(x,1))
 _has_pairs(x::SparseMatrixCSC) = any(rowvals(x)[k] != i && !iszero(nonzeros(x)[k])
                                       for i in axes(x,2) for k in nzrange(x,i))
@@ -46,7 +48,7 @@ function _linked_possible(m)
   for (edge,r) in zip(m.graph.transitions,values(m.rates))
     edge.acquisition && _has_pairs(r.pair) || continue
     r.candidates === nothing && return true
-    any(c -> !isempty(c),r.candidates) && return true
+    any(j != i for (i,js) in enumerate(r.candidates) for j in js) && return true
   end
   return false
 end

@@ -154,9 +154,14 @@ end
   @test_throws ArgumentError sampling_plan(MCMC(total),order,InferenceQuestion(:order,1,3);
                                            strategy=:focused)
   @test_throws ArgumentError sampling_plan(MCMC(total;hidden=[1,2]),order;strategy=:focused)
-  for W0 in (zeros(3,3),spzeros(3,3))
-    imports = EpidemicModel(TNILM,g,pop,states,t,(acquire=SourceRates(.5,W0),recover=.25))
-    @test sampling_plan(MCMC(imports),order).strategy === :paired
+  # No acquisition can have a local parent. Planning never evaluates the callback.
+  self_only = SourceRates(.5,(args...) -> error("Unexpected pair lookup");candidates=[[1],[2],[3]])
+  for pressure in (SourceRates(.5,zeros(3,3)),SourceRates(.5,spzeros(3,3)),self_only,
+                   SourceRates(.5,FactorizedRates(0.,1.)),SourceRates(.5,FactorizedRates(1.,zeros(3))))
+    imports = EpidemicModel(TNILM,g,pop,states,t,(acquire=pressure,recover=.25))
+    plan = recommend(MCMC(imports),order)
+    @test !plan.assessment.capabilities.linked_moves
+    @test plan.strategy === :paired
   end
   @test_throws ArgumentError sampling_plan(MCMC(total),order;strategy=:linked)
   @test isempty(sampling_plan(MCMC(total;hidden=Int[]),order).moves)
