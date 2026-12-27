@@ -262,7 +262,7 @@ dependence between people.
 using Pathogen, StableRNGs
 include("docs/examples/plans/questions.jl")
 study = Plans.fit(:network, :visits)
-fit = infer(StableRNG(543), study; chains=2, warmup=20, sweeps=80)
+fit = infer(StableRNG(543), study; chains=4, warmup=200, sweeps=2_000)
 no_positive = (1, 4)
 missed = InferenceQuestion("People missed", d ->
     length(Set(e.individual for e in acquisitions(d.history)
@@ -272,10 +272,23 @@ rows = question_draws(fit, missed)
 [(people=n, probability=count(==(n), rows.value) / nrow(rows)) for n in 0:2]
 ```
 
-Adding up individual infection probabilities gives the expected count.
-The rows also tell you how often neither, one or both acquired infection.
-This short run illustrates the calculation. For a particle fit, sum the
-weights for each count instead of counting rows.
+Adding the two individual probabilities gives the expected count.
+Multiplying them would underestimate the chance of both acquiring
+infection, giving 15.2%. They can infect each
+other and share exposure to the rest of the household. Counting within
+histories preserves that dependence. For a particle fit, sum the weights
+for each count instead of counting rows.
+
+**Check the simulation.** Numerical integration gives 46.1% for neither,
+29.6% for exactly one and 24.2% for both. To reproduce the calculation,
+adapt the [household transition matrix](panels.md#Compare-the-same-model-two-ways)
+with three states for
+each tested person (never infected, infectious, susceptible again) and
+two for each untested person. Propagate the 36 probabilities to each
+visit, weighting a negative result by 0.10 if infectious and 0.95 otherwise.
+Continue to day 12. Integrate the unnormalized masses over the two
+independent Gamma priors in [the model](../examples/plans/questions.jl)
+before dividing by their sum. The simulated proportions will vary.
 
 If you compare schedules with `tune_sampler`, a custom question with an
 answer on every pilot draw leaves the ranking inconclusive. The planner
