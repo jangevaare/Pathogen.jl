@@ -185,11 +185,12 @@ plan = fit.plan
 @assert plan.assessment.rounds > 0
 @assert length(plan.starts) == length(fit.markov_chains)
 println(slug, " applied ", plan.strategy, " (", plan.assessment.status, ")")
-for table in (posterior_estimates(fit), move_diagnostics(fit))
+roster = slug in ("tomato", "hagelloch")
+for table in (posterior_estimates(fit), move_diagnostics(fit; include_walks=roster))
     show(stdout, MIME"text/plain"(), table; allcols=true, allrows=true, truncate=0)
     println()
 end
-if slug in ("tomato", "hagelloch")
+if roster
     for table in (plan.assessment.sampler.timing, Study.DataFrame(Study.checks))
         show(stdout, MIME"text/plain"(), table; allcols=true, allrows=true, truncate=0)
         println()
