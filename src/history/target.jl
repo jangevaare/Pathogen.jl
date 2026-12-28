@@ -23,15 +23,18 @@ end
 _sequence_term(target::GeneticTarget, score) = isfinite(score) ? target.power * score : -Inf
 
 """
-    logtarget(score::HistoryScore)
-    logtarget(target::GeneticTarget, score::HistoryScore)
-    logtarget(problem, score::HistoryScore)
+    logtarget(draw.components)
+    logtarget(target::GeneticTarget, draw.components)
+    logtarget(problem, draw.components)
 
-Evaluate the log density for an inference target, up to a constant.
-A move extending [`apply_move`](@ref) can use the second form for the
-target it receives. Proposal probabilities belong in the transition.
+Reuse the saved log contributions to calculate the log posterior up to
+a constant. The first form gives all evidence its full weight. A custom
+move extending [`apply_move`](@ref) can pass its inference problem to
+respect the current genetic weight. Proposal probabilities belong in
+the transition. To evaluate a proposed history afresh, pass the state
+to `logtarget(problem, state)`.
 """
-logtarget(score::HistoryScore) = sum(score)
+logtarget(score::HistoryScore) = logtarget(GeneticTarget(), score)
 function logtarget(target::GeneticTarget, score::HistoryScore)
   for name in fieldnames(HistoryScore)
     term = getfield(score, name)

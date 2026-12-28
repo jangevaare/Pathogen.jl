@@ -136,3 +136,26 @@ end
   @test apply_move(clock_tape(0.6), move, sampled.problem, with_sample, work) === with_sample
   @test work.outcome === :infeasible
 end
+
+# Person 1 was infectious on entry. The other two people were reported a
+# day apart and each report could have followed infection by up to a day.
+# The reporting windows fix the order but leave both infection dates free.
+function three_person_clock_study(; allow_outside=true, network_prior=nothing)
+  people = Population(DataFrame(id=1:3))
+  reports = CaseReports([nothing, 1.75, 2.75]; delay=(0., 1.))
+  samples = [SequenceSample(2, 2, 1.75, RNASeq("A")),
+             SequenceSample(3, 3, 2.75, RNASeq("C"))]
+  genetics = GeneticData(p -> JC69(p.clock), samples; root=:first_jump_reports)
+  outside = allow_outside ? RateFormula(:outside) : 0.
+  disease = SI(SourceRates(outside, fill(0.3, 3, 3)))
+  model = PhyloILM(people, disease; initial=[:I, :S, :S], window=(0., 3.),
+                   conditioning=:first_event, genetics=genetics, tnprior=network_prior)
+  parameters = (clock=1.,)
+  priors = (clock=Uniform(0.25, 4.),)
+  if allow_outside
+    parameters = merge(parameters, (outside=0.2,))
+    priors = merge(priors, (outside=Uniform(0.1, 0.3),))
+  end
+  return MCMC(model; parameters=parameters, priors=priors, constraints=reports,
+              substitution_parameters=(:clock,))
+end

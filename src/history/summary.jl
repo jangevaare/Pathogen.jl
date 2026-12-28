@@ -162,10 +162,18 @@ function source_probabilities(fit::MCMC, i::Integer;
   return (occurrence=count/draws, probabilities=count == 0 ? missing : totals)
 end
 
-"""Draw sources using the fit's fixed inputs and the draw's estimated parameters."""
+"""
+    sample_sources(rng, fit, draw)
+
+Return the origins of each acquisition in a draw that satisfies this study.
+A network or genetic fit already contains those links, so the function
+copies them without consuming randomness. A marginal fit samples the
+missing links conditional on this history and its parameter values.
+"""
 function sample_sources(rng::AbstractRNG, fit::MCMC{S,M}, draw::HistoryDraw) where {S,M}
+  isfinite(logtarget(fit, draw.state)) ||
+    throw(ArgumentError("The selected history is incompatible with this study"))
   if M !== ILM
-    isfinite(sum(replay(fit, draw))) || throw(ArgumentError("Expected a supported draw with transmission links"))
     return copy(draw.sources)
   end
   h = draw.history

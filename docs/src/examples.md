@@ -92,7 +92,7 @@ precision of each quantity before drawing scientific conclusions.
 ## Build a local copy of this manual
 
 ```sh
-GKSwstype=100 OPENBLAS_NUM_THREADS=1 julia --project=docs docs/make.jl
+OPENBLAS_NUM_THREADS=1 julia --project=docs docs/make.jl
 ```
 
 Open `docs/build/index.html` to read the guide. Share

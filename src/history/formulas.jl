@@ -16,9 +16,9 @@ indexed by source and then recipient. A [`LocalRate`](@ref) can supply a
 coefficient that depends on endpoint states, the period or other parameters.
 
 ```julia
-rates = (acquire=SourceRates(RateFormula(:outside),
-                             RateFormula(:beta) * weights),
-         recover=RateFormula(:gamma))
+weights = [0.0 1.0; 1.0 0.0]
+risk = SourceRates(RateFormula(:outside), RateFormula(:beta) * weights)
+disease = SIS(risk, RateFormula(:gamma))
 parameters = (outside=0.05, beta=0.2, gamma=0.4)
 ```
 
@@ -27,7 +27,7 @@ that is never reached. During fitting, negative values have zero
 support. Prefer priors on the intended range. A prior extending below
 zero contributes only its nonnegative mass to an importance integral.
 
-Simulation and [`replay`](@ref) evaluate the formula directly.
+Simulation and [`logtarget`](@ref) evaluate the formula directly.
 [`prepare_rates`](@ref) can separate its coefficients from the named
 parameters for repeated calculations on one history. Declare the inputs
 of each local coefficient for that optimization. Scalar factors are combined

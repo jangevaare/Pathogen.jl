@@ -205,11 +205,13 @@ end
   @test runs[1].weights ≈ runs[2].weights
   @test runs[1].log_normalizer ≈ runs[2].log_normalizer
 
-  compact = compact_clock_fixture()
-  compact = MCMC(compact; tnprior=TNPrior([1.,0.,0.],ones(3,3)))
-  a = annealed_smc(StableRNG(354),compact;particles=4,source_block=group,sweeps=1)
-  @test all(x -> x == 4,a.stages.summed)
-  @test all(d -> d.score ≈ replay(compact,d),a.draws)
+  prior = TNPrior([1., 0., 0.], ones(3, 3))
+  study = three_person_clock_study(; network_prior=prior)
+  result = annealed_smc(StableRNG(354), study; particles=4, source_block=group, sweeps=1)
+  @test all(==(4), result.stages.summed)
+  for draw in result.draws
+    @test draw.components ≈ logtarget(study, draw.state; components=true).components
+  end
 end
 
 @testset "Retain small conditional masses and check the whole roster" begin

@@ -12,15 +12,17 @@ model and law. Supply fitting parameters and priors separately.
 `observe(rng, sim, law)` and `MCMC(model, law, data)` still accept an
 explicit law.
 
-Use `replay(model, state; data=records)` to score data with the model's
-law. Omitting both the law and the data skips surveillance scoring.
+Use `problem = InferenceProblem(model; data=records)` to bind the
+records to the study. Call `loglikelihood(problem, state)` to evaluate
+the proposed outbreak, including the contribution from these records.
 Pass an empty collection of `Report` values for observed silence in a
 reporting window. Within a visit record, use `false` for a negative
 test and `missing` for a missed visit.
 
 To generate replicate measurements from a fitted history and its
-parameters, use `observe(rng, fit, draw)`. For a one-pass fit, supply
-a probability law explicitly because `EventExtents` gives hard bounds.
+parameters, use `observe(rng, fit, draw)`. If the only information comes from
+`CaseReports`, supply a measurement law explicitly. Date bounds alone
+do not define how a future test or report will be generated.
 
 ```@docs
 Pathogen.HistoryObservations
@@ -87,6 +89,5 @@ Pathogen.EndogenousTransmission
 Pathogen.ExogenousTransmission
 Pathogen.innerjoin
 Pathogen.leftantijoin
-Pathogen.mean
 Pathogen.mode
 ```

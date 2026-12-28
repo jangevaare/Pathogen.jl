@@ -7,27 +7,39 @@ check its likelihood by hand, then simulate new ones.
 
 ## Name each change
 
-In a **disease graph**, a state describes one person's condition and a
-transition defines a possible change. Reusing a label in another graph
-does not connect the two. This is the SIS graph, written out in full.
+A **state** describes one person's condition. A **transition** is a
+possible change. Write each transition as a row and column in a table.
+The row names the state before the change. The column names the state
+afterwards. Put the rate of the change in the corresponding cell.
+
+In our room, each susceptible person faces a rate of 0.2 per day from
+outside plus 0.4 per day if their roommate is infectious. Each infectious
+person recovers at rate 0.5 per day.
 
 ```@example room
-using Pathogen, StableRNGs
-import Pathogen: DiseaseGraph, Transition
-graph = DiseaseGraph([:S, :I], [
-    Transition(:acquire, :S, :I; acquisition=true),
-    Transition(:recover, :I, :S)
-]; infectious=[:I])
+using Pathogen, StableRNGs, DataFrames
+
+function acquire(parameters, population, person, states, period)
+    others = count(i -> i != person && states[i] === :I, eachindex(states))
+    return parameters.spark + parameters.contact * others
+end
+
+recover(parameters, population, person, states, period) = parameters.recovery
+disease = DiseaseProcess(:S, :I; infectious=[:I])
+disease[:S, :I] = Acquisition(acquire)
+disease[:I, :S] = recover
+p = (spark=0.2, contact=0.4, recovery=0.5)
 ```
 
-`DiseaseGraph(:SIS)` gives the same process. The names `:acquire`
-and `:recover` identify changes. Two causes with identical start and end
-states need different names. If several exits are possible they compete.
+`SIS(acquire, recover)` describes the same process. If two causes have
+identical start and end states, use a third index to label each cause,
+for example `disease[:S, :I, :household]`.
+If several exits are possible they compete.
 A state with no exits is **absorbing**, so a person who enters it stays
 there for the rest of follow-up. See [more presets](decisions.md) and
 [a nine-state illness with two severity branches](../examples/progression/progression.ipynb).
 
-An **episode** begins on a transition marked `acquisition=true`. In SEIR
+An **episode** begins on a transition marked with `Acquisition`. In SEIR
 this is the change from S to E. The person can be a source only after
 entering one of the graph's `infectious` states. The episode can include
 other stages, for example a latent period while in E.
@@ -42,18 +54,19 @@ when appropriate for [sampling sequences](genetics.md).
 ## Record a particular history
 
 An **event** is one occurrence of a transition. Give it an identifier
-unique within this history, a roster index, the transition name and a time.
+unique within this history, a roster index, the state change and a time.
 The time unit throughout this example is one day.
 
 ```@example room
 people = Population(DataFrame(name=["A", "B"]))
 initial = [:S, :I]
 window = (0.0, 4.0)
-h = History(graph, initial, window, [
-    Event(11, 1, :acquire, 1.0),
-    Event(12, 1, :recover, 1.5),
-    Event(13, 2, :recover, 3.0),
-    Event(14, 1, :acquire, 3.25)
+model = ILM(people, disease; initial, window)
+h = History(model, [
+    Event(11, 1, :S => :I, 1.0),
+    Event(12, 1, :I => :S, 1.5),
+    Event(13, 2, :I => :S, 3.0),
+    Event(14, 1, :S => :I, 3.25)
 ])
 collect(events_for(h, 1))
 ```
@@ -62,8 +75,9 @@ collect(events_for(h, 1))
 The initial states apply at time zero and the window includes its right
 endpoint. Use distinct event times across the roster. For uncertain
 order on a rounded date, use [an interval](surveillance.md) for the
-unobserved event. The [one-pass interface](migration.md) can retain
-ties in transition-column then roster order for existing fits.
+unobserved event. When conditioning on a first event with known
+event order, `History(model, events; ties=:course)` processes ties
+in transition order and then roster order.
 
 ```@example room
 @assert state_at(h, 1, 1.5; side=:left) == :I
@@ -78,24 +92,16 @@ preserves event 12's identity and checks its new position. Other histories
 can reuse an identifier for a different event. Compare **the first acquisition
 during follow-up** across draws by person and order, never by this identifier.
 
-## Specify rates and check a likelihood
+## Check a likelihood by hand
 
-A **rate** is an instantaneous chance per unit time, given the present
-conditions. A susceptible person acquires at rate 0.2 per day plus 0.4
-if the other person is infectious. Each infectious person recovers at
-rate 0.5. This first model needs only the total rate.
+A **rate** measures how frequently a change occurs per unit of time,
+given the present conditions. This model uses the total acquisition rate
+without identifying a source. The three parameters are fixed here.
 
 ```@example room
-p = (spark=0.2, contact=0.4, recovery=0.5)
-function acquire(p, pop, i, states, period)
-    others = count(j -> j != i && states[j] === :I, eachindex(states))
-    p.spark + p.contact * others
-end
-recover(p, pop, i, states, period) = p.recovery
-model = EpidemicModel(ILM, graph, people, initial, window,
-                      (acquire=acquire, recover=recover))
-score = replay(model, h, p)
-score.epidemic
+problem = InferenceProblem(model; parameters=p)
+state = EpidemicState(h)
+score = loglikelihood(problem, state)
 ```
 
 A **likelihood** describes how well specific parameters explain the
@@ -114,9 +120,9 @@ evidence that nothing else happened during that interval.
 
 ```@example room
 hand = sum(log, [0.6, 0.5, 0.5, 0.2]) - 4.175
-@assert score.epidemic ≈ hand
-empty_path = History(graph, initial, window)
-@assert replay(model, empty_path, p).epidemic ≈ -4 * 1.1
+@assert score ≈ hand
+empty_path = History(model)
+@assert loglikelihood(problem, EpidemicState(empty_path)) ≈ -4 * 1.1
 hand
 ```
 
@@ -162,8 +168,8 @@ them explicitly to recover possible parents of each acquisition.
 
 ```@example room
 pair = [0.0 0.4; 0.4 0.0]
-rates = (acquire=SourceRates(p.spark, pair), recover=p.recovery)
-decomposed = EpidemicModel(ILM, graph, people, initial, window, rates)
+by_source = SIS(SourceRates(p.spark, pair), p.recovery)
+decomposed = ILM(people, by_source; initial, window)
 weights = source_probabilities(decomposed, h)
 @assert weights[EpisodeID(1, 11)][EpisodeID(2, 0)] ≈ 2/3
 @assert weights[EpisodeID(1, 14)][nothing] == 1
@@ -177,10 +183,11 @@ A's first infection. At that time B accounts for 0.4 of 0.6 per day.
 The pair matrix uses `pair[source, recipient]`.
 
 ```@example room
-joint = EpidemicModel(TNILM, graph, people, initial, window, rates)
-combined = replay(joint, h; sources=links)
-@assert combined.epidemic ≈ score.epidemic
-(combined.epidemic, combined.source, sum(combined))
+joint = TNILM(people, by_source; initial, window)
+linked = EpidemicState(h; transmissions=links)
+combined = logtarget(InferenceProblem(joint), linked; components=true)
+@assert combined.components.epidemic ≈ score
+(combined.components.epidemic, combined.components.source, combined.value)
 ```
 
 The joint score adds the log probability of the sampled parents once.
@@ -216,6 +223,7 @@ How often do they occur together?
 
 ```@example routes
 using Pathogen
+using Distributions: mode
 function route(a, b, c)
     net = TransmissionNetwork(3)
     net.external[a] = true

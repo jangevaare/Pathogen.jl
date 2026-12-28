@@ -1,8 +1,11 @@
 """
-    HistoryDraw(state::EpidemicState, components::HistoryScore)
+    HistoryDraw(state::EpidemicState, components)
 
-The scientific state and its unweighted log contributions. Treat saved
-draws as read-only. Use `logtarget(target, draw.components)` for a new genetic power. `draw.history`, `draw.parameters` and `draw.sources`
+The scientific state and its unweighted log contributions. For a supported
+state, obtain the contributions from
+`logtarget(problem, state; components=true).components`. Treat saved draws
+as read-only. Use `logtarget(target, draw.components)` for a different
+genetic weight. `draw.history`, `draw.parameters` and `draw.sources`
 give direct access to the corresponding parts of `draw.state`.
 """
 struct HistoryDraw{P,Z,H}

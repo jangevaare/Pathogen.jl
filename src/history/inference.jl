@@ -496,7 +496,7 @@ function _iterate_history!(rng, fit, n; moves=nothing, risk_update=nothing,
 end
 
 """
-    iterate!([rng,] fit::MCMC{DiseaseGraph}, n; moves=nothing,
+    iterate!([rng,] fit::MCMC, n; moves=nothing,
              risk_update=nothing, distributed=false, progress=false, save_every=1,
              split_parameters=false, adapt_cov=100, adapt_until=0, regularization=1e-6)
 

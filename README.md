@@ -16,7 +16,7 @@ and routes between them.
 
 ![A tests negative on days 0 and 5. Between those visits A becomes infectious, infects B and recovers. B later infects A.](docs/src/assets/episodes.svg)
 
-[Get started](docs/src/start.md) ·
+[Two people, three visits](docs/src/first-study.md) ·
 [Choose an analysis](docs/src/decisions.md) ·
 [Ask a posterior question](docs/src/questions.md) ·
 [Run the examples](docs/src/examples.md) ·
@@ -90,7 +90,7 @@ repository root run
 
 ```sh
 julia --project=docs -e 'using Pkg; Pkg.instantiate()'
-GKSwstype=100 julia --project=docs docs/make.jl
+julia --project=docs docs/make.jl
 ```
 
 Open `docs/build/index.html`. For the standalone interactive presentation,

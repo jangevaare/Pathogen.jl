@@ -12,7 +12,7 @@ permissions:
 jobs:
   notebooks:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       PATHOGEN_FULL_RUN: 'false'
       JULIA_NUM_PRECOMPILE_TASKS: '2'
@@ -51,6 +51,12 @@ jobs:
         run: julia --project=docs test/examples.jl
       - name: Build the manual and check the examples in its pages
         run: julia --project=docs docs/make.jl
+      - name: Open every lesson without a network or a Julia server
+        run: |
+          source "$RUNNER_TEMP/notebooks/bin/activate"
+          python -m pip install "playwright>=1.49,<2"
+          python -m playwright install --only-shell chromium
+          python test/offline_atlas.py
       - name: Save the manual for review
         uses: actions/upload-artifact@v7
         with:

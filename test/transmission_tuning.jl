@@ -72,12 +72,12 @@ end
 end
 
 @testset "A closed population cannot have two introductions" begin
-  fit = compact_clock_risk((p,pop,i) -> 0.)
+  fit = three_person_clock_study(; allow_outside=false)
   rng = StableRNG(7350)
-  start!(rng, fit; attempts=10, progress=false)
+  start!(rng, fit; attempts=10)
   @test !Pathogen._possible_introductions(fit,first(fit.markov_chains).current)
   trial = tune_transmission(rng,fit; warmup=1, sweeps=2, clock=nothing)
-  @test !haskey(trial.plan.options,:extra_moves)
+  @test !any(move -> move isa JointIntroductions, trial.plan.moves)
   @test any(s -> occursin("No final pilot history",s), trial.plan.notes)
 end
 

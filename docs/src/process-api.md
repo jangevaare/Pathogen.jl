@@ -1,16 +1,15 @@
 # Models and histories
 
-Start from a [disease course](decisions.md). Use names for possible transitions and numeric IDs for particular events. An episode starts with an acquisition or is present at entry.
+Start from a [disease course](decisions.md). Use a pair of states to name a possible transition and a numeric ID to identify one event. An episode starts with an acquisition or is present at entry.
 
 ## Study population and model
 
 `ILM(pop, disease; initial, window)` integrates over sources.
 `TNILM` retains a source assignment per acquisition and `PhyloILM` adds
-a model for dated sequences. The family-first `EpidemicModel` constructors
-also accept a preset course or graph. `EpidemicModel(pop, disease, rates;
-initial, window)` defaults to retained sources. Use `transmission=:marginal`
-for an ILM. Supply `SourceRates` to use retained sources or to reconstruct
-sources from a marginal fit.
+a model for dated sequences. Construct `disease` using a preset such as
+`SIR(acquisition, recovery)` or build a `DiseaseProcess` by assigning
+rates to individual changes of state. Use `SourceRates` to retain sources
+or to reconstruct them from a marginal fit.
 
 An `EpidemicState` holds one history, its transmissions when retained, and
 its parameters. A simulation exposes `sim.state` and a saved draw exposes

@@ -36,19 +36,17 @@ transmission network. [See the small matrix calculation](../../test/interaction_
 
 ```@example estimate
 using Pathogen, StableRNGs, DataFrames
-import Pathogen: DiseaseGraph
 rng = StableRNG(723)
 T = log(4.0)
 pop = Population(DataFrame(id=1:2))
-g = DiseaseGraph(:SIS)
 pair = [0.0 1.0; 1.0 0.0]
-rates = (acquire=SourceRates(0.5, pair), recover=0.5)
-m = ILM(pop, g, rates; initial=[:S, :S], window=(0.0, T))
+disease = SIS(SourceRates(0.5, pair), 0.5)
+m = ILM(pop, disease; initial=[:S, :S], window=(0.0, T))
 visits = VisitSchedule([(1, T/3), (1, 2T/3), (1, T)];
                        sensitivity=0.8, specificity=0.9, missed=[false, true, false])
-fit = MCMC(m, visits, [false, missing, false]; hidden=[1])
-
 u = 0.6762752085397787
+fixed_paths = Dict(2 => [Event(1, 2, :S => :I, u)])
+fit = MCMC(m, visits, [false, missing, false]; fixed_paths)
 nothing # hide
 ```
 
@@ -59,11 +57,12 @@ use [guided starts](trajectories.md) to construct supported paths.
 
 ```@example estimate
 for times in ((), (0.2,), (0.2, 0.7), (0.2, 0.7, 1.1))
-    events = [Event(1, 2, :acquire, u)]
+    events = copy(fixed_paths[2])
     for (k, t) in enumerate(times)
-        push!(events, Event(k+1, 1, isodd(k) ? :acquire : :recover, t))
+        change = isodd(k) ? (:S => :I) : (:I => :S)
+        push!(events, Event(k+1, 1, change, t))
     end
-    start!(rng, fit; history=History(g, m.initial, m.window, events))
+    start!(rng, fit; history=History(m, events))
 end
 
 length(fit.markov_chains)

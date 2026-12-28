@@ -48,20 +48,19 @@ fixed, we can use them for many choices of the parameters.
 
 ```@example speed
 using Pathogen, LinearAlgebra, DataFrames
-import Pathogen: DiseaseGraph, replay
 people = Population(DataFrame(id=1:4))
-g = DiseaseGraph(SIR)
 W = ones(4, 4) - I
 pressure = SourceRates(RateFormula(:outside), RateFormula(:beta) * W)
-rates = (infection=pressure, removal=RateFormula(:gamma))
-m = EpidemicModel(ILM, g, people, [:I,:S,:S,:S], (0,6), rates)
-h = History(g, m.initial, m.window, [
-    Event(1,2,:infection,1), Event(2,3,:infection,2),
-    Event(3,1,:removal,3), Event(4,2,:removal,4), Event(5,3,:removal,6)
+disease = SIR(pressure, RateFormula(:gamma))
+m = ILM(people, disease; initial=[:I, :S, :S, :S], window=(0, 6))
+h = History(m, [
+    Event(1,2,:S => :I,1), Event(2,3,:S => :I,2),
+    Event(3,1,:I => :R,3), Event(4,2,:I => :R,4), Event(5,3,:I => :R,6)
 ])
 p = (outside=0.1, beta=0.2, gamma=0.5)
 prepared = prepare_rates(m, h)
-@assert prepared(p) ≈ replay(m, h, p).epidemic
+problem = InferenceProblem(m; parameters=p)
+@assert prepared(p) ≈ loglikelihood(problem, EpidemicState(h))
 prepared.backends
 ```
 
@@ -90,7 +89,7 @@ A standalone preparation is a **snapshot**. Rebuild after changes to the
 data, graph, history, parents, network prior or coefficient inputs.
 Use strictly positive formula parameters at evaluation. For extreme
 scales, zeros in those parameters or unrestricted callbacks, use
-`replay`. Fixed zero coefficients such as the diagonal of `W` are fine.
+`loglikelihood`. Fixed zero coefficients such as the diagonal of `W` are fine.
 
 ### Large matrices
 
@@ -125,13 +124,13 @@ weight = LocalRate(distance_weight; parameters=(:range,), states=false,
                    period=false, cache=4096)
 spatial = Population(DataFrame(x=[1.0, 3.0, 4.0, 10.0]))
 contact = SourceRates(0.1, RateFormula(:beta) * weight)
-location_model = EpidemicModel(ILM, g, spatial, m.initial, m.window,
-                               (infection=contact, removal=0.5))
+location_model = ILM(spatial, SIR(contact, 0.5); initial=m.initial, window=m.window)
 given_range = (range=2.0, beta=0.2)
-slow = replay(location_model, h, given_range)
-fast = replay(location_model, h, given_range; incremental=true)
-@assert slow.epidemic ≈ fast.epidemic
-fast.epidemic
+location_study = InferenceProblem(location_model; parameters=given_range)
+direct = loglikelihood(location_study, EpidemicState(h))
+cached = prepare_rates(location_model, h, given_range)
+@assert direct ≈ cached(given_range)
+direct
 ```
 
 An individual `LocalRate` can read its own state. A pair `LocalRate`
@@ -142,7 +141,7 @@ declarations the callback receives only the listed parameters and
 Keep the population and captured data unchanged.
 
 The capacity here is 4,096 values per rate, per chain. A new simulation,
-incremental replay or call to `iterate!` starts fresh caches. A
+rate preparation or call to `iterate!` starts fresh caches. A
 frequently changing range, a cheap calculation or too little capacity
 may leave little to reuse. For a tight loop over pairs, consider
 capturing a fixed vector such as `x = spatial.risks[!, :x]` once.
@@ -150,11 +149,12 @@ Check the result against a fresh score before measuring time saved.
 
 ## Verify a changed history
 
-A `HistoryScore` has epidemic, source, observation, prior and genetic
-log terms. Their sum gives a log density up to normalization. The
-probability of proposing an edit belongs in its acceptance calculation.
-`replay(fit, draw)` independently checks a saved draw using the
-observations and fixed parameters from the fit.
+Each saved draw has five log contributions in `draw.components` for
+the epidemic, assigned sources, observations, sequences and priors.
+Their sum gives the log posterior up to a constant. A proposal's
+probability enters the acceptance calculation separately. Call
+`logtarget(fit, draw.state; components=true)` for an independent check
+of both the sum and its parts.
 
 Starting a chain checks the full history in a fresh workspace. A chain with
 local updates to hidden paths also repeats this check every 256 sweeps to
@@ -162,7 +162,7 @@ limit accumulated rounding error. For at least 128 people and 64 jumps with
 only numerical inputs, including formulas built from arrays and numbers,
 these checks use a fresh event table. Callbacks receive the direct check.
 A fixed history needs no periodic reset because parameter updates compute
-absolute scores. The default `replay` always uses the direct calculation.
+absolute scores. `logtarget` always uses the direct calculation.
 
 For local rates, a proposed path is compared with the accepted path over
 the union of their event times. A change in one person's infectious period
@@ -208,15 +208,7 @@ and check statistical agreement with uncertainty on fresh draws.
 
 ### Check computing cost
 
-Run `julia --project=. benchmark/likelihood.jl 200 400 800` from the
-repository root for warmed likelihood time and allocations in the
-one-pass model. Compilation and setup are excluded. Include those
+Run `julia --project=. benchmark/likelihood.jl 40 80 160` from the
+repository root for likelihood timings and allocations in a fixed-window
+SIR study. Compilation and setup are excluded. Include those
 costs when planning a complete analysis.
-
-The one-pass network and genetic fits reuse event order and pairwise
-buffers. Rate storage is quadratic in roster size. Saved one-pass
-networks use sparse Boolean matrices. Their average can be dense.
-An internal `loglikelihood` call can return rates or links owned by its
-workspace. Copy those before reusing the workspace. A partial log
-density need not bound the final answer, so the old
-`early_decision_value` argument has no effect.

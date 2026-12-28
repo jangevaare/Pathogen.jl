@@ -21,25 +21,24 @@ corresponding position across all samples. Collection and report dates can diffe
 episodes from the table, even when their onsets were reported.
 
 ```@example sequences
-using Pathogen, StableRNGs, DataFrames, PhyloModels
-import Pathogen: DiseaseGraph, Transition
+using Pathogen, StableRNGs, DataFrames
+using Distributions: Gamma
+using PhyloModels: RNASeq, JC69
 
-graph = DiseaseGraph([:clear, :latent, :infectious], [
-    Transition(:acquire, :clear, :latent; acquisition=true),
-    Transition(:onset, :latent, :infectious),
-    Transition(:recover, :infectious, :clear)
-]; infectious=[:infectious])
+disease = DiseaseProcess(:clear, :latent, :infectious; infectious=[:infectious])
+disease[:clear, :latent] = Acquisition(SourceRates(0.2, [0.0 1.0; 1.0 0.0]))
+disease[:latent, :infectious] = 1.0
+disease[:infectious, :clear] = 0.5
 pop = Population(DataFrame(name=["A", "B"]))
 initial = [:infectious, :clear]
 window = (0.0, 7.0)
-rates = (acquire=SourceRates(0.2, [0.0 1.0; 1.0 0.0]), onset=1.0, recover=0.5)
 
 samples = [SequenceSample(11, 1, 1.0, RNASeq("AACG")),
            SequenceSample(80, 1, 4.5, RNASeq("ACCG")),
            SequenceSample(81, 1, 6.0, RNASeq("ACCU"))]
 clock(p) = JC69(p.λ)
 data = GeneticData(clock, samples)
-model = EpidemicModel(PhyloILM, graph, pop, initial, window, rates; genetics=data)
+model = PhyloILM(pop, disease; initial, window, genetics=data)
 [(s.id, s.time) for s in samples]
 ```
 
@@ -61,7 +60,7 @@ acquisition belongs to the new episode. A sample at recovery requires
 the destination state to remain in the episode. Sampling and
 transmission can coincide, with a zero-length branch between them.
 
-The sample ID stays with the observation. Every replay looks up the
+The sample ID stays with the observation. Each evaluation looks up the
 episode active at collection, including after inserting or deleting
 earlier episodes. Across posterior draws this accounts for uncertainty
 in which episode produced the sample. Each history must identify a
@@ -71,14 +70,19 @@ collection dates require a different observation model.
 ## Inspect one genealogy
 
 ```@example sequences
-h = History(graph, initial, window, [
-    Event(31, 2, :acquire, 1.0), Event(32, 2, :onset, 1.5),
-    Event(16, 1, :recover, 2.0), Event(19, 1, :acquire, 4.0),
-    Event(74, 1, :onset, 5.0)])
+h = History(model, [
+    Event(31, 2, :clear => :latent, 1.0), Event(32, 2, :latent => :infectious, 1.5),
+    Event(16, 1, :infectious => :clear, 2.0), Event(19, 1, :clear => :latent, 4.0),
+    Event(74, 1, :latent => :infectious, 5.0)])
 links = [Transmission(EpisodeID(2, 31), EpisodeID(1, 0)),
          Transmission(EpisodeID(1, 19), EpisodeID(2, 31))]
 p = (λ=0.3,)
-score = replay(model, h, p; sources=links)
+function contributions(rate)
+    problem = InferenceProblem(model; parameters=(λ=rate,))
+    state = EpidemicState(h; transmissions=links)
+    return logtarget(problem, state; components=true).components
+end
+score = contributions(p.λ)
 part = first(genealogy(model, h, links))
 @assert part.episodes[11] == EpisodeID(1, 0)
 @assert part.episodes[80] == part.episodes[81] == EpisodeID(1, 19)
@@ -150,8 +154,7 @@ sapply(c(0.03, 0.1, 0.3, 1), fixed)
 ```
 
 ```@example sequences
-[replay(model, h, (λ=rate,); sources=links).genetic
- for rate in (0.03, 0.1, 0.3, 1.0)]
+[contributions(rate).genetic for rate in (0.03, 0.1, 0.3, 1.0)]
 ```
 
 For `λ=0.3`, the log likelihood of the sequences is about **−12.721**.
@@ -178,16 +181,10 @@ ancestor at an explicit date at or before entry.
 This is an assumption about how introductions are related. A shift
 of the shared root can alter evidence for their relationship.
 
-The one-pass `generate(Tree, events, observations, network)` adapter
-preserves the legacy shared origin. It uses the first finite event,
-falling back to the earliest finite sample and then zero. An entry
-sample marked `-Inf` is placed at that origin. A report without a sequence
-adds no leaf. This convention permits a dated report after removal for
-the same one-pass episode. A finite sample before the origin is invalid.
-Selecting `root=:first_jump_reports` opts into both the report-date and clock
-conventions. It is available only for SI, SIR, SEI and SEIR. On a
-recurrent course a sample in a gap between episodes has zero support.
-Use an independent or explicitly dated shared root.
+In a recurrent course a sample in a gap between episodes has zero
+support. Set the root explicitly when shared ancestry is plausible.
+Keep initial episodes in the entry states. Each sequence needs its own
+sample identifier and a dated collection during its host's episode.
 
 ## Estimate the clock and sources
 
@@ -200,7 +197,7 @@ draw = last(first(fit.markov_chains).draws)
 forest = genealogy(model, draw)
 rows = history_draws(fit, 1)
 attribution = source_probabilities(fit, 1; episode=1)
-(length(forest), draw.parameters, draw.score.genetic)
+(length(forest), draw.parameters, draw.components.genetic)
 ```
 
 These few iterations illustrate the calls. Consider a **joint** update
@@ -267,15 +264,14 @@ columns have the same likelihood under this model. Pathogen counts them
 together. Large alignments are scored in blocks of distinct patterns.
 Each cached forest has a 64 MiB matrix budget and a separate 64 MiB limit
 on copies of sequence data. Allow room for both the accepted and proposed
-forests, the original sequences, the trees and temporary arrays. Full
-`replay` provides an independent score without the sampler's cache.
+forests, the original sequences, the trees and temporary arrays. Use
+`logtarget(fit, draw.state)` to check a saved log posterior independently.
 
 ## Simulate sequences
 
 ```@example sequences
-generator = EpidemicModel(PhyloILM, graph, pop, initial, window, rates;
-                          genetics=GeneticData(clock))
-sim = simulate!(rng, Simulation(generator, p))
+simulation_model = PhyloILM(pop, disease; initial, window, genetics=GeneticData(clock))
+sim = simulate!(rng, Simulation(simulation_model, p))
 # These collection times illustrate sampling at entry and at each acquisition.
 schedule = [SequenceSample(1, 1, 0.0)]
 for e in acquisitions(sim.history)

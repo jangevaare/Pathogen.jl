@@ -24,7 +24,7 @@ the chance that A has a second episode and B is its source is one third.
 
 ```@example answers
 using Pathogen, Random
-include(joinpath(@__DIR__, "..", "examples", "questions", "answers.jl"))
+include("docs/examples/questions/answers.jl")
 fit = QuestionExamples.competing_histories()
 source = InfectedBy(1, 2; episode=2, estimator=:draw)
 result = posterior(fit, source; burnin=0)

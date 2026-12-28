@@ -169,7 +169,7 @@ end
 
 struct _UnstableRates <: Exception end
 Base.showerror(io::IO, ::_UnstableRates) =
-  print(io, "Unsafe rate arithmetic. Use ordinary replay for this history and parameter scale.")
+  print(io, "Unsafe rate arithmetic. Use logtarget for this history and parameter scale.")
 
 function _positive_product(a, b)
   v = a * b
@@ -491,7 +491,7 @@ Prepare the epidemic log density on one history. Evaluate the result as
 parameters. With `sources` include the conditional assignment probability,
 including any normalized network prior. Without links a TNILM integrates
 them out. Supply links for PhyloILM. Add any genetic, observation and
-parameter-prior terms separately. [`replay`](@ref) computes the full target.
+parameter-prior terms separately. [`logtarget`](@ref) computes the full target.
 
 Use `backend=:table` for the general event table. The default `:auto`
 uses durations for static individual rates. For static dense Float64
@@ -507,10 +507,10 @@ used for each monomial.
 Use constants, stored vectors or matrices, factored rates or declared
 local coefficients. Parameters read by a coefficient must be distinct
 from formula parameters. Pass their values at preparation and evaluation.
-For numerical safety use ordinary replay for extreme coefficient or
+For numerical safety use `logtarget` for extreme coefficient or
 monomial scales outside `2.0^-144` to `2.0^144`. Zero coefficients are valid.
 The plan is a snapshot. Rebuild after changing data, history, sources,
-the network prior or coefficient inputs. Ordinary replay also allows
+the network prior or coefficient inputs. The full calculation also allows
 zero parameter values and general Julia callbacks.
 """
 function prepare_rates(m::EpidemicModel{M}, h::History, p=NamedTuple();

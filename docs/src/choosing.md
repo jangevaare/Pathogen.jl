@@ -272,14 +272,12 @@ a group can have high support while each individual source has little.
 
 ```@example contacts
 using Pathogen, DataFrames
-import Pathogen: DiseaseGraph
 states = fill(:S,24)
 states[[2,5,6]] .= :I
-g = DiseaseGraph(:SIS)
 pop = Population(DataFrame(id=1:24))
 infection = SourceRates(0.008, 0.6*PanelStudy.contacts(24,0.7))
-m = EpidemicModel(ILM,g,pop,states,(0.0,1.0),(acquire=infection,recover=0.25))
-h = History(g,states,m.window,[Event(1,1,:acquire,0.5)])
+m = ILM(pop, SIS(infection, 0.25); initial=states, window=(0.0, 1.0))
+h = History(m, [Event(1, 1, :S => :I, 0.5)])
 prob = source_probabilities(m,h)[EpisodeID(1,1)]
 (inside=prob[EpisodeID(2,0)], elsewhere=prob[EpisodeID(5,0)]+prob[EpisodeID(6,0)],
  imported=prob[nothing])

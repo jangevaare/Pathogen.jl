@@ -122,7 +122,7 @@ had a constant rate of first reports?
 
 Neither the timing nor the identities are in the file. We construct
 a fictional roster with a passenger indicator. Each person starts in
-`:unreported` and has at most one `:report` event. There is no
+`:unreported` and has at most one `:unreported => :reported` event. There is no
 transmission in this model. The rate describes reporting.
 
 ```@example voyages

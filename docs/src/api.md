@@ -13,13 +13,14 @@ a name with `?VisitSchedule` at the prompt after `using Pathogen`.
 
 | Task | Main calls | Explanation |
 |:--|:--|:--|
-| Describe a disease and simulate | `Population`, `DiseaseGraph`, `Transition`, `EpidemicModel`, `Simulation`, `simulate!` | [Build a process](histories.md) |
-| Inspect one realization | `History`, `Event`, `state_at`, `events_for`, `acquisitions`, `retime`, `replay` | [Follow an episode](histories.md) |
+| Describe a disease and simulate | `Population`, `DiseaseProcess`, `Acquisition`, `ILM`, `Simulation`, `simulate!` | [Build a process](histories.md) |
+| Inspect one realization | `History`, `Event`, `state_at`, `events_for`, `acquisitions`, `retime`, `saved_outbreak` | [Follow an episode](histories.md) |
 | Model observations | `VisitSchedule`, `DelayedReports`, `IndependentObservations`, `CallbackObservation`, `observe` | [Surveillance](surveillance.md) |
 | Plan and run an analysis | `recommend`, `infer`, `model_capabilities`, `outbreak_profile` | [Choose an estimator](estimation.md) |
 | Constrain or infer hidden histories | `MCMC`, `EventWindow`, `GuidedStart`, `start!`, `iterate!` | [Partly known histories](trajectories.md) |
 | Ask an epidemiological question | `EverInfected`, `InfectedBy`, `TransmissionRoute`, `ReproductionNumber` | [Questions about an outbreak](questions.md) |
-| Inspect a candidate explanation | `EpidemicState`, `replay`, `HistoryScore`, `logtarget` | [Models and histories](process-api.md) |
+| Inspect a candidate explanation | `EpidemicState`, `loglikelihood`, `logprior`, `logtarget` | [Models and histories](process-api.md) |
+| Compare possible answers | `posterior`, `summary`, `realizations`, `posterior_predictive` | [Read a posterior answer](posterior.md) |
 | Read or record numeric draws | `history_draws`, `question_draws`, `question_draws!`, `move_diagnostics` | [Evaluate precision](diagnostics.md) |
 | Exchange histories between sequence weights | `TemperedMCMC`, `tune_tempering`, `tempering_diagnostics` | [Genetic tempering](tempering.md) |
 | Weight histories as sequences enter the analysis | `annealed_smc`, `ParticleFit`, `particle_estimate` | [Weighted histories](annealing.md) |
@@ -38,9 +39,9 @@ overload that takes a particular chain. Reuse the same advancing
 generator when continuing that run. Use the generator received by a
 stochastic callback. See [computation](computation.md) for details.
 
-Pathogen also re-exports names from DataFrames, Distributions and
-PhyloModels. For example, `Gamma` is a distribution from Distributions.
-The name `next!` comes from ProgressMeter. Use [`simulate!`](@ref)
+Load each package whose names you use. For example, `using DataFrames`
+provides `DataFrame` and `using Distributions` provides `Gamma`.
+Use [`simulate!`](@ref)
 to advance a simulation and [`iterate!`](@ref) to continue a fit.
 
 ## Index by name

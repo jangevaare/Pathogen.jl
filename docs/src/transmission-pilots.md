@@ -30,7 +30,7 @@ Use different sources and clock rates. The **clock** controls the
 rate of sequence change. We know all three acquisition dates here.
 
 ```@example screen
-using Pathogen, StableRNGs
+using Pathogen, StableRNGs, DataFrames
 include("docs/examples/dates-and-parents/origins.jl")
 fit = OriginChoices.small_example()
 d = first(fit.markov_chains).current
