@@ -208,6 +208,11 @@ function mass_panel!(axis,result,color,prior)
   return (; marks, overlay)
 end
 
+function _cdf_corner(left, right, posterior_median, prior_median, logscale)
+  middle = logscale ? sqrt(left)*sqrt(right) : left/2 + right/2
+  return max(posterior_median, prior_median) < middle ? :rb : :lt
+end
+
 function cumulative_panel!(axis,result,color,prior,logscale)
   answer, distribution = summary(result),result.distribution
   values = distribution.values
@@ -229,18 +234,23 @@ function cumulative_panel!(axis,result,color,prior,logscale)
   ordinates = [0.; repeat(distribution.cdf;inner=2)[1:end-1]]
   marks = lines!(axis,repeat(values;inner=2),ordinates; color,linewidth=2.5)
   length(values) <= 60 && _circles!(axis,values,distribution.cdf; color,markersize=9)
+  corner = :lt
   overlay = if !isnothing(prior)
     left,right = Distributions.quantile.(Ref(prior),[0.01,0.99])
     if !isfinite(left) || !isfinite(right) || (logscale && left <= 0)
       throw(ArgumentError("Choose a prior with finite quantiles on the selected scale"))
     end
     grid = range(min(left,first(values)),max(right,last(values));length=301)
+    # With a long right tail the curves can reach nearly 100% under a
+    # top-left key. Use the opposite corner if both medians lie to the left.
+    corner = _cdf_corner(first(grid), last(grid), answer.median,
+                         Distributions.quantile(prior,0.5), logscale)
     lines!(axis,grid,Distributions.cdf.(Ref(prior),grid);
            color=colour(2),linewidth=2,linestyle=:dashdot,label="Prior distribution")
   end
   logscale && xlims!(axis, nothing, nothing)
   probability_scale!(axis)
-  return (; marks, overlay)
+  return (; marks, overlay), corner
 end
 
 function explanation_panel!(axis,result,color)
@@ -288,6 +298,7 @@ function Pathogen.posteriorplot!(axis::Axis,result::PosteriorResult;
   end
   sparse = kind === :continuous && length(result.distribution.values) <= 8 &&
            isnothing(prior) && !logscale && !(result.question isa ParameterValue)
+  corner = :lt
   layers = if kind === :binary && result.question isa InfectedBy
     source_panel!(axis,result,color)
   elseif kind === :binary
@@ -298,14 +309,15 @@ function Pathogen.posteriorplot!(axis::Axis,result::PosteriorResult;
   elseif kind in (:count,:discrete) || sparse
     mass_panel!(axis,result,color,prior)
   elseif kind === :continuous
-    cumulative_panel!(axis,result,color,prior,logscale)
+    panel, corner = cumulative_panel!(axis,result,color,prior,logscale)
+    panel
   else
     explanation_panel!(axis,result,color)
   end
   _example_marks!(axis,examples)
   if !isnothing(prior) || !isnothing(report_window) ||
      (!isnothing(examples) && any(e -> !ismissing(e.answer),examples))
-    axislegend(axis;position=:lt,labelsize=12)
+    axislegend(axis;position=corner,labelsize=12)
   end
   return (; axis, layers, series=result.distribution, answer=summary(result))
 end

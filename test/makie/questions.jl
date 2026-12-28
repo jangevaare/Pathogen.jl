@@ -229,3 +229,10 @@ end
   @test_throws ArgumentError traceplot(result)
   @test !isempty(Makie.colorbuffer(fig))
 end
+
+@testset "Prior keys stay clear of a rapidly rising CDF" begin
+  ext = Base.get_extension(Pathogen, :PathogenMakieExt)
+  @test ext._cdf_corner(0.01, 4.6, 0.6, log(2), false) === :rb
+  @test ext._cdf_corner(0.01, 4.6, 0.6, log(2), true) === :lt
+  @test ext._cdf_corner(0., 7., 3.72, 3.5, false) === :lt
+end
