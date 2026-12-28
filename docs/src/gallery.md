@@ -124,6 +124,26 @@ outside = answer(InfectedBy(1, 0; episode=2, estimator=:draw))
 posteriorplot([source, outside])
 ```
 
+## How does the acquisition date change the possible sources?
+
+Separate the second episodes by date. In the history where A acquired
+infection on day 4, B was the source. In the one where A acquired it
+later, the source was outside. The history without a second episode
+contributes to neither column. The **All dates** column recovers the
+50% estimate for B.
+
+```@example gallery
+posteriorplot([source, outside]; acquisition=date, cutpoints=[4.0])
+```
+
+Use the same recipient, episode and saved histories for the date and the
+links. Each cutpoint belongs to the interval on its left. The percentages
+under the headings are the probabilities of those intervals given the
+episode. Read down a column to compare possible sources. A grey column
+with dashes has no supported histories. The [Hagelloch
+notebook](../examples/hagelloch/hagelloch.ipynb) shows how to keep the
+other sources in the calculation when highlighting a few children.
+
 ## Introductions and direct children
 
 In a separate history, two people acquired infection. Each acquisition

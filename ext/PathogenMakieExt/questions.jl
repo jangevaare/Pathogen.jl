@@ -323,23 +323,27 @@ end
 
 Makie.plot(result::PosteriorResult;kwargs...) = Pathogen.posteriorplot(result;kwargs...)
 
-# A ranking needs a common denominator. In particular, grouping by the
-# proposed parent is valid only for one recipient and the same episode.
-function comparison_table(results)
+# Matching the requested burn-in alone would let a ranking combine
+# different samples if a chain continued between the two calls.
+function _same_sample(reference,result)
+  result.fit === reference.fit && result.selection == reference.selection || return false
+  keys = reference.fit isa ParticleFit ? (:particle, :ancestor, :logweight) :
+                                         (:chain, :sweep, :logweight)
+  return all(k -> result.draws[!,k] == reference.draws[!,k], keys)
+end
+
+function _comparison_reference(results)
   isempty(results) && throw(ArgumentError("Choose at least one posterior result"))
   reference = first(results)
-  # A fit can continue after the first answer was read. Matching the
-  # requested burn-in alone would let a ranking combine different draws.
-  columns = reference.fit isa ParticleFit ? (:particle, :ancestor, :logweight) :
-                                           (:chain, :sweep, :logweight)
-  function same_sample(result)
-    result.fit === reference.fit && result.selection == reference.selection || return false
-    return all(name -> result.draws[!, name] == reference.draws[!, name], columns)
-  end
-  all(same_sample, results) ||
+  all(r -> _same_sample(reference,r), results) ||
     throw(ArgumentError("Compare questions from the same fit and selection of draws"))
-  all(result -> !ismissing(summary(result).estimate),results) ||
+  all(result -> !ismissing(summary(result).estimate), results) ||
     throw(ArgumentError("At least one question is undefined. Display its individual result first."))
+  return reference
+end
+
+function comparison_table(results)
+  reference = _comparison_reference(results)
   questions = [r.question for r in results]
   first_question = first(questions)
   probabilities = [summary(result).estimate for result in results]
@@ -395,7 +399,12 @@ function visit_marks!(axis,visits,window)
 end
 
 function Pathogen.posteriorplot!(axis::Axis,results::QuestionCollection;
-                                 color=colour(1),title=nothing,wrap=48,visits=nothing)
+                                 color=colour(1),title=nothing,wrap=48,visits=nothing,
+                                 acquisition=nothing,cutpoints=nothing)
+  if !isnothing(acquisition) || !isnothing(cutpoints)
+    isnothing(visits) || throw(ArgumentError("Mark visits on an infectious status curve"))
+    return _source_heatmap!(axis,results,acquisition,cutpoints;color,title,wrap)
+  end
   table = comparison_table(results)
   if !isnothing(visits) && table.kind !== :time
     throw(ArgumentError("Mark tests on an infectious status curve for one person"))

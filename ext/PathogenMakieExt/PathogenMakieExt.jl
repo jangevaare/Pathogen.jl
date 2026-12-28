@@ -4,6 +4,7 @@ using Pathogen, Makie, Statistics, DataFrames
 import Pathogen
 include("common.jl")
 include("questions.jl")
+include("source_heatmap.jl")
 include("histories.jl")
 include("states.jl")
 include("networks.jl")

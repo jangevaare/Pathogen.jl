@@ -3,12 +3,20 @@
 
 """
     posteriorplot(result; prior=nothing, logscale=false, examples=nothing)
+    posteriorplot(sources; acquisition, cutpoints)
 
 Show the possible outcomes of a question and their posterior probabilities.
 For an acquisition date, read the probability that the episode occurred
 before interpreting its conditional date distribution. For a parameter,
 supply its prior distribution to compare what the data added. A collection
 of compatible answers can compare people or trace infectiousness over time.
+
+For a vector of [`InfectedBy`](@ref) results, pass the matching
+[`InfectionDate`](@ref) result as `acquisition` and increasing time
+`cutpoints` to show source probabilities by acquisition interval.
+Each interval includes its right endpoint. The probabilities in each
+column condition on acquisition in that interval. Unlisted sources
+share a row. The final column averages over all acquisition dates.
 
 Load a Makie backend such as CairoMakie. Return a new figure.
 """
