@@ -23,6 +23,11 @@ using Test, Random, DataFrames, Pathogen, CairoMakie
   @test all(!ismissing,answer.draws.value)
   candidates,reasons = graphics._pilot_points(plan)
   @test any(candidates.selected)
+  panel = pilotplot!(Figure()[1,1],plan)
+  @test occursin("time × error²",panel.subtitle[])
+  @test !occursin("excluded",panel.subtitle[])
+  scores = candidates.seconds .* candidates.error.^2
+  @test only(scores[candidates.selected]) ≈ minimum(scores)
   labels = graphics._pilot_labels(plan)
   @test any(s -> occursin("sampled link",s),values(labels))
   @test any(s -> occursin("averaged link",s),values(labels))

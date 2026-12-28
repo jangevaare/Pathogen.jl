@@ -266,9 +266,11 @@ export diagnosticplot, diagnosticplot!
 """
     pilotplot(plan)
 
-Compare the cost and precision of candidate sampling schedules. Read the
-reason for an inconclusive comparison before accepting a recommendation.
-The comparison uses only work completed for every candidate.
+Compare candidate sampling schedules using work completed for every
+candidate. A star marks the selected combination of schedule and estimator.
+Its score is the measured time multiplied by the square of the largest
+scaled Monte Carlo error. When a comparison is inconclusive, read the
+reasons on the plot. See `plan.assessment.sampler.skipped` for exclusions.
 
 Load a Makie backend such as CairoMakie. Return a new figure.
 """

@@ -37,9 +37,10 @@ legend, a **sampled link** counts the assigned source, while an **averaged
 link** uses its conditional probability in each history. When several
 estimators vary, Q1, Q2 and so on refer to the order of the questions
 passed to `recommend`. Check the status before interpreting the plot.
-The vertical axis shows the largest scaled Monte Carlo error among
-the questions. A zero error is possible
-because these dates and rates determine the entire source probability.
+The vertical axis shows the largest scaled Monte Carlo error across
+the questions. The star minimizes elapsed time multiplied by the square
+of that error. A zero error is possible here because the dates and rates
+determine the entire source probability.
 
 ```@example diagnostic_plots
 plan.assessment.sampler.comparisons

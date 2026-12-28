@@ -347,9 +347,20 @@ function Pathogen.pilotplot!(panel,plan::SamplingPlan;axis=(;))
   else
     "Time and estimated error in the pilot"
   end
-  subtitle = isempty(reasons) ? "Lower error and shorter elapsed time are better." :
-             join((question_lines(reason,78) for reason in first(unique(reasons),3)),"\n")
-  length(unique(reasons)) > 3 && (subtitle *= "\nSee the pilot tables for further exclusions.")
+  if any(points.selected)
+    n = length(plan.questions)
+    subtitle = n == 1 ? "The star marks the smallest value of time × error²." :
+               "The star minimizes time × error², using the largest scaled error across $n questions."
+    # Keep structural exclusions in the skipped table. Only flag an
+    # incomplete precision comparison between measured candidates here.
+    if any(!isfinite,plan.assessment.sampler.comparisons.loss)
+      subtitle *= "\nSome measured candidates had no error estimate. See the comparison table."
+    end
+  else
+    notes = unique(reasons)
+    subtitle = join((question_lines(note,78) for note in first(notes,3)),"\n")
+    length(notes) > 3 && (subtitle *= "\nSee the pilot tables for further exclusions.")
+  end
   options = (;title,subtitle,titlealign=:left,subtitlesize=12,
                    xlabel="Measured seconds across all chains",ylabel="Largest scaled Monte Carlo error")
   # Give the key its own row so close timings cannot put data underneath
