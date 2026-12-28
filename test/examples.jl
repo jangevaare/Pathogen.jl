@@ -1,15 +1,17 @@
 # Run with julia --project=docs test/examples.jl
-using Pathogen, Random, StableRNGs, DataFrames, Statistics, Distributions, PhyloModels
+using Pathogen, Random, StableRNGs, DataFrames, Statistics, Distributions, PhyloModels, CSV
 import Pathogen: simulate!, DiseaseGraph, Transition
-include("../docs/examples/tomato/inspections.jl")
+include("../docs/notebooks.jl")
 
-include("../docs/examples/sis/sis_visits.jl")
-include("../docs/examples/sis/sequence_visits.jl")
-include("../docs/examples/progression/severity_reports.jl")
-include("../docs/examples/attribution/attribution.jl")
-include("../docs/examples/progression/custom_course.jl")
-include("../docs/examples/hagelloch/hagelloch_ilm.jl")
-include("../docs/examples/phylo/slice_risk.jl")
+# Replay the checked-in analyses in separate namespaces. The Jupyter job
+# exercises the graphics and alt text, so the numerical checks skip figures.
+function run_notebook(slug)
+    withenv("PATHOGEN_FULL_RUN" => "false") do
+        NotebookPages.run!(Module(gensym(:Study)), slug,
+                           cell -> !haskey(cell["metadata"], "pathogen_alt"))
+    end
+end
+
 include("../docs/examples/dates-and-parents/two_sources.jl")
 include("../docs/examples/dates-and-parents/competing_sources.jl")
 include("../docs/examples/dates-and-parents/reconstruct.jl")
@@ -45,52 +47,95 @@ function check_decision(fit)
     return fit
 end
 
+sis = run_notebook("sis")
+phylo = run_notebook("phylo")
+reports = run_notebook("progression")
+sources = run_notebook("attribution")
+sir = run_notebook("sir")
+tomato = run_notebook("tomato")
+hagelloch = run_notebook("hagelloch")
+
+# The notebooks travel alone. Check every embedded record against the
+# original tables so that even an edit outside a short run is covered.
+function check_embedded_data()
+    base = joinpath(@__DIR__, "..", "docs", "examples")
+    plants = CSV.read(joinpath(base, "tomato", "plant_locations.csv"), DataFrame)
+    plants.detected = CSV.read(joinpath(base, "tomato", "infection_observations.csv"),
+                               DataFrame; header=false, missingstring="NaN")[:, 1]
+    @assert nrow(plants) == 520 && isequal(plants, tomato.records)
+    @assert count(ismissing, plants.detected) == 193
+    @assert count(==(:I), tomato.initial) == 13
+    @assert nrow(tomato.plants) == 42
+    file(suffix) = joinpath(base, "hagelloch", "data", "measles_hagelloch_1861_$suffix.csv")
+    risks = CSV.read(file("risk_factors"), DataFrame)
+    reports = CSV.read(file("observations"), DataFrame; missingstring="NaN")
+    children = hcat(DataFrame(id=1:188), select(risks, :family_ID, :class, :x, :y),
+                    select(reports, :prodrome, :rash, :death))
+    @assert isequal(children, hagelloch.records)
+    @assert nrow(unique(select(children, :x, :y))) == 56
+    @assert nrow(hagelloch.children) == 16
+end
+
 function check_examples()
+    check_embedded_data()
     ExtensionLesson.cedar_court()
-    sis = sis_visits(; data_rng=StableRNG(618), sweeps=100, warmup=25)
-    foreach(check_decision, (sis.one, sis.interaction, sis.alternative))
+    foreach(check_decision, (sis.fit, sis.one, sis.interaction, sis.alternative))
+    @assert sis.ever ≈ 0.5230703689981233
+    @assert sis.infectious ≈ 0.2796013244347453
+    @assert isapprox(sis.joint, 0.196409657; atol=1e-9)
     @assert length(sis.interaction.markov_chains) == 4
     @assert any(ismissing, sis.observations.data)
     @assert all(c -> c.current.sources === nothing, sis.interaction.markov_chains)
     times = range(0, log(4); length=21)
     @assert !isempty(epidemic_trajectory(sis.interaction; times))
 
-    one = ContactSequences.exact(:one)
+    one = phylo.exact(:one)
     @assert one.ever ≈ 0.5230703689981233
     @assert one.infectious ≈ 0.2796013244347453
     @assert one.from_A ≈ 0.1355384784237799
     @assert one.intermediary ≈ one.from_A / 2
-    check_decision(ContactSequences.analyse(:match; sweeps=12))
-    matching = ContactSequences.estimate(:match; particles=12)
-    @assert ContactSequences.exact(:different).intermediary < one.intermediary < matching.reference.intermediary
-    @assert sum(matching.run.weights) ≈ 1
-    @assert matching.run.plan.assessment.rounds > 0
-    @assert matching.run.plan.starts === nothing
-    @assert all(d -> d.score ≈ fresh_score(matching.run.fit,d),matching.run.draws)
+    check_decision(phylo.fit)
+    @assert phylo.exact(:different).intermediary < one.intermediary < phylo.exact(:match).intermediary
+    for run in values(phylo.particles_by_evidence)
+        @assert sum(run.weights) ≈ 1
+        @assert run.plan.assessment.rounds > 0
+        @assert run.plan.starts === nothing
+        @assert all(d -> d.score ≈ fresh_score(run.fit, d), run.draws)
+    end
 
-    reports = severity_reports(; sweeps=100)
-    foreach(check_decision, (reports.fixed, reports.uncertain))
-    @assert hasproperty(first(reports.uncertain.markov_chains).current.parameters, :severe)
-    @assert only(reports.fixed.plan.questions) === first(reports.uncertain.plan.questions)
+    foreach(check_decision, (reports.fixed, reports.fit))
+    @assert hasproperty(first(reports.fit.markov_chains).current.parameters, :severe)
+    @assert only(reports.fixed.plan.questions) === first(reports.fit.plan.questions)
     @assert isempty(reports.fixed.problem.priors)
-    @assert haskey(reports.uncertain.problem.priors, :severe)
+    @assert haskey(reports.fit.problem.priors, :severe)
 
-    sources = attribution(; sweeps=100)
     @assert sources.probabilities ≈ [0.495, 0.005, 0.495, 0.005]
-    for fit in (sources.marginal, sources.joint)
+    for fit in (sources.marginal_fit, sources.fit)
         check_decision(fit)
         dates = history_draws(fit, 1).first_time
         @assert Set(dates) == Set([1., 2.])
     end
-    @assert first(sources.marginal.markov_chains).current.sources === nothing
-    @assert length(first(sources.joint.markov_chains).current.sources) == 2
-    d = first(sources.joint.markov_chains).current
+    @assert first(sources.marginal_fit.markov_chains).current.sources === nothing
+    @assert length(first(sources.fit.markov_chains).current.sources) == 2
+    d = first(sources.fit.markov_chains).current
     @assert !isempty(outbreak_measures(d.history))
-    @assert length(custom_course().initial) == 40
-    problem = sir_problem()
-    check_decision(sir_study(problem; sweeps=12))
-    for fit in (hagelloch_ilm(; family=TNILM, sweeps=3, chains=1).fit, inspections(; sweeps=3, chains=1).fit,
-                slice_example(problem; sweeps=3))
+    @assert length(reports.course_history.initial) == 40
+    check_decision(sir.fit)
+    for study in (tomato, hagelloch)
+        @assert study.plan.strategy in (:case_pass, :case_sources)
+        @assert first(study.plan.moves) isa CaseTimeSweep
+        @assert last(study.plan.moves) isa RateAllocation
+        @assert all(iszero, study.plan.assessment.sampler.timing.untouched_dates)
+        @assert all(answer -> length(answer.draws.value) == 200, study.answers)
+        @assert study.checks[end].estimator == study.source.estimator
+        @assert sum(source_ranking(study.source).probability) ≈ 1
+    end
+    @assert mean(tomato.acquired.draws.value .<= 63) ≈ summary(tomato.status).estimate
+    @assert all(d -> 56 <= d <= 70, tomato.acquired.draws.value)
+    @assert all(d -> 12 <= d <= 24, hagelloch.acquired.draws.value)
+    @assert all(c -> isnothing(c.current.sources), tomato.fit.markov_chains)
+    @assert all(c -> length(c.current.sources) == 16, hagelloch.fit.markov_chains)
+    for fit in (hagelloch.fit, tomato.fit, sir.alternative)
         if fit.plan !== nothing
             check_decision(fit)
             @assert nrow(fit.plan.assessment.sampler.timing) >= 2

@@ -50,7 +50,7 @@ infection. Keep the simulated observations separate from these study records.
 
 ## Estimate the answers
 
-```@example study
+```julia
 pilot = (refine=4, warmup=64, sweeps=128, batches=8)
 plan = recommend(MersenneTwister(52), problem, questions...; chains=4, pilot)
 display(plan)
@@ -61,7 +61,7 @@ Check which updates were compared and read the stated reason if the pilot
 kept the original schedule. Each candidate started with the same set of
 possible histories. Only complete rounds count towards the comparison.
 
-```@example study
+```julia
 fit = infer(MersenneTwister(53), problem, plan; warmup=250, sweeps=1_000)
 answers = posterior_estimates(fit)
 for (row, exact) in zip(eachrow(answers), (0.523070369, 0.279601324))
@@ -77,7 +77,7 @@ before using a small difference to support a decision.
 
 ## Who could have infected whom?
 
-```@example study
+```julia
 result = posterior(fit, InfectedBy(1, 2))
 examples = realizations(MersenneTwister(54), fit, result; n=6)
 summary(result)
@@ -145,5 +145,5 @@ Pilot and warmup states stay out of the estimates. To resume the actual
 production streams, save the fitted chains as well. Never deserialize an
 untrusted file.
 
-[Run this study](../examples/sis/first_study.jl) or
+[Run the SIS notebook](../examples/sis/sis.ipynb) or
 [check the one-person calculation by hand](start.md).

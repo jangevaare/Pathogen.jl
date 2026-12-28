@@ -11,7 +11,12 @@ include("examples/cokids/households.jl")
 include("examples/contacts/weights.jl")
 include("examples/admissions/outcomes.jl")
 include("examples/voyages/voyages.jl")
-include("examples/sis/sequence_visits.jl")
+# Reuse just the independent matrix calculation for the sensitivity slider.
+module ContactSequences
+using LinearAlgebra
+import ...NotebookPages
+NotebookPages.run!(@__MODULE__, "phylo", cell -> "reference" in get(cell["metadata"], "tags", []))
+end
 include("examples/dates-and-parents/competing_sources.jl")
 
 function growth()
