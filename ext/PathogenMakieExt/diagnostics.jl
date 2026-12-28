@@ -20,6 +20,20 @@ function _running_means!(values)
   return values
 end
 
+# A running mean can finish anywhere on the y-axis. Reserve a row for
+# the chain key, leaving a caller-supplied Axis in its original layout.
+function _trace_panel(draw,panel,rows,legend)
+  if !legend || panel isa Axis || !hasproperty(rows,:chain) || allequal(rows.chain)
+    return draw(panel,legend)
+  end
+  layout = GridLayout(panel)
+  result = draw(layout[1,1],false)
+  ax = result isa Axis ? result : result.axis
+  Legend(layout[2,1],ax;orientation=:horizontal,framevisible=false,
+         nbanks=cld(length(unique(rows.chain)),4),labelsize=12,tellwidth=false)
+  return result
+end
+
 function _trace_marks!(ax,rows,values; probability=false,legend=true,running=false)
   chains = unique(rows.chain)
   styles = (:solid,:dash,:dot,:dashdot)
@@ -48,7 +62,7 @@ function _trace_marks!(ax,rows,values; probability=false,legend=true,running=fal
     ylims!(ax,-0.04,1.04)
   end
   if legend && length(chains) > 1
-    axislegend(ax;position=:rt,framevisible=false,nbanks=cld(length(chains),4),labelsize=11)
+    axislegend(ax;position=:rt,nbanks=cld(length(chains),4),labelsize=11)
   end
   return (;marks)
 end
@@ -70,8 +84,9 @@ function _precision_subtitle(result)
     return "$(answer.draws) illustrative histories at sweep zero. No production sweeps to assess."
   end
   mcse = question_number(answer.mcse)
-  ess = question_number(answer.effective_samples)
-  rhat = question_number(answer.rhat)
+  ess = answer.effective_samples
+  ess = !ismissing(ess) && 1 <= ess < typemax(Int) ? string(round(Int,ess)) : question_number(ess)
+  rhat = ismissing(answer.rhat) ? "unavailable" : string(round(answer.rhat;digits=5))
   text = "Monte Carlo standard error $mcse"
   if !isequal(answer.occurrence_mcse,0.)
     text *= "  ·  For occurrence $(question_number(answer.occurrence_mcse))"
@@ -142,8 +157,10 @@ function Pathogen.precisionplot!(axis::Axis,result::PosteriorResult;
 end
 
 function Pathogen.precisionplot!(position::QuestionPosition,result::PosteriorResult;
-                                 axis=(;),kwargs...)
-  return Pathogen.precisionplot!(question_axis(position,axis),result;kwargs...)
+                                 axis=(;),legend=true,kwargs...)
+  return _trace_panel(position,result.draws,legend) do slot,inside
+    Pathogen.precisionplot!(question_axis(slot,axis),result;legend=inside,kwargs...)
+  end
 end
 
 function Pathogen.precisionplot(result::PosteriorResult;figure=(;),kwargs...)
@@ -159,9 +176,11 @@ function Pathogen.traceplot!(panel, result::PosteriorResult; occurrence=false,ax
   ylabel = occurrence ? "Defined in this draw" : _trace_label(result)
   values = occurrence ? Float64.(result.draws.defined) : result.draws.value
   subtitle = _illustrative(result) ? "Illustrative histories at sweep zero" : ""
-  ax = _plot_axis(panel,(;title=question_lines(title,50),subtitle,xlabel="Completed sweep",ylabel);axis)
-  _trace_marks!(ax,result.draws,values;legend,probability=occurrence || result.outcome === :binary)
-  return ax
+  return _trace_panel(panel,result.draws,legend) do slot,inside
+    ax = _plot_axis(slot,(;title=question_lines(title,50),subtitle,xlabel="Completed sweep",ylabel);axis)
+    _trace_marks!(ax,result.draws,values;legend=inside,probability=occurrence || result.outcome === :binary)
+    return ax
+  end
 end
 
 function Pathogen.traceplot!(panel,fit::_ChainFit,question::InferenceQuestion;
@@ -176,9 +195,11 @@ function Pathogen.traceplot!(panel, fit::_ChainFit; component=:posterior,burnin=
   table = target_draws(fit;burnin,thin)
   label = _LogLabels[component]
   title = fit isa TemperedMCMC ? "$label in cold chains" : "$label by chain"
-  ax = _plot_axis(panel,(;title,xlabel="Completed sweep",ylabel="Natural log units");axis)
-  _trace_marks!(ax,table,table[!,component];legend)
-  return ax
+  return _trace_panel(panel,table,legend) do slot,inside
+    ax = _plot_axis(slot,(;title,xlabel="Completed sweep",ylabel="Natural log units");axis)
+    _trace_marks!(ax,table,table[!,component];legend=inside)
+    return ax
+  end
 end
 
 function Pathogen.traceplot(data::_TraceFit,args...; size=(760,365),kwargs...)

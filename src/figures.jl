@@ -51,7 +51,8 @@ function precisionplot end
     precisionplot!(panel, result; legend=true, running=false)
 
 Add the view described by [`precisionplot`](@ref) to a figure position or an
-existing axis. Keep the returned handles to inspect or label the panel.
+existing axis. A figure position gives the chain legend its own row.
+On an existing axis use `legend=false` to supply your own key.
 """
 function precisionplot! end
 export precisionplot, precisionplot!
@@ -231,7 +232,7 @@ function locationplot! end
 export locationplot, locationplot!
 
 """
-    traceplot(result; occurrence=false)
+    traceplot(result; occurrence=false, legend=true)
 
 Follow an answer along the original sampling clock. An absent episode
 leaves a gap in the date trace. Use `occurrence=true` to inspect when the
@@ -243,10 +244,11 @@ Load a Makie backend such as CairoMakie. Return a new figure.
 function traceplot end
 
 """
-    traceplot!(panel, result; occurrence=false)
+    traceplot!(panel, result; occurrence=false, legend=true)
 
 Add the view described by [`traceplot`](@ref) to a figure position or an
-existing axis. Keep the returned handles to inspect or label the panel.
+existing axis. A figure position gives the chain legend its own row.
+On an existing axis use `legend=false` to supply your own key.
 """
 function traceplot! end
 export traceplot, traceplot!

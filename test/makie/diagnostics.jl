@@ -71,7 +71,15 @@ using Test, Random, DataFrames, Pathogen, CairoMakie
   @test !occursin("For occurrence",precision.axis.subtitle[])
   raw = posterior(fit,InfectedBy(2,1;estimator=:draw))
   original = copy(raw.draws.value)
-  progress = precisionplot!(Figure()[1,1],raw;running=true)
+  progress_figure = Figure()
+  progress = precisionplot!(progress_figure[1,1],raw;running=true)
+  key = only(filter(b -> b isa Legend,progress_figure.content))
+  @test key.orientation[] === :horizontal
+  @test !isempty(Makie.colorbuffer(progress_figure))
+  keybox = key.layoutobservables.computedbbox[]
+  @test maximum(keybox)[2] <= minimum(progress.axis.scene.viewport[])[2]
+  @test isempty(filter(b -> b isa Legend,traceplot(answer;legend=false).content))
+  @test only(filter(b -> b isa Legend,traceplot(fit).content)).orientation[] === :horizontal
   @test progress.axis.ylabel[] == "Running mean"
   @test isequal(progress.answer,summary(raw))
   @test original == raw.draws.value
