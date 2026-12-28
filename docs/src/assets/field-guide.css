@@ -210,6 +210,14 @@ html:is(:not([class*="theme--"]), .theme--documenter-light) #documenter-page .hl
 html.theme--documenter-dark #documenter-page .hljs-literal {color:#95d39b}
 
 #documenter-page details.docstring > summary {cursor:pointer}
+
+/* Hundreds of records can be inspected without losing the next step. */
+#documenter-page .pg-notebook-data > summary {cursor:pointer; font-weight:600}
+#documenter-page .pg-notebook-data > pre {max-height:min(24rem,60vh); overflow:auto}
+#documenter-page .pg-notebook-data > pre:focus-visible {
+  outline:2px solid currentColor; outline-offset:2px;
+}
+
 #documenter-page .pg-definition-link {
   display:inline-block; min-height:1.65rem; margin-top:.35em;
   text-decoration:underline; text-underline-offset:.16em; font-size:.9em;

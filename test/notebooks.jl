@@ -22,6 +22,9 @@ function check_notebook(slug)
         @assert !occursin(r"\binclude\s*\(", source) "$slug must run without companion scripts"
         @assert isempty(cell["outputs"]) && isnothing(cell["execution_count"]) "Clear $slug outputs"
         @assert !("skip-execution" in get(cell["metadata"], "tags", []))
+        if "data" in get(cell["metadata"], "tags", [])
+            @assert cell["metadata"]["jupyter"]["source_hidden"]
+        end
         if haskey(cell["metadata"], "pathogen_alt")
             @assert !isempty(strip(cell["metadata"]["pathogen_alt"])) "Describe $(cell["id"])"
         end
@@ -48,6 +51,8 @@ function check_pages()
         page = read(joinpath(build, "$slug.html"), String)
         file = "download/$slug/$slug.ipynb"
         @assert occursin(file, page)
+        data = count(c -> "data" in get(c["metadata"], "tags", []), NotebookPages.cells(slug))
+        @assert count("<details class=\"pg-notebook-data\">", page) == data
         @assert read(joinpath(build, file)) == read(joinpath(NotebookPages.examples, slug, "$slug.ipynb"))
         figures = filter(name -> startswith(name, "$slug-") && endswith(name, ".png"),
                          readdir(assets))

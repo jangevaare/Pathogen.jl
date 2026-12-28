@@ -53,8 +53,9 @@ function code(io, directory, cell)
     if "data" in get(metadata, "tags", [])
         escaped = replace(source, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;")
         println(io, "```@raw html")
-        println(io, "<details><summary>Show the data embedded in the notebook</summary>")
-        println(io, "<pre><code>", escaped, "</code></pre></details>")
+        println(io, """<details class="pg-notebook-data"><summary>Show the data embedded in the notebook</summary>""")
+        println(io, """<pre tabindex="0" role="region" aria-label="Embedded Julia data cell"><code>""",
+                escaped, "</code></pre></details>")
     else
         println(io, "```julia")
         println(io, source)
