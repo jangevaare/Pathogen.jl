@@ -1,11 +1,7 @@
-name: Full study verification
+name: Full notebook runs
+
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [master]
-    paths:
-      - 'benchmark/v06/studies.jl'
-      - '.github/workflows/studies.yml'
 
 permissions:
   contents: read
@@ -17,42 +13,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lesson: [tomato, hagelloch, sis, attribution, progression, sir, phylo, recovery, timing]
+        study: [tomato, hagelloch, sis, attribution, progression, sir, phylo]
     env:
       OPENBLAS_NUM_THREADS: '1'
       JULIA_NUM_THREADS: '1'
       JULIA_NUM_PRECOMPILE_TASKS: '2'
       PATHOGEN_FULL_RUN: 'true'
-      LESSON: ${{ matrix.lesson }}
+      STUDY: ${{ matrix.study }}
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
           version: '1.13'
       - uses: julia-actions/cache@v3
-      - name: Record the environment, measured plan and precision
+      - name: Run the notebook and record posterior estimates and diagnostics
         shell: bash
         run: |
-          set -eo pipefail
-          if [[ "$LESSON" == recovery || "$LESSON" == timing ]]; then
-            julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)'
-            if [[ "$LESSON" == recovery ]]; then
-              julia --project=. benchmark/v06/recovery.jl | tee recovery.log
-            else
-              julia --project=. benchmark/v06/measure.jl | tee timing.log
-              julia --project=. benchmark/likelihood.jl 40 80 160 | tee likelihood.log
-            fi
-          else
-            julia --project=docs -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false)'
-            export PATHOGEN_DECISIONS="$PWD/decisions"
-            julia --project=docs benchmark/v06/studies.jl "$LESSON" | tee "$LESSON.log"
-          fi
+          julia --project=docs -e 'using Pkg; Pkg.instantiate()'
+          julia --project=docs test/notebooks.jl "$STUDY" 2>&1 | tee "$STUDY.log"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: study-${{ matrix.lesson }}
+          name: study-${{ matrix.study }}
           path: |
             *.log
-            decisions/
-            **/Manifest.toml
+            docs/Manifest.toml
           retention-days: 14

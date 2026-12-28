@@ -39,8 +39,9 @@ jobs:
             names = Set(dependency.name for dependency in values(Pkg.dependencies()))
             @assert isempty(intersect(names, ["Makie", "CairoMakie", "Plots", "OnlineStats", "OnlineStatsBase"]))
             @assert isnothing(Base.get_extension(Pathogen, :PathogenMakieExt))
-            include("docs/examples/sis/first_study.jl")
-            @assert TwoPersonStudy.analyse(; chains=2, warmup=3, sweeps=12).fit isa MCMC
+            using DataFrames, Random, LinearAlgebra, Test
+            include("test/interaction_oracle.jl")
+            include("test/first_study.jl")
           '
       - name: Install the separate rendering environment
         run: julia --project=test/makie -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate(); Pkg.status()'
