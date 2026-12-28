@@ -75,11 +75,14 @@ end
 
 # Existing date proposals need only the projected windows. Every complete
 # path also passes the forbidden-event and elapsed-time checks below.
-struct _BoundConstraints <: AbstractVector{EventWindow}
+struct _BoundConstraints{R} <: AbstractVector{EventWindow}
   windows::Vector{EventWindow}
   forbidden::Vector{EventOccurrence}
   durations::Vector{DurationConstraint}
   case_roster::Bool
+  # Keep the dates that were reported as well as the possible event
+  # dates implied by them. Only the constraints enter the likelihood.
+  reports::R
 end
 Base.size(c::_BoundConstraints) = size(c.windows)
 Base.getindex(c::_BoundConstraints, i::Int) = c.windows[i]
@@ -96,7 +99,14 @@ function _bound_selector(g, selector)
   return length(names) == 1 ? only(names) : selector
 end
 
-function _constraints(model, constraints; case_roster=false)
+# Rebinding an analysis must preserve every restriction. Iterating over
+# the bound object alone would recover only its projected date windows.
+function _constraints(model, bound::_BoundConstraints)
+  bound.reports === nothing || return _constraints(model, bound.reports)
+  return _constraints(model, [bound.windows; bound.durations; bound.forbidden])
+end
+
+function _constraints(model, constraints; case_roster=false, reports=nothing)
   graph = model.graph
   windows = Dict{Tuple{Int,_EdgeSelector,Int},Tuple{Float64,Float64}}()
   durations = DurationConstraint[]
@@ -182,7 +192,7 @@ function _constraints(model, constraints; case_roster=false)
         "An exact duration with a free date needs known event membership. Supply CaseReports or pin both dates."))
     end
   end
-  return _BoundConstraints(result, forbidden, durations, case_roster)
+  return _BoundConstraints(result, forbidden, durations, case_roster, reports)
 end
 
 _hidden_pins(problem) = any(w -> w.lower == w.upper && w.individual in problem.hidden,

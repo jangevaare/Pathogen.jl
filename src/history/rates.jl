@@ -457,15 +457,6 @@ function generator(model::EpidemicModel, parameters, person::Integer, states, pe
   return matrix
 end
 
-function _check_inputs(rate::SourceRates)
-  _check_inputs(rate.external)
-  _check_inputs(rate.pair)
-end
-function _check_inputs(rate::FactorizedRates)
-  _check_inputs(rate.source)
-  _check_inputs(rate.recipient)
-end
-
 function EpidemicModel(family::Type{<:AbstractILM}, preset::Union{typeof(SI),typeof(SIR),typeof(SEI),typeof(SEIR)},
                        population::Population, initial, window, rates::NamedTuple; kwargs...)
   return EpidemicModel(family, DiseaseGraph(preset), population, initial, window, rates; kwargs...)

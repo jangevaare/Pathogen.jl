@@ -115,3 +115,56 @@ end
   @test pieces.tuning[1].moments.n == moments.n
   @test pieces.tuning[1].moments.scatter == moments.scatter
 end
+
+
+@testset "A precise average cannot hide incompatible pilot chains" begin
+  people = Population(DataFrame(id=[1]))
+  model = ILM(people,SIS(0.4,0.5);initial=[:S],window=(0.,12.))
+  fit = MCMC(model;constraints=[EventWindow(1,:S => :I,0.,12.)])
+  early = collect(0.05:0.05:1.6)
+  dates = hcat(early,early .+ 9.0)
+  answer = Pathogen._pilot_error(fit,InfectionDate(1),:draw,dates,4,1.)
+  @test answer.flag === :conflict
+  @test isinf(answer.error)
+  @test !Pathogen._pilot_chain_conflict([early early],4)
+  @test Pathogen._pilot_chain_conflict([zeros(32) ones(32)],4)
+  # The chains give similar answers when an episode is present. They
+  # disagree on how frequently it is present.
+  frequent = Union{Missing,Float64}[i % 11 == 0 ? missing : i % 3 for i in 1:64]
+  rare = Union{Missing,Float64}[i % 11 == 0 ? i % 3 : missing for i in 1:64]
+  @test Pathogen._pilot_chain_conflict([frequent rare],4)
+end
+
+@testset "Diversify only generated starts, within the same attempt limit" begin
+  people = Population(DataFrame(id=[1]))
+  model = ILM(people,SIS(0.7,0.5); initial=[:S], window=(0.,4.))
+  problem = InferenceProblem(model; constraints=[EventWindow(1,:S => :I,1.,3.)])
+  function prepare(;options...)
+    recommend(MersenneTwister(94),problem,InfectionDate(1);chains=3,
+              pilot=(refine=0,sweeps=0,options...))
+  end
+  original = prepare(alternatives=0)
+  varied = prepare(alternatives=3)
+  starts = varied.assessment.starts
+  @test starts.alternatives[1] == 0
+  @test all(starts.attempts + starts.alternatives .<= varied.assessment.limits.attempts)
+  @test all(iszero,original.assessment.starts.alternatives)
+  @test first(original.starts).history.events == first(varied.starts).history.events
+  @test all(state -> isfinite(logtarget(problem,state)),varied.starts)
+  @test_throws ArgumentError prepare(alternatives=-1)
+  @test_throws ArgumentError prepare(alternatives=true)
+
+  # Two chains may use different editing IDs. Their nearly identical
+  # dates are still a useful warning and never license changing a supplied
+  # starting state.
+  first_history = History(model,[Event(42,1,:S => :I,2.)])
+  second_history = History(model,[Event(3,1,:S => :I,nextfloat(2.))])
+  supplied = [EpidemicState(first_history),EpidemicState(second_history)]
+  checked = recommend(MersenneTwister(14),problem;starts=supplied,
+                      pilot=(sweeps=0,alternatives=2))
+  @test checked.assessment.starts.duplicates == [(2,1)]
+  @test checked.assessment.starts.alternatives == [0,0]
+  @test last(checked.starts).history.events == second_history.events
+  fixed = InferenceProblem(model;hidden=Int[])
+  @test_throws ArgumentError recommend(MersenneTwister(15),fixed;starts=supplied,pilot=(sweeps=0,))
+end

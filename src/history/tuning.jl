@@ -343,6 +343,32 @@ function _pilot_strategies(fit::MCMC{DiseaseGraph},qs,risk_update)
   return choices
 end
 
+# A large pooled error alone can still win if every candidate has trouble
+# moving between two regions. Check whether individual chains give mutually
+# incompatible answers or occurrence rates. Use the same batch estimator
+# as for the pooled comparison, including the gaps between episodes.
+function _pilot_chain_conflict(values,batches)
+  size(values,2) > 1 || return false
+  reports = [_batch_errors(view(values,:,column:column),batches) for column in axes(values,2)]
+  for i in eachindex(reports), j in 1:i-1
+    left, right = reports[i], reports[j]
+    if _pilot_apart(left.mean,left.mcse,right.mean,right.mcse) ||
+       _pilot_apart(left.occurrence,left.occurrence_mcse,right.occurrence,right.occurrence_mcse)
+      return true
+    end
+  end
+  return false
+end
+
+# Even when two estimates share a chain, the sum of their standard
+# errors bounds the standard error of their difference. Allow for rounding
+# when checking quantities that are known exactly.
+function _pilot_apart(left,left_error,right,right_error)
+  any(ismissing,(left,left_error,right,right_error)) && return false
+  tolerance = max(3 * (left_error + right_error), 8eps(max(abs(left),abs(right))))
+  return abs(left-right) > tolerance
+end
+
 function _pilot_error(fit,q,method,values,batches,seconds,scale=_question_scale(fit,q))
   v = _batch_errors(values,batches)
   if v.occurrence == 1 && !_known_denominator(fit,q)
@@ -352,6 +378,8 @@ function _pilot_error(fit,q,method,values,batches,seconds,scale=_question_scale(
     :absent
   elseif v.sparse || ismissing(v.mcse) || ismissing(v.occurrence_mcse)
     :insufficient
+  elseif _pilot_chain_conflict(values,batches)
+    :conflict
   elseif v.flat
     iszero(v.mcse) && _known_constant(fit,q,method) ? :fixed : :flat
   else
@@ -453,7 +481,6 @@ end
 # errors as a conservative scale for a difference, even under dependence.
 # A short chain can still underestimate either error.
 function _pilot_agreement!(notes,results,selected,nquestions)
-  apart(x,dx,y,dy) = abs(x-y) > max(3*(dx+dy),8eps(max(abs(x),abs(y))))
   for j in 1:nquestions
     # Each candidate contributes all questions in the original order.
     i = (selected-1)*nquestions+j
@@ -461,9 +488,9 @@ function _pilot_agreement!(notes,results,selected,nquestions)
     for k in j:nquestions:length(results.trace)
       k == i && continue
       results.trace[k] in (:fixed,:varying) || continue
-      value = apart(results.estimate[i],results.mcse[i],
+      value = _pilot_apart(results.estimate[i],results.mcse[i],
                     results.estimate[k],results.mcse[k])
-      chance = apart(results.occurrence[i],results.occurrence_mcse[i],
+      chance = _pilot_apart(results.occurrence[i],results.occurrence_mcse[i],
                      results.occurrence[k],results.occurrence_mcse[k])
       if value || chance
         quantity = value && chance ? "estimate and occurrence probability" :

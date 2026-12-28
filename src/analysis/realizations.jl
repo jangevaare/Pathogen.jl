@@ -84,6 +84,17 @@ function _route_options(fit,draw,q)
   return (; children, chosen, alternatives, first_failure, log_match, log_mismatch)
 end
 
+# Zero-weight rows stay in the result so that every draw is identifiable.
+# Remove them only from the sampling table. A uniform random value of zero
+# must still select a possible history, even if the first row is impossible.
+function _supported_choices(probabilities)
+  indices = findall(>(0), probabilities)
+  isempty(indices) && throw(ArgumentError("There are no outcomes with positive probability"))
+  return (; indices, weights=Weights(probabilities[indices]))
+end
+
+_choose_supported(rng, table) = sample(rng, table.indices, table.weights)
+
 function _conditional_links(rng,fit,draw,q,stratum)
   options = _route_options(fit,draw,q)
   # The posterior weight of each history already includes its probability
@@ -93,7 +104,7 @@ function _conditional_links(rng,fit,draw,q,stratum)
   else
     logs = options.first_failure
     _normalize_particles!(logs)
-    sample(rng,eachindex(logs),Weights(exp.(logs)))
+    _choose_supported(rng, _supported_choices(exp.(logs)))
   end
   fixed = Transmission[]
   for (position,child) in enumerate(options.children)
@@ -134,7 +145,7 @@ function _stratum_weights(source,result,stratum)
   any(isfinite,logs) || throw(ArgumentError(
     "No supported saved history for the $stratum selection. Retain more histories or choose another group."))
   logmass = _normalize_particles!(logs)
-  return (weights=Weights(exp.(logs)), logmass=stratum === :all ? 0. : min(0.,logmass))
+  return (table=_supported_choices(exp.(logs)), logmass=stratum === :all ? 0. : min(0.,logmass))
 end
 
 function _example_links(rng,fit,draw,q,stratum)
@@ -204,7 +215,7 @@ function realizations(rng::AbstractRNG,source,result::PosteriorResult;
   for i in 1:n
     group = mod1(i,length(groups))
     choice = choices[group]
-    index = sample(rng,1:nrow(result.draws),choice.weights)
+    index = _choose_supported(rng, choice.table)
     push!(examples,_example(rng,source,result,index,groups[group],choice.logmass))
   end
   return RealizationSet(result,examples)
@@ -232,9 +243,9 @@ function posterior_predictive(rng::AbstractRNG,source,result::PosteriorResult;
   end
   measurement = isnothing(law) ? model.observations : law
   isnothing(measurement) && throw(ArgumentError("Supply the observation law to replicate"))
-  weights = Weights(result.draws.weight)
+  table = _supported_choices(result.draws.weight)
   return map(1:n) do _
-    index = sample(rng,1:nrow(result.draws),weights)
+    index = _choose_supported(rng, table)
     row = result.draws[index,:]
     draw = _snapshot(_draw_at(source,row))
     if outbreak === :same

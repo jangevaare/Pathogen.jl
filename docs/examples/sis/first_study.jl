@@ -11,7 +11,7 @@ function study()
     disease[:S, :I] = Acquisition(SourceRates(0.5, [0.0 1.0; 1.0 0.0]))
     disease[:I, :S] = 0.5
 
-    visits = VisitSchedule([(1, last_visit/3), (1, 2last_visit/3), (1, last_visit)];
+    visits = VisitSchedule([(1, last_visit/3), (1, 2 * last_visit/3), (1, last_visit)];
         sensitivity=0.8, specificity=0.9, missed=[false, true, false])
 
     model = ILM(people, disease; initial=[:S, :S], window=(0.0, last_visit),

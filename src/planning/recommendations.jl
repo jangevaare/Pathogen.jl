@@ -132,7 +132,7 @@ function _recommend(rng,fit,qs; schedule=nothing,strategy::Symbol=:auto,
   diagnostics = merge(search,(refined=refined, duplicates=duplicates,
                                supplied=starts !== nothing, seconds=start_seconds))
   if !isempty(duplicates)
-    push!(notes,"Some starting states coincide. Inspect assessment.starts.duplicates and check whether the records force agreement.")
+    push!(notes,"Some starting states coincide or are very close. Inspect assessment.starts.duplicates and check whether the records force agreement.")
   end
   states = [deepcopy(chain.current.state) for chain in prepared.markov_chains]
   status = isempty(candidates) ? :starts_only : :inconclusive
@@ -142,6 +142,21 @@ function _recommend(rng,fit,qs; schedule=nothing,strategy::Symbol=:auto,
     if sampler.ranked
       status = :ranked
       push!(notes,"Compared complete rounds on private chains. Check agreement and precision on independent production draws.")
+    end
+  end
+  if sampler !== nothing && !isempty(sampler.comparisons)
+    for row in eachrow(sampler.comparisons)
+      isfinite(row.loss) && continue
+      reason = if row.trace === :conflict
+        "the chains disagree on the answer or how often it is defined"
+      elseif row.trace === :absent
+        "no sampled outbreak had the required episodes"
+      elseif row.trace === :flat
+        "at least one chain never changed its answer"
+      else
+        "the pilot could not estimate the error in the answer or its occurrence probability"
+      end
+      push!(notes,"Candidate $(row.candidate) could not be ranked for $(row.question) because $reason.")
     end
   end
   if status === :inconclusive
@@ -182,6 +197,13 @@ and checks starting states only. To compare eligible strategies, use
 `pilot=(refine=4, warmup=64, sweeps=128, batches=8)`. Add `seconds=30`
 for one shared soft deadline. These counts are also the defaults for
 a time-only pilot. A callback or compilation can run past the deadline.
+
+After all chains have a valid starting state, the planner can try one more
+state for each generated start after the first. It keeps the more distinct
+one, comparing events, parents, dates and parameter values. Set
+`alternatives=0` inside `pilot` to skip this check. Both searches share the
+per-chain limit `attempts`. Supplied starts never enter this search and
+are only refined on explicit request.
 Inspect `plan.assessment.status`, `elapsed`, `overrun`, `starts` and
 `sampler.comparisons`. A short pilot cannot establish convergence.
 

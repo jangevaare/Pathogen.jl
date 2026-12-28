@@ -357,7 +357,13 @@ function _state_changed(a, b)
       same_ids &= x.id == y.id
     end
   end
-  # Storage order and editing IDs do not affect the sampled transmission assignments.
+  return _sources_changed(a,b,same_ids)
+end
+
+# Once the order of the same events is established, compare origins by
+# person and episode. A change in storage order or editing ID alone does
+# not supply a new source assignment or a different starting point.
+function _sources_changed(a,b,same_ids)
   left, right = a.sources, b.sources
   (left === nothing || right === nothing) && return left !== right
   if same_ids

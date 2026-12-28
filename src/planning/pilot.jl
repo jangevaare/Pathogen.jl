@@ -22,7 +22,7 @@ end
 function _pilot_limits(pilot, supplied)
   pilot isa NamedTuple || throw(ArgumentError("Supply pilot settings as a named tuple"))
   for name in keys(pilot)
-    name in (:seconds,:attempts,:refine,:warmup,:sweeps,:batches,:sampler,:transmission,
+    name in (:seconds,:attempts,:alternatives,:refine,:warmup,:sweeps,:batches,:sampler,:transmission,
              :tempering,:scales) || throw(ArgumentError("Unknown pilot setting $name"))
     if name in (:sampler,:transmission,:tempering)
       pilot[name] isa NamedTuple || throw(ArgumentError("Use a named tuple for $name settings"))
@@ -44,13 +44,14 @@ function _pilot_limits(pilot, supplied)
     throw(ArgumentError("The pilot time in seconds must be finite and positive"))
   settings = merge(pilot,sampler)
   attempts = _check_count(:attempts,get(pilot,:attempts,1000),1)
+  alternatives = _check_count(:alternatives,get(pilot,:alternatives,1))
   refine = _check_count(:refine,get(pilot,:refine,supplied ? 0 : 4))
   warmup = _check_count(:warmup,get(settings,:warmup,64))
   sweeps = _check_count(:sweeps,get(settings,:sweeps,128))
   batches = _check_count(:batches,get(settings,:batches,8),2)
   sweeps == 0 || batches <= div(sweeps,2) ||
     throw(ArgumentError("Each measured batch needs at least two sweeps. Use sweeps=0 to prepare only starts."))
-  return (;seconds=Float64(seconds), attempts, refine, warmup, sweeps, batches)
+  return (;seconds=Float64(seconds), attempts, alternatives, refine, warmup, sweeps, batches)
 end
 
 function _comparison_scales(fit, questions, pilot)
@@ -115,7 +116,69 @@ function _prepare_starts(rng, base, chains, budget, limits, supplied, history, i
     reason = "Found $ready of $chains supported starting states. The search ended before all chains were ready."
     throw(StartExhausted(reason, attempts, failed, _elapsed(budget)))
   end
-  return fit, (;seeds, attempts, failures=failed)
+  reference = first(fit.markov_chains).current.history
+  for chain in fit.markov_chains
+    _matches_template(fit.problem,reference,chain.current.history) ||
+      throw(ArgumentError("All starting states must describe the same fixed paths and known events"))
+  end
+  alternatives = zeros(Int,chains)
+  replaced = falses(chains)
+  if supplied === nothing && history === nothing && chains > 1
+    _separate_starts!(fit,streams,budget,limits,options,attempts,alternatives,replaced)
+  end
+  return fit, (;seeds, attempts, failures=failed, alternatives, replaced)
+end
+
+# Compare starts in units of the study window and the spread of each
+# parameter's prior. Different event counts, orders or parents distinguish
+# two histories even when an event has the same calendar date in both.
+# The maximum change is capped at one. A joint density is never used to
+# rank states that might contain different numbers of unknown dates.
+function _start_distance(fit,left,right)
+  length(left.history) == length(right.history) || return 1.0
+  same_ids = true
+  distance = 0.0
+  from,to = fit.model.window
+  for (a,b) in zip(left.history,right.history)
+    a.transition == b.transition && a.individual == b.individual || return 1.0
+    same_ids &= a.id == b.id
+    distance = max(distance,abs(a.time-b.time)/(to-from))
+  end
+  _sources_changed(left,right,same_ids) && return 1.0
+  for name in keys(fit.problem.priors)
+    scale = _question_scale(fit,ParameterValue(name))
+    distance = max(distance,abs(left.parameters[name]-right.parameters[name])/scale)
+  end
+  return min(1.0,distance)
+end
+
+function _separate_starts!(fit,streams,budget,limits,options,attempts,alternatives,replaced)
+  chains = fit.markov_chains
+  problem = fit.problem
+  isempty(problem.hidden) && isempty(problem.priors) && fit.model isa EpidemicModel{ILM} && return
+  # Leave the first successful chain as a reference. For every next chain
+  # retain the option furthest from its nearest predecessor. Rotate the
+  # search so each chain gets a chance before trying a second alternative.
+  for pass in 1:min(limits.alternatives,limits.attempts-1), i in 2:length(chains)
+    _expired(budget) && return
+    attempts[i] + alternatives[i] >= limits.attempts && continue
+    separation(draw) = minimum(_start_distance(fit,draw,chains[j].current) for j in 1:i-1)
+    current = separation(chains[i].current)
+    current == 1 && continue
+    alternatives[i] += 1
+    candidate = try
+      _start_history(streams[i],problem,nothing,options.parameters,1,
+                     options.initializer,options.sources;search=true)
+    catch err
+      err isa StartExhausted || rethrow()
+      continue
+    end
+    separation(candidate.current) > current || continue
+    _matches_template(problem,first(chains).current.history,candidate.current.history) || continue
+    isfinite(logtarget(fit,candidate.current.state)) || continue
+    chains[i] = candidate
+    replaced[i] = true
+  end
 end
 
 function _refine_starts!(fit, plan, limits, budget)
@@ -136,7 +199,7 @@ end
 function _duplicate_starts(fit)
   chains = fit.markov_chains
   return [(i,j) for i in eachindex(chains) for j in 1:i-1
-          if !_state_changed(chains[i].current,chains[j].current)]
+          if _start_distance(fit,chains[i].current,chains[j].current) <= sqrt(eps(Float64))]
 end
 
 # Every candidate receives the same states and independent streams. Each

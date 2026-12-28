@@ -43,11 +43,12 @@ function Base.getproperty(p::InferenceProblem, k::Symbol)
   # also be reused with other observations or for new simulations.
   k === :model && return _with_alignment(p.specification,p.evidence.alignment)
   k === :law && return p.specification.observations
+  k === :case_reports && return p.constraints isa _BoundConstraints ? p.constraints.reports : nothing
   (k === :data || k === :hidden || k === :constraints) && return getfield(p.evidence, k)
   return getfield(p, k)
 end
 Base.propertynames(p::InferenceProblem, private::Bool=false) =
-  (fieldnames(typeof(p))..., :model, :law, :data, :hidden, :constraints)
+  (fieldnames(typeof(p))..., :model, :law, :data, :hidden, :constraints, :case_reports)
 
 function _problem_with(p::InferenceProblem; model=p.specification, priors=p.priors,
                        evidence=p.evidence, parameters=p.parameters, target=p.target)

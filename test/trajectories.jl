@@ -9,6 +9,9 @@
   fit = infer(MersenneTwister(17), problem; chains=1, warmup=0, sweeps=4)
   result = posterior(fit, EpisodeCount(1); thin=2)
   selected = selected_histories(result)
+  saved = saved_outbreak(result, first(selected))
+  @test saved.key == first(selected).key
+  @test saved.links === nothing && saved.provenance === :unavailable
   @test [s.key.sweep for s in selected] == result.draws.sweep
   @test [s.weight for s in selected] == [0.5, 0.5]
   @test outbreak_measures(first(selected).state.history) ==

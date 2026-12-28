@@ -90,6 +90,10 @@ end
   @test only(realizations(rng,plain,result;n=1)).provenance === :unavailable
 end
 
+# Exercise the lower endpoint of the uniform random number generator.
+struct FirstPossibleChoice <: Random.AbstractRNG end
+Random.rand(::FirstPossibleChoice) = 0.
+
 @testset "Normalize after conditioning on rare particle answers" begin
   fit = QuestionExamples.competing_histories()
   draws = [chain.current for chain in fit.markov_chains]
@@ -114,6 +118,9 @@ end
   example = only(realizations(MersenneTwister(13),rare,conditional;n=1,given=true))
   @test example.key == (particle=2,ancestor=2)
   @test example.log_probability == -800.
+  boundary = only(realizations(FirstPossibleChoice(),rare,conditional;n=1,given=true))
+  @test boundary.key == (particle=2,ancestor=2)
+  @test boundary.answer == 1.
 end
 
 @testset "Chain precision keeps the original gaps in a conditional answer" begin

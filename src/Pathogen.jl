@@ -135,7 +135,7 @@ module Pathogen
     recommend, infer, model_capabilities, outbreak_profile,
     PosteriorResult, posterior, posterior_predictive,
     realizations, RealizationSet, OutbreakRealization,
-    selected_histories, epidemic_trajectory, outbreak_measures, transmission_probabilities,
+    saved_outbreak, selected_histories, epidemic_trajectory, outbreak_measures, transmission_probabilities,
     CustomQuestion, InferenceQuestion, Schedule, sampling_plan, question_draws, question_draws!, posterior_estimates,
     tune_sampler, tune_transmission,
     TemperedMCMC, tempering_diagnostics, tune_tempering, supports_tempering,

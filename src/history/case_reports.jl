@@ -9,6 +9,8 @@ only the subsequent onset can be observed.
 
 Pass the result as `constraints` to [`InferenceProblem`](@ref). Only the
 specified bounds constrain the dates. They contribute no reporting density.
+Read the original records from `problem.case_reports`. This is a snapshot
+of the reports at binding, or `nothing` if the study used other constraints.
 Use [`DelayedReports`](@ref) to model detection, delay probabilities and silence.
 
 ```julia
@@ -107,7 +109,7 @@ function _constraints(model, reports::CaseReports)
   if reports.latency == (0.0, 0.0) && model.conditioning === :fixed
     throw(ArgumentError("Use first-event conditioning for simultaneous exposure and onset in a case series."))
   end
-  return _constraints(model, constraints; case_roster=complete)
+  return _constraints(model, constraints; case_roster=complete, reports=deepcopy(reports))
 end
 
 # Draw the reported dates first, then draw exposure given onset. A zero

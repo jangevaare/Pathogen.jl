@@ -207,3 +207,21 @@ function epidemic_trajectory(history::History; quantity=:prevalence, state=nothi
   table.count = _trajectory_values(history, quantity, state, grid)
   return (; table, quantity, state, window=history.window)
 end
+
+"""
+    saved_outbreak(source, selected)
+
+Inspect one row of `selected_histories(source)` as a complete outbreak.
+Reconstruct the genealogy from that state's own links when dated sequences
+are present. A marginal fit has no assigned links. Use `realizations` with
+an explicit random number generator to add them for illustration.
+"""
+function saved_outbreak(source, selected)
+  fit = _analysis_fit(source isa PosteriorResult ? source.fit : source)
+  state = selected.state
+  links = state.transmissions
+  provenance = isnothing(links) ? :unavailable : :retained
+  forest = fit.model isa EpidemicModel{PhyloILM} ? genealogy(fit, state) : nothing
+  return OutbreakRealization(selected.key, selected.weight, selected.logweight, state,
+                             links, forest, provenance, :all, 1., 0., missing)
+end

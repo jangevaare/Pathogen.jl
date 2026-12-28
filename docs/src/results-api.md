@@ -20,6 +20,7 @@ the chosen cutoff. For a renewal estimate from incidence, see
 Pathogen.transmission_probabilities
 Pathogen.target_draws
 Pathogen.selected_histories
+Pathogen.saved_outbreak
 Pathogen.realizations
 Pathogen.posterior_predictive
 Pathogen.posterior

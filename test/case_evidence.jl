@@ -9,6 +9,9 @@
   path(a, b) = History(model, [Event(1, :S => :E, a), Event(1, :E => :I, b)])
   @test isfinite(logtarget(problem, EpidemicState(path(4, 8))))
   @test logtarget(problem, EpidemicState(path(4, 10))) == -Inf
+  rebound = InferenceProblem(model; constraints=problem.constraints)
+  @test rebound.case_reports === nothing
+  @test logtarget(rebound, EpidemicState(path(4, 10))) == -Inf
   @test logtarget(problem, EpidemicState(path(7, 8))) == -Inf
   @test Pathogen._conditional_time_bounds(problem, path(4, 8), first(path(4, 8))) == (4, 6)
   @test_throws ArgumentError InferenceProblem(model; constraints=rules,
@@ -52,6 +55,12 @@ end
   cases = CaseReports([10.0, nothing]; delay=(0,2), latency=(0,0),
                       removals=[15.0, nothing], removal_delay=(0,1))
   problem = InferenceProblem(model; constraints=cases)
+  cases.onsets[1] = 9.
+  @test problem.case_reports.onsets[1] == 10.
+  @test problem.case_reports.removals[1] == 15.
+  rebound = InferenceProblem(model; constraints=problem.constraints)
+  @test rebound.case_reports.onsets[1] == 10.
+  @test only(rebound.constraints.durations).upper == 0.
   rng = MersenneTwister(17)
   proposal = Pathogen._case_proposal(rng, problem)
   @test proposal.logdensity ≈ -log(2.0)
