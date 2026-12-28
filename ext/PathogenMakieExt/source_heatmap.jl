@@ -44,19 +44,27 @@ function _source_intervals(results,acquisition,cutpoints)
     weights = exp.(logs .- peak)
     total = sum(weights)
     logmass[k] = peak + log(total)
+    assigned = complete ? nothing : zeros(length(rows))
     for (j,index) in enumerate(order)
       values = view(results[index].draws.value,rows)
       probabilities[k,j] = sum(weights .* values) / total
       positive[k,j] = any(>(0),values)
+      complete || (assigned .+= values)
+    end
+    if !complete
+      # Subtract before averaging. A rare omitted link can vanish if we
+      # first round the weighted share of the named sources to one.
+      other = max.(0.,1 .- assigned)
+      probabilities[k,end] = sum(weights .* other) / total
+      positive[k,end] = any(>(0),other)
     end
   end
   probabilities[end,1:length(order)] .= ranked.probability
   positive[end,1:length(order)] .= isfinite.(ranked.log_joint_probability)
   if !complete
-    for row in eachrow(probabilities)
-      row[end] = clamp(1 - sum(view(row,1:length(order))),0.,1.)
-    end
-    positive[:,end] .= probabilities[:,end] .> 0
+    probabilities[end,end] = sum(exp(logmass[k]) * probabilities[k,end]
+                                 for k in eachindex(groups) if !isempty(groups[k]))
+    positive[end,end] = any(view(positive,eachindex(groups),size(positive,2)))
   end
   return (; kind=:sources_by_date, labels, cuts, logmass, probabilities, positive)
 end
