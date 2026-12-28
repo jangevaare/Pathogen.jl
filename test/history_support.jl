@@ -71,7 +71,7 @@ end
   graph, pop = DiseaseGraph(SI), Population(DataFrame(id=[1]))
   m = EpidemicModel(TNILM, graph, pop, [:S], (0, 1),
                     (infection=SourceRates(2.0, zeros(1, 1)),);
-                    tnprior=TNPrior([0.0], zeros(1, 1)))
+                    tnprior=TransmissionNetworkPrior([0.0], zeros(1, 1)))
   sim = simulate!(MersenneTwister(11), Simulation(m))
   @test isempty(sim.history.events) && isempty(sim.sources)
   @test sum(replay(m, sim.history; sources=sim.sources)) == -2

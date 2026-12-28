@@ -121,22 +121,6 @@ end
 
 include("process.jl")
 
-# A few numerical benchmarks describe their reference paths using named
-# jumps. Build their graphs from the same ordered states as the presets.
-function _benchmark_graph(states)
-  edges = Transition[]
-  for k in 2:length(states)
-    destination = states[k]
-    name = destination === :E ? :exposure : destination === :I ? :infection : :removal
-    push!(edges, Transition(name, states[k-1], destination; acquisition=k == 2))
-  end
-  return DiseaseGraph(states, edges; infectious=[:I])
-end
-DiseaseGraph(::typeof(SI)) = _benchmark_graph((:S, :I))
-DiseaseGraph(::typeof(SIR)) = _benchmark_graph((:S, :I, :R))
-DiseaseGraph(::typeof(SEI)) = _benchmark_graph((:S, :E, :I))
-DiseaseGraph(::typeof(SEIR)) = _benchmark_graph((:S, :E, :I, :R))
-
 # A one-pass case history permits just one acquisition, an optional
 # latent stage, and optional removal. Its state names are immaterial.
 function _one_pass_edges(graph)

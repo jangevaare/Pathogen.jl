@@ -103,7 +103,7 @@ end
     @test_throws ArgumentError apply_move(rng,step,fit.problem,fit.markov_chains[1].current,
                                           LikelihoodWorkspace(m))
     weighted = EpidemicModel(TNILM,graph,pop,initial,window,rates;
-                             tnprior=TNPrior(ones(3),fill(0.5,3,3)))
+                             tnprior=TransmissionNetworkPrior(ones(3),fill(0.5,3,3)))
     links = sample_sources(rng,weighted,h,p)
     joint = prepare_rates(weighted,h;sources=links)
     @test_throws ArgumentError Pathogen._pair_law(joint,p,priors,step.block)
@@ -378,7 +378,7 @@ end
   rates = (infection=SourceRates(RateFormula(:x),RateFormula(:y)*ones(3,3)),)
   pop = Population(DataFrame(id=1:3))
   function model(w)
-    prior = TNPrior([0.,2.,w],[0. 2. 3.;0. 0. 3.;0. 0. 0.])
+    prior = TransmissionNetworkPrior([0.,2.,w],[0. 2. 3.;0. 0. 3.;0. 0. 0.])
     EpidemicModel(TNILM,g,pop,h.initial,h.window,rates;tnprior=prior)
   end
   m = model(3.)

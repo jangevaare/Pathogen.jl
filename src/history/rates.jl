@@ -191,7 +191,7 @@ function EpidemicModel(::Type{M}, graph::DiseaseGraph, pop::Population, initial,
     _validate_rate(r, n)
   end
   if tnprior !== nothing
-    M !== ILM && tnprior isa TNPrior ||
+    M !== ILM && tnprior isa TransmissionNetworkPrior ||
       throw(ArgumentError("A transmission network prior requires TNILM or PhyloILM"))
     _check_network_prior(tnprior, n)
   end
@@ -459,9 +459,4 @@ function generator(model::EpidemicModel, parameters, person::Integer, states, pe
     matrix[k, k] = -exits[k]
   end
   return matrix
-end
-
-function EpidemicModel(family::Type{<:AbstractILM}, preset::Union{typeof(SI),typeof(SIR),typeof(SEI),typeof(SEIR)},
-                       population::Population, initial, window, rates::NamedTuple; kwargs...)
-  return EpidemicModel(family, DiseaseGraph(preset), population, initial, window, rates; kwargs...)
 end

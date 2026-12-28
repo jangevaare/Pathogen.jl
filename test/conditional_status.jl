@@ -161,7 +161,7 @@ end
   end
   ilm = makefit(ILM)
   tn = makefit(TNILM)
-  fail = makefit(TNILM; tnprior=TNPrior([1.0, 0.0], ones(2, 2)))
+  fail = makefit(TNILM; tnprior=TransmissionNetworkPrior([1.0, 0.0], ones(2, 2)))
   h = History(g, [:S, :S], (0, 1), [Event(1, 1, :acquire, 0.2), Event(2, 2, :acquire, 0.5)])
   start!(StableRNG(3), ilm; history=h)
   start!(StableRNG(3), tn; history=h, sources=[Transmission(EpisodeID(1, 1), nothing),

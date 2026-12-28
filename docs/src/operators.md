@@ -50,7 +50,7 @@ correction for those terms. Scheduled visits supplied through
 `ConditionalPath()` is an auxiliary-variable Gibbs step with an unrestricted
 jump count, no network prior or sequences, and scheduled visits or no
 observation law. A finite jump bound rejects paths outside the fitted support.
-A `TNPrior` can remove all eligible parents for an acquisition, so the
+A `TransmissionNetworkPrior` can remove all eligible parents for an acquisition, so the
 trajectory proposal checks support before completing the draw. Reports and
 callbacks enter the Metropolis–Hastings correction. A PhyloILM also proposes
 links from the epidemic source probabilities and corrects for the resulting

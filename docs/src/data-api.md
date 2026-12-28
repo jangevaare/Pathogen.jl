@@ -79,15 +79,10 @@ Pathogen.AllCauses
 ```@docs
 Pathogen.AbstractTransmissionNetwork
 Pathogen.TransmissionNetwork
-Pathogen.TransmissionNetworkDistribution
-Pathogen.TNDistribution
 Pathogen.TransmissionNetworkPrior
-Pathogen.TNPrior
-Pathogen.TransmissionNetworkPosterior
-Pathogen.TNPosterior
+Pathogen.link_frequencies
 Pathogen.EndogenousTransmission
 Pathogen.ExogenousTransmission
 Pathogen.innerjoin
 Pathogen.leftantijoin
-Pathogen.mode
 ```

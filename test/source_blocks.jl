@@ -171,7 +171,7 @@ end
   rates[2,3] = 1.e-200
   model = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:3)),[:I,:I,:S],(0,2),
                         (infection=SourceRates(0.,rates),); genetics=GeneticData(JC69(0.2),seq),
-                        tnprior=TNPrior(zeros(3),rates))
+                        tnprior=TransmissionNetworkPrior(zeros(3),rates))
   rare = MCMC(model;hidden=Int[])
   grouped = annealed_smc(ParticleTape([0.5,0.5,0.5]),rare;history=h,particles=1,
                          sweeps=0,source_block=ResampleSources(3))
@@ -205,7 +205,7 @@ end
   @test runs[1].weights ≈ runs[2].weights
   @test runs[1].log_normalizer ≈ runs[2].log_normalizer
 
-  prior = TNPrior([1., 0., 0.], ones(3, 3))
+  prior = TransmissionNetworkPrior([1., 0., 0.], ones(3, 3))
   study = three_person_clock_study(; network_prior=prior)
   result = annealed_smc(StableRNG(354), study; particles=4, source_block=group, sweeps=1)
   @test all(==(4), result.stages.summed)
@@ -407,7 +407,7 @@ end
   # Four possible origins including outside. Source 1 and the recipient
   # have identical sequences. The network prior changes their odds.
   samples = [SequenceSample(12,1,3.,DNASeq("AA")),SequenceSample(13,4,3.5,DNASeq("AA"))]
-  prior = TNPrior(ones(4),[0. 0. 0. 0.5; 0. 0. 0. 1.; 0. 0. 0. 1.5; 0. 0. 0. 0.])
+  prior = TransmissionNetworkPrior(ones(4),[0. 0. 0. 0.5; 0. 0. 0. 1.; 0. 0. 0. 1.5; 0. 0. 0. 0.])
   m = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:4)),[:I,:I,:I,:S],(0.,4.),
                     (infection=SourceRates(2.,ones(4,4)),);
                     tnprior=prior,genetics=GeneticData(JC69(0.02),samples))

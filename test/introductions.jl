@@ -114,7 +114,7 @@ function introduction_recurrence(; spark5=0.4, outside6=1.0)
   sparks[5], outside[6] = spark5, outside6
   m = EpidemicModel(TNILM, g, Population(DataFrame(id=1:7)), initial, (0, 4),
                     (acquire=SourceRates(sparks, rates), recover=0.6);
-                    tnprior=TNPrior(outside, weights))
+                    tnprior=TransmissionNetworkPrior(outside, weights))
   h = History(g, initial, m.window, [Event(195,5,:acquire,1.0), Event(16,1,:recover,1.25),
                                     Event(200,1,:acquire,1.5), Event(196,5,:recover,1.75),
                                     Event(42,6,:acquire,2.0), Event(173,5,:acquire,3.0)])

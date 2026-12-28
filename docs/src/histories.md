@@ -192,7 +192,7 @@ combined = logtarget(InferenceProblem(joint), linked; components=true)
 
 The joint score adds the log probability of the sampled parents once.
 Summing the densities over assignments gives the marginal density when
-the source probabilities normalize. `TNPrior` weights each origin before
+the source probabilities normalize. `TransmissionNetworkPrior` weights each origin before
 normalization. If every positive-rate origin has zero weight, the acquisition
 has no supported source. Simulation retries under that restriction. Fitting
 uses the restriction as evidence while retaining the epidemic density. A
@@ -223,7 +223,6 @@ How often do they occur together?
 
 ```@example routes
 using Pathogen
-using Distributions: mode
 function route(a, b, c)
     net = TransmissionNetwork(3)
     net.external[a] = true
@@ -232,17 +231,14 @@ function route(a, b, c)
     net
 end
 draws = [route(1,2,3), route(2,3,1), route(3,1,2)]
-frequencies = TNPosterior(draws)
+frequencies = link_frequencies(draws)
 cycle(x) = x.internal[1,2] && x.internal[2,3] && x.internal[3,1]
-@assert count(cycle, draws) == 0 && cycle(mode(frequencies)) # hide
-(individual_link=frequencies.internal[1,2],
- all_three=count(cycle, draws), combined_modes=cycle(mode(frequencies)))
+@assert count(cycle, draws) == 0 # hide
+(individual_link=frequencies.internal[1,2], all_three=count(cycle, draws))
 ```
 
 **Never.** Choosing the most frequent parent for each person separately
-would give a directed cycle. No one could be first. The
-[Hagelloch example](../examples/hagelloch/hagelloch.ipynb) uses `mode` to compare one parent at a
-time with a historical reconstruction. To ask whether three people
+would give a directed cycle. No one could be first. To ask whether three people
 belong to the same cluster, follow complete networks from the fit.
 
 A return to the **same person** can be perfectly valid when reinfection

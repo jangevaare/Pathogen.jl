@@ -20,7 +20,6 @@ module Pathogen
 
   # Methods for functions not in Base
   import StatsBase.mean,
-         StatsBase.mode,
          ProgressMeter.next!
 
   _default_rng() = Random.default_rng()
@@ -42,7 +41,7 @@ module Pathogen
   include("simulation/Simulation.jl")
 
   # Inference
-  include("inference/TransmissionNetworkDistribution.jl")
+  include("inference/TransmissionNetworkPrior.jl")
   include("history/genetic_partials.jl")
   include("inference/LikelihoodWorkspace.jl")
   include("likelihood/score.jl")
@@ -124,7 +123,7 @@ module Pathogen
   include("visualization/trace.jl")
 
   export
-    AbstractILM, ILM, TNILM, PhyloILM, TransmissionNetworkILM, PhylodynamicILM,
+    AbstractILM, ILM, TNILM, PhyloILM,
     DiseaseProcess, Acquisition, SI, SIR, SEI, SEIR, SIS, SIRS, SEIRS, generator,
     Event, History, transition,
     acquisitions, events_for, state_at, state_counts, retime,
@@ -155,9 +154,7 @@ module Pathogen
     Population,
     AbstractTransmissionNetwork,
     TransmissionNetwork,
-    TransmissionNetworkDistribution, TNDistribution,
-    TransmissionNetworkPrior, TNPrior,
-    TransmissionNetworkPosterior, TNPosterior,
+    TransmissionNetworkPrior, link_frequencies,
     EndogenousTransmission, ExogenousTransmission,
     Simulation,
     simulate!,

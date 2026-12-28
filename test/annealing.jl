@@ -148,7 +148,7 @@ end
 
 @testset "One-pass stages preserve the epidemic and sequence targets" begin
   # The contact evidence rules out an outside source for either new case.
-  prior = TNPrior([1., 0., 0.], ones(3, 3))
+  prior = TransmissionNetworkPrior([1., 0., 0.], ones(3, 3))
   fit = three_person_clock_study(; network_prior=prior)
   for strategy in (:dates, :paired, :linked)
     plan = sampling_plan(fit, InfectedBy(2, 1); strategy=strategy)

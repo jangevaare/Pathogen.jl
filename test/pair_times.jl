@@ -76,7 +76,7 @@ function pair_time_fixture(family; reverse_weight=2.2, competing=false)
   weights[3,:] .-= spark
   rates = (infection=SourceRates(spark, weights),)
   prior = family === ILM ? nothing :
-    TNPrior([.6,1.7,0.], [0.0 0.8 0.0; reverse_weight 0.0 0.0; 0.6 1.7 0.0])
+    TransmissionNetworkPrior([.6,1.7,0.], [0.0 0.8 0.0; reverse_weight 0.0 0.0; 0.6 1.7 0.0])
   genetics = family === PhyloILM ?
     GeneticData(JC69(0.37), [SequenceSample(1, 1, 2.0, RNASeq("A")),
                             SequenceSample(2, 2, 2.0, RNASeq("C"))]) : nothing

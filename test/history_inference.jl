@@ -153,7 +153,7 @@ end
   paths = [History(graph, start, (0, 1), jumps[ids])
            for ids in (1:7, [1, 2, 3, 6, 7], 1:3)]
   for family in (TNILM, ILM)
-    prior = family == TNILM ? TNPrior(ones(3), fill(0.5, 3, 3)) : nothing
+    prior = family == TNILM ? TransmissionNetworkPrior(ones(3), fill(0.5, 3, 3)) : nothing
     model = EpidemicModel(family, graph, pop, start, (0, 1), rates;
                           changes=[0.55], tnprior=prior)
     fit = MCMC(model)

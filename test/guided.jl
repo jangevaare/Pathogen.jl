@@ -54,7 +54,7 @@ end
   # Person 1 can reach 3 directly, but this parent is ruled out.
   # The rare 1 → 2 jump must happen before the fixed infection of 3.
   pair = [0.0 1e-60 1.0; 0.0 0.0 2.0; 0.0 0.0 0.0]
-  prior = TNPrior(zeros(3), [0.0 1.0 0.0; 0.0 0.0 1.0; 0.0 0.0 0.0])
+  prior = TransmissionNetworkPrior(zeros(3), [0.0 1.0 0.0; 0.0 0.0 1.0; 0.0 0.0 0.0])
   model = EpidemicModel(TNILM, SI, Population(DataFrame(id=1:3)), [:I, :S, :S], (0, 2),
                         (infection=SourceRates(0.0, pair),); tnprior=prior)
   child = Event(31, 3, :infection, 1.0)

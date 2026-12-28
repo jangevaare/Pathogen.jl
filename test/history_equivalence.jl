@@ -225,7 +225,7 @@ end
   a, b = EpisodeID(1, 1), EpisodeID(2, 2)
   prior_weights = ones(3, 3)
   prior_weights[3, 2] = 0.0
-  prior = TNPrior(zeros(3), prior_weights)
+  prior = TransmissionNetworkPrior(zeros(3), prior_weights)
   constrained = EpidemicModel(TNILM, graph, population, initial, followup, rates; tnprior=prior)
   direct = replay(constrained, history; sources=[Transmission(a, c), Transmission(b, a)])
   state = EpidemicState(history)

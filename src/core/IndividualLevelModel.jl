@@ -26,8 +26,4 @@ See [Angevaare (2020, §4.2.3)](https://hdl.handle.net/10214/21323) and
 """
 struct PhyloILM <: AbstractILM end
 
-"""Long name for [`TNILM`](@ref), which retains episode links."""
-const TransmissionNetworkILM = TNILM
-"""Long name for [`PhyloILM`](@ref), which also uses dated sequence evidence."""
-const PhylodynamicILM = PhyloILM
 const _NonSequenceILM = Union{TNILM,ILM}
