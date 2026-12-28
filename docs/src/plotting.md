@@ -39,9 +39,9 @@ The mean of 5/3 is between those outcomes.
 epidemicplot(result; times=0:6)
 ```
 
-Each column sums to 100%. White cells have no mass in the plotted
-sample. Darker cells have greater probability on a scale shared across
-columns. The square-root colour scale helps distinguish low probabilities.
+Each column sums to 100%. Zero is white and larger probabilities are
+darker on a scale shared across columns. Very small probabilities can
+look white too. The square-root colour scale helps distinguish low probabilities.
 Read the percentages from the colour bar. For the exact numbers, use
 the table behind the figure.
 
