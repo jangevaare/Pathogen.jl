@@ -138,6 +138,16 @@ function check_examples()
         @assert study.checks[end].estimator == study.source.estimator
         @assert sum(source_ranking(study.source).probability) ≈ 1
     end
+    # Plants 2 and 27 were already infectious and their distances differ
+    # by a factor of two. The other sources cancel in the per-draw ratio.
+    near = posterior(tomato.fit, InfectedBy(1, 27; estimator=:conditional))
+    @assert near.draws.value ≈ exp2.(tomato.exponent.draws.value) .* tomato.source.draws.value
+    # Children 1 and 2 have identical contact rates to child 3 whenever
+    # both are infectious, even if the pilot chose to count sampled links.
+    a, b = [posterior(hagelloch.fit, InfectedBy(3, j; estimator=:conditional)).draws.value
+            for j in (1, 2)]
+    eligible = (a .> 0) .& (b .> 0)
+    @assert any(eligible) && a[eligible] ≈ b[eligible]
     @assert mean(tomato.acquired.draws.value .<= 63) ≈ summary(tomato.status).estimate
     @assert all(d -> 56 <= d <= 70, tomato.acquired.draws.value)
     @assert all(d -> 12 <= d <= 24, hagelloch.acquired.draws.value)
