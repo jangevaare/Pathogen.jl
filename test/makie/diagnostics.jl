@@ -25,6 +25,12 @@ using Test, Random, DataFrames, Pathogen, CairoMakie
   @test any(candidates.selected)
   panel = pilotplot!(Figure()[1,1],plan)
   @test occursin("time × error²",panel.subtitle[])
+  @test occursin("outlined circle",panel.subtitle[])
+  marks = filter(p -> p isa Makie.Scatter, panel.scene.plots)
+  @test length(marks) == nrow(candidates)
+  @test all(p -> p.marker[] == Makie.to_spritemarker(:circle), marks)
+  @test [p.strokewidth[] > 0 for p in marks] == candidates.selected
+  @test [p.color[] for p in marks] == Makie.to_color.(graphics.colour.(candidates.candidate))
   @test !occursin("excluded",panel.subtitle[])
   scores = candidates.seconds .* candidates.error.^2
   @test only(scores[candidates.selected]) ≈ minimum(scores)

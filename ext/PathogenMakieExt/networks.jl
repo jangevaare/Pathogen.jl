@@ -74,7 +74,7 @@ function Pathogen.transmissionplot!(panel, source::Union{OutbreakRealization,Epi
     destination = positions[link.child]
     if link.source === nothing
       _source_arrow!(ax, destination.time, outside, destination.time, link.child.individual, colour(2))
-      scatter!(ax, [destination.time], [outside]; marker=:diamond, markersize=13, color=colour(2))
+      _circles!(ax, [destination.time], [outside]; markersize=13, color=colour(2))
     else
       origin = positions[link.source]
       _source_arrow!(ax, origin.time, link.source.individual, destination.time, link.child.individual, colour(1))
@@ -83,7 +83,7 @@ function Pathogen.transmissionplot!(panel, source::Union{OutbreakRealization,Epi
   for (id, position) in positions
     selected = id.individual == person && position.number == episode
     border = selected ? colour(2) : colour(1)
-    scatter!(ax, [position.time], [id.individual]; marker=:circle, markersize=21, color=:white,
+    _circles!(ax, [position.time], [id.individual]; markersize=21, color=:white,
              strokecolor=border, strokewidth=selected ? 3 : 1.5)
     label = iszero(position.number) ? "E" : string(position.number)
     text!(ax, position.time, id.individual; text=label, align=(:center,:center), color=:black, fontsize=11)
@@ -177,7 +177,7 @@ function _genealogy_rows!(ax, part, names, labels, positions, person, episode)
       push!(labels, "$(names[id.individual]) · $suffix · sample $sample")
       rows[node] = length(labels)
       selected = id.individual == person && number == episode
-      scatter!(ax, [dates[node]], [rows[node]]; marker=:diamond, color=selected ? colour(2) : colour(3),
+      _circles!(ax, [dates[node]], [rows[node]]; color=selected ? colour(2) : colour(3),
                markersize=selected ? 16 : 11)
     end
   end
@@ -205,7 +205,7 @@ function Pathogen.genealogyplot!(panel, example::OutbreakRealization; labels=not
   names = _roster_names(length(history.initial), labels)
   positions = _episode_positions(history)
   ax = _history_axis(panel; title, xlabel="Study time", yreversed=true, ygridvisible=false,
-                     subtitle="Diamonds identify samples   ·   Branches trace ancestry", axis)
+                     subtitle="Circles identify samples   ·   Branches trace ancestry", axis)
   sample_labels = String[]
   start, stop = history.window
   for part in forest
@@ -254,10 +254,9 @@ function Pathogen.locationplot!(panel, example::SingleHistory;
     state = state_at(history, i, date)
     xx, yy = records[i,xcolumn], records[i,ycolumn]
     selected = i == person
-    scatter!(ax, [xx], [yy]; color=_stage_colour(history.graph, state),
-             marker=state in history.graph.infectious ? :diamond : :circle,
+    _circles!(ax, [xx], [yy]; color=_stage_colour(history.graph, state),
              markersize=selected ? 21 : 14, strokewidth=selected ? 2 : 0,
-             strokecolor=colour(7), label=history.graph.labels[state])
+             strokecolor=ax.xticklabelcolor, label=history.graph.labels[state])
     if n <= 20 || selected
       right = xx > midpoint
       text!(ax, xx, yy; text="$(names[i]) · $(history.graph.labels[state])",

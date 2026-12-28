@@ -21,7 +21,7 @@ using Test, Random, DataFrames, CairoMakie, Pathogen
   names = population.risks.name
   selection = (; time=3.75, person=1, episode=2)
   canvas = Figure(size=(1100,950))
-  processplot!(canvas[1,1], process)
+  transitions = processplot!(canvas[1,1], process)
   law = VisitSchedule([(1, 0.5), (2, 1.8), (1, 3.1)]; missed=[false,false,true])
   records = HistoryObservations(model, law, [false,true,missing])
   observations = evidenceplot!(canvas[1,2], records)
@@ -32,7 +32,7 @@ using Test, Random, DataFrames, CairoMakie, Pathogen
   @test stages.yticks[][2] == names
   network = transmissionplot!(canvas[3,1], example; labels=names, selection...)
   @test network.yticks[][2] == ["Ada","Bo","Outside"]
-  locationplot!(canvas[3,2], example; population, selection...)
+  locations = locationplot!(canvas[3,2], example; population, selection...)
   @test state.transmissions === links
   @test processplot(model) isa Figure
   @test evidenceplot(records) isa Figure
@@ -53,6 +53,16 @@ using Test, Random, DataFrames, CairoMakie, Pathogen
   forest = genealogy(history, links, genetic)
   sequenced = OutbreakRealization(key, 1., 0., state, links, forest, :retained, :all, :all, 1., 0., 2.)
   tree = genealogyplot!(Figure()[1,1], sequenced; labels=names, selection...)
+  for axis in (transitions, observations, stages, network, locations, tree)
+    points = filter(p -> p isa Makie.Scatter, axis.scene.plots)
+    @test !isempty(points)
+    @test all(p -> p.marker[] == Makie.to_spritemarker(:circle), points)
+  end
+  visits = filter(p -> p isa Makie.Scatter, observations.scene.plots)
+  @test length(unique(p.color[] for p in visits)) == 3
+  @test length(unique(p.markersize[] for p in visits)) == 2
+  @test occursin("Filled circle", transitions.subtitle[])
+  @test occursin("Circles", tree.subtitle[])
   @test "Ada · episode 2 · sample 3" in tree.yticks[][2]
   @test length(tree.yticks[][2]) == 3
 
@@ -156,6 +166,7 @@ end
     @test group.probability ≈ group.with_episode + group.without_episode
   end
   @test length(view.visits) == 1
+  @test only(view.visits).marker[] == Makie.to_spritemarker(:circle)
   @test view.visits[1][1][] == [Point2f(5,2)]
   @test length(view.paths.yticks[][2]) == 3
   @test occursin("illustrative histories", lowercase(view.overview.subtitle[]))
@@ -209,8 +220,11 @@ end
   prevalence = epidemicplot!(fig[1,1], result; examples)
   @test occursin("4 examples", prevalence.subtitle[])
   @test occursin("3 distinct curves", prevalence.subtitle[])
-  sparse = epidemicplot!(fig[2,1], result; times=[1.,3.,4.5])
-  @test any(p -> p isa Makie.Scatter, sparse.scene.plots)
+  sparse = epidemicplot!(fig[2,1], result; times=[1.,3.,4.5], examples)
+  marks = filter(p -> p isa Makie.Scatter, sparse.scene.plots)
+  @test length(marks) > 1
+  @test all(p -> p.marker[] == Makie.to_spritemarker(:circle), marks)
+  @test all(p -> p.strokewidth[] > 0, marks[2:end])
   peak = epidemicplot!(fig[3,1], result; quantity=:peak_time)
   @test all(p -> p isa Makie.Text, peak.scene.plots)
   @test !isempty(Makie.colorbuffer(fig))

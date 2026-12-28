@@ -37,8 +37,8 @@ direct dependency on RecipesBase.
 The tests compare values, dates, units and labels before checking pixels.
 The linked panels use one complete history. Moving the controls must leave
 the posterior summary unchanged. The same layout is saved as PNG, SVG and
-PDF. Labels, symbols and lines provide cues alongside colour. Numerical
-tables in the gallery provide a text alternative.
+PDF. Circle outlines, labels and line styles provide cues alongside colour.
+Numerical tables in the gallery provide a text alternative.
 
 The two plain-text PGM images record a 40 by 24 grid of average brightness
 for narrow and wide count plots using the bundled TeX Gyre Heros fonts.

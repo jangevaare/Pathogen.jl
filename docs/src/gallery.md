@@ -89,7 +89,7 @@ posteriorplot(status; visits=[5.0 => false])
 One episode has probability ⅓ and two have probability ⅔. The second
 episode began on day 4 or 4.5, with equal conditional probability.
 A separate mark gives the probability mass at each date.
-The triangles identify two explicitly selected histories.
+The coloured circles identify two explicitly selected histories.
 
 ```@example gallery
 date = answer(InfectionDate(1; episode=2))

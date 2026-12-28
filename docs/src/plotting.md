@@ -45,7 +45,8 @@ side by side so you can trace each arrow.
 ## Read the state of each person
 
 The heatmap shows the probability of being infectious on a fixed scale
-from zero to one. Symbols show observed test results and missed visits.
+from zero to one. A filled circle marks a positive test, an open circle a negative
+test and a smaller grey circle a missed visit.
 On day 5, A's test was negative even though two histories have A infectious
 then. Imperfect tests allow that combination.
 
@@ -131,6 +132,15 @@ free grid position. Its `table` field contains the plotted probabilities.
 Keep that table and the identities of the selected histories with your
 figure. Use `save("outbreak.pdf", fig)` for print or a PNG file for a
 notebook.
+
+## Read the marks
+
+The default categories use the Okabe–Ito palette with grey in place of
+yellow on white. Probability heatmaps for disease states use Viridis.
+All point markers are circles. Follow the outlines and labels as well
+as the colours. For example, the disease process starts each transition
+at an open circle and ends it at a filled circle. In a pilot plot a
+heavier outline marks the selected plan.
 
 ## Read on a small screen
 

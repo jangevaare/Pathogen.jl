@@ -162,7 +162,7 @@ function _example_marks!(axis,examples)
   actual = collect(skipmissing([e.answer for e in examples]))
   isempty(actual) && return
   distinct = unique(actual)
-  scatter!(axis,distinct,fill(0.04,length(distinct));color=colour(2),marker=:utriangle,
+  _circles!(axis,distinct,fill(0.04,length(distinct));color=colour(2),
            markersize=13,label="Selected histories")
   for x in distinct
     n = count(==(x),actual)
@@ -190,8 +190,8 @@ function mass_panel!(axis,result,color,prior)
   overlay = if !isnothing(prior)
     masses = Distributions.pdf.(Ref(prior),values)
     peak = max(peak,maximum(masses))
-    scatter!(axis,values,masses;
-             color=colour(2),marker=:diamond,markersize=14,label="Prior mass at shown values")
+    _circles!(axis,values,masses;
+             color=colour(2),markersize=14,label="Prior mass at shown values")
   end
   if length(values) <= 8
     for (x,p) in zip(values,probabilities)
@@ -228,7 +228,7 @@ function cumulative_panel!(axis,result,color,prior,logscale)
   # The vertical line remains meaningful even for a single pinned date.
   ordinates = [0.; repeat(distribution.cdf;inner=2)[1:end-1]]
   marks = lines!(axis,repeat(values;inner=2),ordinates; color,linewidth=2.5)
-  length(values) <= 60 && scatter!(axis,values,distribution.cdf; color,markersize=9)
+  length(values) <= 60 && _circles!(axis,values,distribution.cdf; color,markersize=9)
   overlay = if !isnothing(prior)
     left,right = Distributions.quantile.(Ref(prior),[0.01,0.99])
     if !isfinite(left) || !isfinite(right) || (logscale && left <= 0)
@@ -407,7 +407,7 @@ function Pathogen.posteriorplot!(axis::Axis,results::QuestionCollection;
   observations = isnothing(visits) ? nothing : visit_marks!(axis,visits,first(results).window)
   if table.kind === :time
     _plot_axis(axis,(;xlabel="Time",ylabel="Probability infectious"))
-    marks = scatter!(axis,table.x,table.probabilities;color,markersize=10)
+    marks = _circles!(axis,table.x,table.probabilities;color,markersize=10)
     probability_scale!(axis)
   else
     positions = collect(eachindex(table.labels))
@@ -415,7 +415,7 @@ function Pathogen.posteriorplot!(axis::Axis,results::QuestionCollection;
     axis.yticks[] = (positions,ticks)
     _plot_axis(axis,(;xlabel="Posterior probability"))
     axis.ygridvisible[] = false
-    marks = scatter!(axis,table.probabilities,positions;color,markersize=14)
+    marks = _circles!(axis,table.probabilities,positions;color,markersize=14)
     ylims!(axis,0.35,last(positions)+0.65)
     probability_scale!(axis;horizontal=true)
   end

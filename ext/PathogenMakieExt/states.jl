@@ -16,14 +16,11 @@ function _state_visits!(plots, ax, law::IndependentObservations, data, rows, edg
 end
 
 function _state_visits!(plots, ax, law::VisitSchedule, data, rows, edges)
-  for (status, marker, label) in ((true, :cross, "Positive"), (false, :hline, "Negative"),
-                                  (missing, :xcross, "Missed"))
+  for status in (true, false, missing)
     visits = [Point2d(t, rows[i]) for ((i,t), value) in zip(law.visits, data)
               if isequal(value, status) && haskey(rows,i) && first(edges) <= t <= last(edges)]
     isempty(visits) && continue
-    # A dark outline keeps the marks legible on both ends of the scale.
-    push!(plots, scatter!(ax, visits; marker, label, color=:white, markersize=15,
-                          strokecolor=:black, strokewidth=1.5))
+    push!(plots, _visit_points!(ax, visits, status))
   end
 end
 
@@ -58,12 +55,10 @@ function _person_probabilities!(layout, row, series, name, times, edges, stacked
   # intermediate values that no one measured.
   x = sparse ? times : repeat(times; inner=2)[2:end]
   baseline = zeros(length(x))
-  markers = (:circle, :rect, :utriangle, :diamond, :dtriangle)
   styles = (:solid, :dash, :dot, :dashdot)
   for (i, group) in enumerate(series)
     color, label = group.color, group.label
     y = sparse ? group.values : repeat(group.values; inner=2)[1:end-1]
-    marker = markers[mod1(i, length(markers))]
     if stacked
       if sparse
         width = length(times) == 1 ? 0.6 * diff(edges)[1] :
@@ -74,7 +69,7 @@ function _person_probabilities!(layout, row, series, name, times, edges, stacked
       end
       baseline = baseline .+ y
     elseif sparse
-      scatter!(ax, times, y; color, label, marker, markersize=11)
+      _circles!(ax, times, y; color, label, markersize=11)
     else
       lines!(ax, x, y; color, label, linewidth=2.6, linestyle=styles[mod1(i, length(styles))])
     end

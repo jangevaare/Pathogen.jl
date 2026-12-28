@@ -63,7 +63,7 @@ function Pathogen.processplot!(panel, source::Union{DiseaseProcess,EpidemicModel
   graph = source isa DiseaseProcess ? source : source.graph
   states = graph.states
   rows = graph.transitions
-  names = [graph.labels[s] * (s in graph.infectious ? " *" : "") for s in states]
+  names = [graph.labels[s] * (s in graph.infectious ? "\n(infectious)" : "") for s in states]
   descriptions = String[]
   for (i, edge) in enumerate(rows)
     rate = source isa DiseaseProcess ? source.rates[i] : source.rates[edge.name]
@@ -71,16 +71,16 @@ function Pathogen.processplot!(panel, source::Union{DiseaseProcess,EpidemicModel
             string(edge.cause, edge.acquisition ? " acquisition" : "")
     push!(descriptions, "$label  ·  $(_rate_description(rate))")
   end
-  ax = _history_axis(panel; title, subtitle="* Infectious state     ● Starting state     ▶ Destination",
+  ax = _history_axis(panel; title, subtitle="Open circle at the start    ·    Filled circle at the destination",
     xticks=(eachindex(states), names), yticks=(eachindex(rows), descriptions),
     xaxisposition=:top, yreversed=true, ygridvisible=false, axis)
   limits!(ax, 0.72, length(states)+0.28, max(1, length(rows))+0.6, 0.4)
   for (i, edge) in enumerate(rows)
     left, right = findfirst(==(edge.from), states), findfirst(==(edge.to), states)
     lines!(ax, [left, right], [i, i]; linewidth=2, color=colour(7))
-    scatter!(ax, [left], [i]; marker=:circle, markersize=15, color=_stage_colour(graph, edge.from))
-    scatter!(ax, [right], [i]; marker=right > left ? :rtriangle : :ltriangle,
-             markersize=22, color=_stage_colour(graph, edge.to))
+    _circles!(ax, [left], [i]; markersize=14, color=:white, strokewidth=2.5,
+              strokecolor=_stage_colour(graph, edge.from))
+    _circles!(ax, [right], [i]; markersize=18, color=_stage_colour(graph, edge.to))
   end
   hidespines!(ax)
   return ax
@@ -88,13 +88,21 @@ end
 
 Pathogen.processplot(data; options...) = _history_figure(processplot!, data; options...)
 
+# Use the same key on a bare timeline and on top of a probability heatmap.
+function _visit_points!(ax, visits, status)
+  if ismissing(status)
+    return _circles!(ax, visits; label="Missed visit", markersize=8, color=colour(7),
+                     strokecolor=:white, strokewidth=1.5)
+  end
+  return _circles!(ax, visits; label=status ? "Positive" : "Negative", markersize=13,
+                   color=status ? colour(2) : :white,
+                   strokecolor=status ? :black : colour(1), strokewidth=2)
+end
+
 function _marks!(ax, law::VisitSchedule, data)
-  for (result, marker, index, label) in ((true, :cross, 2, "Positive"), (false, :hline, 1, "Negative"),
-                                         (missing, :xcross, 7, "Missed visit"))
-    visits = law.visits[findall(isequal(result), data)]
-    isempty(visits) && continue
-    scatter!(ax, last.(visits), first.(visits); marker, markersize=15, color=colour(index),
-             strokewidth=1.2, strokecolor=colour(index), label)
+  for status in (true, false, missing)
+    visits = [Point2d(t, i) for ((i,t), value) in zip(law.visits, data) if isequal(value, status)]
+    isempty(visits) || _visit_points!(ax, visits, status)
   end
 end
 
@@ -105,8 +113,8 @@ function _marks!(ax, law::DelayedReports, data)
   end
   isempty(coverage) || linesegments!(ax, coverage; color=(colour(3), 0.25),
                                      linewidth=6, label="Report coverage")
-  isempty(data) || scatter!(ax, [r.time for r in data], [r.individual for r in data];
-                            marker=:diamond, markersize=15, color=colour(3), label="Recorded report")
+  isempty(data) || _circles!(ax, [r.time for r in data], [r.individual for r in data];
+                            markersize=15, color=colour(3), label="Recorded report")
 end
 function _marks!(ax, law::IndependentObservations, data)
   for (channel, values) in zip(law.laws, data)
@@ -154,7 +162,7 @@ function _evidence_bounds!(ax, problem)
   for rule in problem.constraints.windows
     i = rule.individual
     if rule.lower == rule.upper
-      scatter!(ax, [rule.lower], [i+0.21]; marker=:rect, markersize=9, color=colour(1),
+      _circles!(ax, [rule.lower], [i+0.21]; markersize=9, color=colour(1),
                label="Known date")
     else
       lines!(ax, [rule.lower, rule.upper], fill(i+0.21, 2); linewidth=5, color=colour(6),
@@ -163,8 +171,8 @@ function _evidence_bounds!(ax, problem)
   end
   known = problem.evidence.fixed_paths
   if known !== nothing && !isempty(known)
-    scatter!(ax, [e.time for e in known], [e.individual+0.21 for e in known];
-             marker=:rect, markersize=9, color=colour(1), label="Known date")
+    _circles!(ax, [e.time for e in known], [e.individual+0.21 for e in known];
+             markersize=9, color=colour(1), label="Known date")
   end
 end
 
@@ -200,11 +208,11 @@ function Pathogen.evidenceplot!(panel, source; labels=nothing, person=nothing, t
   followup = [Point2d(date, i) for i in eachindex(names) for date in model.window]
   linesegments!(ax, followup; color=(colour(7), 0.35), linewidth=1.5, label="Follow-up")
   _marks!(ax, records.law, records.data)
-  for (kind, marker, label) in ((:onset, :utriangle, "Onset reported"),
-                                 (:removal, :dtriangle, "Removal reported"))
+  for (kind, label) in ((:onset, "Onset reported"), (:removal, "Removal reported"))
     reported = filter(d -> d.kind === kind, dates)
-    isempty(reported) || scatter!(ax, [d.time for d in reported], [d.person for d in reported];
-                                  marker, markersize=14, color=colour(3), label)
+    isempty(reported) || _circles!(ax, [d.time for d in reported], [d.person for d in reported];
+                                  markersize=13, label, color=kind === :onset ? colour(3) : :white,
+                                  strokecolor=colour(2), strokewidth=kind === :onset ? 0 : 2)
   end
   if example !== nothing
     history = _as_history(example)
@@ -212,12 +220,12 @@ function Pathogen.evidenceplot!(panel, source; labels=nothing, person=nothing, t
       throw(ArgumentError("Use a complete history with the same entry states and follow-up."))
     hidden = records isa InferenceProblem ? records.hidden : eachindex(names)
     inferred = [event for event in history if event.individual in hidden]
-    isempty(inferred) || scatter!(ax, [e.time for e in inferred], [e.individual-0.3 for e in inferred];
-                                  marker=:vline, markersize=13, color=colour(5), label="Inferred event")
+    isempty(inferred) || _circles!(ax, [e.time for e in inferred], [e.individual-0.3 for e in inferred];
+                                  markersize=13, color=colour(5), label="Inferred event")
   end
   records isa InferenceProblem && _evidence_bounds!(ax, records)
-  isempty(samples) || scatter!(ax, sample_dates, [s.individual-0.17 for s in samples];
-    marker=:star5, color=colour(4), markersize=13, label="Sequence collected")
+  isempty(samples) || _circles!(ax, sample_dates, [s.individual-0.17 for s in samples];
+    color=colour(4), markersize=13, label="Sequence collected")
   _clock!(ax, time)
   return ax
 end
@@ -242,7 +250,7 @@ end
 
 function _episode_numbers!(ax, markers, numbers, selected=falses(length(markers)))
   isempty(markers) && return
-  scatter!(ax, markers; marker=:circle, markersize=19, color=:white,
+  _circles!(ax, markers; markersize=19, color=:white,
            strokewidth=ifelse.(selected, 3.0, 1.2), strokecolor=ifelse.(selected, colour(2), colour(7)))
   text!(ax, markers; text=numbers, align=(:center,:center), color=:black, fontsize=11)
 end
@@ -317,9 +325,13 @@ function _example_curves(curve, times)
   return paths
 end
 
-function _epidemic_marks!(ax, x, y, points; color, linewidth, linestyle=:solid, marker=:circle)
+function _epidemic_marks!(ax, x, y, points; color, linewidth, linestyle=:solid)
   if points
-    scatter!(ax, x, y; color, marker, markersize=9)
+    if linestyle === :solid
+      _circles!(ax, x, y; color, markersize=9)
+    else
+      _circles!(ax, x, y; color=:transparent, strokecolor=color, strokewidth=2, markersize=14)
+    end
   else
     stairs!(ax, x, y; color, linewidth, linestyle, step=:post)
   end
@@ -350,11 +362,11 @@ function Pathogen.epidemicplot!(panel, source::Union{Ensemble,SingleHistory};
     paths = _example_curves(curve, times)
     sample = source isa PosteriorResult && _illustrative(source) ?
              "Illustrative histories" : "Posterior"
-    mean_mark = points ? "Dots show" : "Solid line shows"
+    mean_mark = points ? "Filled circles show" : "Solid line shows"
     subtitle = "$sample  ·  $(percentage(level)) pointwise interval"
     subtitle *= "\n$mean_mark the mean"
     if !isempty(paths)
-      style = points ? "crosses" : "broken lines"
+      style = points ? "open circles" : "broken lines"
       subtitle *= "  ·  $style show examples"
       subtitle *= "\n$(length(curve.paths)) examples  ·  $(length(paths)) distinct curves"
     end
@@ -386,7 +398,7 @@ function Pathogen.epidemicplot!(panel, source::Union{Ensemble,SingleHistory};
     for (i, path) in enumerate(paths)
       highest = max(highest, maximum(path.y))
       _epidemic_marks!(ax, path.x, path.y, points; color=(colour(2), 0.8), linewidth=1.6,
-                       linestyle=isodd(i) ? :dash : :dot, marker=:xcross)
+                       linestyle=isodd(i) ? :dash : :dot)
     end
   end
   _clock!(ax, time)

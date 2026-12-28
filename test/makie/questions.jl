@@ -150,6 +150,7 @@ end
   @test_throws ArgumentError posteriorplot(incidence;visits=[5. => true])
   @test curve.series.x == [0.,3.,5.]
   @test curve.layers.marks isa Makie.Scatter
+  @test curve.layers.marks.marker[] == Makie.to_spritemarker(:circle)
   @test curve.series.probabilities ≈ [0.,0.,2/3]
   @test posteriorplot!(fig[3,1],sources).series.probabilities ≈ [0.5,0.5]
   @test_throws ArgumentError posteriorplot([sources;read_answer(InfectedBy(1,2))])

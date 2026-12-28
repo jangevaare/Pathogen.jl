@@ -30,15 +30,15 @@ display(plan)
 pilotplot(plan)
 ```
 
-The pilot only compares schedules that complete the same rounds. A star
-marks the choice within a measured comparison. If only one schedule was
+The pilot only compares schedules that complete the same rounds. An outlined
+circle marks the choice within a measured comparison. If only one schedule was
 assessed, any choice is between estimators for that schedule. In the
 legend, a **sampled link** counts the assigned source, while an **averaged
 link** uses its conditional probability in each history. When several
 estimators vary, Q1, Q2 and so on refer to the order of the questions
 passed to `recommend`. Check the status before interpreting the plot.
 The vertical axis shows the largest scaled Monte Carlo error across
-the questions. The star minimizes elapsed time multiplied by the square
+the questions. The selected combination minimizes elapsed time multiplied by the square
 of that error. A zero error is possible here because the dates and rates
 determine the entire source probability.
 

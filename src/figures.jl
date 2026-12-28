@@ -52,7 +52,7 @@ export precisionplot, precisionplot!
     processplot(process)
 
 Read a disease process or model as a set of allowed changes of state.
-The circle marks the starting state and the arrowhead marks the destination.
+An open circle marks the starting state and a filled circle the destination.
 Rows separate competing causes with the same endpoints.
 
 Load a Makie backend such as CairoMakie. Return a new figure.
@@ -267,7 +267,7 @@ export diagnosticplot, diagnosticplot!
     pilotplot(plan)
 
 Compare candidate sampling schedules using work completed for every
-candidate. A star marks the selected combination of schedule and estimator.
+candidate. An outlined circle marks the selected schedule and estimator.
 Its score is the measured time multiplied by the square of the largest
 scaled Monte Carlo error. When a comparison is inconclusive, read the
 reasons on the plot. See `plan.assessment.sampler.skipped` for exclusions.

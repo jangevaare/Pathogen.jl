@@ -23,7 +23,6 @@ end
 function _trace_marks!(ax,rows,values; probability=false,legend=true,running=false)
   chains = unique(rows.chain)
   styles = (:solid,:dash,:dot,:dashdot)
-  symbols = (:circle,:rect,:utriangle,:diamond)
   marks = map(chains) do chain
     keep = findall(==(chain),rows.chain)
     time = rows.sweep[keep]
@@ -36,8 +35,8 @@ function _trace_marks!(ax,rows,values; probability=false,legend=true,running=fal
     markers = [j for j in eachindex(time) if isfinite(answer[j]) &&
       (length(time) <= 80 || j == 1 || j == length(time) ||
        !isfinite(answer[j-1]) || !isfinite(answer[j+1]))]
-    isempty(markers) || scatter!(ax,time[markers],answer[markers]; color=colour(chain),
-                                 marker=symbols[style],markersize=7)
+    isempty(markers) || _circles!(ax,time[markers],answer[markers]; color=colour(chain),
+                                 markersize=7)
     line
   end
   if all(ismissing,values)
@@ -199,10 +198,10 @@ function _switch_panel(panel,fit,burnin,thin,axis)
     titlealign=:left,xlabel="Number of changes across all episodes",
     yticks=(rows.chain,labels))
   ax = _plot_axis(panel,options;axis)
-  scatter!(ax,rows.parent_switches,rows.chain .+ 0.12; color=colour(1),marker=:circle,
+  _circles!(ax,rows.parent_switches,rows.chain .+ 0.12; color=colour(1),
            markersize=13,label="Source changed")
-  scatter!(ax,rows.occurrence_switches,rows.chain .- 0.12; color=colour(2),marker=:diamond,
-           markersize=14,label="Episode appeared or disappeared")
+  _circles!(ax,rows.occurrence_switches,rows.chain .- 0.12; color=:white,
+           strokecolor=colour(2),strokewidth=2,markersize=12,label="Episode appeared or disappeared")
   ylims!(ax,0.5,nrow(rows)+1.2)
   axislegend(ax;position=:lt,framevisible=false)
   return ax
@@ -221,7 +220,7 @@ function _movement_panel(panel,fit,axis)
     else
       fraction = row.changed / row.attempts
       lines!(ax,[0.,fraction],[index,index];color=(colour(row.chain),0.55),linewidth=2)
-      scatter!(ax,[fraction],[index];color=colour(row.chain),markersize=11)
+      _circles!(ax,[fraction],[index];color=colour(row.chain),markersize=11)
     end
   end
   xlims!(ax,-0.02,1.02)
@@ -244,7 +243,7 @@ function _exchange_panel(panel,run,axis)
     if ismissing(row.rate)
       text!(ax,0.,index;text="No attempts",align=(:left,:center))
     else
-      scatter!(ax,[row.rate],[index];color=colour(row.chain),marker=:diamond,markersize=13)
+      _circles!(ax,[row.rate],[index];color=colour(row.chain),markersize=13)
       text!(ax,row.rate,index;text="$(row.accepted) / $(row.attempts)",
             align=(row.rate > 0.8 ? :right : :left,:center),
             offset=(row.rate > 0.8 ? -10 : 10,0),fontsize=12)
@@ -349,8 +348,8 @@ function Pathogen.pilotplot!(panel,plan::SamplingPlan;axis=(;))
   end
   if any(points.selected)
     n = length(plan.questions)
-    subtitle = n == 1 ? "The star marks the smallest value of time × error²." :
-               "The star minimizes time × error², using the largest scaled error across $n questions."
+    subtitle = n == 1 ? "The outlined circle marks the smallest value of time × error²." :
+               "The outlined circle minimizes time × error² using the largest scaled error across $n questions."
     # Keep structural exclusions in the skipped table. Only flag an
     # incomplete precision comparison between measured candidates here.
     if any(!isfinite,plan.assessment.sampler.comparisons.loss)
@@ -376,10 +375,10 @@ function Pathogen.pilotplot!(panel,plan::SamplingPlan;axis=(;))
   end
   labels = _pilot_labels(plan)
   for point in eachrow(points)
-    marker = point.selected ? :star5 : :circle
     label = labels[point.candidate] * (point.selected ? "  (selected)" : "")
-    scatter!(ax,[point.seconds],[point.error];color=colour(point.candidate),marker,
-             markersize=point.selected ? 20 : 12,label)
+    _circles!(ax,[point.seconds],[point.error];color=colour(point.candidate), label,
+             markersize=point.selected ? 18 : 12, strokecolor=ax.xticklabelcolor,
+             strokewidth=point.selected ? 2 : 0)
   end
   if isnothing(layout)
     axislegend(ax;framevisible=false,position=:rt,labelsize=12)

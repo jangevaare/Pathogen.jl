@@ -1,7 +1,8 @@
-# These hues remain distinguishable with common forms of colour blindness.
-# Pair colour with text and shape, especially for the two ends of a link.
+# Okabe–Ito colours with grey in place of low-contrast yellow on white.
+# Pair colour with labels, line styles and the fill or outline of a circle.
 const PALETTE = ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#777777")
 colour(i::Integer) = PALETTE[mod1(i, length(PALETTE))]
+_circles!(ax, args...; options...) = scatter!(ax, args...; marker=:circle, options...)
 percentage(p) = ismissing(p) ? "undefined" : string(round(100p; digits=1), "%")
 
 _study_fit(source::MCMC) = source
