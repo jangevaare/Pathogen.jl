@@ -116,27 +116,28 @@ two direct children in history 1 and one in each of histories 2 and 3.
 Average the three within-history ratios. Someone still infectious at the
 end of the study could have additional children after follow-up.
 
-## Keep alternative histories intact
+## How many people were infectious?
+
+Count the people infectious in each history before averaging. On day 5
+one person is infectious in the history without a second episode and two
+are infectious in each of the others. The mean of 5/3 alone hides both
+possibilities. All three histories contribute, including the one in which
+the source question was undefined.
 
 ```@example answers
-examples = realizations(MersenneTwister(54), result;
-                        n=3, strata=(true, false, :undefined))
-[(example.stratum, example.key.chain, example.probability) for example in examples]
+curves = epidemic_trajectory(result; times=0:6, distribution=true)
+mass = curves.distribution
+day5 = mass[mass.time .== 5, :]
+@assert day5.count == [1, 2]
+@assert day5.probability ≈ [1/3, 2/3]
+day5
 ```
 
-Each example includes the parameters, dates and links for one complete
-outbreak. The sequence genealogy comes from those same links. Without
-a retained network, an ILM with decomposed rates can draw compatible links
-once for an entire example. `example.provenance` identifies that augmentation.
-Use `example.links` for every panel. Balancing the panels is a display
-choice. Read the actual stratum probabilities from the returned examples.
-The `basis` field tells you how a stratum was identified. For recorded
-links, a request for examples where A was the parent uses the actual
-matches, even when the reported estimate averages over possible parents.
+Each time has its own probability distribution. To count new episodes
+instead, set `quantity=:incidence`. The times then specify the edges of
+intervals that include the right endpoint.
 
 ```@example answers
-curves = epidemic_trajectory(result; examples, times=0:6)
-@assert [path.key for path in curves.paths] == [e.key for e in examples]
 states = state_probabilities(result; people=1, times=[0., 3., 5.])
 states[:, [:time, :state, :probability, :with_episode]]
 ```
@@ -147,6 +148,12 @@ during the study, including infection at entry. A is susceptible at entry
 and again on day 3. Only the latter follows recovery. For a peak date use
 `outbreak_distribution(result, :peak_time)`, which finds a peak within each
 history. The peak of the average curve can be on a different day.
+
+To inspect the links, dates and parameters from the same saved history,
+`realizations` keeps them together. If a model has no stored network but
+allows compatible links to be drawn, `example.provenance` identifies this
+augmentation. A sample chosen to illustrate distinct outcomes need not
+reflect their posterior frequencies.
 
 ## Distinguish the spread of the outbreak from the error of an estimate
 

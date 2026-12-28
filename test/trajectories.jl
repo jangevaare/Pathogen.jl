@@ -40,6 +40,17 @@
   @test epidemic_trajectory(fit; state=:S, times=0:4).table.mean == [2,1,1,1,0]
   incidence = epidemic_trajectory(fit; quantity=:incidence, times=0:4)
   @test incidence.table.mean == [1, 1, 0, 1]
+  full = epidemic_trajectory(result; times=0:4,distribution=true)
+  @test full.table == prevalence.table
+  @test full.distribution.count == [0,1,1,1,2]
+  @test full.distribution.time == full.table.time
+  @test all(isone,full.distribution.probability)
+  # Unequal bin widths and both episodes of the same person.
+  bins = epidemic_trajectory(result;quantity=:incidence,times=[0.,1.5,3.,4.],distribution=true)
+  @test bins.distribution.left == [0.,1.5,3.]
+  @test bins.distribution.right == [1.5,3.,4.]
+  @test bins.distribution.count == [2,0,1]
+  @test all(iszero,bins.distribution.log_probability)
   @test incidence.table.left == [0, 1, 2, 3]
   @test_throws ArgumentError epidemic_trajectory(fit; times=-1:4)
   states = state_probabilities(result;people=1,times=0:4)
@@ -89,6 +100,11 @@ end
     curve = epidemic_trajectory(source;times=0:2,examples=3,rng=MersenneTwister(17))
     @test [path.key.particle for path in curve.paths] == [2,2,2]
     @test curve.table.mean == [0.,0.,0.]
+    mass = epidemic_trajectory(source;times=0:2,distribution=true).distribution
+    @test mass.time == [0,1,1,2,2]
+    @test mass.count == [0,0,1,0,1]
+    @test mass.probability == [1.,1.,0.,1.,0.]
+    @test mass.log_probability == [0.,0.,-800.,0.,-800.]
     date = outbreak_distribution(source,:first_acquisition)
     @test summary(date).log_occurrence == -800.
     @test date.distribution.cdf == [1.]
@@ -99,5 +115,40 @@ end
     # no support. A copied key cannot make that history eligible.
     impossible = merge(last(rows),(key=(particle=1,ancestor=1),))
     @test_throws ArgumentError saved_outbreak(source,impossible)
+  end
+end
+
+@testset "Count probabilities use every supported history at each time" begin
+  people = Population(DataFrame(id=1:2))
+  model = ILM(people,SI(0.5);initial=[:S,:S],window=(0.,3.))
+  fit = MCMC(model)
+  for events in (Event[],[Event(1,:S=>:I,1.),Event(2,:S=>:I,2.)])
+    start!(MersenneTwister(84),fit;history=History(model,events))
+  end
+  grid = [0.,1.,2.5,3.]
+  unweighted = epidemic_trajectory(fit;times=grid,burnin=0,distribution=true)
+  @test unweighted.distribution.count == [0,0,1,0,2,0,2]
+  @test unweighted.distribution.probability == [1.,fill(.5,6)...]
+  absent, present = [chain.current for chain in fit.markov_chains]
+  q = InfectionDate(1)
+  weights = [.125,.5,.375]
+  samples = ParticleFit(fit,sampling_plan(fit,q),3,[present,absent,absent],weights,
+                        log.(weights),[1,2,3],DataFrame(),0.)
+  answer = posterior(samples,q)
+  for source in (samples,answer)
+    curve = epidemic_trajectory(source;times=grid,distribution=true)
+    @test curve.distribution.count == [0,0,1,0,2,0,2]
+    @test curve.distribution.probability ≈ [1.,.875,.125,.875,.125,.875,.125]
+    @test exp.(curve.distribution.log_probability) ≈ curve.distribution.probability
+    for (t,g) in zip(eachrow(curve.table),groupby(curve.distribution,:time))
+      @test sum(g.probability) ≈ 1.
+      @test sum(g.count .* g.probability) ≈ t.mean
+    end
+    inc = epidemic_trajectory(source;quantity=:incidence,times=[0.,2.,3.],distribution=true)
+    @test inc.distribution.count == [0,2,0]
+    @test inc.distribution.probability ≈ [.875,.125,1.]
+    susceptible = epidemic_trajectory(source;state=:S,times=grid,distribution=true)
+    @test susceptible.distribution.count == [2,1,2,0,2,0,2]
+    @test susceptible.distribution.probability ≈ [1.,.125,.875,.125,.875,.125,.875]
   end
 end

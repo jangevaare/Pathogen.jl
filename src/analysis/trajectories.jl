@@ -224,9 +224,38 @@ function _trajectory_examples(source,examples,rng,rows,counts,quantity,state,gri
   end
 end
 
+# Reuse the order already needed for the equal-tail interval. Only store
+# counts with support, even if the support has widely separated modes.
+function _count_masses!(out,k,values,order,sorted_weights,rows)
+  i = 1
+  while i <= length(order)
+    value = values[order[i]]
+    j = i
+    while j < length(order) && values[order[j+1]] == value
+      j += 1
+    end
+    p = min(1.,sum(view(sorted_weights,i:j)))
+    if p < floatmin(Float64)
+      # An entire group of particles may have rounded to zero.
+      lp = -Inf
+      for h in i:j
+        lp = _report_logadd(lp,rows[order[h]].logweight)
+      end
+      p = exp(lp)
+    else
+      lp = log(p)
+    end
+    push!(out.index,k)
+    push!(out.count,value)
+    push!(out.probability,p)
+    push!(out.log_probability,lp)
+    i = j+1
+  end
+end
+
 """
     epidemic_trajectory(fit_or_result; quantity=:prevalence, state=nothing,
-                        times=nothing, level=0.95, examples=0, rng=nothing)
+                        times=nothing, level=0.95, distribution=false, examples=0, rng=nothing)
 
 Compute the weighted mean and equal-tail pointwise credible band over
 the same saved histories as [`selected_histories`](@ref). Prevalence
@@ -235,8 +264,14 @@ Incidence counts new episodes in each `(left, right]` interval. Both
 are counts, so no person-time denominator is implied. Provide a grid with
 `times`, or use the default of 100 equal intervals across follow-up.
 
-The returned `table` includes the observation times or bin edges. For
-context, pass a [`RealizationSet`](@ref) as `examples` to overlay exactly those
+The returned `table` includes the observation times or bin edges. With
+`distribution=true`, the additional `distribution` table gives each
+supported integer `count`, its `probability` and its `log_probability`.
+The probabilities sum to one separately at each time or within each bin.
+Counts absent from a time or interval have no support in the selected
+histories. A finite log probability can survive probability underflow.
+
+Pass a [`RealizationSet`](@ref) as `examples` to retrieve exactly those
 histories. Alternatively supply an explicit `rng` and a count to sample
 curves with replacement by posterior weight. To illustrate a rare group,
 use [`realizations`](@ref) with a named stratum. The band is pointwise.
@@ -244,7 +279,8 @@ Use [`outbreak_measures`](@ref) on each history
 to study peak timing, which can differ from the peak of the mean curve.
 """
 function epidemic_trajectory(source; quantity=:prevalence, state=nothing, times=nothing,
-                             level=0.95, examples=0, rng=nothing, selection...)
+                             level=0.95, distribution::Bool=false, examples=0, rng=nothing,
+                             selection...)
   tail = _credible_tail(level)
   quantity === :incidence && state !== nothing &&
     throw(ArgumentError("Incidence counts new episodes. Select a state for prevalence only."))
@@ -260,11 +296,16 @@ function epidemic_trajectory(source; quantity=:prevalence, state=nothing, times=
   counts = [_trajectory_values(row.state.history, quantity, state, grid) for row in rows]
   table = quantity === :incidence ? DataFrame(left=grid[1:end-1], right=grid[2:end]) :
                                     DataFrame(time=grid)
+  if distribution
+    masses = (index=Int[], count=Int[], probability=Float64[], log_probability=Float64[])
+  end
   averages, lower, upper = Float64[], Int[], Int[]
   for k in eachindex(first(counts))
     values = [path[k] for path in counts]
     order = sortperm(values)
-    cumulative = cumsum(weights[order])
+    sorted_weights = weights[order]
+    distribution && _count_masses!(masses,k,values,order,sorted_weights,rows)
+    cumulative = cumsum(sorted_weights)
     cumulative[end] = 1.0
     push!(averages, sum(values .* weights))
     push!(lower, values[order[searchsortedfirst(cumulative, tail)]])
@@ -272,7 +313,13 @@ function epidemic_trajectory(source; quantity=:prevalence, state=nothing, times=
   end
   table.mean, table.lower, table.upper = averages, lower, upper
   paths = _trajectory_examples(source,examples,rng,rows,counts,quantity,state,grid)
-  return (; table, paths, quantity, state, level, window=(start, stop))
+  result = (; table, paths, quantity, state, level, window=(start, stop))
+  distribution || return result
+  support = table[masses.index, quantity === :incidence ? [:left,:right] : [:time]]
+  support.count = masses.count
+  support.probability = masses.probability
+  support.log_probability = masses.log_probability
+  return (; result..., distribution=support)
 end
 
 # One denominator for every possible parent of a given child. Keep the
