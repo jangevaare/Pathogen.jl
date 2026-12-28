@@ -14,7 +14,12 @@ people, animals or plants through illness, recovery and reinfection.
 Use a familiar course such as SIR or SEIR, or define your own states
 and routes between them.
 
-![A tests negative on days 0 and 5. Between those visits A becomes infectious, infects B and recovers. B later infects A.](docs/src/assets/episodes.svg)
+In the [Hagelloch measles study](docs/examples/hagelloch/hagelloch.ipynb),
+could child 2 have infected child 3? The answer depends on when child 3
+acquired infection. Read down each column to compare possible sources.
+The last column averages over acquisition dates.
+
+![The fitted model rules out child 2 through day 21. For acquisition after day 23, child 2 accounts for more than a third of the probability.](docs/src/assets/hagelloch-sources.png)
 
 [Two people, three visits](docs/src/first-study.md) ·
 [Choose an analysis](docs/src/decisions.md) ·
