@@ -74,6 +74,12 @@ function check_embedded_data()
     @assert isequal(children, hagelloch.records)
     @assert nrow(unique(select(children, :x, :y))) == 56
     @assert nrow(hagelloch.children) == 16
+    @assert hagelloch.outside_only == [1, 5, 8, 10, 12, 14, 16]
+    @assert minimum(hagelloch.answers[8].draws.value) >= length(hagelloch.outside_only)
+    removed = min.(children.rash .+ 4, coalesce.(children.death, Inf))
+    all_cases = CaseReports(children.prodrome; delay=(0, 3), latency=(5, 14),
+                            removals=removed, removal_delay=(0, 2))
+    @assert hagelloch.required_introductions(all_cases) == [141, 173, 184]
 end
 
 function check_examples()
