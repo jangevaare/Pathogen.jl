@@ -65,9 +65,14 @@ const pages = [
         "Dates and links" => "operators.md",
         "Origins of the methods" => "sampler-history.md",
     ],
+    "Figures" => [
+        "Compare complete outbreaks" => "plotting.md",
+        "A figure for each question" => "gallery.md",
+        "Model checks and sampling" => "diagnostic-plots.md",
+        "Plotting methods" => "figure-api.md",
+    ],
     "Reference" => [
         "Extend an analysis" => "extensions.md",
-        "Plotting" => "plotting.md",
         "Glossary" => "glossary.md",
         "Julia API" => [
             "Find a name" => "api.md",

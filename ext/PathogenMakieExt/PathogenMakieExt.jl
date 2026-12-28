@@ -1,0 +1,12 @@
+module PathogenMakieExt
+
+using Pathogen, Makie, Statistics, DataFrames
+import Pathogen
+include("common.jl")
+include("questions.jl")
+include("histories.jl")
+include("networks.jl")
+include("diagnostics.jl")
+include("explorer.jl")
+
+end

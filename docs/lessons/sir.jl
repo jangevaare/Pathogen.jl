@@ -6,7 +6,8 @@
 # The [slice sampler](../phylo/slice_risk.jl) estimates named contact and recovery rates.
 
 # %% code
-using Pathogen, DataFrames, Random
+using Pathogen, DataFrames, Random, CairoMakie
+CairoMakie.activate!(type="png")
 full = get(ENV, "PATHOGEN_FULL_RUN", "false") == "true"
 sweeps = full ? 10_000 : 100
 # The short run checks that the analysis works. Inspect precision before reporting an estimate.
@@ -24,6 +25,9 @@ summary(answer)
 # %% code
 examples = realizations(MersenneTwister(438), fit, answer; n=3)
 [(example.key, example.links) for example in examples]
+
+# %% code | Three complete sets of possible sources for the two infections during follow-up.
+transmissionplot(examples; columns=1)
 
 # %% markdown
 # ## What to check

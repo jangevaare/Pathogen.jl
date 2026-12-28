@@ -6,7 +6,8 @@
 # The short check uses the first 30 plants plus every entry case.
 
 # %% code
-using Pathogen, DataFrames, Random
+using Pathogen, DataFrames, Random, CairoMakie
+CairoMakie.activate!(type="png")
 full = get(ENV, "PATHOGEN_FULL_RUN", "false") == "true"
 sweeps = full ? 10_000 : 100
 # The short run checks that the analysis works. Inspect precision before reporting an estimate.
@@ -24,6 +25,9 @@ posterior_estimates(fit)
 # %% code
 answer = posterior(fit, ParameterValue(:exponent))
 summary(answer)
+
+# %% code | Estimated distance exponent for contact between greenhouse plants.
+posteriorplot(answer)
 
 # %% markdown
 # ## What to check

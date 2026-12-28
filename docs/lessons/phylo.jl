@@ -5,7 +5,8 @@
 # The [sequence analysis](../sis/sequence_visits.jl) keeps each genealogy with its transmission history.
 
 # %% code
-using Pathogen, DataFrames, Random
+using Pathogen, DataFrames, Random, CairoMakie
+CairoMakie.activate!(type="png")
 full = get(ENV, "PATHOGEN_FULL_RUN", "false") == "true"
 sweeps = full ? 10_000 : 100
 # The short run checks that the analysis works. Inspect precision before reporting an estimate.
@@ -24,6 +25,9 @@ posterior_estimates(fit)
 answer = posterior(fit, InfectedBy(2, 1))
 display(summary(answer))
 [(data, ContactSequences.exact(data).intermediary) for data in (:one, :match, :different)]
+
+# %% code | Estimated probability that person one infected person two, weighted by the dated sequence evidence.
+posteriorplot(answer)
 
 # %% markdown
 # ## What to check

@@ -56,15 +56,8 @@ end
   @test_throws ArgumentError DiseaseGraph([:a, :b], edges)
   @test_throws ArgumentError DiseaseGraph(states, [edges; edges])
   @test_throws ArgumentError DiseaseGraph(states, edges; infectious=[:absent])
-  recipe = Pathogen.RecipesBase.apply_recipe
-  @test length(recipe(Dict{Symbol,Any}(), h)) == 9
-  s = first(recipe(Dict{Symbol,Any}(), h, :at_risk))
-  @test s.args == ([0, 0.2, 0.4, 1.0, 1.5, 2.0], [2, 1, 0, 1, 0, 0])
-  @test s.plotattributes[:linecolor] == :gray
-  @test s.plotattributes[:label] == "At risk"
-  @test s.plotattributes[:seriestype] == :steppost
-  @test Pathogen._count_by_state(h, :mild, 0.5) == 1
-  @test_throws ArgumentError Pathogen._count_by_state(h, :other, 0.5)
+  @test state_counts(h, 0.5)[:mild] == 1
+  @test epidemic_trajectory(h; state=:at_risk).table.count == [2,1,0,1,0,0]
 end
 
 @testset "Separation of entry episodes, infectiousness and conditioning" begin

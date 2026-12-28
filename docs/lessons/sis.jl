@@ -6,7 +6,8 @@
 # The [study definition](first_study.jl) uses the same visits to generate new records and to fit the observed ones.
 
 # %% code
-using Pathogen, DataFrames, Random
+using Pathogen, DataFrames, Random, CairoMakie
+CairoMakie.activate!(type="png")
 full = get(ENV, "PATHOGEN_FULL_RUN", "false") == "true"
 sweeps = full ? 10_000 : 100
 # The short run checks that the analysis works. Inspect precision before reporting an estimate.
@@ -24,6 +25,9 @@ posterior_estimates(fit)
 # %% code
 answer = study.result
 summary(answer)
+
+# %% code | Prevalence in the pair over follow-up, with a pointwise interval and three possible outbreak curves.
+epidemicplot(fit; examples=3)
 
 # %% markdown
 # ## What to check

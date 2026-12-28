@@ -5,7 +5,6 @@ module Pathogen
         Distributed,
         DataFrames,
         Distributions,
-        RecipesBase,
         Logging,
         StatsBase,
         Statistics,
@@ -117,11 +116,7 @@ module Pathogen
   include("likelihood/fit.jl")
   include("simulation/predictive.jl")
 
-  # Visualization
-  include("visualization/styles.jl")
-  include("visualization/history.jl")
-  include("visualization/timeline.jl")
-  include("visualization/trace.jl")
+  include("figures.jl")
 
   export
     AbstractILM, ILM, TNILM, PhyloILM, TransmissionNetworkILM, PhylodynamicILM,

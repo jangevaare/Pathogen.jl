@@ -5,7 +5,8 @@
 # The [four possible histories](attribution.jl) have probabilities 49.5%, 0.5%, 49.5% and 0.5%.
 
 # %% code
-using Pathogen, DataFrames, Random
+using Pathogen, DataFrames, Random, CairoMakie
+CairoMakie.activate!(type="png")
 full = get(ENV, "PATHOGEN_FULL_RUN", "false") == "true"
 sweeps = full ? 10_000 : 100
 # The short run checks that the analysis works. Inspect precision before reporting an estimate.
@@ -24,6 +25,9 @@ summary(answer)
 # %% code
 comparison = posterior(study.marginal, InfectedBy(2, 1))
 summary(comparison)
+
+# %% code | Probability that A infected B across the two possible orderings.
+posteriorplot(answer)
 
 # %% markdown
 # ## What to check

@@ -6,7 +6,8 @@
 # The [study](hagelloch_ilm.jl) uses the first 16 records for the short check. Only the full run uses the entire roster.
 
 # %% code
-using Pathogen, DataFrames, Random
+using Pathogen, DataFrames, Random, CairoMakie
+CairoMakie.activate!(type="png")
 full = get(ENV, "PATHOGEN_FULL_RUN", "false") == "true"
 sweeps = full ? 10_000 : 100
 # The short run checks that the analysis works. Inspect precision before reporting an estimate.
@@ -24,6 +25,9 @@ posterior_estimates(fit)
 # %% code
 answer = posterior(fit, ParameterValue(:household))
 summary(answer)
+
+# %% code | Posterior distribution of the additional household transmission rate.
+posteriorplot(answer)
 
 # %% markdown
 # ## What to check

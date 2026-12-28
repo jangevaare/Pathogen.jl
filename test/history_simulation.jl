@@ -33,7 +33,7 @@ using StableRNGs
   @test sum(replay(m, sim.history)) ≈ sum(replay(reordered, sim.history))
   @test length(sim.history) > 0
   @test length(summary(sim.history).state) == 9
-  @test length(Pathogen.RecipesBase.apply_recipe(Dict{Symbol,Any}(), sim.history)) == 9
+  @test length(sim.history.graph.states) == 9
   original = sim.history
   @test_throws ArgumentError simulate!(StableRNG(41), sim; nmax=0)
   @test sim.history === original
