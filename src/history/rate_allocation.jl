@@ -1,5 +1,5 @@
 """
-    RateAllocation(; passes=2)
+    RateAllocation(; passes=2, walk_scale=nothing)
 
 Update the parameters of an additive [`RateFormula`](@ref) on a complete
 case roster. Each jump is temporarily assigned to a term with probability
@@ -13,6 +13,14 @@ integrates out the linear rates, which are redrawn even on rejection.
 The auxiliary term labels are discarded. Retained transmission links are
 drawn from the updated total hazards.
 
+With one additional input the pilot can adjust the width of its
+symmetric random walk after warmup. A ranked plan uses the same fixed
+width in the comparison and production. Set `walk_scale` to a positive multiplier to
+override this adjustment. The starting width is 2.38 times the prior
+standard deviation divided by the square root of the acquisition count
+(or one for no acquisitions). Independent prior draws keep their original
+distribution.
+
 Requires the assumptions of [`CaseTimeSweep`](@ref), independent Gamma or
 Uniform(0, upper) priors for all linear rates, and at most one rate factor
 per term. A coefficient input cannot also be a linear rate. Under
@@ -21,10 +29,42 @@ term, so that its rate cancels from the first jump.
 """
 struct RateAllocation
   passes::Int
-  RateAllocation(;passes=2) = new(_check_count(:passes,passes,1))
+  walk_scale::Union{Nothing,Float64}
+  function RateAllocation(;passes=2,walk_scale=nothing)
+    if walk_scale !== nothing
+      walk_scale isa Real && !(walk_scale isa Bool) && 0 < Float64(walk_scale) < Inf ||
+        throw(ArgumentError("walk_scale must be a positive finite multiplier"))
+    end
+    return new(_check_count(:passes,passes,1),walk_scale)
+  end
 end
 _move_kind(::RateAllocation,problem) = :sweep
-_move_name(m::RateAllocation) = "RateAllocation(passes=$(m.passes))"
+function _move_name(m::RateAllocation)
+  extra = m.walk_scale === nothing ? "" : ", walk_scale=$(m.walk_scale)"
+  return "RateAllocation(passes=$(m.passes)$extra)"
+end
+
+# For a scalar normal target of standard deviation s and Gaussian step
+# of width w the acceptance probability is 2atan(2s/w)/π. Use that
+# relationship as a guide, allowing at most a factor of two per pilot.
+# Keep the starting scale when the observed rate is close to the target
+# (within two worst-case binomial standard errors) or the pilot is short.
+function _freeze_allocation(move,index,chains)
+  move.walk_scale === nothing || return move
+  label = string(index," ",_move_name(move))
+  n = accepted = 0
+  for chain in chains
+    stats = get(chain.stats,label,nothing)
+    stats === nothing && continue
+    n += stats.walk_attempts
+    accepted += stats.walk_accepted
+  end
+  n >= 32 || return move
+  rate = accepted/n
+  abs(rate - 2 * atan(2/2.38)/π) <= inv(sqrt(n)) && return move
+  factor = rate == 1 ? 2.0 : clamp((2.38/2)*tanpi(rate/2),0.5,2.0)
+  return RateAllocation(;passes=move.passes,walk_scale=factor)
+end
 
 function _allocation_basis(problem)
   _case_exclusion(problem) === nothing || return nothing
@@ -176,13 +216,16 @@ function _allocation_logratio(trial,d,priors,spec,labels,counts,first_event)
   return value
 end
 
-function _allocation_feature(rng,problem,h,setup,p,d,labels,counts,first_event)
+function _allocation_feature(rng,problem,h,setup,p,d,labels,counts,first_event,move,stats)
   k = rand(rng,setup.spec.inputs)
   prior = problem.priors[k]
   # A symmetric walk at the scale of a typical likelihood, mixed with
   # occasional independent prior draws to cross more distant modes.
   independent = rand(rng) < 0.1
+  track = !independent && stats !== nothing && length(setup.spec.inputs) == 1
+  track && (stats.walk_attempts += 1)
   width = 2.38*std(prior)/sqrt(max(1,count(_ -> true,acquisitions(h))))
+  width *= something(move.walk_scale,1.0)
   x = independent ? rand(rng,prior) : p[k] + width*randn(rng)
   lp = _prior_logpdf(prior,x)
   isfinite(lp) || return p,d
@@ -190,10 +233,12 @@ function _allocation_feature(rng,problem,h,setup,p,d,labels,counts,first_event)
   trial = _prepare_statistics(setup.models,h,q)
   ratio = _allocation_logratio(trial,d,problem.priors,setup.spec,labels,counts,first_event)
   independent || (ratio += lp - _prior_logpdf(prior,p[k]))
-  return log(rand(rng)) < ratio ? (q,trial) : (p,d)
+  log(rand(rng)) < ratio || return p,d
+  track && (stats.walk_accepted += 1)
+  return q,trial
 end
 
-function _allocate_rates(rng,move,problem,draw,work,setup)
+function _allocate_rates(rng,move,problem,draw,work,setup,stats=nothing)
   m,h,p = problem.model,draw.history,draw.parameters
   first_event = m.conditioning === :first_event
   spec = setup.spec
@@ -203,7 +248,7 @@ function _allocate_rates(rng,move,problem,draw,work,setup)
   for pass in 1:move.passes
     _allocate_jumps!(rng,labels,counts,d,spec,p,first_event)
     if pass == 1 && !isempty(spec.inputs)
-      p,d = _allocation_feature(rng,problem,h,setup,p,d,labels,counts,first_event)
+      p,d = _allocation_feature(rng,problem,h,setup,p,d,labels,counts,first_event,move,stats)
     end
     values = map(spec.variables,setup.rows) do k,b
       _allocation_draw(rng,problem.priors[k],counts[b],d.exposure[b])
@@ -229,7 +274,7 @@ apply_move(rng,move::RateAllocation,problem,draw,work) =
   _allocate_rates(rng,move,problem,draw,work,_allocation_setup(problem))
 function _apply_step(rng,move::RateAllocation,step,problem,old,work,interval)
   started = time_ns()
-  state = _allocate_rates(rng,move,problem,old,work,step.setup)
+  state = _allocate_rates(rng,move,problem,old,work,step.setup,step.stats)
   _count_move!(step.stats,work.outcome,_state_changed(old,state),started)
   return state
 end

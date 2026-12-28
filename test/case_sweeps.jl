@@ -188,3 +188,57 @@ end
     @test all(d -> logtarget(p,d.state) ≈ sum(d.components),only(f.markov_chains).draws)
   end
 end
+
+@testset "A pilot adjusts only the scalar Gaussian walk in a rate allocation" begin
+  for invalid in (0.,-1.,Inf,NaN,true)
+    @test_throws ArgumentError RateAllocation(;walk_scale=invalid)
+  end
+  @test RateAllocation(;walk_scale=2).walk_scale === 2.0
+  move = RateAllocation(;passes=3)
+  label = "2 " * Pathogen._move_name(move)
+  function pilot(n,k)
+    stats = Pathogen._MoveStats(:sweep)
+    stats.walk_attempts = n
+    stats.walk_accepted = k
+    # Conditional draws of the other rates moved the block every time.
+    stats.changed = stats.attempts = n + 3
+    (;stats=Dict(label => stats))
+  end
+  freeze(n,k) = Pathogen._freeze_allocation(move,2,[pilot(n,k)])
+  @test freeze(10,10) === move
+  @test freeze(100,45) === move
+  @test freeze(100,0).walk_scale == 0.5
+  @test freeze(100,100).walk_scale == 2.0
+  @test freeze(100,60).walk_scale ≈ 1.19 * tanpi(0.30)
+  @test freeze(100,60).passes == 3
+  @test Pathogen._freeze_allocation(move,2,[pilot(90,35),pilot(10,10)]) === move
+  fixed = RateAllocation(;walk_scale=1.1)
+  @test Pathogen._freeze_allocation(fixed,2,[pilot(100,100)]) === fixed
+
+  # Many known acquisitions but very little information about z.
+  # An initial width proportional to 1/sqrt(n) accepts almost every step.
+  n = 49
+  pop = Population(DataFrame(id=1:n))
+  feature = LocalRate((p,pop,i,j,s,k) -> 1 + 1e-5*p.z;
+                      parameters=:z,states=false,period=false)
+  m = ILM(pop,SI(SourceRates(0.,RateFormula(:b)*feature));
+          initial=[:I;fill(:S,n-1)],window=(0.,3.))
+  cases = CaseReports([nothing;fill(2.,n-1)];delay=(0.,1.))
+  p = InferenceProblem(m;constraints=cases,parameters=(b=.05,z=.5),
+                       priors=(b=Gamma(2.,0.05),z=Uniform()))
+  base = sampling_plan(p,ParameterValue(:z))
+  @test isnothing(last(base.moves).walk_scale)
+  plan = recommend(MersenneTwister(112),p,ParameterValue(:z);chains=2,
+                   pilot=(refine=1,warmup=48,sweeps=128,batches=8))
+  @test plan.frozen
+  @test last(plan.moves).walk_scale == 2.0
+  @test isnothing(last(base.moves).walk_scale)
+  fit = infer(MersenneTwister(113),p,plan;warmup=5,sweeps=25)
+  @test last(fit.plan.moves) === last(plan.moves)
+  for chain in fit.markov_chains
+    stats = chain.stats["2 " * Pathogen._move_name(last(plan.moves))]
+    @test stats.attempts == stats.changed == 30
+    @test 0 < stats.walk_accepted <= stats.walk_attempts <= 30
+    @test all(d -> logtarget(p,d.state) ≈ sum(d.components), chain.draws)
+  end
+end

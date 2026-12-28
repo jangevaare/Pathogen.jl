@@ -41,6 +41,9 @@ function _freeze_steps(problem::InferenceProblem,plan,steps,chains)
   # positive definite matrices once, independently of retained sampling.
   return ntuple(length(steps)) do j
     move = steps[j]
+    if move isa RateAllocation && !plan.frozen
+      return _freeze_allocation(move,j,chains)
+    end
     # A manual schedule can retain a parameter step after the user
     # fixes all its parameters. Such a step has no covariance to freeze.
     if move isa UpdateParameters && haskey(first(chains).tuning, j)
@@ -515,7 +518,8 @@ is held fixed during the comparison. Use a stateless callback and
 draw randomness only from its supplied generator.
 
 Each pilot adapts Gaussian proposals during `warmup`. The averaged
-covariances are frozen before timing. The comparison uses batch-mean
+covariances and any scalar walk width selected by [`RateAllocation`](@ref)
+are frozen before timing. The comparison uses batch-mean
 Monte Carlo errors and between-chain disagreement for each requested
 estimate and its probability of occurrence. The loss is the worst
 squared error times elapsed seconds, including estimation. Errors use
