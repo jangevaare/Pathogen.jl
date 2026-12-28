@@ -93,6 +93,7 @@ end
                           log.(weights),[1,2,1],DataFrame(),0.)
   particle_result = posterior(particles,date.question)
   concentration = precisionplot!(fig[2,2],particle_result)
+  @test_throws ArgumentError precisionplot(particle_result;running=true)
   @test concentration.series.weight ≈ weights
   @test concentration.series.conditional_weight ≈ [1/3,0,2/3]
   @test concentration.answer.effective_lineages ≈ 1

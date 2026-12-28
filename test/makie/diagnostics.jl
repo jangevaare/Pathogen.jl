@@ -50,6 +50,17 @@ using Test, Random, DataFrames, Pathogen, CairoMakie
   @test precision.axis.ylabel[] == trace.ylabel[]
   @test first(precision.layers.marks)[1][] == first(trace.scene.plots)[1][]
   @test occursin("Monte Carlo standard error",precision.axis.subtitle[])
+  raw = posterior(fit,InfectedBy(2,1;estimator=:draw))
+  original = copy(raw.draws.value)
+  progress = precisionplot!(Figure()[1,1],raw;running=true)
+  @test progress.axis.ylabel[] == "Running mean"
+  @test isequal(progress.answer,summary(raw))
+  @test original == raw.draws.value
+  for (j,line) in enumerate(progress.layers.marks)
+    values = Float64.(original[raw.draws.chain .== j])
+    @test last.(line[1][]) ≈ cumsum(values) ./ eachindex(values)
+  end
+  @test isequal(graphics._running_means!([NaN,0.,NaN,1.]),[NaN,0.,NaN,.5])
   labelled = Axis(Figure()[1,1];title="Local title")
   @test traceplot!(labelled,answer) === labelled
   @test labelled.title[] == "Local title"

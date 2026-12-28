@@ -24,10 +24,12 @@ function posteriorplot! end
 export posteriorplot, posteriorplot!
 
 """
-    precisionplot(result; legend=true)
+    precisionplot(result; legend=true, running=false)
 
 Check how well the simulation estimates the answer. For chains, compare
-estimates and the frequency of an episode. For particles, inspect weights
+estimates and the frequency of an episode. Use `running=true` to plot
+each chain's mean of the defined answers so far. Missing episodes leave
+gaps. The diagnostics still use the original draws. For particles, inspect weights
 and shared ancestry. An interval for the date of an infection measures
 something different from the simulation error of its estimated mean.
 
@@ -36,7 +38,7 @@ Load a Makie backend such as CairoMakie. Return a new figure.
 function precisionplot end
 
 """
-    precisionplot!(panel, result; legend=true)
+    precisionplot!(panel, result; legend=true, running=false)
 
 Add the view described by [`precisionplot`](@ref) to a figure position or an
 existing axis. Keep the returned handles to inspect or label the panel.

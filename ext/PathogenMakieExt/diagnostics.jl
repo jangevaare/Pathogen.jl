@@ -7,7 +7,20 @@ const _LogLabels = (posterior="Log posterior", epidemic="Epidemic log density",
                     observation="Log likelihood of recorded observations",
                     genetic="Sequence log likelihood", prior="Log prior")
 
-function _trace_marks!(ax,rows,values; probability=false,legend=true)
+# A missing episode contributes neither a zero nor a new observation.
+# Keep its gap in the line, and resume the same chain mean afterwards.
+function _running_means!(values)
+  n, average = 0, 0.0
+  for j in eachindex(values)
+    isfinite(values[j]) || continue
+    n += 1
+    average += (values[j]-average)/n
+    values[j] = average
+  end
+  return values
+end
+
+function _trace_marks!(ax,rows,values; probability=false,legend=true,running=false)
   chains = unique(rows.chain)
   styles = (:solid,:dash,:dot,:dashdot)
   symbols = (:circle,:rect,:utriangle,:diamond)
@@ -15,6 +28,7 @@ function _trace_marks!(ax,rows,values; probability=false,legend=true)
     keep = findall(==(chain),rows.chain)
     time = rows.sweep[keep]
     answer = Float64[ismissing(values[i]) ? NaN : values[i] for i in keep]
+    running && _running_means!(answer)
     style = mod1(chain,length(styles))
     line = lines!(ax,time,answer; color=colour(chain),linestyle=styles[style],
                   linewidth=1.5,label="Chain $chain")
@@ -88,15 +102,17 @@ function _particle_marks!(ax,rows)
 end
 
 function Pathogen.precisionplot!(axis::Axis,result::PosteriorResult;
-                                 title=result.label,wrap=48,legend=true)
+                                 title=result.label,wrap=48,legend=true,running::Bool=false)
+  running && result.selection.method === :particles &&
+    throw(ArgumentError("Running estimates require ordered draws from chains."))
   rows = result.draws
   question_heading!(axis,title,_precision_subtitle(result),wrap)
   layers = if result.selection.method === :particles
     _particle_marks!(axis,rows)
   else
     axis.xlabel[] = "Completed sweep"
-    axis.ylabel[] = _trace_label(result)
-    _trace_marks!(axis,rows,rows.value;legend,probability=result.outcome === :binary)
+    axis.ylabel[] = running ? "Running mean" : _trace_label(result)
+    _trace_marks!(axis,rows,rows.value;legend,running,probability=result.outcome === :binary)
   end
   return (; axis,layers,series=rows,answer=summary(result))
 end
@@ -150,7 +166,9 @@ end
 # Summarize changes of state, not just acceptance. A Gibbs update can
 # legitimately return the same source, and a missing episode has no parent.
 function _switch_panel(panel,fit,burnin,thin,axis)
-  rows = transmission_diagnostics(fit;burnin,thin).chains
+  # The panel only needs chain totals. Skip the pair and shared-parent
+  # comparisons, which can dominate a full-roster rendering.
+  rows = transmission_diagnostics(fit;burnin,thin,max_cases=0).chains
   labels = ["Chain $(r.chain)   ·   $(r.draws) draws" for r in eachrow(rows)]
   options = (title="What changed between consecutive saved outbreaks?",
     titlealign=:left,xlabel="Number of changes across all episodes",

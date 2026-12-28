@@ -49,10 +49,10 @@ function _state_series(table, graph, person)
   return series
 end
 
-function _person_probabilities!(layout, series, name, times, edges, stacked)
+function _person_probabilities!(layout, row, series, name, times, edges, stacked)
   sparse = length(times) <= 12
   subtitle = stacked ? "Stacked state probabilities" : "State probabilities"
-  ax = _history_axis(layout[3,1]; title=question_lines(name, 20), subtitle,
+  ax = _history_axis(layout[row,1]; title=question_lines(name, 20), subtitle,
                      ylabel="Probability", yticks=PROBABILITY_TICKS)
   # Hold each probability until the next query. A diagonal would suggest
   # intermediate values that no one measured.
@@ -80,15 +80,15 @@ function _person_probabilities!(layout, series, name, times, edges, stacked)
     end
   end
   ylims!(ax, -0.05, 1.05)
-  Legend(layout[4,1:2], ax; orientation=:horizontal, framevisible=false, labelsize=13,
+  Legend(layout[row+1,1:2], ax; orientation=:horizontal, framevisible=false, labelsize=13,
          nbanks=cld(length(series), 2))
   return ax
 end
 
-function _person_paths!(layout, examples, person, series)
+function _person_paths!(layout, row, examples, person, series)
   names = [hasproperty(e.key, :chain) ? "Chain $(e.key.chain)\nSweep $(e.key.sweep)" :
            "Particle $(e.key.particle)\nAncestor $(e.key.ancestor)" for e in examples]
-  ax = _history_axis(layout[5,1]; title="Possible paths",
+  ax = _history_axis(layout[row,1]; title="Possible paths",
                      subtitle="Numbers mark new episodes",
                      yticks=(eachindex(names), names), yreversed=true, ygridvisible=false)
   segments = [Point2d[] for _ in series]
@@ -180,11 +180,14 @@ function Pathogen.stateplot!(panel, source::Ensemble; state=nothing, people=noth
     # A roster row needs room for a name, a path row for its draw ID.
     rowsize!(layout, 1, Auto(max(1, length(roster)/6)))
     series = _state_series(table, graph, person)
-    probabilities = _person_probabilities!(layout, series, names[person], grid, edges, stacked)
+    # With hard report bounds there is no visit legend. Do not leave
+    # a flexible, empty row between the heatmap and the selected case.
+    detail = isempty(visits) ? 2 : 3
+    probabilities = _person_probabilities!(layout, detail, series, names[person], grid, edges, stacked)
     push!(panels, probabilities)
     if !isnothing(examples)
-      paths = _person_paths!(layout, examples, person, series)
-      rowsize!(layout, 5, Auto(max(1, length(examples)/3)))
+      paths = _person_paths!(layout, detail+2, examples, person, series)
+      rowsize!(layout, detail+2, Auto(max(1, length(examples)/3)))
       push!(panels, paths)
     end
     linkxaxes!(panels...)

@@ -78,6 +78,12 @@ estimated parameter named `rate`. [Makie](https://docs.makie.org/stable/referenc
 leaves a gap for a missing date. Connecting neighbouring observed dates
 across a gap could suggest that the episode persisted.
 
+For long runs, `precisionplot(assignments; running=true)` follows the
+estimate in each chain as draws accumulate. The running mean starts
+over for each chain and omits undefined answers. The reported error and
+effective sample size still use the original draws. Running means can
+hide long stretches with the same source, so inspect the raw trace too.
+
 ## Check which part of the model changed
 
 The recorded tests have the same likelihood for either source. The
