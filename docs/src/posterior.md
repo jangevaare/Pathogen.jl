@@ -207,6 +207,10 @@ A tempered analysis uses only cold chains. For weighted particles,
 the event. Repeat the full particle analysis independently to assess
 simulation error. A finite `log_occurrence` can preserve evidence even
 when `occurrence` is too small to represent on the ordinary scale.
+For a yes or no question, `log_joint_probability` gives the log probability
+that the event occurred and the answer was yes. A finite value can
+distinguish a very unlikely source from an impossible one, even when
+`joint_probability` rounds to zero.
 
 ## Repeat the measurement or repeat the outbreak
 

@@ -131,3 +131,16 @@ free grid position. Its `table` field contains the plotted probabilities.
 Keep that table and the identities of the selected histories with your
 figure. Use `save("outbreak.pdf", fig)` for print or a PNG file for a
 notebook.
+
+## Read on a small screen
+
+Filter the roster to the people the reader needs to compare. Stack
+alternative histories in one column with `plot(examples; columns=1)`.
+For a dark background, increase the contrast of the labels. This example
+keeps the selected person's timeline aligned with the probability bands.
+
+```julia
+with_theme(theme_dark(); textcolor=:gray90) do
+    stateplot(result; people=[1, 2], person=1, examples, size=(390, 960))
+end
+```

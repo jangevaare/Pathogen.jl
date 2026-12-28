@@ -60,7 +60,7 @@ function question_subtitle(result)
     push!(lines,condition)
   end
   if !ismissing(answer.joint_probability) && answer.occurrence < 1 && answer.used > 0
-    joint_mass = _history_probability(answer.log_occurrence + log(answer.estimate))
+    joint_mass = _history_probability(answer.log_joint_probability)
     push!(lines,"Yes across all histories  $joint_mass")
   elseif !ismissing(answer.median)
     lower,upper = question_number(answer.lower),question_number(answer.upper)
@@ -133,7 +133,10 @@ end
 function binary_panel!(axis,result,color)
   probabilities = result.distribution.probabilities
   categories = binary_labels(result.question)
-  axis.yticks[] = ([1,2],["$(categories[i])   $(percentage(probabilities[i]))" for i in 1:2])
+  answer = summary(result)
+  yes = _history_probability(answer.log_joint_probability - answer.log_occurrence)
+  axis.yticks[] = ([1,2], ["$(categories[1])   $(percentage(probabilities[1]))",
+                           "$(categories[2])   $yes"])
   axis.xlabel[] = "Posterior probability"
   axis.ygridvisible[] = false
   marks = barplot!(axis,[1,2],probabilities; direction=:x,width=0.56,color=[colour(7),color])

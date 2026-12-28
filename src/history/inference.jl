@@ -105,6 +105,22 @@ function _fresh_history_score(problem,draw)
                 data=problem.data,priors=problem.priors,incremental=table)
 end
 
+# Two independently movable dates cannot start at the same instant. A
+# continuous displacement could separate them but never return to the tie.
+# A known date or an exact duration is different. It removes a free choice.
+function _check_starting_dates(problem, history)
+  problem.model.conditioning === :first_event || return
+  events = history.events
+  any(i -> events[i-1].time == events[i].time, 2:length(events)) || return
+  for event in _date_groups(problem, history)
+    # A zero displacement checks for an accidental tie without changing
+    # the dates. Use the same groups and reverse check as a real update.
+    _shift_dates(problem, history, event, 0.0) === nothing || continue
+    throw(ArgumentError("Give independent events different starting times. " *
+                        "If the dates are known, bind them with EventWindow or an exact duration."))
+  end
+end
+
 function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, history, parameters, attempts, initializer, sources; search=false) where M
   m = problem.model
   work = LikelihoodWorkspace(m)
@@ -168,6 +184,7 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
       history !== nothing && !guided && break
       continue
     end
+    _check_starting_dates(problem, h)
     if sources === nothing
       draw = m isa EpidemicModel{PhyloILM} ? _propose_sources(rng, m, h, p, score) :
                                            _restore_sources(rng, m, h, p, score)
@@ -204,7 +221,8 @@ its transmission links, or use forward simulation. With no history,
 `:auto` uses the bound case series, or guides the start with hard
 constraints, observations and fixed paths when feasible. With no such
 evidence it uses forward simulation. A supplied history must agree with
-the study evidence. The first row is initialization.
+the study evidence. Give independently movable dates distinct starting
+times. Bind known simultaneous events as evidence. The first row is initialization.
 """
 function start!(rng::AbstractRNG, fit::MCMC, chains::Integer=1;
                 history=nothing, distributed::Bool=false, kwargs...)

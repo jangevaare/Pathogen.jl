@@ -479,6 +479,10 @@ distinct people with the same initial state, exchange their entire paths,
 including their event times. Recompute the marginal target and restore
 sources if needed. This symmetric move can change case order while
 preserving the population's unordered event times.
+
+With three or more cases in `UnorderedCaseDates`, half of proposals
+instead shuffle all case assignments uniformly. This can cross between
+orders that no sequence of supported pair exchanges connects.
 """
 struct SwapPaths end
 _move_kind(::SwapPaths, problem) = :mh
@@ -492,6 +496,15 @@ end
 function apply_move(rng, ::SwapPaths, problem, draw, work)
   m, h, p = problem.model, draw.history, draw.parameters
   isempty(problem.hidden) && return _infeasible(work, _after_collapse(rng, m, draw))
+  cases = _unordered_dates(problem)
+  if cases !== nothing && length(cases.people) > 2 && rand(rng,Bool)
+    # Each assignment has probability 1/n! in either direction. Retain
+    # the event IDs just as in a pair exchange.
+    paths = Dict(i => [Event(e.id,i,e.transition,e.time)]
+                 for (i,e) in zip(shuffle(rng,cases.people),h))
+    proposed = _edited_history(h,Dict{Int,Float64}(),paths)
+    return _path_accept(rng,work,problem,draw,proposed,0.0)
+  end
   i, j = rand(rng, problem.hidden), rand(rng, problem.hidden)
   return _path_accept(rng, work, problem, draw, _exchange(h, i, j), 0.0)
 end

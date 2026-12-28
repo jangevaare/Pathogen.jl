@@ -1,6 +1,6 @@
 # Run with julia --project=docs test/examples.jl
 using Pathogen, Random, StableRNGs, DataFrames, Statistics, Distributions, PhyloModels
-import Pathogen: replay, simulate!, DiseaseGraph, Transition
+import Pathogen: simulate!, DiseaseGraph, Transition
 include("../docs/examples/tomato/inspections.jl")
 
 include("../docs/examples/sis/sis_visits.jl")
@@ -23,6 +23,9 @@ include("../docs/examples/contacts/weights.jl")
 include("../docs/examples/reproduction/uncertain.jl")
 include("../docs/examples/voyages/voyages.jl")
 include("../docs/examples/admissions/outcomes.jl")
+
+# Ask for a fresh evaluation so a stale cached score cannot verify itself.
+fresh_score(fit, draw) = logtarget(fit, draw.state; components=true).components
 
 function check_decision(fit)
     plan = fit.plan
@@ -63,7 +66,7 @@ function check_examples()
     @assert sum(matching.run.weights) ≈ 1
     @assert matching.run.plan.assessment.rounds > 0
     @assert matching.run.plan.starts === nothing
-    @assert all(d -> d.score ≈ replay(matching.run.fit,d),matching.run.draws)
+    @assert all(d -> d.score ≈ fresh_score(matching.run.fit,d),matching.run.draws)
 
     reports = severity_reports(; sweeps=100)
     foreach(check_decision, (reports.fixed, reports.uncertain))
@@ -86,7 +89,7 @@ function check_examples()
     @assert length(custom_course().initial) == 40
     problem = sir_problem()
     check_decision(sir_study(problem; sweeps=12))
-    for fit in (hagelloch_ilm(; sweeps=3, chains=1).fit, inspections(; sweeps=3, chains=1).fit,
+    for fit in (hagelloch_ilm(; family=TNILM, sweeps=3, chains=1).fit, inspections(; sweeps=3, chains=1).fit,
                 slice_example(problem; sweeps=3))
         if fit.plan !== nothing
             check_decision(fit)
@@ -116,13 +119,13 @@ function check_examples()
     p = particle_estimate(CompetingSources.both_from_a, run; source_block=group)
     before_c = particle_estimate(CompetingSources.early, run)
     @assert p.estimate ≈ before_c.estimate * (ref.both / ref.early)
-    @assert all(d -> d.score ≈ replay(contact.fit,d), run.draws)
+    @assert all(d -> d.score ≈ fresh_score(contact.fit,d), run.draws)
     crowded = CompetingSources.contact(contacts=14)
     short = ResampleSources((2,3); proposals=4)
     pooled = annealed_smc(StableRNG(733), crowded.fit, crowded.plan; history=crowded.history,
                           particles=6, sweeps=1, source_block=short)
     @assert all(pooled.stages.pooled .== 6)
-    @assert all(d -> d.score ≈ replay(crowded.fit,d), pooled.draws)
+    @assert all(d -> d.score ≈ fresh_score(crowded.fit,d), pooled.draws)
     # The extra contacts have no descendants in common. The sum over
     # the whole table gives the same conditional probability as before.
     full = ResampleSources((2,3); max_assignments=256)
@@ -148,7 +151,7 @@ function check_examples()
     @assert nrow(DatesAndParents.records(single)) == 2 * 30
     for draw in only(single.markov_chains).draws
         @assert draw.score.genetic ≈ -10_000 * log(4)
-        @assert draw.score ≈ replay(single, draw)
+        @assert draw.score ≈ fresh_score(single, draw)
     end
     # In the planner's recorded outbreak, A's two sequences belong to
     # different episodes. The dates stay fixed as the rates change.
@@ -157,7 +160,7 @@ function check_examples()
     start!(StableRNG(212), complete; history=Plans.recorded())
     iterate!(complete, 2, plan)
     latest = only(complete.markov_chains).current
-    @assert isfinite(sum(latest.score)) && latest.score ≈ replay(complete,latest)
+    @assert isfinite(sum(latest.score)) && latest.score ≈ fresh_score(complete,latest)
 
     # Person 60 has negative swabs eight days apart. In a short run
     # the first positive period can be absent from every sampled path.
@@ -190,7 +193,7 @@ function check_examples()
     sensors, rates = ContactMeasures.fit_rates(; draws=3)
     @assert only(rates.moves) isa RateGibbs
     @assert all(c.current.sources === nothing &&
-                c.current.score ≈ replay(sensors,c.current) for c in sensors.markov_chains)
+                c.current.score ≈ fresh_score(sensors,c.current) for c in sensors.markov_chains)
     @assert UncertainDates.exact_mean() ≈ 0.6233647543326308
     rt, cohorts = UncertainDates.summaries(UncertainDates.fit_dates(; sweeps=3))
     @assert rt.local_cases[2] ≈ cohorts.realized_R[1]
@@ -205,7 +208,7 @@ function check_examples()
         ward = WardOutcomes.build(; change, chains=1)
         iterate!(ward, 2; moves=WardOutcomes.moves(change))
         d = only(ward.markov_chains).current
-        @assert d.score ≈ replay(ward, d)
+        @assert d.score ≈ fresh_score(ward, d)
     end
     voyage = VoyageReports.voyages()[10,:]
     @assert VoyageReports.compare(voyage; threshold=2).eligible ≈ 1

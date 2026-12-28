@@ -319,6 +319,11 @@ For a compatible SIR case series, the planner can also compare a
 conditional update of the dates given parents. For an SI series with
 unassigned dates, use `UnorderedCaseDates` to bind the evidence. Only
 the assignment can change, so the automatic plan exchanges case paths.
+With three or more cases, half of the proposals shuffle all assignments
+uniformly. For example, zero infection rates can rule out every pair
+exchange while allowing a cyclic permutation of three cases. When few
+orders are possible, check that chains visit different orders since a
+uniform shuffle may rarely find another feasible assignment.
 
 Conditional questions for the same person and time share one status
 calculation. Questions about possible parents of the same acquisition also

@@ -245,8 +245,10 @@ function _chain_summary(fit,q,method,stats,clock)
   occurrence = total.used/total.draws
   trace = total.used == 0 ? :absent : total.varied ? :varied : :constant
   precision = _answer_precision(fit,q,method,stats,clock)
+  joint = _joint_probability(q,estimate,occurrence)
   return (; estimate, occurrence, log_occurrence=log(occurrence), used=total.used,
-          draws=total.draws, trace, joint_probability=_joint_probability(q,estimate,occurrence),
+          log_joint_probability=log(joint),
+          draws=total.draws, trace, joint_probability=joint,
           precision..., effective_particles=missing, effective_lineages=missing)
 end
 
@@ -254,7 +256,20 @@ function _particle_summary(result,q,values,logs)
   stats = _particle_average(values,result,logs)
   diagnostic = ismissing(stats.estimate) ? "No particle with positive weight has a defined answer." :
                "Repeat the particle analysis independently to estimate simulation error."
-  return (; stats..., draws=length(values), trace=:particles,
+  # The episode can be common even when the only matching source has
+  # weight below the floating-point range. Sum successes on the log scale.
+  log_joint_probability = if _question_outcome(q) === :binary
+    mass = -Inf
+    for (value,logweight) in zip(values,logs)
+      if !ismissing(value) && value > 0
+        mass = _report_logadd(mass,logweight + log(value))
+      end
+    end
+    min(0.,mass)
+  else
+    missing
+  end
+  return (; stats..., draws=length(values), trace=:particles, log_joint_probability,
           joint_probability=_joint_probability(q,stats.estimate,stats.occurrence),
           mcse=missing, occurrence_mcse=missing, effective_samples=missing, rhat=missing, diagnostic)
 end

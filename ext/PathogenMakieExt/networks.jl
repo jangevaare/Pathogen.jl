@@ -118,9 +118,14 @@ function Pathogen.transmissionplot!(panel, source::Ensemble; episode=nothing, es
     subtitle=question_lines(subtitle,62))
   heatmap!(ax, 1:n+1, 1:n, values; colorrange=(0,1), colormap=[:white, colour(1)], nan_color=:lightgrey)
   if n <= 12
-    for i in axes(values, 1), j in axes(values, 2)
+    for row in eachrow(probabilities)
+      # A tiny positive weight can round to zero. Reserve 0% for a
+      # source with no posterior mass and a dash for an absent episode.
+      i, j = row.source + 1, row.recipient
       v = values[i,j]
-      text!(ax, i, j; text=isnan(v) ? "—" : percentage(v), align=(:center,:center),
+      label = isnan(v) ? "—" : isfinite(row.log_joint_probability) && v < 0.0005 ?
+              "<0.05%" : percentage(v)
+      text!(ax, i, j; text=label, align=(:center,:center),
             fontsize=12, color=v >= 0.67 ? :white : :black)
     end
   end

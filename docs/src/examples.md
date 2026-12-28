@@ -14,7 +14,7 @@ seven notebooks focuses on a different question.
 | --- | --- | --- |
 | [Recurrent infection](../examples/sis/sis.ipynb) | Could A have recovered between two negative tests? | Compare current infectiousness with the chance of ever acquiring infection. Check both against exact answers. |
 | [Source attribution](../examples/attribution/attribution.ipynb) | Which route is most likely given two unordered dates? | Enumerate the alternatives and compare a marginal fit with one that retains links. |
-| [Disease progression and reporting](../examples/progression/progression.ipynb) | How often will severe cases be reported? | Compare fixed reporting probabilities with an estimate that allows uncertainty. |
+| [Disease progression and reporting](../examples/progression/progression.ipynb) | How often will severe cases be reported? | Estimate severe illness twice. Only the second analysis estimates the reporting probability. |
 | [SIR transmission network](../examples/sir/sir.ipynb) | Could the second person have infected the third? | Use symptom dates to bound acquisition times. Plan the rate and source analysis, then compare an external slice sampler. |
 | [Dated specimens](../examples/phylo/phylo.ipynb) | Do matching specimens change the likely source? | Compare a measured MCMC plan and independently weighted particles with an exact calculation. |
 | [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) | How much risk did household members share? | Distinguish a shared address from classroom contact and distance. Inspect agreement across chains. |
@@ -31,6 +31,9 @@ decision and pass it to `infer`. The [shared helper](../examples/study_tools.jl)
 sets the work budget and prints the comparison. The [first study](first-study.md)
 shows both calls in full. Set `PATHOGEN_FULL_RUN=true` for the full study sizes.
 A short run checks code and can easily leave the comparison inconclusive.
+The [full study results](../../benchmark/v06/verification.md) include elapsed
+time, precision and examples where chains still disagree. Do not use the
+Hagelloch or greenhouse coefficients as field estimates.
 
 | Files or lessons | Purpose |
 | --- | --- |

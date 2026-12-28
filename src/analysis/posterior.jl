@@ -3,7 +3,9 @@
 
 One scientific answer together with the records needed to interpret it.
 `summary(result)` reports occurrence, the estimate given occurrence and,
-for a binary question, their joint probability. The rows of `result.draws`
+for a binary question, their joint probability. `log_joint_probability`
+preserves the mass of positive answers even when particle weights underflow.
+The rows of `result.draws`
 identify retained states. A conditional value in one row is an average
 over alternatives, so use `result.distribution` for the spread of realized
 outcomes. Treat the result and its source fit as read-only.
@@ -40,11 +42,16 @@ function Base.show(io::IO, result::PosteriorResult)
   if ismissing(answer.estimate)
     print(io, answer.diagnostic)
   else
-    print(io, "Estimate ", answer.estimate)
+    if iszero(answer.estimate) && !ismissing(answer.log_joint_probability) &&
+       isfinite(answer.log_joint_probability)
+      print(io, "Log probability given occurrence ", answer.log_joint_probability - answer.log_occurrence)
+    else
+      print(io, "Estimate ", answer.estimate)
+    end
     isempty(result.units) || print(io, " ", result.units)
     if !ismissing(answer.joint_probability) && answer.occurrence < 1
-      if iszero(answer.joint_probability) && answer.estimate > 0
-        print(io, ", log joint probability ", answer.log_occurrence + log(answer.estimate))
+      if iszero(answer.joint_probability) && isfinite(answer.log_joint_probability)
+        print(io, ", log joint probability ", answer.log_joint_probability)
       else
         print(io, ", joint probability ", answer.joint_probability)
       end

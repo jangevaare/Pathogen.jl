@@ -174,8 +174,8 @@ end
   history = History(model, [Event(45,:S=>:E,1.), Event(45,:E=>:I,2.), Event(45,:I=>:R,4.)])
   start!(MersenneTwister(572), fit; history)
   result = posterior(fit, EpisodeCount(45); burnin=0)
-  with_theme(theme_dark()) do
-    fig = Figure(size=(520, 700))
+  with_theme(theme_dark(); textcolor=:gray90) do
+    fig = Figure(size=(390, 760))
     panel = stateplot!(fig[1,1], result; people=[45,7], person=45, state=:E, times=0:5)
     @test length(panel.visits) == 3
     @test panel.heatmap[3][][:,1] == [0.,1.,0.,0.,0.,0.]
