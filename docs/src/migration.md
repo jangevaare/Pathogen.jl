@@ -33,6 +33,18 @@ Their dates remain uncertain unless you bind dates or fixed paths too.
 A starting history cannot add evidence. Date bounds alone do not specify
 a reporting probability.
 
+## Plot the fitted study
+
+Load a Makie backend such as CairoMakie alongside Pathogen to enable
+the [plotting functions](plotting.md). Use `pilotplot(plan)` to see
+which strategy a pilot selected. For a fitted question, pass the same
+result to `posteriorplot(result)` and `precisionplot(result)` to
+compare uncertainty in the answer with simulation error.
+
+Each [example notebook](examples.md) now runs on its own. Use the
+illustrated pages to inspect full fits or download the notebook and
+choose the short run to try the plotting calls.
+
 ## Continue a fit reproducibly
 
 Use `iterate!` to continue a fitted chain with its own random stream and

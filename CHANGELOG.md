@@ -26,6 +26,12 @@
 - Inspect cold draws or weighted particles using the same questions. Keep related events, origins and specimen ancestry together with `realizations`.
 - Use `posterior_predictive` to repeat measurements or simulate a fresh outbreak. Compare the simulated records with observed records on the same scale.
 
+### Explore the fitted studies
+
+- Each of the [seven notebooks](docs/src/examples.md) contains its own data, Julia code and Makie figures. The manual shows results from full runs without repeating the fits during the build.
+- Load a Makie backend to plot posterior answers, follow a saved history through linked views and check a pilot or production chains. Circular markers use fill, outlines and labels alongside the colourblind-friendly palette.
+- Compare possible sources by acquisition interval with `posteriorplot(sources; acquisition, cutpoints)`. The [Hagelloch](docs/examples/hagelloch/hagelloch.ipynb) and [greenhouse](docs/examples/tomato/tomato.ipynb) studies show both the probabilities within each interval and the averages across dates.
+
 ### Moving from an earlier release
 
 Julia 1.10 or later is required for the numerical package. The illustrated
