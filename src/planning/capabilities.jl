@@ -63,6 +63,7 @@ function model_capabilities(p::InferenceProblem{<:EpidemicModel{M}};max_grid::In
   movable = p.nmax > 0 && any(i -> !isempty(g.outgoing[m.initial[i]]),p.hidden)
   full_grid = fixed && has_paths && _fixed_grid_exceeds(p,max_grid)
   reason = _sir_exclusion(p)
+  case_reason = _case_exclusion(p)
   rate_notes = String[]
   blocks = _direct_blocks(p,rate_notes)
   hazard_structure = unique([kind for r in values(m.rates) for kind in _rate_declarations(r)])
@@ -81,6 +82,8 @@ function model_capabilities(p::InferenceProblem{<:EpidemicModel{M}};max_grid::In
           exact_status_people=_planning_conditional_status(p),
           exact_rate_blocks=[move.block for move in blocks if move isa RateGibbs],
           rate_notes=rate_notes, exact_sir_dates=reason === nothing, sir_exclusion=reason,
+          case_sweep=case_reason === nothing, case_exclusion=case_reason,
+          rate_allocation=_allocation_basis(p) !== nothing,
           exact_sir_table_bytes=reason === nothing ? _sir_table_bytes(p) : missing,
           conditional_grid_limit=max_grid,
           conditional_path=fixed && has_paths && !full_grid,

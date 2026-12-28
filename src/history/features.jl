@@ -33,14 +33,22 @@ struct _FeatureCaches{P}
 end
 _FeatureCaches() = _FeatureCaches(IdDict(),nothing)
 
-struct _DeclaredRate{F,K,C}
+struct _DeclaredRate{F,K,C,Names,States,Period}
   f::F
   parameters::K
   states::Bool
   period::Bool
   capacity::Int
   cache::C
+  function _DeclaredRate(f, names, states, period, capacity, cache)
+    new{typeof(f),typeof(names),typeof(cache),names,states,period}(f,names,states,period,capacity,cache)
+  end
 end
+
+# Projecting to a run-time tuple of field names allocates a NamedTuple
+# for every candidate pair. The declaration is fixed for this callback.
+@inline _feature_input(r::_DeclaredRate{F,K,C,Names},p) where {F,K,C,Names} =
+  _project_rate(p,Names)
 
 function _declared_rate(f, parameters, states, period, capacity)
   keys = parameters isa Symbol ? (parameters,) :
@@ -55,7 +63,7 @@ function _declared_rate(f, parameters, states, period, capacity)
 end
 
 _project_rate(p, ::Nothing) = p
-function _project_rate(p, names)
+@inline function _project_rate(p, names)
   return NamedTuple{names}(map(k -> getproperty(p, k), names))
 end
 
@@ -88,7 +96,7 @@ _feature_frame(c::_FeatureCache, r, p, q) = (_feature_parameters!(c,q),r.capacit
 
 function _feature_frame(c::_ProposalFeatureCache, r, p, q)
   current = c.accepted[]
-  accepted = current === p ? q : _project_rate(current,r.parameters)
+  accepted = current === p ? q : _feature_input(r,current)
   if c.current.parameters !== accepted
     if c.trial !== nothing && c.trial.parameters === accepted
       c.current = c.trial
@@ -116,29 +124,31 @@ function _store_feature!(cache::_ProposalFeatureCache, frame, capacity, key, rat
   return _reserve!(frame,capacity,key,rate)
 end
 
-function _feature(r, p, pop, i, j, states, period)
-  q = _project_rate(p, r.parameters)
-  s = r.states ? _LocalStates(states, i, j) : nothing
-  k = r.period ? period : nothing
+@inline function _feature(r::_DeclaredRate{F,K,C,Names,States,Period},p,pop,i,j,states,period) where
+                  {F,K,C,Names,States,Period}
+  q = _feature_input(r,p)
+  source = something(j,0)
+  s = States ? _LocalStates(states, i, source) : nothing
+  k = Period ? period : nothing
   c = r.cache
   frame = nothing
   if c !== nothing
     isbits(q) || throw(ArgumentError("Use immutable scalar parameters for a cached rate"))
     frame, capacity = _feature_frame(c,r,p,q)
     if frame !== nothing
-      key = (i, j, r.states ? states[i] : :unused,
-             r.states && j > 0 ? states[j] : :unused, r.period ? period : 0)
+      key = (i, source, States ? states[i] : :unused,
+             States && source > 0 ? states[source] : :unused, Period ? period : 0)
       cached = get(frame.values, key, nothing)
       cached === nothing || return cached
     end
   end
-  value = j == 0 ? r.f(q, pop, i, s, k) : r.f(q, pop, i, j, s, k)
+  value = j === nothing ? r.f(q, pop, i, s, k) : r.f(q, pop, i, j, s, k)
   rate = _checked_rate(value)
   frame === nothing && return rate
   return _store_feature!(c,frame,capacity,key,rate)
 end
 
-(r::_DeclaredRate)(p, pop, i, states, period) = _feature(r, p, pop, i, 0, states, period)
+(r::_DeclaredRate)(p, pop, i, states, period) = _feature(r, p, pop, i, nothing, states, period)
 (r::_DeclaredRate)(p, pop, i, j, states, period) = _feature(r, p, pop, i, j, states, period)
 
 _cache_rate(r) = _cache_rate(r, _FeatureCaches())

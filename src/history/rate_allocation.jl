@@ -1,0 +1,235 @@
+"""
+    RateAllocation(; passes=2)
+
+Update the parameters of an additive [`RateFormula`](@ref) on a complete
+case roster. Each jump is temporarily assigned to a term with probability
+proportional to its hazard. Given those assignments the linear rates have
+independent Gamma or upper-truncated Gamma conditionals. Repeat the
+allocation and rate draws `passes` times using the same exposure table.
+
+Once per sweep propose a change to one additional declared coefficient
+input, if present (for example a distance exponent). Its Metropolis ratio
+integrates out the linear rates, which are redrawn even on rejection.
+The auxiliary term labels are discarded. Retained transmission links are
+drawn from the updated total hazards.
+
+Requires the assumptions of [`CaseTimeSweep`](@ref), independent Gamma or
+Uniform(0, upper) priors for all linear rates, and at most one rate factor
+per term. A coefficient input cannot also be a linear rate. Under
+first-event conditioning the initial total hazard must have a single
+term, so that its rate cancels from the first jump.
+"""
+struct RateAllocation
+  passes::Int
+  RateAllocation(;passes=2) = new(_check_count(:passes,passes,1))
+end
+_move_kind(::RateAllocation,problem) = :sweep
+_move_name(m::RateAllocation) = "RateAllocation(passes=$(m.passes))"
+
+function _allocation_basis(problem)
+  _case_exclusion(problem) === nothing || return nothing
+  m,priors = problem.model,problem.priors
+  spec = _rate_basis(m)
+  spec === nothing && return nothing
+  isempty(spec.variables) && return nothing
+  all(t -> length(t) <= 1,spec.powers) || return nothing
+  # Reserve the usual range for prepared rates. With priors that place
+  # appreciable mass outside it, leave the general rate updates in charge.
+  for k in spec.variables
+    haskey(priors,k) || return nothing
+    prior = priors[k]
+    if prior isa Gamma
+      cdf(prior,2.0^-144) < eps() && ccdf(prior,2.0^144) < eps() || return nothing
+    elseif prior isa Uniform
+      minimum(prior) == 0 && 2.0^-80 <= maximum(prior) <= 2.0^144 || return nothing
+    else
+      return nothing
+    end
+  end
+  inputs = Tuple(k for k in keys(priors) if !(k in spec.variables))
+  try
+    all(k -> k in spec.inputs && priors[k] isa ContinuousUnivariateDistribution &&
+             0 < std(priors[k]) < Inf,inputs) || return nothing
+  catch err
+    err isa MethodError || rethrow()
+    return nothing
+  end
+  if m.conditioning === :first_event
+    roles = _one_pass_edges(m.graph)
+    external = getproperty(m.rates,roles.acquisition.name).external
+    external isa RateFormula && length(external.terms) > 1 && return nothing
+  end
+  return merge(spec,(;inputs))
+end
+
+# Resolve the basis once per block of sweeps. No user callback is evaluated
+# in planning, and no parameter-dependent values are stored in a schedule.
+function _allocation_setup(problem)
+  spec = _allocation_basis(problem)
+  spec === nothing && throw(ArgumentError(
+    "RateAllocation requires complete cases, declared additive rates and Gamma or bounded uniform priors."))
+  models = [_basis_model(problem.model,row,identity) for row in spec.powers]
+  rows = map(k -> findfirst(==((k,)),spec.powers),spec.variables)
+  return (;spec,models,rows)
+end
+
+function _prepare_move(mc,problem,move::RateAllocation,index)
+  label = string(index," ",_move_name(move))
+  stats = get!(() -> _MoveStats(:sweep),mc.stats,label)
+  return (move=move,stats=stats,block=nothing,setup=_allocation_setup(problem))
+end
+
+# For a Uniform(0,u) prior put y = x/u. The integral over y in [0,1]
+# is gamma(a)*P(a,z)/z^a, with a = count+1 and z = exposure*u.
+# Below the shape, use the positive expansion about y=1. This also
+# handles zero exposure and arbitrarily small truncation probabilities.
+function _log_bounded_integral(a,z)
+  if z >= a
+    gamma = Gamma(a,1.)
+    return logcdf(gamma,z) - a*log(z) - logpdf(gamma,1.) - 1
+  end
+  term = total = 1.0
+  k = 0
+  while term > eps(total)
+    k += 1
+    term *= z/(a+k)
+    total += term
+  end
+  return log(total/a) - z
+end
+
+# Constants cancel between proposals because the allocation is fixed.
+_allocation_mass(prior::Gamma,count,exposure) =
+  -(count+first(Distributions.params(prior)))*log(exposure+inv(last(Distributions.params(prior))))
+_allocation_mass(prior::Uniform,count,exposure) =
+  _log_bounded_integral(count+1.,exposure*maximum(prior))
+function _allocation_draw(rng,prior::Gamma,count,exposure)
+  shape,scale = Distributions.params(prior)
+  return rand(rng,Gamma(shape+count,inv(exposure+inv(scale))))
+end
+function _allocation_draw(rng,prior::Uniform,count,exposure)
+  upper = maximum(prior)
+  a,z = count+1.,exposure*upper
+  # When truncation is severe, propose y with density proportional to
+  # y^(a-z-1). The likelihood ratio relative to y=1 is at most one.
+  if z < max(0.5*a,a-sqrt(a))
+    while true
+      logy = -randexp(rng)/(a-z)
+      -randexp(rng) < z*(logy-expm1(logy)) && return upper*exp(logy)
+    end
+  end
+  gamma = Gamma(a,inv(exposure))
+  while true
+    x = rand(rng,gamma)
+    x <= upper && return x
+  end
+end
+
+function _allocate_jumps!(rng,labels,counts,d,spec,p,first_event)
+  scale = Float64[isempty(row) ? 1. : p[only(row)] for row in spec.powers]
+  fill!(counts,0)
+  for j in eachindex(labels)
+    total = 0.
+    for b in eachindex(scale)
+      total += scale[b]*d.hazard[b,j]
+    end
+    0 < total < Inf || throw(_UnstableRates())
+    threshold = rand(rng)*total
+    selected = 0
+    for b in eachindex(scale)
+      weight = scale[b]*d.hazard[b,j]
+      weight > 0 || continue
+      selected = b
+      threshold -= weight
+      threshold <= 0 && break
+    end
+    labels[j] = selected
+    # At susceptible entry this jump has the same monomial as the
+    # initial total. Its coefficient still enters the feature likelihood.
+    first_event && j == 1 || (counts[selected] += 1)
+  end
+end
+
+# Difference each log term before summing. In particular, a large
+# fixed exposure must cancel without erasing the effect of a feature.
+function _allocation_logratio(trial,d,priors,spec,labels,counts,first_event)
+  value = 0.0
+  for (j,b) in enumerate(labels)
+    trial.hazard[b,j] > 0 || return -Inf
+    value += log(trial.hazard[b,j]) - log(d.hazard[b,j])
+  end
+  if first_event
+    total = sum(trial.first)
+    total > 0 || return -Inf
+    value += log(sum(d.first)) - log(total)
+  end
+  for (b,row) in enumerate(spec.powers)
+    trial.exposure[b] == d.exposure[b] && continue
+    if isempty(row)
+      value += d.exposure[b] - trial.exposure[b]
+    else
+      prior = priors[only(row)]
+      value += _allocation_mass(prior,counts[b],trial.exposure[b]) -
+               _allocation_mass(prior,counts[b],d.exposure[b])
+    end
+  end
+  return value
+end
+
+function _allocation_feature(rng,problem,h,setup,p,d,labels,counts,first_event)
+  k = rand(rng,setup.spec.inputs)
+  prior = problem.priors[k]
+  # A symmetric walk at the scale of a typical likelihood, mixed with
+  # occasional independent prior draws to cross more distant modes.
+  independent = rand(rng) < 0.1
+  width = 2.38*std(prior)/sqrt(max(1,count(_ -> true,acquisitions(h))))
+  x = independent ? rand(rng,prior) : p[k] + width*randn(rng)
+  lp = _prior_logpdf(prior,x)
+  isfinite(lp) || return p,d
+  q = merge(p,NamedTuple{(k,)}((Float64(x),)))
+  trial = _prepare_statistics(setup.models,h,q)
+  ratio = _allocation_logratio(trial,d,problem.priors,setup.spec,labels,counts,first_event)
+  independent || (ratio += lp - _prior_logpdf(prior,p[k]))
+  return log(rand(rng)) < ratio ? (q,trial) : (p,d)
+end
+
+function _allocate_rates(rng,move,problem,draw,work,setup)
+  m,h,p = problem.model,draw.history,draw.parameters
+  first_event = m.conditioning === :first_event
+  spec = setup.spec
+  d = _prepare_statistics(setup.models,h,p)
+  labels = zeros(Int,length(h))
+  counts = zeros(Int,length(spec.powers))
+  for pass in 1:move.passes
+    _allocate_jumps!(rng,labels,counts,d,spec,p,first_event)
+    if pass == 1 && !isempty(spec.inputs)
+      p,d = _allocation_feature(rng,problem,h,setup,p,d,labels,counts,first_event)
+    end
+    values = map(spec.variables,setup.rows) do k,b
+      _allocation_draw(rng,problem.priors[k],counts[b],d.exposure[b])
+    end
+    all(x -> 0 < x < Inf,values) || throw(_UnstableRates())
+    p = merge(p,NamedTuple{spec.variables}(values))
+  end
+  score = try
+    plan = _compile_rates(m,h,spec,_project_rate(p,spec.inputs),d,nothing)
+    HistoryScore(plan(p),0.,0.,_parameter_prior(m,p,problem.priors),0.)
+  catch err
+    # A very long exposure can yield a positive draw outside the
+    # conservative exponent range of a prepared polynomial. Keep the
+    # same draw and evaluate it with the ordinary likelihood.
+    err isa _UnstableRates || rethrow()
+    _candidate(work,problem,h,p)
+  end
+  score !== nothing && isfinite(sum(score)) || throw(_UnstableRates())
+  return _accepted(work,_restore_sources(rng,m,h,p,score))
+end
+
+apply_move(rng,move::RateAllocation,problem,draw,work) =
+  _allocate_rates(rng,move,problem,draw,work,_allocation_setup(problem))
+function _apply_step(rng,move::RateAllocation,step,problem,old,work,interval)
+  started = time_ns()
+  state = _allocate_rates(rng,move,problem,old,work,step.setup)
+  _count_move!(step.stats,work.outcome,_state_changed(old,state),started)
+  return state
+end

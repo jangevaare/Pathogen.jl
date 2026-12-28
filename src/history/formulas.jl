@@ -1,7 +1,12 @@
-struct _RateTerm{T}
-  powers::Tuple{Vararg{Symbol}}
+# Keeping the names in the type lets the inner pair loop read fields
+# of the parameter tuple without dynamic symbol lookup.
+struct _RateTerm{T,K,Powers}
+  powers::K
   scale::Float64
   coefficient::T
+  function _RateTerm(powers,scale,coefficient)
+    new{typeof(coefficient),typeof(powers),powers}(powers,scale,coefficient)
+  end
 end
 _rate_term(powers, x::Real) = _RateTerm(powers, _checked_rate(x), 1.0)
 _rate_term(powers, x) = _RateTerm(powers, 1.0, x)
@@ -135,9 +140,9 @@ function _wide_term(t,p,feature)
   end
   return _checked_rate(v)
 end
-@inline function _term_value(t, p, feature)
+@inline function _term_value(t::_RateTerm{T,K,Powers}, p, feature) where {T,K,Powers}
   w = t.scale
-  for key in t.powers
+  for key in Powers
     x = _checked_rate(getproperty(p,key))
     product = w*x
     if !isfinite(product) || (product < floatmin(Float64) && w > 0 && x > 0)
@@ -150,19 +155,21 @@ end
   return rate
 end
 
-function (r::RateFormula)(p, pop, i, states, period)
-  value = 0.0
-  for t in r.terms
-    value += _term_value(t, p, _individual_rate(t.coefficient, p, pop, i, states, period))
+@inline function (r::RateFormula)(p, pop, i, states, period)
+  @inline function combine(total,t)
+    total + _term_value(t, p, _individual_rate(t.coefficient, p, pop, i, states, period))
   end
+  value = length(r.terms) == 1 ? combine(0.0,only(r.terms)) : foldl(combine,r.terms;init=0.0)
   return _checked_rate(value)
 end
-function (r::RateFormula)(p, pop, i, j, states, period)
-  value = 0.0
-  for t in r.terms
+@inline function (r::RateFormula)(p, pop, i, j, states, period)
+  # Keep each coefficient's concrete type when combining a local
+  # distance effect with one or more fixed pair matrices.
+  @inline function combine(total,t)
     c = t.coefficient
     feature = c isa Real ? c : _pair_rate(c, p, pop, i, j, states, period)
-    value += _term_value(t, p, feature)
+    total + _term_value(t, p, feature)
   end
+  value = length(r.terms) == 1 ? combine(0.0,only(r.terms)) : foldl(combine,r.terms;init=0.0)
   return _checked_rate(value)
 end

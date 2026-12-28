@@ -218,10 +218,11 @@ end
 
 _period(m, t) = 1 + searchsortedlast(m.changes, _time_key(t))
 
-function _checked_rate(x::Real)::Float64
+@noinline _rate_error(x,message) = throw(DomainError(x,message))
+@inline function _checked_rate(x::Real)::Float64
   r = Float64(x)
-  0.0 <= r < Inf || throw(DomainError(x, "Rates must be finite and nonnegative"))
-  iszero(r) && !iszero(x) && throw(DomainError(x, "Rate rounds to zero. Rescale the units."))
+  0.0 <= r < Inf || _rate_error(x, "Rates must be finite and nonnegative")
+  iszero(r) && !iszero(x) && _rate_error(x, "Rate rounds to zero. Rescale the units.")
   return r
 end
 
@@ -230,7 +231,7 @@ _individual_rate(r::AbstractVector, p, pop, i, states, period) = _checked_rate(r
 _individual_rate(r, p, pop, i, states, period) = _checked_rate(r(p, pop, i, states, period))
 
 _pair_rate(w::AbstractMatrix, p, pop, i, j, states, period) = _checked_rate(w[j, i])
-_pair_rate(w, p, pop, i, j, states, period) = _checked_rate(w(p, pop, i, j, states, period))
+@inline _pair_rate(w, p, pop, i, j, states, period) = _checked_rate(w(p, pop, i, j, states, period))
 function _pair_rate(w::FactorizedRates, p, pop, i, j, states, period)
   a = _individual_rate(w.recipient, p, pop, i, states, period)
   b = _individual_rate(w.source, p, pop, j, states, period)

@@ -330,6 +330,8 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
     elseif !fixed && _has_case_roster(problem) && _can_use_sir(problem) &&
            _sir_table_bytes(problem) <= 64 * 1024^2
       strategy = :sir
+    elseif _prefer_case_sweep(problem)
+      strategy = :case_pass
     elseif !fixed && any(rule -> rule.lower == rule.upper, _durations(problem.constraints))
       strategy = :dates
     elseif fixed && crowded && !pin
@@ -358,6 +360,15 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
     step = SIRTimeGibbs(reversals=order ? min(n,100) : 0)
     push!(notes, "The case roster is known. Draw each SIR date given the current parents, then refresh the parents.")
     return :sir, (m isa EpidemicModel{ILM} ? WithSources(step) : step,)
+  end
+  if strategy in (:case_pass,:case_sources)
+    reason = _case_exclusion(problem)
+    reason === nothing || throw(ArgumentError(reason))
+    linked = strategy === :case_sources
+    push!(notes,"Visit every free date once in shuffled order within the current report and stage bounds.")
+    push!(notes,linked ? "Hold a network fixed during the date pass, then redraw sources." :
+                        "Integrate over possible sources as dates cross, then redraw retained links.")
+    return strategy,(CaseTimeSweep(condition_on_network=linked),)
   end
   strategy in (:dates,:date_batch,:date_pass,:conditional,:forward,:paired,:linked,:focused) ||
     throw(ArgumentError("Unknown strategy for hidden histories"))
@@ -475,6 +486,12 @@ keeps the broad moves and adds two attempts on that pair each sweep.
 Both people need movable paths. For recurrent disease, the extra moves
 choose an acquisition per person uniformly across follow-up episodes.
 [`tune_sampler`](@ref) compares schedules on private pilots before sampling.
+
+For complete one-pass case records the planner can use [`CaseTimeSweep`](@ref).
+`:case_pass` averages over sources and `:case_sources` conditions on a
+network during the pass. Both visit every free date. With compatible
+additive rate formulas, [`RateAllocation`](@ref) updates the rates together.
+An explicit `risk_update` takes precedence.
 """
 function sampling_plan(problem::InferenceProblem{<:EpidemicModel{M}}, qs::InferenceQuestion...;
                        strategy::Symbol=:auto, risk_update=nothing, max_grid::Integer=100000,
@@ -484,7 +501,13 @@ function sampling_plan(problem::InferenceProblem{<:EpidemicModel{M}}, qs::Infere
   questions = InferenceQuestion[qs...]
   estimators = _plan_estimates(problem,questions,notes)
   choice, paths = _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
-  parameters = _plan_parameters(problem,notes,risk_update)
+  parameters = if choice in (:case_pass,:case_sources) && risk_update === nothing &&
+                  _allocation_basis(problem) !== nothing
+    push!(notes,"Allocate jumps among additive hazards and draw their linear rates conditionally.")
+    (RateAllocation(),)
+  else
+    _plan_parameters(problem,notes,risk_update)
+  end
   steps = (paths...,parameters...)
   if source_proposals !== nothing
     M === PhyloILM && source_proposals isa Integer && !(source_proposals isa Bool) &&
@@ -497,7 +520,8 @@ function sampling_plan(problem::InferenceProblem{<:EpidemicModel{M}}, qs::Infere
   elseif M === TNILM
     # Marginal path and risk updates already draw every link before
     # returning. Date-only fits can require an explicit source update.
-    refresh = any(x -> x isa Union{ResamplePath,ConditionalPath,UpdateParameters,RateGibbs,RateScale,SIRTimeGibbs},steps)
+    refresh = any(x -> x isa Union{ResamplePath,ConditionalPath,UpdateParameters,RateGibbs,
+                                   RateScale,SIRTimeGibbs,CaseTimeSweep,RateAllocation},steps)
     refresh || (steps = (steps...,ResampleSources()))
   end
   isempty(steps) && push!(notes,"No quantities require sampling. Summarize initialization with burnin=0.")

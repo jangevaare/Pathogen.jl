@@ -93,6 +93,8 @@ module Pathogen
   include("history/introductions.jl")
   include("history/clock_shift.jl")
   include("history/sir_times.jl")
+  include("history/case_times.jl")
+  include("history/rate_allocation.jl")
   include("history/summary.jl")
   include("analysis/answers.jl")
   include("inference/schedule.jl")
@@ -144,7 +146,7 @@ module Pathogen
     EpisodeID, Transmission, source_probabilities, sample_sources,
     HistoryDraw, history_draws, conditional_status, move_diagnostics, transmission_diagnostics,
     apply_move, ResamplePath, UpdateParameters,
-    ShiftEventTime, SwapPaths, ResampleSources, WithSources,
+    ShiftEventTime, CaseTimeSweep, RateAllocation, SwapPaths, ResampleSources, WithSources,
     GuidedStart, ConditionalPath, EventTimeGibbs, LinkedShift, ReverseTransmission, SubtreeMove,
     PairTimeMove, JointIntroductions, ChangeSharedSource, ClockShift,
     Population,

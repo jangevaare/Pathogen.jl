@@ -483,8 +483,7 @@ gives the maximum likelihood estimate, posterior mean `Rt`, standard
 deviation and equal-tail interval. Overlapping windows share observations.
 
 The window calculation follows [Cori et al. (2013)](https://doi.org/10.1093/aje/kwt133).
-For a comparison with [EpiEstim](https://mrc-ide.github.io/EpiEstim/reference/estimate_R.html)
-and its lag convention, see [If all you have are counts](@ref). With fitted
+For a worked example, see [If all you have are counts](@ref). With fitted
 histories, Pathogen mixes the conditional posteriors over retained draws.
 
 Use a vector of nonnegative lag probabilities summing to one, starting

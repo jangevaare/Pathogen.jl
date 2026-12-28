@@ -127,8 +127,49 @@ else's path fixed.
 | A small outbreak has several plausible transmission routes and samples for only some cases | Try [weighted histories](annealing.md) and count complete routes through unsampled people. | A rare route can disappear early. Repeat the fit and vary the way you propose sources. |
 | Many people infectious at once | Compare averaging over sources with a network fit if both answer your question. | Many possible parents can each have low probability. For groups of related cases, reconstruct whole networks on each draw. |
 | A latent stage or different courses for mild and severe illness | Keep a whole-path update. Try shifting acquisition and infectious onset together if changing one makes transmission impossible. | A date move alone preserves the number of episodes and the branch taken. Detection can differ between branches. |
-| One known episode per case with bounded dates | For a one-pass SIR network fit with no network prior, finite static rates and finite nonnegative delay bounds, try `strategy=:sir` for `SIRTimeGibbs`. Otherwise compare smaller batches of dates. | A fixed case list gives no estimate of hidden cases. The one-pass time convention changes the likelihood. |
+| One known episode per case with bounded dates | For a one-pass SIR network fit with no network prior, finite static rates and finite nonnegative delay bounds, try `strategy=:sir` for `SIRTimeGibbs`. For other eligible case series compare the two full date passes below. | A fixed case list gives no estimate of hidden cases. The one-pass time convention changes the likelihood. |
 | Sequences sampled on different dates | Compare separate risk and substitution updates with a joint update. Try a timed subtree change if a group is hard to reattach. | Changing a date or a parent can change the sequence likelihood. Monitor the clock rate, dates and source indicators independently. |
+
+### A complete roster with uncertain dates
+
+For a one-pass course with complete [`CaseReports`](@ref), moving one event per
+sweep can leave many dates untouched during a short pilot. When separate
+local source rates are constant between events, `recommend` can compare
+two shuffled passes through all free dates.
+
+- `strategy=:case_pass` sums over parents. When an onset or removal crosses
+  another acquisition, the acceptance probability accounts for the change
+  in that child's possible sources.
+- `strategy=:case_sources` keeps a network fixed during the pass. Each
+  acquisition must stay inside its parent's infectious period. An ILM draws
+  temporary parents. A TNILM restores the conditional network after the pass.
+
+Each proposed date is uniform within its current report, stage and latency
+bounds. Every pass has a separate Metropolis decision for each free date.
+A fixed case list makes infectious status at a particular time a question
+about the sampled dates. Missing case membership needs an update that can
+also change which events occurred.
+
+The automatic choice allows up to 64 MiB for the table of pair rates and
+keeps the existing SIR conditional update where available. Exact durations,
+a reporting likelihood, a network prior or genetic evidence require other
+moves. Under first-event conditioning a case pass needs everyone susceptible
+at entry and removed at the end. See [`CaseTimeSweep`](@ref).
+
+For compatible additive [`RateFormula`](@ref) models, [`RateAllocation`](@ref)
+temporarily assigns each jump to a rate component in proportion to its
+contribution. With Gamma or zero-based uniform priors, the linear rates
+can then be drawn conditionally. For an input such as a distance exponent,
+the proposal integrates out those rates before drawing them again. The
+component assignments are discarded. They describe terms in a hazard,
+whereas retained transmission links describe which episode supplied a case.
+
+Inspect `plan.assessment.sampler.timing` for date attempts, changes and
+the fraction untouched. Compare the precision of dates, parameters and
+source probabilities separately. A high fraction of accepted moves alone
+does not establish agreement between chains.
+
+### When the order is unknown
 
 If you know only the total hazard, use `strategy=:paired` to explore
 infection order without choosing parents. This requires at least two
