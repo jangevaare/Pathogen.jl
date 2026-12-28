@@ -36,8 +36,7 @@ a reporting probability.
 ## Plot the fitted study
 
 Load a Makie backend such as CairoMakie alongside Pathogen to enable
-the [plotting functions](plotting.md). Use `pilotplot(plan)` to see
-which strategy a pilot selected. For a fitted question, pass the same
+the [plotting functions](plotting.md). For a fitted question, pass the same
 result to `posteriorplot(result)` and `precisionplot(result)` to
 compare uncertainty in the answer with simulation error.
 

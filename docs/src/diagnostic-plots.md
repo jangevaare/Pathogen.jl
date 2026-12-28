@@ -26,29 +26,17 @@ problem = InferenceProblem(records; fixed_paths=paths)
 question = InfectedBy(2, 1)
 plan = recommend(MersenneTwister(15), problem, question; chains=2,
                  pilot=(refine=1, warmup=4, sweeps=8, batches=2))
-display(plan)
-pilotplot(plan)
+plan
 ```
 
-The pilot only compares schedules that complete the same rounds. An outlined
-circle marks the choice within a measured comparison. If only one schedule was
-assessed, any choice is between estimators for that schedule. In the
-legend, a **sampled link** counts the assigned source, while an **averaged
-link** uses its conditional probability in each history. When several
-estimators vary, Q1, Q2 and so on refer to the order of the questions
-passed to `recommend`. Check the status before interpreting the plot.
-The vertical axis shows the largest scaled Monte Carlo error across
-the questions. The selected combination minimizes elapsed time multiplied by the square
-of that error. A zero error is possible here because the dates and rates
-determine the entire source probability.
+Here the dates and rates are fixed. A **sampled link** can alternate
+between the two possible sources. An **averaged link** always gives A
+a share of two thirds. The latter has zero Monte Carlo error in this
+particular example. Compare the estimates for the same question.
 
 ```@example diagnostic_plots
-plan.assessment.sampler.comparisons
+select(plan.assessment.sampler.comparisons, :estimator, :estimate, :mcse, :trace)
 ```
-
-These times depend on the machine and its workload. Exclusions appear in
-`plan.assessment.sampler.skipped`. If the pilot cannot compare strategies
-fairly, examine its reasons for retaining the original schedule.
 
 ```@example diagnostic_plots
 fit = infer(MersenneTwister(88), problem, plan; warmup=2, sweeps=8, save_every=2)

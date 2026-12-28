@@ -139,8 +139,7 @@ The default categories use the Okabe–Ito palette with grey in place of
 yellow on white. Probability heatmaps for disease states use Viridis.
 All point markers are circles. Follow the outlines and labels as well
 as the colours. For example, the disease process starts each transition
-at an open circle and ends it at a filled circle. In a pilot plot a
-heavier outline marks the selected plan.
+at an open circle and ends it at a filled circle.
 
 ## Read on a small screen
 

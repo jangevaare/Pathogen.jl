@@ -29,8 +29,6 @@ Pathogen.traceplot
 Pathogen.traceplot!
 Pathogen.diagnosticplot
 Pathogen.diagnosticplot!
-Pathogen.pilotplot
-Pathogen.pilotplot!
 Pathogen.predictiveplot
 Pathogen.predictiveplot!
 Pathogen.explore

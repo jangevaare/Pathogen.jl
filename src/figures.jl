@@ -274,28 +274,6 @@ function diagnosticplot! end
 export diagnosticplot, diagnosticplot!
 
 """
-    pilotplot(plan)
-
-Compare candidate sampling schedules using work completed for every
-candidate. An outlined circle marks the selected schedule and estimator.
-Its score is the measured time multiplied by the square of the largest
-scaled Monte Carlo error. When a comparison is inconclusive, read the
-reasons on the plot. See `plan.assessment.sampler.skipped` for exclusions.
-
-Load a Makie backend such as CairoMakie. Return a new figure.
-"""
-function pilotplot end
-
-"""
-    pilotplot!(panel, plan)
-
-Add the view described by [`pilotplot`](@ref) to a figure position or an
-existing axis. Keep the returned handles to inspect or label the panel.
-"""
-function pilotplot! end
-export pilotplot, pilotplot!
-
-"""
     predictiveplot(study, replicates; statistic=nothing, label=nothing)
 
 Compare the original records with observations from `posterior_predictive`.
