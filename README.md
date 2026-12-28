@@ -29,7 +29,8 @@ and routes between them.
 | Who infected whom? | [Compare sources](docs/examples/attribution/attribution.ipynb) and [reconstruct a network](docs/examples/sir/sir.ipynb) |
 | What can dated sequences tell us? | [A phylodynamic fit](docs/examples/phylo/phylo.ipynb) |
 | Why do the chains disagree about a cluster? | [Compare sources](docs/src/transmission-pilots.md), [exchange whole histories](docs/src/tempering.md) or [weigh alternative routes](docs/src/annealing.md) |
-| How do I use individual records? | [Hagelloch measles](docs/examples/hagelloch/hagelloch.ipynb) and [greenhouse inspections](docs/examples/tomato/tomato.ipynb) |
+| Could a child have been infected by a housemate? | [Hagelloch measles](docs/examples/hagelloch/hagelloch.ipynb) |
+| When did a plant acquire infection between inspections? | [Tomato spotted wilt virus](docs/examples/tomato/tomato.ipynb) |
 | Is transmission slowing? | [Estimate reproduction through an outbreak](docs/src/reproduction.md) |
 
 Choose `ILM` to fit individual histories and rates. Where a model
@@ -96,7 +97,9 @@ julia --project=docs -e 'using Pkg; Pkg.instantiate()'
 julia --project=docs docs/make.jl
 ```
 
-Open `docs/build/index.html`. For the standalone interactive presentation,
+Open `docs/build/index.html`. The manual displays Makie figures from full
+runs without repeating the long fits. Each [notebook](docs/src/examples.md)
+contains its own data and code. To explore the sampling steps offline,
 open `docs/build/atlas.html`. The manual includes
 [the history of the sampling methods](docs/src/sampler-history.md),
 [a worked likelihood calculation](docs/src/likelihood.md) and

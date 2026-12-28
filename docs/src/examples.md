@@ -1,9 +1,11 @@
 # Run the examples
 
-Each notebook contains the Julia code, data and Makie plots for one analysis.
-You can move the `.ipynb` file to a new directory and run it there with the
-same Julia environment. The [data catalogue](datasets.md) records where
-the observations came from and how they were prepared.
+Each notebook contains the Julia code, data and Makie plotting calls for
+one analysis. You can move the single `.ipynb` file to a new directory
+and run it there with the same Julia environment. The illustrated manual
+shows selected figures from full runs so you can follow the analysis
+without fitting it. The [data catalogue](datasets.md) records where the
+observations came from and how they were prepared.
 
 ## Pick a notebook
 
@@ -19,8 +21,8 @@ a calculation that considers every possible history.
 | [Source attribution](../examples/attribution/attribution.ipynb) | Which transmission routes remain plausible when the order of two cases is unknown? |
 | [Transmission networks](../examples/sir/sir.ipynb) | Do the symptom dates distinguish the two possible sources of the third case? |
 | [Dated specimens](../examples/phylo/phylo.ipynb) | How much does a matching sequence change the evidence for an unsampled intermediary? |
-| [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) | Can we separate the effects of a shared household, classroom and distance? |
-| [Greenhouse inspections](../examples/tomato/tomato.ipynb) | What do inspection intervals tell us about acquisition dates and spread between plants? |
+| [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) | Could child 1 have infected child 3, given their symptom dates and the other possible sources? |
+| [Greenhouse inspections](../examples/tomato/tomato.ipynb) | When did plant 1 acquire tomato spotted wilt virus (TSWV), and how likely is plant 2 as its source? |
 
 ## Run a notebook
 
@@ -40,9 +42,10 @@ are stored without outputs. The default short run checks that the analysis
 and figures work. For Hagelloch and the greenhouse it uses only part of
 the data.
 
-For the full study, start a new JupyterLab session with
-`PATHOGEN_FULL_RUN=true` in its environment. Open a fresh kernel before
-running the notebook. A full fit can take an hour or more.
+For a full study, set `full = true` in the first code cell or start a new
+JupyterLab session with `PATHOGEN_FULL_RUN=true` in its environment. Restart
+the kernel and run all cells. Each of four chains discards 2,500 warmup
+sweeps and retains 10,000 draws. A full fit can take an hour or more.
 
 ## Run from a Julia process
 

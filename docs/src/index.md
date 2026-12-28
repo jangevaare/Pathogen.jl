@@ -25,9 +25,10 @@ recorded.
 | Did someone ever acquire infection? Are they infectious today? | [Repeat infections and missed visits](../examples/sis/sis.ipynb) |
 | Does silence mean there was no illness? | [Severity, delays and surveillance gaps](../examples/progression/progression.ipynb) |
 | Who could have infected a particular person? | [Four possible networks with two dates](../examples/attribution/attribution.ipynb) |
+| Can the same reports support different chains of transmission? | [Two possible histories for three cases](../examples/sir/sir.ipynb) |
 | Do many short encounters matter more than a few long ones? | [Household contact sensors](contacts.md) |
-| How do household, classroom and distance effects differ? | [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) |
-| What changes if observations come from periodic inspections? | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) |
+| Do the dates support a link between children at the same address? | [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) |
+| Was a plant infectious a week before its first positive inspection? | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) |
 | Can samples from one person share ancestry through someone unsampled? | [Follow one lineage](genetics.md) and [fit a model with sequences](../examples/phylo/phylo.ipynb) |
 | How does the duration of infectiousness affect household outbreaks? | [Final counts from Dutch households](cokids.md) |
 | Could a reporting threshold change which group looks more affected? | [Compare two groups travelling together](voyages.md) |
@@ -40,6 +41,8 @@ recorded.
 
 Start with [two people and three visits](first-study.md). Follow the same
 observations through simulation, fitting and a comparison of possible sources.
+Each [worked notebook](examples.md) includes its data. Read the illustrated
+pages here or download a single notebook to run the analysis locally.
 
 The **roster** is the set of people, animals or plants under study. A
 **history** records each change in disease state. An **observation** is
