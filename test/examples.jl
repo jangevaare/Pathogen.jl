@@ -58,7 +58,7 @@ hagelloch = run_notebook("hagelloch")
 # The notebooks travel alone. Check every embedded record against the
 # original tables so that even an edit outside a short run is covered.
 function check_embedded_data()
-    base = joinpath(@__DIR__, "..", "docs", "examples")
+    base = joinpath(@__DIR__, "..", "docs", "examples", "data")
     plants = CSV.read(joinpath(base, "tomato", "plant_locations.csv"), DataFrame)
     plants.detected = CSV.read(joinpath(base, "tomato", "infection_observations.csv"),
                                DataFrame; header=false, missingstring="NaN")[:, 1]
@@ -66,7 +66,7 @@ function check_embedded_data()
     @assert count(ismissing, plants.detected) == 193
     @assert count(==(:I), tomato.initial) == 13
     @assert nrow(tomato.plants) == 42
-    file(suffix) = joinpath(base, "hagelloch", "data", "measles_hagelloch_1861_$suffix.csv")
+    file(suffix) = joinpath(base, "hagelloch", "measles_hagelloch_1861_$suffix.csv")
     risks = CSV.read(file("risk_factors"), DataFrame)
     reports = CSV.read(file("observations"), DataFrame; missingstring="NaN")
     children = hcat(DataFrame(id=1:188), select(risks, :family_ID, :class, :x, :y),

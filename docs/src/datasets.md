@@ -33,6 +33,12 @@ contributes no classroom contact. The removal report is the earlier of
 death, when recorded, and four days after the rash. These are modelling
 choices. They affect which contacts and dates can explain a case.
 
+The [original case reports](../examples/data/hagelloch/measles_hagelloch_1861_observations.csv)
+and [individual records](../examples/data/hagelloch/measles_hagelloch_1861_risk_factors.csv)
+are in the same order. The notebook uses the row number as the child identifier.
+The reported dates constrain the history. The fit estimates transmission
+links from the dates and covariates.
+
 ### Greenhouse inspections
 
 Hughes, McRoberts, Madden and Nelson (1997), *Validating mathematical models
@@ -45,6 +51,10 @@ inspections, and 193 remained undetected. The model starts on day 42.
 It assumes that an undetected plant remained susceptible through day 98
 and that a later detection puts acquisition in the preceding 14 days.
 An analysis allowing missed infections would need a detection model.
+
+The [locations](../examples/data/tomato/plant_locations.csv) give a row
+number and two coordinates per plant. The [inspection records](../examples/data/tomato/infection_observations.csv)
+give the first positive day in the same order. `NaN` denotes no positive inspection.
 
 ## Sources for the worked analyses
 
