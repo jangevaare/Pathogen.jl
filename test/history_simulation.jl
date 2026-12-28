@@ -76,7 +76,7 @@ end
   g = DiseaseGraph(SEIR)
   pop = Population(DataFrame(id=[1, 2]))
   rates = (exposure=SourceRates(1.0, [0.0 2.0; 0.0 0.0]), infection=1.0, removal=0.5)
-  prior = TNPrior([1.0, 0.5], [0.0 0.25; 1.0 0.0])
+  prior = TransmissionNetworkPrior([1.0, 0.5], [0.0 0.25; 1.0 0.0])
   m = EpidemicModel(TNILM, g, pop, [:E, :S], (0, 4), rates; tnprior=prior)
   h = History(g, m.initial, m.window, [Event(3, 1, :infection, 1), Event(5, 2, :exposure, 2)])
   links = [Transmission(EpisodeID(2, 5), EpisodeID(1, 0))]
@@ -88,7 +88,7 @@ end
   @test_throws ArgumentError EpidemicModel(ILM, g, pop, m.initial, m.window,
                                            rates; tnprior=prior)
   unsupported = EpidemicModel(TNILM, g, pop, m.initial, m.window, rates;
-                              tnprior=TNPrior(zeros(2), zeros(2, 2)))
+                              tnprior=TransmissionNetworkPrior(zeros(2), zeros(2, 2)))
   @test replay(unsupported, h; sources=links).source == -Inf
   @test_throws ArgumentError sample_sources(unsupported, h)
   sim = simulate!(MersenneTwister(145), Simulation(m))
@@ -166,12 +166,12 @@ end
   pair = [0.0 1.0; 0.0 0.0]
   model(b, prior) = EpidemicModel(TNILM, SI, pop, [:I, :S], (0, b),
     (infection=SourceRates(50.0, pair),); tnprior=prior)
-  early = simulate!(rng, Simulation(model(1, TNPrior(zeros(2), pair))))
+  early = simulate!(rng, Simulation(model(1, TransmissionNetworkPrior(zeros(2), pair))))
   @test first(early.sources).source == EpisodeID(1, 0)
-  extended = Simulation(model(2, TNPrior(ones(2), zeros(2, 2))))
+  extended = Simulation(model(2, TransmissionNetworkPrior(ones(2), zeros(2, 2))))
   @test_throws ArgumentError simulate!(rng, extended; from=early)
   @test extended.history === nothing
-  impossible = Simulation(model(2, TNPrior(zeros(2), zeros(2, 2))))
+  impossible = Simulation(model(2, TransmissionNetworkPrior(zeros(2), zeros(2, 2))))
   @test_throws ArgumentError simulate!(rng, impossible; attempts=1)
   @test impossible.history === nothing
 end

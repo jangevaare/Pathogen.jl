@@ -1,22 +1,15 @@
 # The initial importance law is part of the algorithm. Starting points
 # selected for MCMC, including high-scoring or guided starts, are not
 # draws from that law. Only the observed paths and marks can be reused.
-function _particle_template(fit::MCMC{DiseaseGraph}, history)
+function _particle_template(fit::MCMC, history)
   problem = fit.problem
-  m = problem.model
-  _has_case_roster(problem) && history === nothing && return problem.evidence.fixed_paths
-  history === nothing && (history = problem.evidence.fixed_paths)
-  required = m.conditioning === :first_event || length(problem.hidden) != length(m.initial)
-  if history === nothing && required && !isempty(fit.markov_chains)
-    history = first(fit.markov_chains).current.history
-  end
   if history === nothing
-    required && throw(ArgumentError("Supply the fixed paths or known event roster with history"))
-  else
-    _check_history(m, history)
-    _same_fixed_paths(fit,history) ||
-      throw(ArgumentError("The fixed paths or known events differ from those in fit"))
+    roster = problem.evidence.event_roster
+    return roster === nothing ? problem.evidence.fixed_paths : roster
   end
+  _check_history(problem.model,history)
+  _matches_evidence(problem,history) ||
+    throw(ArgumentError("The fixed paths or known events differ from those in the problem"))
   return history
 end
 
@@ -39,6 +32,10 @@ end
 function _fixed_membership_dates(rng, problem, reference)
   logq = 0.0
   events = Event[]
+  # A known interval leaves one free date. Carry its implied endpoint
+  # forward, including onset on the very day of exposure.
+  durations = _durations(problem.constraints)
+  implied = Dict{Int,Float64}()
   for i in eachindex(reference.initial)
     hidden = i in problem.hidden
     previous = first(reference.window)
@@ -46,20 +43,40 @@ function _fixed_membership_dates(rng, problem, reference)
       proposed = e
       if hidden
         bounds = _event_time_bounds(problem, reference, e)
-        logq += _date_logdensity(bounds)
-        proposed = Event(e.id, i, e.transition, _particle_time(rng,bounds))
+        if haskey(implied,e.id)
+          time = implied[e.id]
+          first(bounds) <= time <= last(bounds) || return nothing
+        else
+          logq += _date_logdensity(bounds)
+          time = _particle_time(rng,bounds)
+        end
+        time > first(reference.window) && time >= previous || return nothing
+        proposed = Event(e.id, i, e.transition, time)
+        for rule in durations
+          rule.individual == i && rule.lower == rule.upper || continue
+          start, stop = _duration_events(reference,rule)
+          start.id == e.id && (implied[stop.id] = time + rule.lower)
+        end
       end
-      hidden && proposed.time <= previous && return nothing
       push!(events, proposed)
       previous = proposed.time
     end
   end
-  # Reports can record several events on the same day for different people.
-  if reference.ties !== :course
-    sort!(events,by=e -> e.time)
-    any(k -> events[k].time == events[k-1].time, 2:length(events)) && return nothing
+  # Roster dates can be placeholders. If reports put two people on
+  # the same day, use the course and roster order even if no dates
+  # coincided in the supplied history. Retain the faster untied path
+  # when there are no ties to resolve.
+  history = if isempty(implied) && allunique(e.time for e in events)
+    _with_events(reference,events)
+  else
+    try
+      History(problem.model,events; ties=:course)
+    catch error
+      error isa ArgumentError || rethrow()
+      return nothing
+    end
   end
-  return (history=_with_events(reference,events), logdensity=logq)
+  return (history=history, logdensity=logq)
 end
 
 # The proposal draws constrained jump times first. Keep other exits of
@@ -130,7 +147,7 @@ function _partial_dates(rng, work, problem, p, reference)
   reserved = Set(e.id for e in events)
   required = Dict{Tuple{Int,Symbol,Int},Int}()
   logq, id = 0.0, 1
-  for w in problem.constraints
+  for w in problem.constraints.windows
     hidden[w.individual] || continue
     if w.transition isa AllCauses
       # Do not force a particular cause when the data leave it open.
@@ -159,7 +176,7 @@ function _partial_dates(rng, work, problem, p, reference)
   return (history=History(m.graph,m.initial,m.window,output), logdensity=guide.logdensity)
 end
 
-function _particle_dates(rng, fit::MCMC{DiseaseGraph}, p, reference, proposal, work)
+function _particle_dates(rng, fit::MCMC, p, reference, proposal, work)
   problem = fit.problem
   m = problem.model
   if proposal !== nothing
@@ -167,7 +184,7 @@ function _particle_dates(rng, fit::MCMC{DiseaseGraph}, p, reference, proposal, w
     draw === nothing && return nothing
     isfinite(draw.logdensity) || throw(ArgumentError("Supply the finite log density of each proposed path"))
     _check_history(m,draw.history)
-    if reference !== nothing && !_matches_template(problem,reference,draw.history)
+    if !_matches_evidence(problem,draw.history)
       throw(ArgumentError("The proposal changed fixed paths or known events"))
     end
     q = draw.logdensity
@@ -187,7 +204,7 @@ function _particle_dates(rng, fit::MCMC{DiseaseGraph}, p, reference, proposal, w
   return _partial_dates(rng,work,problem,p,reference)
 end
 
-_particle_parameters(rng, fit::MCMC{DiseaseGraph}) =
+_particle_parameters(rng, fit::MCMC) =
   _start_parameters(rng,fit.problem,nothing,true)
 # Draw independently for each acquisition before adding sequences.
 # Mixing in a uniform component can expose rare parents. Use the

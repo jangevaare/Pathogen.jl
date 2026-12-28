@@ -1,5 +1,9 @@
 module ContactMeasures
 
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
 using Pathogen, CSV, StableRNGs, Statistics
 using DataFrames, Distributions
 
@@ -70,14 +74,10 @@ end
 function fit_rates(a=1., b=1.; draws=1000, seed=1634)
     model,h = outbreak()
     priors = (x=Gamma(a,0.05), y=Gamma(b,0.05))
-    fit = MCMC(model; hidden=Int[], parameters=(x=0.05,y=0.05), priors)
-    rng = StableRNG(seed)
-    for share in (0.1,0.3,0.7,0.9)
-        start!(rng,fit; history=h, parameters=(x=0.1*share,y=0.1*(1-share)))
-    end
-    plan = sampling_plan(fit,InfectedBy(1,5))
-    @assert only(plan.moves) isa RateGibbs
-    iterate!(fit,draws,plan)
+    problem = InferenceProblem(model; fixed_paths=h, parameters=(x=0.05, y=0.05), priors)
+    fit = StudyTools.analyse(problem, (InfectedBy(1, 5),); chains=4, sweeps=draws,
+                             planning=StableRNG(seed - 1), production=StableRNG(seed))
+    plan = fit.plan
     return fit,plan
 end
 

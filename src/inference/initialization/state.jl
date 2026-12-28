@@ -1,11 +1,11 @@
 # All three algorithms start from scored states. Particle rejuvenation
 # and replica initialization need fresh tuning without a recorded row.
-function _scored_chain(fit::MCMC{DiseaseGraph,M}, d, rng; save_initial=true) where M
-  return _chain(DiseaseGraph, M, d, rng, _ParameterBlocks();
+function _scored_chain(fit::MCMC{M}, d, rng; save_initial=true) where M
+  return _chain(M, d, rng, _ParameterBlocks();
                 save_initial=save_initial,analysis_id=fit.problem.analysis_id)
 end
 
-function _stored_start(fit::MCMC{DiseaseGraph}, s)
+function _stored_start(fit::MCMC, s)
   p = _fit_parameters(fit.problem,s)
   links = s.transmissions
   z = links === nothing ? nothing : collect(Transmission,links)

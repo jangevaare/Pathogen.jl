@@ -1,7 +1,7 @@
 @testset "Compare introductions and episode assignments across chains" begin
   original, before, (a, b, c, renewed, entry) = introduction_recurrence()
   h, m = before.history, original.problem.model
-  fit = MCMC(m; hidden=[5])
+  fit = MCMC(m; fixed_paths=Dict(i=>events_for(h,i) for i in eachindex(h.initial) if i != 5))
   links = [Transmission(t.child, t.child in (b, c) ? nothing : t.source) for t in before.sources]
   outside = operator_draw(fit, h, links)
   swapped = operator_draw(fit, h, [Transmission(t.child, t.child == b ? renewed : t.source)

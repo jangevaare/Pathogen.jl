@@ -324,7 +324,7 @@ sample IDs to tree nodes and infection episodes. Only ancestors of samples
 are retained. Check `logtarget(fit, draw.state)` to ensure that the rates
 and observations support the links.
 """
-function genealogy(fit::MCMC{S,PhyloILM}, d::Union{HistoryDraw,EpidemicState}) where S
+function genealogy(fit::MCMC{PhyloILM}, d::Union{HistoryDraw,EpidemicState})
   state = d isa HistoryDraw ? d.state : d
   h = state.history
   return genealogy(_draw_model(fit,h),h,state.transmissions)
@@ -609,7 +609,7 @@ Simulate the sampled sequences on a completed PhyloILM history. Returns
 `GeneticData` for use in a new model, without the history or sources.
 Collection dates are supplied by the caller and conditioned upon.
 """
-function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph}, samples::AbstractVector{SequenceSample};
+function observe(rng::AbstractRNG, sim::Simulation, samples::AbstractVector{SequenceSample};
                  seq_len::Integer, sequence_type::Type=RNASeq)
   sim.model isa EpidemicModel{PhyloILM} || throw(ArgumentError("Use a PhyloILM for sequences"))
   sim.history === nothing && throw(ArgumentError("Call simulate! before observe"))
@@ -637,7 +637,7 @@ function _observe_sequences(rng, g, h, links, p, samples; seq_len::Integer, sequ
   return GeneticData(g.substitution, data; root=g.root)
 end
 
-observe(sim::Simulation{DiseaseGraph}, samples::AbstractVector{SequenceSample}; kwargs...) =
+observe(sim::Simulation, samples::AbstractVector{SequenceSample}; kwargs...) =
   observe(_default_rng(), sim, samples; kwargs...)
 
 # At fixed dates and parameters, all other source probabilities cancel

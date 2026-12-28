@@ -59,7 +59,7 @@ end
            Transmission(EpisodeID(2,21), EpisodeID(1,11))]
   law = VisitSchedule([(1, 0.75), (1, 1.5), (1, 2.0)]; positive_states=[:infectious],
                       sensitivity=0.8, specificity=0.9)
-  fit = MCMC(model, law, [false, true, true]; hidden=[1],
+  fit = MCMC(model, law, [false, true, true]; fixed_paths=Dict(i=>events_for(h,i) for i in 2:4),
              constraints=[EventWindow(1, :expose, 0.25), EventWindow(1, :remove, 2.75),
                           EventWindow(1, :incubate, 0.4, 2.6)])
   draw = operator_draw(fit, h, links)
@@ -91,7 +91,7 @@ end
   law = VisitSchedule([(1, 1.0), (1, 1.7)]; positive_states=[:infectious],
                       sensitivity=0.8, specificity=0.9)
   constraint = EventWindow(1, :acquire, 0.9, 2.0; occurrence=2)
-  fit = MCMC(model, law, [false, true]; hidden=[1], constraints=[constraint])
+  fit = MCMC(model, law, [false, true]; fixed_paths=Dict(2=>events_for(h,2)), constraints=[constraint])
   e = first(e for e in h if e.id == 33)
   pieces, masses = check_time_quadrature(fit, operator_draw(fit, h), e)
   @test first(pieces).left == 0.9
@@ -105,7 +105,7 @@ end
     m = EpidemicModel(ILM, SI, pop, [:S, :S], (0, 1),
                       (infection=SourceRates([1.0, 1e20], pair),))
     h = History(m.graph, m.initial, m.window, [Event(3, 1, :infection, 0.25)])
-    fit = MCMC(m; hidden=[1])
+    fit = MCMC(m; fixed_paths=Dict(2=>Event[]))
     d = operator_draw(fit, h)
     pieces = Pathogen._time_pieces(fit.problem, d, LikelihoodWorkspace(m), first(h), 0.0, 1.0)
     # The log density is -t - 2(1-t) up to a constant. Rounding
@@ -193,7 +193,7 @@ end
   links = [Transmission(EpisodeID(2, 9), EpisodeID(3, 0)),
            Transmission(EpisodeID(1, 12), nothing)]
   fit = MCMC(m, VisitSchedule([(1, 0.8)]; sensitivity=0.8, specificity=0.9), [false];
-             hidden=[1])
+             fixed_paths=Dict(i=>events_for(h,i) for i in 2:3), event_roster=h)
   d = operator_draw(fit, h, links)
   pieces, masses = check_time_quadrature(fit, d, h.events[2])
   @test all(>(0), masses)
@@ -204,6 +204,8 @@ end
 
   # With just one finite jump neither endpoint contributes survival.
   single = History(graph, initial, m.window, [Event(12, 1, :acquire, 1.0)])
+  fit = MCMC(m, fit.problem.law, fit.problem.data; event_roster=single,
+             fixed_paths=Dict(2=>Event[],3=>Event[]))
   pieces, masses = check_time_quadrature(fit, operator_draw(fit, single, links[2:2]), first(single))
   @test all(piece -> Pathogen._value(piece.slope) == 0, pieces)
 end

@@ -11,6 +11,10 @@ const u = 0.6762752085397787
 const clock = 0.25
 const ca = 0.25
 
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
 function example(evidence=:match; sensitivity=0.8)
     evidence in (:one,:match,:different) || error("Choose :one, :match or :different")
     people = Population(DataFrame(name=["A","B","C"]))
@@ -25,12 +29,18 @@ function example(evidence=:match; sensitivity=0.8)
                           genetics=GeneticData(JC69(clock),samples))
     visits = VisitSchedule([(1,stop/3),(1,2stop/3),(1,stop)];
                            missed=[false,true,false],sensitivity,specificity=0.9)
-    fit = MCMC(model,visits,[false,missing,false];hidden=[1])
+    known = Dict(2 => [Event(20, 2, :S => :I, u)], 3 => Event[])
+    problem = InferenceProblem(model, visits, [false, missing, false]; fixed_paths=known)
     observed = History(model, [Event(20, 2, :S => :I, u)])
     questions = (EverInfected(1),InfectiousAt(1),
                  InfectedBy(2,1),InfectedBy(2,3))
-    plan = sampling_plan(fit,(ConditionalPath(1),ResampleSources()),questions...)
-    return (;fit,observed,plan)
+    return (; problem, observed, questions)
+end
+
+function analyse(evidence=:match; full=false, sweeps=full ? 10_000 : 100, seed=520)
+    study = example(evidence)
+    return StudyTools.analyse(study.problem, study.questions; full, sweeps,
+        planning=StableRNG(seed), production=StableRNG(seed + 1))
 end
 
 # Trace the actual episode that infected B. A later infection of A
@@ -77,9 +87,15 @@ function exact(evidence=:match; sensitivity=0.8)
             from_C=sum(direct)/z,intermediary=through_a/z,log_normalizer=log_normalizer)
 end
 
-function estimate(evidence=:match; seed=524, particles=256, sensitivity=0.8)
+function estimate(evidence=:match; seed=524, particles=256, sensitivity=0.8, full=false)
     ex = example(evidence;sensitivity)
-    run = annealed_smc(StableRNG(seed),ex.fit,ex.plan;history=ex.observed,particles,sweeps=2)
+    # Only the schedule transfers to particle rejuvenation. The importance
+    # sampler draws and weights fresh particles from the observed paths.
+    plan = recommend(StableRNG(seed + 1), ex.problem, ex.questions...;
+                     chains=full ? 4 : 2, pilot=StudyTools.pilot_budget(full))
+    StudyTools.explain(plan)
+    run = infer(StableRNG(seed), ex.problem, plan; algorithm=:smc,
+                history=ex.observed, options=(; particles), sweeps=2)
     return (;run,questions=posterior_estimates(run),
             path=particle_estimate(intermediary,run),reference=exact(evidence;sensitivity))
 end
@@ -88,6 +104,7 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     for evidence in (:one,:match,:different)
+        display(posterior_estimates(ContactSequences.analyse(evidence)))
         result = ContactSequences.estimate(evidence)
         println(evidence, "    C → A → B  ",result.path)
         println("Exact    ",result.reference)

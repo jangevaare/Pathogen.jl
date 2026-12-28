@@ -43,6 +43,28 @@ function two_introductions()
   return start!(MersenneTwister(511),MCMC(model); history)
 end
 
+"""
+    second_episode(; sweeps=100)
+
+A's two illnesses and the recovery between them are known. B is infectious
+throughout. Each acquisition has outside rate 3 and rate 2 from B. The
+source is unobserved, so the exact probability for B is 2 / (3 + 2).
+"""
+function second_episode(; sweeps=100)
+  people = Population(DataFrame(name=["A", "B"]))
+  rates = SourceRates(3.0, [0.0 0.0; 2.0 0.0])
+  model = TNILM(people, SIS(rates, 1.0); initial=[:S, :I], window=(0.0, 4.0))
+  fixed_paths = Dict(1 => [Event(1, :S => :I, 1.0), Event(1, :I => :S, 2.0),
+                           Event(1, :S => :I, 3.0)], 2 => Event[])
+  problem = InferenceProblem(model; fixed_paths)
+  question = InfectedBy(1, 2; episode=2)
+  plan = recommend(MersenneTwister(900), problem, question; chains=2,
+                   pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+  display(plan)
+  fit = infer(MersenneTwister(901), problem, plan; warmup=5, sweeps)
+  return posterior(fit, question)
+end
+
 """Each row specifies the expected answer and probability that the answer is defined."""
 function questions()
   count_events = CustomQuestion("Recorded changes of state", draw -> length(draw.state.history);

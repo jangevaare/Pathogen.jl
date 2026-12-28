@@ -2,7 +2,7 @@
 # fitting inputs once, before making any computational decisions.
 const _Study = Union{MCMC,EpidemicModel,HistoryObservations,InferenceProblem}
 
-_setup(problem::InferenceProblem; kwargs...) = (MCMC(problem), (;kwargs...))
+_setup(problem::InferenceProblem; kwargs...) = (problem, (;kwargs...))
 
 _setup(fit::MCMC;kwargs...) = (fit,(;kwargs...))
 function _setup(records::HistoryObservations;kwargs...)
@@ -10,12 +10,12 @@ function _setup(records::HistoryObservations;kwargs...)
   return _setup(records.model;data=records.data,kwargs...)
 end
 function _setup(model::EpidemicModel; data=nothing,samples=nothing,parameters=NamedTuple(),
-                priors=NamedTuple(),substitution_parameters=(),hidden=eachindex(model.initial),
+                priors=NamedTuple(),substitution_parameters=(),event_roster=nothing,
                 constraints=EventWindow[],fixed_paths=nothing,nmax=typemax(Int),kwargs...)
-  fit = MCMC(model;data=data,samples=samples,parameters=parameters,priors=priors,
-             substitution_parameters=substitution_parameters,hidden=hidden,
+  problem = InferenceProblem(model;data=data,samples=samples,parameters=parameters,priors=priors,
+             substitution_parameters=substitution_parameters,event_roster=event_roster,
              constraints=constraints,fixed_paths=fixed_paths,nmax=nmax)
-  return fit,(;kwargs...)
+  return problem,(;kwargs...)
 end
 
 function _requests(qs,questions)
@@ -76,14 +76,16 @@ function _preliminary(fit,qs,cap,profile,schedule,strategy,max_grid,risk_update,
   return plan,rec.notes
 end
 
-function _recommend(rng,fit,qs; schedule=nothing,strategy::Symbol=:auto,
+function _recommend(rng,study,qs; schedule=nothing,strategy::Symbol=:auto,
                     max_grid::Integer=100000,risk_update=nothing,path_attempts=nothing,
                     event_batches=nothing,link_rate=nothing,reversals=nothing,
                     source_proposals=nothing,pilot_draws=(),household=nothing,
                     covariate_contrasts=NamedTuple(),pilot=nothing,chains=nothing,starts=nothing,
                     history=nothing,initialization=NamedTuple(),_clock=_monotonic_seconds,
                     _entered=_clock(),_cost=nothing)
-  existing = fit.markov_chains
+  problem = study isa MCMC ? study.problem : study
+  options = _start_options(problem,history,max_grid,initialization)
+  existing = study isa MCMC ? study.markov_chains : ()
   if !isempty(existing)
     starts === nothing || throw(ArgumentError("A started fit already supplies initial states"))
     starts = [chain.current.state for chain in existing]
@@ -105,12 +107,12 @@ function _recommend(rng,fit,qs; schedule=nothing,strategy::Symbol=:auto,
     source_proposals isa Integer && !(source_proposals isa Bool) &&
       0 <= source_proposals < typemax(Int) || throw(ArgumentError("Use a nonnegative source proposal count"))
   end
-  cap = model_capabilities(fit;max_grid=max_grid)
-  profile = outbreak_profile(fit;pilot_draws=pilot_draws,household=household,
+  cap = model_capabilities(problem;max_grid=max_grid)
+  profile = outbreak_profile(problem;pilot_draws=pilot_draws,household=household,
                              covariate_contrasts=covariate_contrasts)
-  plan, notes = _preliminary(fit,qs,cap,profile,schedule,strategy,max_grid,risk_update,
+  plan, notes = _preliminary(problem,qs,cap,profile,schedule,strategy,max_grid,risk_update,
                              path_attempts,event_batches,source_proposals,link_rate,reversals)
-  _check_coverage(fit,plan)
+  _check_coverage(problem,plan)
   append!(notes,_planning_notes(cap,profile,plan))
   assessment = (status=:static, capabilities=cap, outbreak=profile, sampler=nothing,
                 transmission=nothing, tempering=nothing, rounds=0)
@@ -118,14 +120,21 @@ function _recommend(rng,fit,qs; schedule=nothing,strategy::Symbol=:auto,
     return SamplingPlan(plan.problem,plan.strategy,plan.schedule,plan.questions,plan.estimators,
                         unique([plan.notes;notes]),assessment,nothing,chains)
   end
-  limits = _pilot_limits(pilot,starts !== nothing)
+  pilot isa NamedTuple || throw(ArgumentError("Supply pilot settings as a named tuple"))
+  if haskey(initialization,:attempts)
+    get(pilot,:attempts,options.attempts) == options.attempts ||
+      throw(ArgumentError("Specify the same attempts limit for initialization and the pilot"))
+    pilot = merge(pilot,(attempts=options.attempts,))
+  end
+  limits = _pilot_limits(pilot,starts !== nothing || history !== nothing)
   budget = _PilotBudget(_clock,Float64(_entered),limits.seconds)
+  fit = study isa MCMC ? study : MCMC(problem)
   explicit = schedule !== nothing || strategy !== :auto
   candidates, skipped = _comparison_plans(fit,plan,pilot,limits,explicit,max_grid,risk_update)
   scales = _comparison_scales(fit,plan.questions,pilot)
   stages = _pilot_stages(fit,plan,pilot,limits)
   count = something(chains,4)
-  prepared, search = _prepare_starts(rng,fit,count,budget,limits,starts,history,initialization,max_grid)
+  prepared, search = _prepare_starts(rng,fit,count,budget,limits,starts,history,options)
   start_seconds = _elapsed(budget)
   refined = _refine_starts!(prepared,plan,limits,budget)
   duplicates = _duplicate_starts(prepared)
@@ -142,6 +151,9 @@ function _recommend(rng,fit,qs; schedule=nothing,strategy::Symbol=:auto,
     if sampler.ranked
       status = :ranked
       push!(notes,"Compared complete rounds on private chains. Check agreement and precision on independent production draws.")
+    elseif sampler.assessed
+      status = :assessed
+      push!(notes,"Only one distinct schedule was measured. Check its precision in production.")
     end
   end
   if sampler !== nothing && !isempty(sampler.comparisons)
@@ -160,13 +172,19 @@ function _recommend(rng,fit,qs; schedule=nothing,strategy::Symbol=:auto,
     end
   end
   if status === :inconclusive
-    push!(notes,"The pilot could not distinguish the strategies reliably. Keeping the original schedule and estimators.")
+    reason = sampler === nothing || sampler.rounds < 2 * limits.batches ?
+             "The time limit left too few complete rounds." :
+             "Too few schedules gave usable error estimates for all questions."
+    push!(notes,"$reason Keeping the original schedule and estimators.")
   end
   transmission,tempering = _optional_pilots!(notes,rng,prepared,plan,stages,budget)
   _check_coverage(prepared,plan)
   elapsed = _elapsed(budget)
   rounds = sampler === nothing ? 0 : sampler.rounds
+  environment = (julia=VERSION, pathogen=pkgversion(@__MODULE__), threads=Threads.nthreads(),
+                 architecture=Sys.ARCH, cpu=Sys.CPU_NAME)
   report = merge(assessment,(;status,starts=diagnostics,limits,elapsed,rounds,sampler,transmission,
+                 environment,analysis_id=problem.analysis_id,
                  tempering,overrun=max(0.,elapsed-limits.seconds),scales,
                  covariance=plan.frozen && status === :ranked ? :pilot : :schedule))
   return SamplingPlan(plan.problem,plan.strategy,plan.schedule,plan.questions,plan.estimators,
@@ -197,6 +215,10 @@ and checks starting states only. To compare eligible strategies, use
 `pilot=(refine=4, warmup=64, sweeps=128, batches=8)`. Add `seconds=30`
 for one shared soft deadline. These counts are also the defaults for
 a time-only pilot. A callback or compilation can run past the deadline.
+A single eligible schedule can be assessed (`:assessed`) and estimators
+compared without choosing a winning schedule. A ranking (`:ranked`) needs
+usable errors from at least two distinct schedules. Inconclusive trials
+keep the original schedule and estimators.
 
 After all chains have a valid starting state, the planner can try one more
 state for each generated start after the first. It keeps the more distinct

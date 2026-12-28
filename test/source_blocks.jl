@@ -13,7 +13,7 @@ function source_block_fixture(; outside=true, sites=8)
                         rates; genetics=GeneticData(JC69(0.02),samples))
   h = History(model.graph,model.initial,model.window,[Event(72,3,:infection,1.5),
                                                        Event(63,4,:infection,2.5)])
-  fit = MCMC(model;hidden=Int[])
+  fit = MCMC(model;fixed_paths=h)
   origin = outside ? nothing : EpisodeID(2,0)
   links = [Transmission(EpisodeID(4,63),origin),Transmission(EpisodeID(3,72),origin)]
   return fit, operator_draw(fit,h,links), both
@@ -155,7 +155,7 @@ end
   m = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:3)),[:I,:I,:S],(0,2),
                     (infection=SourceRates(0.,ones(3,3)),); genetics=GeneticData(JC69(0.2),seq))
   h = History(m.graph,m.initial,m.window,[Event(6,3,:infection,1.)])
-  fit = MCMC(m; hidden=Int[])
+  fit = MCMC(m; fixed_paths=h)
   for u in (0.,0.9)
     run = annealed_smc(ParticleTape([u,0.,0.]),fit; history=h,source_block=ResampleSources(:all),
                        particles=1,sweeps=0)
@@ -171,8 +171,8 @@ end
   rates[2,3] = 1.e-200
   model = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:3)),[:I,:I,:S],(0,2),
                         (infection=SourceRates(0.,rates),); genetics=GeneticData(JC69(0.2),seq),
-                        tnprior=TNPrior(zeros(3),rates))
-  rare = MCMC(model;hidden=Int[])
+                        tnprior=TransmissionNetworkPrior(zeros(3),rates))
+  rare = MCMC(model; fixed_paths=h)
   grouped = annealed_smc(ParticleTape([0.5,0.5,0.5]),rare;history=h,particles=1,
                          sweeps=0,source_block=ResampleSources(3))
   mixed = annealed_smc(ParticleTape([0.25,0.75]),rare;history=h,particles=2,
@@ -205,7 +205,7 @@ end
   @test runs[1].weights ≈ runs[2].weights
   @test runs[1].log_normalizer ≈ runs[2].log_normalizer
 
-  prior = TNPrior([1., 0., 0.], ones(3, 3))
+  prior = TransmissionNetworkPrior([1., 0., 0.], ones(3, 3))
   study = three_person_clock_study(; network_prior=prior)
   result = annealed_smc(StableRNG(354), study; particles=4, source_block=group, sweeps=1)
   @test all(==(4), result.stages.summed)
@@ -235,8 +235,8 @@ end
   rates = (infection=SourceRates([0.,1.,0.],[0. 1. 0.; 0. 0. 0.; 1. 1. 0.]),)
   m = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:3)),[:S,:S,:I],(0,4),
                     rates;genetics=GeneticData(JC69(0.2),samples))
-  fit = MCMC(m;hidden=[1])
   b = Event(21,2,:infection,2.)
+  fit = MCMC(m;fixed_paths=Dict(2=>[b],3=>Event[]))
   child = Transmission(EpisodeID(2,21),nothing)
   small = operator_draw(fit,History(m.graph,m.initial,m.window,[b]),[child])
   large = operator_draw(fit,History(m.graph,m.initial,m.window,[Event(42,1,:infection,1.),b]),
@@ -381,7 +381,8 @@ end
   m = EpidemicModel(PhyloILM,g,pop,[:I,:I,:I,:S,:S],(0.,4.),
                     (acquire=SourceRates(0.,pair),recover=1.);
                     genetics=GeneticData(JC69(0.2),[SequenceSample(55,5,3.5,DNASeq("A"))]))
-  fit = MCMC(m;hidden=[3])
+  fit = MCMC(m;fixed_paths=Dict(1=>Event[],2=>Event[],
+                             4=>[Event(42,4,:acquire,1.5)],5=>[Event(62,5,:acquire,2.5)]))
   function from(parent)
     endtime = parent == 3 ? 3.0 : 1.0
     h = History(g,m.initial,m.window,[Event(31,3,:recover,endtime),
@@ -407,12 +408,12 @@ end
   # Four possible origins including outside. Source 1 and the recipient
   # have identical sequences. The network prior changes their odds.
   samples = [SequenceSample(12,1,3.,DNASeq("AA")),SequenceSample(13,4,3.5,DNASeq("AA"))]
-  prior = TNPrior(ones(4),[0. 0. 0. 0.5; 0. 0. 0. 1.; 0. 0. 0. 1.5; 0. 0. 0. 0.])
+  prior = TransmissionNetworkPrior(ones(4),[0. 0. 0. 0.5; 0. 0. 0. 1.; 0. 0. 0. 1.5; 0. 0. 0. 0.])
   m = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:4)),[:I,:I,:I,:S],(0.,4.),
                     (infection=SourceRates(2.,ones(4,4)),);
                     tnprior=prior,genetics=GeneticData(JC69(0.02),samples))
   h = History(m.graph,m.initial,m.window,[Event(18,4,:infection,1.5)])
-  fit = MCMC(m;hidden=Int[])
+  fit = MCMC(m;fixed_paths=h)
   child = EpisodeID(4,18)
   sources = [nothing,EpisodeID(1,0),EpisodeID(2,0),EpisodeID(3,0)]
   draw = operator_draw(fit,h,[Transmission(child,nothing)])
@@ -484,7 +485,7 @@ end
   seq = [SequenceSample(1,1,1.5,DNASeq("A")),SequenceSample(2,4,1.5,DNASeq("C"))]
   tied = EpidemicModel(PhyloILM,SI,m.population,h.initial,h.window,m.rates;
                        tnprior=prior,genetics=GeneticData(JC69(0.02),seq))
-  fit0 = MCMC(tied;hidden=Int[])
+  fit0 = MCMC(tied;fixed_paths=h)
   d = operator_draw(fit0,h,[Transmission(child,sources[4])])
   problem = Pathogen._with_target(fit0.problem,GeneticTarget(0.))
   tape = ParticleTape([u[2],u[2],0.])
@@ -500,8 +501,8 @@ end
   m = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:3)),[:I,:S,:S],(0,3),
                     (infection=SourceRates([0.,0.,1.],pair),);
                     genetics=GeneticData(JC69(0.25),samples))
-  fit = MCMC(m;hidden=[2])
   h = History(m.graph,m.initial,m.window,[Event(8,3,:infection,2.)])
+  fit = MCMC(m;fixed_paths=Dict(1=>Event[],3=>h.events))
   k = History(m.graph,m.initial,m.window,[Event(5,2,:infection,1.),first(h)])
   A, B, C = EpisodeID(1,0), EpisodeID(2,5), EpisodeID(3,8)
   d = operator_draw(fit,h,[Transmission(C,nothing)])

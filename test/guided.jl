@@ -40,7 +40,7 @@ end
   model = EpidemicModel(TNILM, graph, population, [:I, :S, :S, :S], (0.0, 2.0),
                         (acquire=SourceRates(0.0, pair), recover=0.0))
   fixed = History(graph, model.initial, model.window)
-  fit = MCMC(model; hidden=[2, 3, 4], constraints=[EventWindow(4, :acquire, 1.3)])
+  fit = MCMC(model; fixed_paths=Dict(1=>Event[]), constraints=[EventWindow(4, :acquire, 1.3)])
   start!(rng, fit; history=fixed, initializer=GuidedStart(), attempts=4)
   d = first(first(fit.markov_chains).draws)
   @test isempty(events_for(d.history, 1))
@@ -54,12 +54,12 @@ end
   # Person 1 can reach 3 directly, but this parent is ruled out.
   # The rare 1 → 2 jump must happen before the fixed infection of 3.
   pair = [0.0 1e-60 1.0; 0.0 0.0 2.0; 0.0 0.0 0.0]
-  prior = TNPrior(zeros(3), [0.0 1.0 0.0; 0.0 0.0 1.0; 0.0 0.0 0.0])
+  prior = TransmissionNetworkPrior(zeros(3), [0.0 1.0 0.0; 0.0 0.0 1.0; 0.0 0.0 0.0])
   model = EpidemicModel(TNILM, SI, Population(DataFrame(id=1:3)), [:I, :S, :S], (0, 2),
                         (infection=SourceRates(0.0, pair),); tnprior=prior)
   child = Event(31, 3, :infection, 1.0)
   fixed = History(model.graph, model.initial, model.window, [child])
-  fit = MCMC(model; hidden=[2])
+  fit = MCMC(model; fixed_paths=Dict(1=>Event[],3=>[child]))
   init(n) = GuidedStart(backtracks=n, refinement=0)
   @test_throws Pathogen.StartExhausted start!(StableRNG(931), fit; history=fixed,
                                                initializer=init(0), attempts=1)

@@ -1,5 +1,9 @@
 module UncertainDates
 
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
 using Pathogen, StableRNGs
 using DataFrames, Distributions, Statistics
 
@@ -16,15 +20,11 @@ end
 
 function fit_dates(; seed=176, sweeps=500)
     model,test = outbreak()
-    fit = MCMC(model,test,[true]; hidden=[2])
-    rng = StableRNG(seed)
-    for u in (1.2,1.6,2.4,2.8)
-        h = History(model, [Event(1, 1, :S => :I, 1.0), Event(2, 2, :S => :I, u)])
-        start!(rng,fit; history=h)
-    end
-    # SIR and a perfect positive on day 3 fix B's event count.
-    # Both possible sources give the same conditional distribution of u.
-    iterate!(fit,sweeps; moves=(EventTimeGibbs(),ResampleSources()))
+    records = HistoryObservations(model, test, [true])
+    known = Dict(1 => [Event(1, 1, :S => :I, 1.0)])
+    problem = InferenceProblem(records; fixed_paths=known)
+    fit = StudyTools.analyse(problem, (InfectionDate(2), InfectedBy(2, 1));
+        chains=4, sweeps, planning=StableRNG(seed - 1), production=StableRNG(seed))
     return fit
 end
 

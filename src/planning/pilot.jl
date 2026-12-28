@@ -63,19 +63,31 @@ function _comparison_scales(fit, questions, pilot)
 end
 
 function _start_options(problem, history, max_grid, initialization)
+  initialization isa NamedTuple || throw(ArgumentError("Use a named tuple for initialization"))
+  for key in keys(initialization)
+    key in (:initializer,:parameters,:sources,:attempts) ||
+      throw(ArgumentError("Unknown initialization option $key"))
+  end
+  attempts = _check_count(:attempts,get(initialization,:attempts,1000),1)
+  initializer = get(initialization,:initializer,:auto)
   # A narrow interval or exact date needs a guided draw, including when
   # some neighbours' complete paths have already been supplied as evidence.
   guided = history === nothing && problem.model.conditioning === :fixed &&
            (!isempty(problem.constraints) || problem.law !== nothing ||
             problem.model.genetics !== nothing || problem.evidence.fixed_paths !== nothing) &&
-           !_fixed_grid_exceeds(problem,max_grid)
-  initializer = guided ? GuidedStart(max_grid=max_grid, refinement=0) : :simulation
-  return merge((initializer=initializer, parameters=nothing, sources=nothing), initialization)
+           (problem.evidence.fixed_paths !== nothing || !_fixed_grid_exceeds(problem,max_grid))
+  if initializer === :auto
+    initializer = guided ? GuidedStart(max_grid=max_grid, refinement=0) : :simulation
+  end
+  initializer isa GuidedStart || initializer === :simulation ||
+    throw(ArgumentError("Choose :auto, GuidedStart() or :simulation as the initializer"))
+  return (;initializer,attempts,parameters=get(initialization,:parameters,nothing),
+          sources=get(initialization,:sources,nothing))
 end
 
 # Try one chain at a time and go back to a failed chain on the next pass.
 # The search cannot spend its whole budget polishing the first success.
-function _prepare_starts(rng, base, chains, budget, limits, supplied, history, initialization, max_grid)
+function _prepare_starts(rng, base, chains, budget, limits, supplied, history, options)
   fit = _empty_fit(base)
   seeds = rand(rng, UInt64, chains)
   attempts = zeros(Int, chains)
@@ -83,7 +95,6 @@ function _prepare_starts(rng, base, chains, budget, limits, supplied, history, i
   streams = MersenneTwister.(seeds)
   pending = trues(chains)
   resize!(fit.markov_chains, chains)
-  options = _start_options(base.problem,history,max_grid,initialization)
   for pass in 1:limits.attempts
     for chain in eachindex(pending)
       pending[chain] || continue
@@ -116,9 +127,8 @@ function _prepare_starts(rng, base, chains, budget, limits, supplied, history, i
     reason = "Found $ready of $chains supported starting states. The search ended before all chains were ready."
     throw(StartExhausted(reason, attempts, failed, _elapsed(budget)))
   end
-  reference = first(fit.markov_chains).current.history
   for chain in fit.markov_chains
-    _matches_template(fit.problem,reference,chain.current.history) ||
+    _matches_evidence(fit.problem,chain.current.history) ||
       throw(ArgumentError("All starting states must describe the same fixed paths and known events"))
   end
   alternatives = zeros(Int,chains)
@@ -174,7 +184,7 @@ function _separate_starts!(fit,streams,budget,limits,options,attempts,alternativ
       continue
     end
     separation(candidate.current) > current || continue
-    _matches_template(problem,first(chains).current.history,candidate.current.history) || continue
+    _matches_evidence(problem,candidate.current.history) || continue
     isfinite(logtarget(fit,candidate.current.state)) || continue
     chains[i] = candidate
     replaced[i] = true
@@ -218,6 +228,7 @@ mutable struct _PilotCursor{P,C,T}
   sampling::Float64
   measured::Int
   horizon::Int
+  exclusion::Union{Nothing,String}
 end
 
 function _pilot_cursor(rng, fit, plan, limits)
@@ -228,7 +239,7 @@ function _pilot_cursor(rng, fit, plan, limits)
   sampled == plan.estimators || push!(traces,_pilot_trace(fit,plan,sampled,limits.sweeps))
   monitors = Function[_pilot_monitor(traces,i) for i in eachindex(chains)]
   return _PilotCursor(plan,chains,seeds,MersenneTwister.(seeds),plan.moves,traces,
-                      monitors,0.,0.,0.,0,limits.warmup)
+                      monitors,0.,0.,0.,0,limits.warmup,nothing)
 end
 
 function _prepare_measurement!(cursor, model)
@@ -246,29 +257,52 @@ function _prepare_measurement!(cursor, model)
   end
 end
 
+# A grid may fit the known records but overflow when a random path
+# adds too many jumps. Exclude that whole trial, never just the long
+# history. Other errors (including user callbacks) must remain visible.
+function _try_trial(f,cursor)
+  try
+    return f()
+  catch err
+    table = cursor.plan.strategy === :sir && err isa ArgumentError && err.msg == _SIR_RATE_ERROR
+    table || _grid_capacity_error(err) || rethrow()
+    cursor.exclusion = err.msg
+    return nothing
+  end
+end
+
 # A round is complete only when all candidates have advanced every chain.
 # Preserve the costs of the last common prefix if a deadline interrupts a
 # round. The extra transitions still count against the wall-clock budget.
 function _balanced_round!(cursors, model, budget, round, steps, warmup, cost)
+  stats = isfinite(budget.seconds) ? [[deepcopy(c.stats) for c in x.chains] for x in cursors] : nothing
   costs = [[copy(t.cost) for t in cursor.traces] for cursor in cursors]
   elapsed = zeros(length(cursors))
   for offset in eachindex(cursors)
     index = mod1(round+offset-1,length(cursors))
     cursor = cursors[index]
+    cursor.exclusion === nothing || continue
     for chain in eachindex(cursor.chains)
       if _expired(budget)
         for (candidate,previous) in zip(cursors,costs), (trace,times) in zip(candidate.traces,previous)
           copyto!(trace.cost,times)
         end
+        for (candidate,previous) in zip(cursors,stats), (mc,saved) in zip(candidate.chains,previous)
+          mc.stats = saved
+        end
         return false
       end
       monitor = warmup ? nothing : cursor.monitors[chain]
-      seconds = @elapsed _pilot_sweep!(cursor.streams[chain],cursor.chains[chain],model,steps,
+      seconds = _try_trial(cursor) do
+        @elapsed _pilot_sweep!(cursor.streams[chain],cursor.chains[chain],model,steps,
           cursor.plan,cursor.moves,warmup && !cursor.plan.frozen,monitor; horizon=cursor.horizon)
+      end
+      seconds === nothing && break
       elapsed[index] += cost === nothing ? seconds : cost(cursor.plan.strategy,chain,steps,warmup)
     end
   end
   for (cursor,seconds) in zip(cursors,elapsed)
+    cursor.exclusion === nothing || continue
     if warmup
       cursor.warmup += seconds
     else
@@ -282,7 +316,7 @@ end
 function _run_balanced!(cursors, model, budget, total, warmup, cost)
   completed, round = 0, 0
   started = budget.clock()
-  while completed < total
+  while completed < total && any(c -> c.exclusion === nothing,cursors)
     round += 1
     # A fixed-work experiment can amortize allocating the proposal workspace.
     # With a deadline, check the remaining time before every single sweep.
@@ -301,7 +335,14 @@ function _measured_trial(cursor)
   traces = [_PilotTrace(t.fit,t.questions,t.methods,t.values[1:cursor.measured,:,:],t.cost)
             for t in cursor.traces]
   seconds = max(eps(Float64),cursor.sampling - sum(t -> sum(t.cost)/1e9,traces))
-  return (moves=cursor.moves,stats=move_diagnostics((markov_chains=cursor.chains,)),
+  touched = map(cursor.chains) do chain
+    dates = Set{Int}()
+    for step in values(chain.stats)
+      step.attempted_dates === nothing || union!(dates,step.attempted_dates)
+    end
+    length(dates)
+  end
+  return (moves=cursor.moves,touched=touched,stats=move_diagnostics((markov_chains=cursor.chains,)),
           seconds=seconds,warmup=cursor.warmup,preparation=cursor.preparation,traces=traces)
 end
 
@@ -333,7 +374,31 @@ function _pilot_records(cursors)
   return (;effort,traces)
 end
 
+# Resolve effort against the common roster before starting any proposal.
+# With two dates, a batch already visits both. With one date, a shuffled
+# pass is the single-date proposal under another name.
+function _distinct_work(fit,plans,skipped)
+  if !any(p -> any(m -> m isa ShiftEventTime,p.moves),plans)
+    return plans
+  end
+  n = length(_date_groups(fit.problem,first(fit.markov_chains).current.history))
+  work(m) = m isa ShiftEventTime ? (:shift,m.width,_date_attempts(m.scan,n)) : m
+  seen = Any[]
+  unique_plans = SamplingPlan[]
+  for plan in plans
+    key = (plan.path_attempts,plan.schedule.automatic_rates,plan.frozen,map(work,plan.moves))
+    if key in seen
+      push!(skipped,(plan.strategy,plan.path_attempts,"Same updates on the $n movable date groups"))
+    else
+      push!(seen,key)
+      push!(unique_plans,plan)
+    end
+  end
+  return unique_plans
+end
+
 function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost)
+  plans = _distinct_work(fit,plans,skipped)
   model = _model_only(fit)
   cursors = [_pilot_cursor(rng,fit,plan,limits) for plan in plans]
   warmed = _run_balanced!(cursors,model,budget,limits.warmup,true,cost)
@@ -341,21 +406,36 @@ function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost
   if warmed == limits.warmup && !_expired(budget)
     for cursor in cursors
       _expired(budget) && break
-      _prepare_measurement!(cursor,model)
+      cursor.exclusion === nothing && _try_trial(() -> _prepare_measurement!(cursor,model),cursor)
     end
     measured = _run_balanced!(cursors,model,budget,limits.sweeps,false,cost)
   end
-  work = (;warmup=warmed,rounds=measured,seeds=[c.seeds for c in cursors],scales,
+  for c in cursors
+    c.exclusion === nothing && continue
+    push!(skipped,(c.plan.strategy,c.plan.path_attempts,c.exclusion))
+  end
+  valid = filter(c -> c.exclusion === nothing,cursors)
+  isempty(valid) && throw(ArgumentError("No schedule finished. Check the rates or increase max_grid."))
+  any(c -> isequal(base.schedule,c.plan.schedule),valid) || (base = first(valid).plan)
+  work = (;strategies=[p.strategy for p in plans],warmup=warmed,rounds=measured,
+          seeds=[c.seeds for c in cursors],scales,
           _pilot_records(cursors)...)
   if measured < 2 * limits.batches
-    return base, merge(work,(ranked=false,selected=nothing,comparisons=DataFrame(),
+    return base, merge(work,(ranked=false,assessed=false,selected=nothing,
+         comparable=0,schedule_comparisons=0,estimator_comparisons=0,comparisons=DataFrame(),
          timing=DataFrame(),moves=DataFrame(),skipped=skipped))
   end
-  trials = [(cursor.plan,_measured_trial(cursor)) for cursor in cursors]
+  trials = [(cursor.plan,_measured_trial(cursor)) for cursor in valid]
   result = _rank_pilots(fit,base.questions,trials,skipped,limits.batches,measured;scales=scales)
-  report = merge(work,(selected=result.ranked ? result.selected : nothing,ranked=result.ranked,
-          comparisons=result.comparisons,moves=result.moves,timing=result.timing,skipped=skipped))
-  return result.ranked ? result.plan : base, report
+  report = merge(work,Base.structdiff(result,NamedTuple{(:plan,)}))
+  if result.ranked || result.assessed
+    return result.plan,report
+  end
+  # Keep the untuned proposal and its original estimators on a tie or
+  # incomplete comparison, including the rationale for low coverage.
+  notes = unique([base.notes; filter(s -> startswith(s,"Expect about"),result.plan.notes)])
+  fallback = SamplingPlan(base.problem,base.strategy,base.schedule,base.questions,base.estimators,notes,nothing)
+  return fallback,report
 end
 
 function _comparison_plans(fit,plan,pilot,limits,explicit,max_grid,risk_update)
@@ -371,9 +451,17 @@ function _comparison_plans(fit,plan,pilot,limits,explicit,max_grid,risk_update)
   end
   attempts = plan.path_attempts == 0 ? nothing : plan.path_attempts
   parents = fit.model isa EpidemicModel{PhyloILM} ? last(plan.moves).proposals : nothing
-  return _sampler_candidates(fit,Tuple(plan.questions);max_grid=max_grid,risk_update=risk_update,
+  candidates,skipped = _sampler_candidates(fit,Tuple(plan.questions);max_grid=max_grid,risk_update=risk_update,
     path_attempts=get(settings,:path_attempts,attempts),source_proposals=parents,
     strategies=get(settings,:strategies,nothing))
+  if get(settings,:strategies,nothing) === nothing && _has_case_roster(fit.problem)
+    reason = _sir_exclusion(fit.problem)
+    if reason === nothing && _sir_table_bytes(fit.problem) > 64 * 1024^2
+      reason = "The SIR rate table would exceed 64 MiB per chain."
+    end
+    reason === nothing || push!(skipped,(:sir,0,reason))
+  end
+  return candidates,skipped
 end
 
 function _pilot_stages(fit,plan,pilot,limits)

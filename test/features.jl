@@ -141,7 +141,7 @@ end
   rng = StableRNG(730)
   sim = simulate!(rng,Simulation(model))
   @test isfinite(sum(replay(model,sim.history)))
-  fit = MCMC(model;hidden=[2])
+  fit = MCMC(model;fixed_paths=Dict(1=>Event[]))
   start!(rng,fit,2;history=h)
   iterate!(rng,fit,3;moves=(ShiftEventTime(.3),))
   for mc in fit.markov_chains

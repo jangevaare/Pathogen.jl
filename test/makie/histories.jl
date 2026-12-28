@@ -12,7 +12,7 @@ using Test, Random, DataFrames, CairoMakie, Pathogen
            Transmission(EpisodeID(1,4), EpisodeID(2,2))]
   state = EpidemicState(history; transmissions=links)
   key = (chain=1, sweep=28)
-  example = OutbreakRealization(key, 1., 0., state, links, nothing, :retained, :all, 1., 0., 2.)
+  example = OutbreakRealization(key, 1., 0., state, links, nothing, :retained, :all, :all, 1., 0., 2.)
   extension = Base.get_extension(Pathogen, :PathogenMakieExt)
   positions = extension._episode_positions(history)
   @test positions[EpisodeID(1,4)] == (time=3.5, number=2)
@@ -51,7 +51,7 @@ using Test, Random, DataFrames, CairoMakie, Pathogen
              for (k, (i,t)) in enumerate([(1,1.7), (2,2.8), (1,3.8)])]
   genetic = GeneticData(JC69(0.1), samples)
   forest = genealogy(history, links, genetic)
-  sequenced = OutbreakRealization(key, 1., 0., state, links, forest, :retained, :all, 1., 0., 2.)
+  sequenced = OutbreakRealization(key, 1., 0., state, links, forest, :retained, :all, :all, 1., 0., 2.)
   tree = genealogyplot!(Figure()[1,1], sequenced; labels=names, selection...)
   @test "Ada · episode 2 · sample 3" in tree.yticks[][2]
   @test length(tree.yticks[][2]) == 3
@@ -68,7 +68,7 @@ using Test, Random, DataFrames, CairoMakie, Pathogen
   @test length(transmissionplot!(Figure()[1,1], examples)) == 2
   @test [ex.links for ex in examples] == before
   @test transmissionplot(answer; episode=2) isa Figure
-  @test epidemicplot(answer; quantity=:incidence, times=0:4, examples=1) isa Figure
+  @test epidemicplot(answer; quantity=:incidence, times=0:4, examples=1, rng) isa Figure
   @test epidemicplot(answer; quantity=:peak_time) isa Figure
 end
 
@@ -122,9 +122,101 @@ end
   state = EpidemicState(infection; transmissions=links)
   forest = genealogy(infection, links, genetics)
   example = OutbreakRealization((chain=1, sweep=1), 1., 0., state, links, forest,
-                                :retained, :all, 1., 0., 1.)
+                                :retained, :all, :all, 1., 0., 1.)
   tree = genealogyplot!(canvas[2,2], example)
   @test last(first(evidence.limits[])) > 5.
   @test last(first(tree.limits[])) > 5.
   @test !isempty(Makie.colorbuffer(canvas))
+end
+
+if !isdefined(@__MODULE__, :QuestionExamples)
+  include(joinpath(@__DIR__, "..", "..", "docs", "examples", "questions", "answers.jl"))
+end
+
+@testset "Susceptible before a first infection and again after recovery" begin
+  fit = QuestionExamples.competing_histories()
+  result = posterior(fit, InfectedBy(1, 2; episode=2, estimator=:draw); burnin=0)
+  examples = realizations(MersenneTwister(500), result; n=3, strata=(true, false, :undefined))
+  times = [0., 1., 3., 4., 4.5, 6.]
+  fig = Figure(size=(780, 760))
+  view = stateplot!(fig[1,1], result; person=1, people=[2,1], times, examples, stacked=true)
+  @test view.overview.yticks[][2] == ["B", "A"]
+  @test Tuple(view.heatmap.colorrange[]) == (0., 1.)
+  @test view.table == state_probabilities(result; people=[2,1], times)
+  @test view.table.person[1] == 2
+  for group in groupby(view.table, [:person,:time])
+    @test sum(group.probability) ≈ 1
+    @test group.probability ≈ group.with_episode + group.without_episode
+  end
+  @test length(view.visits) == 1
+  @test view.visits[1][1][] == [Point2f(5,2)]
+  @test length(view.paths.yticks[][2]) == 3
+  @test occursin("illustrative histories", lowercase(view.overview.subtitle[]))
+  @test view.probabilities isa Axis
+  @test !isempty(Makie.colorbuffer(fig))
+  @test stateplot(result; person=1, examples) isa Figure
+  @test_throws ArgumentError stateplot(result; people=[2], person=1)
+  @test_throws ArgumentError stateplot(result; examples)
+  @test_throws ArgumentError stateplot(result; state=:E)
+  @test_throws ArgumentError stateplot(result; person=1, examples=3)
+  @test_throws ArgumentError stateplot(result; person=1, burnin=0)
+  other = posterior(QuestionExamples.competing_histories(), result.question; burnin=0)
+  @test_throws ArgumentError stateplot(other; person=1, examples)
+end
+
+@testset "Distinguish exposure from infectiousness in a filtered roster" begin
+  roster = ["Person $i" for i in 1:50]
+  roster[45] = "Long name for the selected participant"
+  population = Population(DataFrame(name=roster))
+  visits = VisitSchedule([(2, 1.), (45, 1.5), (45, 3.), (7, 4.)]; missed=[false,false,false,true])
+  model = ILM(population, SEIR(0.1, 0.5, 0.4); initial=fill(:S,50), window=(0,5), observations=visits)
+  fit = MCMC(model; data=[false,false,true,missing])
+  history = History(model, [Event(45,:S=>:E,1.), Event(45,:E=>:I,2.), Event(45,:I=>:R,4.)])
+  start!(MersenneTwister(572), fit; history)
+  result = posterior(fit, EpisodeCount(45); burnin=0)
+  with_theme(theme_dark()) do
+    fig = Figure(size=(520, 700))
+    panel = stateplot!(fig[1,1], result; people=[45,7], person=45, state=:E, times=0:5)
+    @test length(panel.visits) == 3
+    @test panel.heatmap[3][][:,1] == [0.,1.,0.,0.,0.,0.]
+    @test occursin("\n", first(panel.overview.yticks[][2]))
+    @test !isempty(Makie.colorbuffer(fig))
+  end
+  entry = stateplot!(Figure()[1,1], fit; people=45, times=[1.,2.,3.], burnin=0)
+  @test entry.heatmap[3][][:,1] == [0.,1.,1.]
+  @test isnothing(entry.probabilities)
+end
+
+@testset "Prevalence paths change at the saved times" begin
+  fit = QuestionExamples.competing_histories()
+  result = posterior(fit, InfectedBy(1, 2; episode=2, estimator=:draw); burnin=0)
+  examples = realizations(MersenneTwister(7), result; n=4, strata=(true,false,:undefined))
+  curve = epidemic_trajectory(result; examples)
+  ext = Base.get_extension(Pathogen, :PathogenMakieExt)
+  paths = ext._example_curves(curve, nothing)
+  @test length(paths) == 3
+  @test first(paths).number == 2
+  @test first(paths).x == [0.,1.,2.,3.,4.,6.]
+  @test first(paths).y == [0,1,2,1,2,2]
+  fig = Figure(size=(820, 840))
+  prevalence = epidemicplot!(fig[1,1], result; examples)
+  @test occursin("4 examples", prevalence.subtitle[])
+  @test occursin("3 distinct curves", prevalence.subtitle[])
+  sparse = epidemicplot!(fig[2,1], result; times=[1.,3.,4.5])
+  @test any(p -> p isa Makie.Scatter, sparse.scene.plots)
+  peak = epidemicplot!(fig[3,1], result; quantity=:peak_time)
+  @test all(p -> p isa Makie.Text, peak.scene.plots)
+  @test !isempty(Makie.colorbuffer(fig))
+  @test_throws ArgumentError epidemicplot(result; thin=2)
+  @test_throws ArgumentError epidemicplot(result; examples=2)
+end
+
+@testset "Unassigned case dates remain dates" begin
+  population = Population(DataFrame(name=["A","B","C"]))
+  model = ILM(population, SI(0.5); initial=fill(:S,3), window=(0.,4.))
+  cases = UnorderedCaseDates([1,2], [1.,3.])
+  evidence = evidenceplot!(Figure()[1,1], InferenceProblem(model; constraints=cases))
+  @test all(occursin("date unassigned", label) for label in evidence.yticks[][2][1:2])
+  @test occursin("No", last(evidence.yticks[][2]))
+  @test last(evidence.scene.plots)[1][] == cases.dates
 end

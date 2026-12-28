@@ -53,12 +53,16 @@ include(joinpath(@__DIR__,"..","docs","examples","questions","answers.jl"))
   @test first(examples).links[end].child == EpisodeID(1,13)
   @test_throws ArgumentError realizations(rng,deepcopy(fit),result)
   @test_throws ArgumentError realizations(rng,fit,absent;given=:defined)
-  repeated = only(posterior_predictive(rng,fit,result;outbreak=:same))
+  repeated = only(posterior_predictive(rng,result;outbreak=:same))
   @test repeated.state.history.events == fit.markov_chains[repeated.key.chain].current.history.events
   @test length(repeated.observations.data) == 1
   fresh = only(posterior_predictive(rng,fit,result;outbreak=:new))
   @test fresh.state.history.initial == fit.model.initial
   @test fresh.state.parameters == fit.markov_chains[fresh.key.chain].current.parameters
+  fit.markov_chains[1].iterations += 1
+  @test_throws ArgumentError realizations(rng,result)
+  @test_throws ArgumentError posterior_predictive(rng,result)
+  @test_throws ArgumentError selected_histories(result)
 end
 
 @testset "Conditional averages and complete source assignments" begin
@@ -70,7 +74,12 @@ end
   @test summary(count).lower == 0. && summary(count).upper == 2.
   cohort = posterior(fit,ReproductionNumber();burnin=0)
   @test summary(cohort).estimate ≈ 0.25
-  @test cohort.distribution.kind === :mean_only && ismissing(summary(cohort).lower)
+  @test summary(cohort).lower == 0. && summary(cohort).upper == 0.5
+  average = posterior(fit,ReproductionNumber();burnin=0,distribution=false)
+  @test average.distribution.kind === :mean_only && ismissing(summary(average).lower)
+  @test summary(average).estimate == summary(cohort).estimate
+  @test posterior(fit,ReproductionNumber(from=2.);burnin=0).distribution.kind === :empty
+  @test posterior(fit,ReproductionNumber(cutoff=1.5);burnin=0).distribution.values == [0.]
   rng = MersenneTwister(512)
   for (question,probability) in ((InfectedBy(2,1),0.5),(TransmissionRoute((1,0),2,3),0.25))
     result = posterior(fit,question;burnin=0)
@@ -103,6 +112,9 @@ Random.rand(::FirstPossibleChoice) = 0.
   particles = ParticleFit(fit,plan,3,draws[[1,2,3,1]],weights,log.(weights),[1,2,1,3],DataFrame(),0.)
   result = posterior(particles,route)
   @test result.draws.ancestor == [1,2,1,3]
+  @test result.draws.conditional_weight ≈ [1/3,0.,2/3,0.]
+  @test result.draws.conditional_logweight[2] == -Inf
+  @test first(realizations(MersenneTwister(13),result;n=2,given=true)).basis === :saved_outcomes
   @test result.draws.particle == [1,2,3,4]
   @test summary(result).estimate ≈ 1/3
   @test summary(result).occurrence ≈ 0.6
@@ -117,6 +129,15 @@ Random.rand(::FirstPossibleChoice) = 0.
   @test occursin("log probability -800", repr(conditional))
   @test occursin("log joint probability -800", repr(conditional))
   @test conditional.distribution.probabilities == [0.,1.]
+  @test conditional.draws.conditional_weight == [0.,1.]
+  source = posterior(rare,InfectedBy(1,2;episode=2,estimator=:draw))
+  @test source_probabilities(source).log_occurrence == -800.
+  @test first(source_ranking(source).probability) == 1.
+  @test first(source_ranking(source).log_joint_probability) == -800.
+  @test last(source_ranking(source).log_joint_probability) == -Inf
+  rare.logweights[2] = -900.
+  @test_throws ArgumentError selected_histories(conditional)
+  rare.logweights[2] = -800.
   example = only(realizations(MersenneTwister(13),rare,conditional;n=1,given=true))
   @test example.key == (particle=2,ancestor=2)
   @test example.log_probability == -800.
@@ -150,4 +171,140 @@ end
   @test answer.mcse == only(posterior_estimates(fit,question;burnin=0).mcse)
   fit.markov_chains[1].saved_sweeps[2] += 1
   @test ismissing(summary(posterior(fit,question;burnin=0)).mcse)
+end
+
+@testset "The episode, estimator and sample agree across source summaries" begin
+  fit = QuestionExamples.competing_histories()
+  q = InfectedBy(1,2;episode=2,estimator=:draw)
+  result = posterior(fit,q;burnin=0)
+  edge = only(eachrow(filter(r -> r.recipient == 1 && r.source == 2,transmission_probabilities(result))))
+  @test edge.episode == 2
+  @test edge.occurrence ≈ 2/3
+  @test edge.probability ≈ 1/2
+  @test edge.joint_probability ≈ 1/3
+  @test source_probabilities(result).probabilities[(2,1)] ≈ 1/2
+  @test source_probabilities(result).joint_probabilities[(2,1)] ≈ 1/3
+  @test all(transmission_probabilities(result;episode=1).episode_override)
+  @test all(source_ranking(result).probability .≈ 0.5)
+  @test all(source_ranking(result).joint_probability .≈ 1/3)
+  @test all(source_ranking(result).complete)
+  @test only(source_ranking([result]).probability) ≈ 0.5
+  @test !only(source_ranking([result]).complete)
+  @test_throws ArgumentError source_ranking([result,result])
+  @test_throws ArgumentError source_ranking([result,posterior(fit,InfectedBy(1,0;episode=2);burnin=0)])
+  # The genealogy affects the first follow-up link to B. Check against
+  # the independent model interface using the other recorded links.
+  to_b = posterior(fit,InfectedBy(2,1;estimator=:conditional);burnin=0)
+  expected = mean(fit.markov_chains) do chain
+    d = chain.current
+    source_probabilities(fit.problem.model,d.history,d.parameters;sources=d.sources)[EpisodeID(2,21)][EpisodeID(1,11)]
+  end
+  @test summary(to_b).estimate ≈ expected
+  @test source_probabilities(to_b).probabilities[(1,1)] ≈ expected
+  # With both parents supported, power zero leaves their epidemic odds.
+  problem = Pathogen._with_target(fit.problem,GeneticTarget(0.))
+  auxiliary = typeof(fit)(problem,fit.markov_chains,nothing)
+  unweighted = posterior(auxiliary,to_b.question;burnin=0)
+  epidemic = mean(1/(1+c.current.parameters.outside) for c in fit.markov_chains)
+  @test summary(unweighted).estimate ≈ epidemic
+  @test source_probabilities(unweighted).probabilities[(1,1)] ≈ epidemic
+  @test only(filter(r -> r.source == 1,source_ranking(to_b)).probability) ≈ expected
+
+  # Make six of eight recorded links come from A. Conditional on the
+  # dates and hazards A's share is 2/(2+3), irrespective of those links.
+  rng = MersenneTwister(815)
+  pop = Population(DataFrame(name=["A","B"]))
+  rates = SourceRates(3., [0. 2.; 0. 0.])
+  model = TNILM(pop, SI(rates); initial=[:I,:S],window=(0.,2.))
+  event = Event(42,2,:S=>:I,1.)
+  history = History(model,[event])
+  study = MCMC(model;fixed_paths=Dict(1=>Event[],2=>[event]))
+  for i in 1:8
+    parent = i <= 6 ? EpisodeID(1,0) : nothing
+    start!(rng,study;history,sources=[Transmission(EpisodeID(2,42),parent)])
+  end
+  request = InfectedBy(2,1)
+  averaged = posterior(study,request;burnin=0)
+  @test summary(averaged).estimate ≈ 0.4
+  a = only(eachrow(filter(r -> r.recipient == 2 && r.source == 1,transmission_probabilities(averaged))))
+  @test a.probability ≈ 0.4
+  @test source_probabilities(averaged).probabilities[(1,0)] ≈ 0.4
+  @test source_ranking(averaged).probability ≈ [0.6,0.4]
+  @test all(source_ranking(averaged;estimator=:draw).estimator_override)
+  example = only(realizations(rng,averaged;n=1,given=true))
+  @test example.basis === :saved_outcomes
+  @test example.probability ≈ 0.75
+  plan = sampling_plan(study,request)
+  plan.estimators[1] = :draw
+  planned = typeof(study)(study.problem,study.markov_chains,plan)
+  @test only(posterior_estimates(planned;burnin=0).estimate) ≈ 0.75
+  recorded = posterior(planned,request;burnin=0)
+  @test recorded.estimator === :draw
+  @test source_probabilities(planned,2;burnin=0).probabilities[(1,0)] ≈ 0.75
+  @test source_ranking(recorded).probability ≈ [0.75,0.25]
+  @test summary(recorded).estimate ≈ 0.75
+  @test all(==(:draw),question_draws(planned,request;burnin=0).estimator)
+  @test all(==(:draw),summary(planned;burnin=0).estimator)
+  compare = InfectedBy(2,1;estimator=:conditional)
+  batch = posterior(planned,(request,compare);burnin=0)
+  @test [summary(r).estimate for r in batch] ≈ [0.75,0.4]
+  @test first(batch).draws.chain === last(batch).draws.chain
+  @test posterior(planned,InfectedBy(2,0);burnin=0).estimator === :conditional
+  duplicate = sampling_plan(study,request,request)
+  duplicate.estimators .= [:draw,:conditional]
+  repeated = typeof(study)(study.problem,study.markov_chains,duplicate)
+  @test_throws ArgumentError posterior(repeated,request;burnin=0)
+  @test [r.estimator for r in posterior(repeated,(request,request);burnin=0)] == [:draw,:conditional]
+  @test_throws ArgumentError posterior(study,InfectionDate(2;episode=2);burnin=0)
+  children = posterior(QuestionExamples.two_introductions(),ReproductionNumber();burnin=0)
+  @test children.distribution.values == [0.,0.5]
+  @test children.distribution.probabilities == [0.5,0.5]
+end
+
+@testset "Count offspring before mixing histories with different cohort sizes" begin
+  fit = QuestionExamples.two_introductions()
+  # Enumerate all four equally probable assignments. B can receive from
+  # A (entry) or outside. C can receive from B (a new episode) or outside.
+  assignments = [(b,c) for b in (:entry,:outside) for c in (:B,:outside)]
+  children = [(c == :B)/2 for (b,c) in assignments]
+  introductions = [(b == :outside)+(c == :outside) for (b,c) in assignments]
+  r, count = posterior(fit,(ReproductionNumber(),IntroductionCount());burnin=0)
+  for (result,values) in ((r,children),(count,introductions))
+    d = result.distribution
+    @test d.values == sort(unique(values))
+    @test d.probabilities == [mean(values .== v) for v in d.values]
+  end
+  rng = MersenneTwister(31)
+  for events in ([Event(2,:S=>:I,1.)],Event[])
+    start!(rng,fit;history=History(fit.model,events))
+  end
+  draws = [chain.current for chain in fit.markov_chains]
+  plan = sampling_plan(fit,ReproductionNumber())
+  weights = [0.4,0.2,0.4]
+  particles = ParticleFit(fit,plan,3,draws,weights,log.(weights),[1,2,3],DataFrame(),0.)
+  mixture = posterior(particles,ReproductionNumber())
+  @test summary(mixture).occurrence ≈ 0.6
+  @test summary(mixture).estimate ≈ 1/6
+  @test mixture.distribution.values == [0.,0.5]
+  @test mixture.distribution.probabilities ≈ [2/3,1/3]
+end
+
+@testset "Follow a second-episode question from a measured plan to one complete outbreak" begin
+  result = QuestionExamples.second_episode(; sweeps=16)
+  fit = result.fit
+  plan = fit.plan
+  @test plan.assessment.rounds > 0
+  table = only(eachrow(posterior_estimates(fit)))
+  rank = only(eachrow(filter(r -> r.source == 2,source_ranking(result))))
+  matrix = only(eachrow(filter(r -> r.recipient == 1 && r.source == 2,
+                               transmission_probabilities(result))))
+  @test only(plan.estimators) === result.estimator === table.estimator === rank.estimator === matrix.estimator
+  @test matrix.episode == rank.episode == 2
+  @test matrix.occurrence ≈ 1.
+  @test matrix.probability ≈ rank.probability ≈ table.estimate ≈ summary(result).estimate
+  @test result.draws.sweep == repeat(6:21,2)
+  example = only(realizations(MersenneTwister(902),result;n=1))
+  @test example.provenance === :retained
+  @test example.links == example.state.transmissions
+  @test example.answer == !isnothing(last(example.links).source)
 end

@@ -2,7 +2,7 @@ module Illustrations
 
 using Pathogen, StableRNGs, JSON
 using DataFrames, PhyloModels
-import Pathogen: DiseaseGraph, replay, LikelihoodWorkspace
+import Pathogen: DiseaseGraph, LikelihoodWorkspace
 
 include("examples/reproduction/change.jl")
 include("examples/notifications/counts.jl")
@@ -88,7 +88,7 @@ function snapshot(state, score)
   return (episodes=episodes, score=(epidemic=score.epidemic, observation=score.observation,
                            source=isfinite(score.source) ? score.source : nothing,
                            genetic=score.genetic, prior=score.prior,
-                           total=isfinite(sum(score)) ? sum(score) : nothing))
+                           total=hasproperty(score, :failed_check) ? nothing : sum(score)))
 end
 
 # Pick an illustrative outcome of each move, always from the same starting
@@ -103,9 +103,9 @@ function illustration(keep, fit, family, move, seed)
     updated === current && continue
     after = snapshot(updated.state, updated.score)
     keep(after.episodes) || continue
-    score = replay(fit, updated.state)
+    score = logtarget(fit, updated.state; components=true).components
     @assert score ≈ updated.score
-    @assert current.score ≈ replay(fit, current.state)
+    @assert current.score ≈ logtarget(fit, current.state; components=true).components
     @assert logtarget(fit, updated.state) ≈ sum(score)
     return (; before, after, family=string(family === ILM ? :ILM : family === TNILM ? :TNILM : :PhyloILM), attempt)
   end
@@ -165,7 +165,7 @@ function examples()
   d = only(tn.markov_chains).current
   earlier = retime(d.state.history, 4, 1.5)
   proposed = EpidemicState(earlier, d.state.transmissions, d.state.parameters)
-  score = replay(tn, proposed)
+  score = logtarget(tn, proposed; components=true).components
   @assert isfinite(score.epidemic) && score.source == -Inf
   moves["invalid"] = (before=moves["linked"].before,
                       after=snapshot(proposed,score),

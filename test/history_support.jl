@@ -43,7 +43,7 @@ end
     m = EpidemicModel(family, g, Population(DataFrame(id=1:2)), [:S, :S], (0, 1), rates)
     h = History(g, m.initial, m.window, [Event(3, 2, :acquire, 0.2)])
     over = History(g, m.initial, m.window, [h.events; Event(4, 1, :acquire, 0.5)])
-    fit = MCMC(m; hidden=[1], nmax=0)
+    fit = MCMC(m; fixed_paths=Dict(2=>h.events), nmax=0)
     @test_throws ArgumentError start!(rng, fit; history=over)
     @test isempty(fit.markov_chains)
     start!(rng, fit; history=h)
@@ -53,7 +53,7 @@ end
     @test length(chain) == 15
     @test all(d -> d.history.events == h.events, chain.draws)
     @test all(d -> d.score == replay(fit, d), chain.draws)
-    other = MCMC(m; hidden=[1])
+    other = MCMC(m; fixed_paths=Dict(2=>h.events))
     start!(rng, other; history=over)
     @test sum(replay(fit, first(other.markov_chains).current)) == -Inf
   end
@@ -71,7 +71,7 @@ end
   graph, pop = DiseaseGraph(SI), Population(DataFrame(id=[1]))
   m = EpidemicModel(TNILM, graph, pop, [:S], (0, 1),
                     (infection=SourceRates(2.0, zeros(1, 1)),);
-                    tnprior=TNPrior([0.0], zeros(1, 1)))
+                    tnprior=TransmissionNetworkPrior([0.0], zeros(1, 1)))
   sim = simulate!(MersenneTwister(11), Simulation(m))
   @test isempty(sim.history.events) && isempty(sim.sources)
   @test sum(replay(m, sim.history; sources=sim.sources)) == -2
@@ -88,7 +88,7 @@ end
   other = History(graph, m.initial, m.window, [Event(7, 2, :infection, 0.2),
                                                Event(91, 1, :infection, 0.1)])
   rng = MersenneTwister(82)
-  fit = MCMC(m; hidden=[1])
+  fit = MCMC(m; fixed_paths=Dict(2=>known.events))
   start!(rng, fit; history=known)
   start!(rng, fit; history=other)
   iterate!(fit, 15)
@@ -97,7 +97,7 @@ end
   @test_throws ArgumentError start!(rng, fit, 2; history=retime(known, 91, 0.3), distributed=true)
   @test length(fit.markov_chains) == 2
   @test all(c -> isapprox(c.current.score, replay(fit, c.current); rtol=0, atol=32eps()), fit.markov_chains)
-  fixed = MCMC(m; hidden=Int[])
+  fixed = MCMC(m; fixed_paths=blank)
   start!(rng, fixed; history=blank)
   @test_throws ArgumentError start!(rng, fixed; history=known)
   @test sum(replay(fixed, first(fit.markov_chains).current)) == -Inf
@@ -109,7 +109,7 @@ end
   # from this conditional instead of failed path proposals.
   joint = EpidemicModel(TNILM, graph, m.population, m.initial, m.window,
                         (infection=SourceRates(1.0, ones(2, 2)),))
-  fixed_links = MCMC(joint; hidden=Int[])
+  fixed_links = MCMC(joint; fixed_paths=other)
   start!(StableRNG(35), fixed_links; history=other)
   iterate!(StableRNG(36), fixed_links, 16)
   diag = move_diagnostics(fixed_links)

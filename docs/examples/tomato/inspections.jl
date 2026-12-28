@@ -1,6 +1,10 @@
 using Pathogen, CSV, DataFrames, Distances, Distributions, Random
 
-function inspections(rng=MersenneTwister(621); full=false, sweeps=100, chains=2)
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
+function inspections_problem(; full=false)
     plants = CSV.read(joinpath(@__DIR__, "plant_locations.csv"), DataFrame)
     records = CSV.read(joinpath(@__DIR__, "infection_observations.csv"), DataFrame; header=false)
     detected = records[:, 1]
@@ -18,9 +22,14 @@ function inspections(rng=MersenneTwister(621); full=false, sweeps=100, chains=2)
     end
     rates = SourceRates(0.0, LocalRate(contact_rate; states=false, period=false))
     model = ILM(people, SI(rates); initial, window=(42, 98))
-    problem = InferenceProblem(model; constraints=cases,
+    return InferenceProblem(model; constraints=cases,
         parameters=(scale=0.001, exponent=1.0), priors=(scale=Gamma(1, 0.5), exponent=Gamma(1, 1)))
+end
+
+function inspections(rng=MersenneTwister(621); full=false, sweeps=100, chains=2)
+    problem = inspections_problem(; full)
     questions = (ParameterValue(:scale), ParameterValue(:exponent))
-    fit = infer(rng, problem; questions, chains, sweeps, warmup=sweeps ÷ 4)
-    return (; fit, people, cases)
+    fit = StudyTools.analyse(problem, questions; full, sweeps, chains,
+        planning=MersenneTwister(620), production=rng)
+    return (; fit, people=problem.model.population, cases=problem.constraints.reports)
 end

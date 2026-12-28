@@ -4,7 +4,9 @@
 One saved outbreak chosen for illustration. `key` identifies a chain and
 sweep or a particle and ancestor. `weight` is its original posterior weight.
 `probability` is the mass of the requested selection stratum before
-balancing examples. Both also have log-scale versions. Use `links` for
+balancing examples. `basis` distinguishes all draws, presence of an
+answer, saved outcomes and links sampled conditional on the history.
+Both probabilities also have log-scale versions. Use `links` for
 every view of this outbreak. They can be retained, augmented or unavailable.
 For an ILM, augmentation leaves `state.transmissions` empty.
 """
@@ -17,6 +19,7 @@ struct OutbreakRealization{K,S,L,G}
   genealogy::G
   provenance::Symbol
   stratum::Symbol
+  basis::Symbol
   probability::Float64
   log_probability::Float64
   answer::Union{Missing,Float64}
@@ -174,17 +177,47 @@ function _example(rng,source,result,index,stratum,logmass)
   else
     _sampled_answer(fit,draw,q)
   end
+  basis = stratum === :all ? :all :
+          stratum in (:defined,:undefined) ? :defined_answer :
+          provenance === :augmented && q isa Union{InfectedBy,TransmissionRoute} ?
+          :conditional_links : :saved_outcomes
   return OutbreakRealization(_draw_key(source,row),row.weight,row.logweight,draw.state,
-                             links,forest,provenance,stratum,exp(logmass),logmass,answer)
+                             links,forest,provenance,stratum,basis,exp(logmass),logmass,answer)
 end
 
+function _same_selection(source::ParticleFit,selection,rows)
+  weights, logs = _particle_weights(source)
+  return rows.particle == eachindex(weights) && rows.ancestor == source.ancestors &&
+         rows.logweight == logs && rows.weight == weights
+end
+
+function _same_selection(source,selection,rows)
+  chains = _analysis_fit(source).markov_chains
+  selection.iterations == [mc.iterations for mc in chains] || return false
+  n = nrow(rows)
+  index = 0
+  for (c,mc) in enumerate(chains)
+    for j in (1+selection.burnin):selection.thin:length(mc.draws)
+      index += 1
+      index <= n && rows.chain[index] == c && rows.sweep[index] == mc.saved_sweeps[j] &&
+        rows.weight[index] == inv(n) && rows.logweight[index] == -log(n) || return false
+    end
+  end
+  return index == n
+end
+
+# Continuing a fit can change its sample without changing its identity.
+# A table can still describe the old answer. Views that fetch histories
+# from the fit must check their keys and weights before using them.
 function _check_result(source,result)
-  result.fit === source || throw(ArgumentError(
-    "Use the fit that produced this answer, or calculate posterior again for the new fit."))
+  result.fit === source && result.selection.analysis_id == _analysis_fit(source).problem.analysis_id ||
+    throw(ArgumentError("Use the fit that produced this answer."))
+  _same_selection(source,result.selection,result.draws) ||
+    throw(ArgumentError("The posterior sample has changed. Recalculate posterior before selecting histories."))
 end
 
 """
-    realizations(rng, fit, result; n=6, given=:all, strata=nothing)
+    realizations(rng, result; n=6, given=:all, strata=nothing)
 
 Choose `n` complete outbreaks with replacement, using the selected posterior
 weights. Set `given=:defined` to require the episode or cohort, or
@@ -222,7 +255,7 @@ function realizations(rng::AbstractRNG,source,result::PosteriorResult;
 end
 
 """
-    posterior_predictive(rng, fit, result; n=1, outbreak=:new, law=nothing)
+    posterior_predictive(rng, result; n=1, outbreak=:new, law=nothing)
 
 Generate fresh measurements using weighted posterior parameter draws. For
 `:new`, repeat the outbreak with the fitted entry states, window, risk model
@@ -259,3 +292,9 @@ function posterior_predictive(rng::AbstractRNG,source,result::PosteriorResult;
     return (; key=_draw_key(source,row), outbreak, state, observations)
   end
 end
+
+realizations(rng::AbstractRNG,result::PosteriorResult;kwargs...) =
+  realizations(rng,result.fit,result;kwargs...)
+
+posterior_predictive(rng::AbstractRNG,result::PosteriorResult;kwargs...) =
+  posterior_predictive(rng,result.fit,result;kwargs...)

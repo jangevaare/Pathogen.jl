@@ -82,9 +82,9 @@ function _check_transition(m::EpidemicModel{M}, move) where M
   return nothing
 end
 
-function _for_fit(fit::MCMC{DiseaseGraph},s::Schedule)
+function _for_fit(problem::InferenceProblem,s::Schedule)
   for move in s.moves
-    _check_transition(fit.model,move)
+    _check_transition(problem.model,move)
   end
   return s
 end
@@ -108,7 +108,7 @@ function _run_scheduled!(rng,fit,n,s::Schedule; progress::Bool=false,distributed
     throw(ArgumentError("Invalid regularization"))
   model, sweep = _model_only(fit), _ready_schedule(fit,s)
   return _advance_chains!(rng,fit,n,distributed,progress,_recorder) do stream, mc, show, channel, monitor
-    _run_block!(stream,mc,model,sweep,GeneticTarget(),n,save_every;
+    _run_block!(stream,mc,model,sweep,model.target,n,save_every;
                 adapt_cov=something(adapt_cov,mc.adaptation_interval),
                 adapt_until=something(adapt_until,mc.adaptation_until),
                 regularization=something(regularization,mc.adaptation_regularization),

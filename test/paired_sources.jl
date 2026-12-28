@@ -80,7 +80,7 @@ end
   model = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:4)),[:I,:I,:S,:S],(0.,3.),
                         (infection=SourceRates(0.,pair),);genetics=GeneticData(JC69(0.1),seq))
   h = History(model.graph,model.initial,model.window,[Event(9,3,:infection,1.),Event(5,4,:infection,2.)])
-  fit = MCMC(model;hidden=Int[])
+  fit = MCMC(model;fixed_paths=h)
   move = ResampleSources((3,4);proposals=1)
   # Original assignment (2,2) is valid. Propose (1,1) and (1,2).
   tape = ParticleTape([0.75,0.75, 0.75,0.1,0.1, 0.75,0.1,0.9])

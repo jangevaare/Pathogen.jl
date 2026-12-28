@@ -117,3 +117,131 @@ end
     @test tree.episodes[1] == EpisodeID(1, 1)
   end
 end
+
+@testset "A prohibition alone is evidence at binding and initialization" begin
+  model = ILM(Population(DataFrame(id=[1])), SI(50.); initial=[:S], window=(0,1))
+  problem = InferenceProblem(model; constraints=[EventOccurrence(1,:S=>:I,false)])
+  @test !isempty(problem.constraints)
+  infected = EpidemicState(History(model,[Event(1,:S=>:I,0.5)]))
+  for rules in (problem.constraints, collect(problem.constraints))
+    rebound = InferenceProblem(model; constraints=rules)
+    @test logtarget(rebound,infected) == -Inf
+  end
+  fit = MCMC(problem)
+  start!(MersenneTwister(1),fit;attempts=2)
+  @test isempty(only(fit.markov_chains).current.history.events)
+end
+
+@testset "Exposure precedes simultaneous onset in either declaration order" begin
+  pop = Population(DataFrame(id=[1]))
+  reversed = DiseaseProcess(:S,:E,:I; infectious=[:I])
+  reversed[:E,:I] = 0.4
+  reversed[:S,:E] = Acquisition(0.3)
+  for disease in (SEI(0.3,0.4), reversed)
+    m = ILM(pop,disease;initial=[:S],window=(0.,3.),conditioning=:first_event)
+    p = InferenceProblem(m;constraints=CaseReports([2.]; latency=(0,0)))
+    proposal = Pathogen._case_proposal(MersenneTwister(1), p)
+    @test proposal !== nothing
+    proposal === nothing && continue
+    h = proposal.history
+    @test first(h) == only(acquisitions(h))
+    @test proposal.logdensity == 0.0
+    @test isfinite(logtarget(p,EpidemicState(h)))
+    rules = [EventWindow(1,:E=>:I,1.,3.), DurationConstraint(1,:S=>:E,:E=>:I,0.)]
+    roster = InferenceProblem(m; event_roster=h, constraints=rules)
+    sample = Pathogen._fixed_membership_dates(MersenneTwister(5),roster,h)
+    @test sample.logdensity ≈ -log(2.)
+    @test first(sample.history).time == last(sample.history.events).time
+    @test isfinite(logtarget(roster,EpidemicState(sample.history)))
+  end
+end
+
+@testset "Only the evidence can fix a person's history" begin
+  m = ILM(Population(DataFrame(id=1:2)), SIS(0.5,0.5); initial=[:S,:S],window=(0,2))
+  history = History(m,[Event(2,:S=>:I,0.4)])
+  moved = EpidemicState(retime(history,1,0.8))
+  @test_throws MethodError InferenceProblem(m;hidden=[1])
+  p = InferenceProblem(m;fixed_paths=Dict(2=>history.events))
+  fit = MCMC(p)
+  @test logtarget(p,moved) == logtarget(fit,moved) == -Inf
+  start!(MersenneTwister(1),fit;history)
+  @test logtarget(p,moved) == logtarget(fit,moved) == -Inf
+  @test_throws ArgumentError start!(MersenneTwister(2),fit; history=moved.history)
+end
+
+@testset "Two acquisition dates are known, their assignment is not" begin
+  pop = Population(DataFrame(name=["A","B","C"]))
+  contacts = [0. 99. 0.; 99. 0. 0.; 1. 1. 0.]
+  disease = SI(SourceRates(0.,contacts))
+  model(family) = family(pop,disease; initial=[:S,:S,:I],window=(0.,3.))
+  dates = Pathogen.UnorderedCaseDates([2,1],[2.,1.])
+  fixed_paths = Dict(3=>Event[])
+  p = InferenceProblem(model(ILM); constraints=dates,fixed_paths)
+  q = InferenceProblem(model(TNILM); constraints=collect(p.constraints),fixed_paths)
+  dates.dates[1] = 0.5
+  @test q.constraints.unordered.dates == p.constraints.unordered.dates == [1.,2.]
+  @test_throws ArgumentError Pathogen.UnorderedCaseDates([1,2],[1.,1.])
+  @test_throws ArgumentError InferenceProblem(model(ILM);
+    constraints=Pathogen.UnorderedCaseDates([1,3],[1.,2.]))
+  @test_throws ArgumentError InferenceProblem(model(ILM);
+    constraints=Pathogen.UnorderedCaseDates([1,2],[0.,2.]))
+  @test_throws ArgumentError InferenceProblem(model(ILM);
+    constraints=p.constraints,fixed_paths=Dict(1=>Event[]))
+  rng = MersenneTwister(612)
+  joint, marginal = Float64[], Float64[]
+  for (i,j) in ((1,2),(2,1))
+    h = History(p.model,[Event(i,:S=>:I,1.),Event(j,:S=>:I,2.)])
+    @test logtarget(p,EpidemicState(retime(h,1,1.5))) == -Inf
+    @test logtarget(p,EpidemicState(History(p.model,[first(h)]))) == -Inf
+    a, b, c = EpisodeID(i,1), EpisodeID(j,2), EpisodeID(3,0)
+    for parent in (a,c)
+      links = [Transmission(a,c),Transmission(b,parent)]
+      push!(joint,logtarget(q,EpidemicState(h;transmissions=links)))
+      conditional = source_probabilities(p.model,h)
+      push!(marginal,logtarget(p,EpidemicState(h)) + log(conditional[b][parent]))
+    end
+    for problem in (p,q)
+      fit = MCMC(problem)
+      start!(rng,fit;history=h)
+      iterate!(rng,fit,32)
+      draws = only(fit.markov_chains).draws
+      @test any(d -> first(d.history).individual == j,draws)
+      @test all(d -> [e.time for e in d.history] == [1.,2.],draws)
+      @test all(d -> logtarget(problem,d) ≈ sum(d.components),draws)
+    end
+  end
+  for scores in (joint,marginal)
+    mass = exp.(scores .- maximum(scores))
+    @test mass ./ sum(mass) ≈ [0.495,0.005,0.495,0.005]
+  end
+  proposals = [Pathogen._case_proposal(rng,p) for _ in 1:24]
+  @test all(a -> a.logdensity ≈ -log(2),proposals)
+  @test Set(first(a.history).individual for a in proposals) == Set([1,2])
+  fit = MCMC(q)
+  start!(rng,fit,2)
+  @test all(c -> isfinite(logtarget(q,c.current)),fit.markov_chains)
+end
+
+@testset "A roster gives the events, while the reports can put both on one day" begin
+  people = Population(DataFrame(id=1:2))
+  disease = SI(SourceRates(1.,[0. 2.; 0. 0.]))
+  model = ILM(people,disease; initial=[:S,:S],window=(0.,3.),conditioning=:first_event)
+  # The dates in the roster are placeholders. The two exact reports
+  # put person 1 first in roster order, so they can infect person 2.
+  roster = History(model,[Event(2,:S=>:I,1.),Event(1,:S=>:I,2.)])
+  problem = InferenceProblem(model;event_roster=roster,
+    constraints=[EventWindow(i,:S=>:I,1.) for i in 1:2])
+  rng = MersenneTwister(853)
+  proposal = Pathogen._fixed_membership_dates(rng,problem,roster)
+  @test proposal !== nothing
+  if proposal !== nothing
+    @test proposal.logdensity == 0.
+    h = proposal.history
+    @test [(e.individual,e.time) for e in h] == [(1,1.),(2,1.)]
+    @test isempty(Pathogen._date_groups(problem,h))
+    @test source_probabilities(model,h)[EpisodeID(2,1)][EpisodeID(1,2)] ≈ 2/3
+    @test logtarget(problem,EpidemicState(h)) ≈ log(3/2)
+    fit = start!(rng,MCMC(problem);attempts=1)
+    @test only(fit.markov_chains).current.history.events == h.events
+  end
+end

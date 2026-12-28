@@ -5,6 +5,7 @@ import Pathogen
 include("common.jl")
 include("questions.jl")
 include("histories.jl")
+include("states.jl")
 include("networks.jl")
 include("diagnostics.jl")
 include("explorer.jl")

@@ -3,7 +3,11 @@
 using CSV, DataFrames, Distances, Pathogen, Random
 using Distributions
 
-function hagelloch_ilm(rng=MersenneTwister(4321); family=ILM, full=false, sweeps=100, chains=2)
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
+function hagelloch_problem(; family=TNILM, full=false)
     data = joinpath(@__DIR__, "data")
     risks = CSV.read(joinpath(data, "measles_hagelloch_1861_risk_factors.csv"), DataFrame)
     records = CSV.read(joinpath(data, "measles_hagelloch_1861_observations.csv"), DataFrame)
@@ -39,10 +43,16 @@ function hagelloch_ilm(rng=MersenneTwister(4321); family=ILM, full=false, sweeps
               classroom=Uniform(), household=Uniform(), progression=Uniform(), recovery=Uniform())
     parameters = (outside=0.002, scale=0.2, exponent=1.8, classroom=0.01, household=0.1,
                   progression=0.1, recovery=0.12)
-    problem = InferenceProblem(model; constraints=cases, priors, parameters)
-    questions = (ParameterValue(:household), ParameterValue(:classroom), IntroductionCount())
-    fit = infer(rng, problem; questions, chains, warmup=sweeps ÷ 4, sweeps)
-    return (; fit, cases, people=pop)
+    return InferenceProblem(model; constraints=cases, priors, parameters)
+end
+
+function hagelloch_ilm(rng=MersenneTwister(4321); family=ILM, full=false, sweeps=100, chains=2)
+    problem = hagelloch_problem(; family, full)
+    questions = (ParameterValue(:household), ParameterValue(:classroom),
+                 ParameterValue(:scale), ParameterValue(:exponent), IntroductionCount())
+    fit = StudyTools.analyse(problem, questions; full, sweeps, chains,
+        planning=MersenneTwister(4320), production=rng)
+    return (; fit, cases=problem.constraints.reports, people=problem.model.population)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__

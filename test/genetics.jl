@@ -92,7 +92,7 @@
   # A fixed recurrent path still admits moves on the sequence clock
   # and on the parent of every acquisition, including initial sources.
   rng = MersenneTwister(361)
-  fit = MCMC(m; hidden=Int[], parameters=p, priors=(λ=Uniform(0.1, 0.5),))
+  fit = MCMC(m; fixed_paths=h, parameters=p, priors=(λ=Uniform(0.1, 0.5),))
   start!(rng, fit; history=h)
   iterate!(rng, fit, 12; moves=(ResampleSources(), UpdateParameters()))
   draws = first(fit.markov_chains).draws

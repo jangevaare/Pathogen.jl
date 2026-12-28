@@ -77,7 +77,7 @@ end
 
   law = VisitSchedule([(1, 1)]; sensitivity=(i, t, p) -> p.s, specificity=0.9)
   prior = Beta(9, 2)
-  measured = MCMC(m, law, [true]; hidden=Int[], parameters=(s=0.6,), priors=(s=prior,))
+  measured = MCMC(m, law, [true]; fixed_paths=h, parameters=(s=0.6,), priors=(s=prior,))
   start!(rng, measured; history=h)
   # Saved scores contain a positive prior log density, including after a callback
   # that evaluates an unsupported point last.
@@ -101,8 +101,8 @@ end
   @test all(d -> d.score == replay(measured, d), chain.draws)
   @test any(d -> d.score.prior > 0, chain.draws)
   @test MCMC(m; priors=(s=prior,)).problem.parameters.s ≈ quantile(prior,0.5)
-  @test_throws ArgumentError MCMC(m; hidden=[1, 1])
-  @test_throws ArgumentError MCMC(m; hidden=[2])
+  @test_throws ArgumentError MCMC(m; fixed_paths=Dict(1=>[Event(2,:infection,0.1)]))
+  @test_throws ArgumentError MCMC(m; fixed_paths=Dict(2=>Event[]))
   @test_throws ArgumentError start!(measured; parameters=(other=1,), history=h)
 end
 
@@ -172,7 +172,7 @@ end
   @test Pathogen._exchange(Pathogen._exchange(h, 1, 2), 1, 2).events == h.events
   @test Pathogen._exchange(h, 1, 3) === nothing
   model = EpidemicModel(TNILM, graph, pop, initial, h.window, rates)
-  fit = MCMC(model; hidden=[1, 2])
+  fit = MCMC(model; fixed_paths=Dict(3=>Event[]), constraints=Pathogen.UnorderedCaseDates([1,2],[1.,2.]))
   start!(MersenneTwister(21), fit; history=h)
   iterate!(fit, 32; moves=(SwapPaths(),))
   mc = first(fit.markov_chains)

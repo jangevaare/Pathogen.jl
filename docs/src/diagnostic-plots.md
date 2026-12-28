@@ -10,7 +10,7 @@ This deliberately short run illustrates how to read the figures. Eight
 sweeps per chain cannot establish that an analysis has converged.
 
 ```@example diagnostic_plots
-using Pathogen, DataFrames, Random, CairoMakie
+using Pathogen, DataFrames, Distributions, Random, CairoMakie
 CairoMakie.activate!(type="svg")
 
 people = Population(DataFrame(name=["A", "B"]))
@@ -25,10 +25,31 @@ paths = Dict(1 => Event[], 2 => [Event(2, :S => :I, 0.75)])
 problem = InferenceProblem(records; fixed_paths=paths)
 question = InfectedBy(2, 1)
 plan = recommend(MersenneTwister(15), problem, question; chains=2,
-                 pilot=(refine=0, warmup=0, sweeps=4, batches=2))
+                 pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+display(plan)
+pilotplot(plan)
+```
+
+The pilot only compares schedules that complete the same rounds. A star
+marks the choice within a measured comparison. If only one schedule was
+assessed, any choice is between estimators for that schedule. Check the
+status before interpreting the plot. The vertical axis shows the largest
+scaled Monte Carlo error among the questions. A zero error is possible
+because these dates and rates determine the entire source probability.
+
+```@example diagnostic_plots
+plan.assessment.sampler.comparisons
+```
+
+These times depend on the machine and its workload. Exclusions appear in
+`plan.assessment.sampler.skipped`. If the pilot cannot compare strategies
+fairly, examine its reasons for retaining the original schedule.
+
+```@example diagnostic_plots
 fit = infer(MersenneTwister(88), problem, plan; warmup=2, sweeps=8, save_every=2)
 answer = posterior(fit, question)
-summary(answer).estimate
+@assert only(posterior_estimates(fit).estimate) ≈ summary(answer).estimate
+summary(answer)
 ```
 
 ## Compare a probability with an assigned source
@@ -39,19 +60,23 @@ infected B and 0 means an outside source did. The first saved draw after
 warmup is at sweep 4, and the next is at sweep 6.
 
 ```@example diagnostic_plots
+averaged = posterior(fit, InfectedBy(2, 1; estimator=:conditional))
 assignments = posterior(fit, InfectedBy(2, 1; estimator=:draw))
 figure = Figure(size=(760, 550))
-traceplot!(figure[1, 1], answer; axis=(title="Probability that A infected B",))
+traceplot!(figure[1, 1], averaged; axis=(title="Probability that A infected B",))
 traceplot!(figure[2, 1], assignments; axis=(title="Did A infect B in this draw?",))
 figure
 ```
 
-Read the numbers in `answer.draws` and `assignments.draws`. If a recipient
-has no such episode in a draw, its source is undefined. The line breaks
+These two explicit estimator choices let us inspect the same draws both
+ways. Read the numbers in `averaged.draws` and `assignments.draws`.
+The original `answer` keeps the estimator chosen by the measured plan.
+If a recipient has no such episode in a draw, its source is undefined. The line breaks
 at that sweep. Use `traceplot(answer; occurrence=true)` to see when the
 question was defined. Use `traceplot(fit, ParameterValue(:rate))` for an
-estimated parameter named `rate`. Particles have weights and ancestry
-instead of a sweep order. Use `precisionplot(answer)` for particle results.
+estimated parameter named `rate`. [Makie](https://docs.makie.org/stable/reference/plots/lines)
+leaves a gap for a missing date. Connecting neighbouring observed dates
+across a gap could suggest that the episode persisted.
 
 ## Check which part of the model changed
 
@@ -81,24 +106,64 @@ draw. Check `tempering_diagnostics(run)` for exchange counts and completed
 round trips. A high acceptance fraction for one pair says little about
 movement across the entire ladder.
 
-## Check what the pilot could learn
+## Recognize a poorly mixing production run
 
-A star marks a selected candidate. Each point uses the same number of
-completed comparison sweeps. The vertical coordinate is the largest
-scaled Monte Carlo error among the requested questions. Here a zero
-error is possible because the entire conditional probability is known
-for these fixed histories and rates. A sampled indicator that happens
-to stay constant during a short pilot gives inconclusive evidence.
+Consider a simpler SI model with the same entry states and B's date.
+There are no recoveries or test records in this example. Allow A's
+transmission rate to vary. We deliberately use a very broad prior with
+a mean of 100 per day and a short run. Rates that large make it unlikely
+that B remained susceptible until day 0.75. Can these chains agree on
+which rates fit the date?
 
 ```@example diagnostic_plots
-pilotplot(plan)
+rates = SourceRates(0.5, RateFormula(:contact) * [0.0 1.0; 0.0 0.0])
+uncertain = TNILM(people, SI(rates); initial=[:I,:S], window=(0.,1.))
+study = InferenceProblem(uncertain; fixed_paths=paths, parameters=(contact=1.,),
+                         priors=(contact=Exponential(100.),))
+rate = ParameterValue(:contact; units="per day")
+trial = recommend(MersenneTwister(91), study, rate; chains=3,
+                  pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+display(trial)
+short = infer(MersenneTwister(92), study, trial; warmup=5, sweeps=64)
+estimate = posterior(short, rate)
+figure = Figure(size=(760, 440))
+panel = precisionplot!(figure[1, 1], estimate; legend=false)
+Legend(figure[2, 1], panel.axis; orientation=:horizontal, framevisible=false)
+figure
 ```
 
-Inspect `plan.assessment.sampler.comparisons` for the question, estimator,
-elapsed time and estimated error behind each point. Times depend on the
-machine and its workload. The pilot records excluded strategies with
-their reasons. If it runs out of time before a fair comparison, the
-figure gives the retained schedule without ranking the candidates.
+Compare the ranges visited by each chain. A chain can change its rate
+every sweep and still explore only a narrow region. Compare each
+chain's lowest and highest rates with the number of distinct values.
+
+```@example diagnostic_plots
+combine(groupby(estimate.draws, :chain), :value => minimum, :value => maximum,
+        :value => (x -> length(unique(x))) => :distinct)
+```
+
+`summary(estimate).lower` and `.upper` describe the spread of the sampled
+rates. The Monte Carlo standard error (MCSE) concerns the estimated mean.
+Pathogen estimates simulation error from batches of consecutive draws
+and checks disagreement across chains. Batches must be long enough to
+capture dependence. See [Flegal and Jones](https://arxiv.org/abs/0811.1729).
+The split R-hat here compares means on the original scale. Chains with
+different spreads or heavy tails can fool this check, as discussed by
+[Vehtari and colleagues](https://arxiv.org/abs/1903.08008). Revisit the
+prior, allow more warmup and compare longer independent runs before
+reporting a rate.
+
+## Which particles support this estimate?
+
+See the [dated specimens notebook](../examples/phylo/phylo.ipynb) for a
+weighted analysis. Particle order has no sweep interpretation. For a particle fit,
+`precisionplot(answer)` shows the `conditional_weight` column in
+`answer.draws`. For example, suppose three particles have weights
+0.2, 0.4 and 0.4. Only the first and third contain the episode. They
+contribute one third and two thirds of the conditional result. If both
+descend from ancestor 1, only **one lineage** informs this estimate.
+Read `particle` and `ancestor` together. A large number of particles can
+still represent very few independent lineages. Repeat the analysis
+independently to assess simulation error.
 
 ## Repeat the tests
 
@@ -109,7 +174,7 @@ test errors and sensitivity 0.8, the probability of exactly one positive
 is `2 × 0.8 × 0.2 = 0.32`. The dashed line marks the observed count.
 
 ```@example diagnostic_plots
-replicates = posterior_predictive(MersenneTwister(5), fit, answer;
+replicates = posterior_predictive(MersenneTwister(5), answer;
                                   n=500, outbreak=:same)
 predictiveplot(records, replicates)
 ```

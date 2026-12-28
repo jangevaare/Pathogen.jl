@@ -31,7 +31,7 @@ _rate_declarations(x::SourceRates) =
   (_rate_declarations(x.external)..., _rate_declarations(x.pair)...)
 
 function _planning_conditional_status(problem)
-  bounded = Set(w.individual for w in problem.constraints)
+  bounded = Set(w.individual for w in problem.constraints.windows)
   union!(bounded, (rule.individual for rule in _forbidden(problem.constraints)))
   eligible = filter(i -> !(i in bounded),problem.hidden)
   isempty(eligible) && return 0
@@ -50,9 +50,9 @@ eligibility includes the prior and numerical scale screens. Grid eligibility
 accounts for fixed boundaries. Actual path events and auxiliary points take
 additional space.
 """
-function model_capabilities(fit::MCMC{DiseaseGraph,M};max_grid::Integer=100000) where M
+function model_capabilities(p::InferenceProblem{<:EpidemicModel{M}};max_grid::Integer=100000) where M
   max_grid > 0 || throw(ArgumentError("Use a positive max_grid"))
-  p, m = fit.problem, fit.problem.model
+  m = p.model
   g = m.graph
   has_paths = !isempty(p.hidden)
   fixed = m.conditioning === :fixed && !_has_case_roster(p)
@@ -87,8 +87,8 @@ function model_capabilities(fit::MCMC{DiseaseGraph,M};max_grid::Integer=100000) 
           fixed_boundaries_exceed_grid=full_grid, pinned_hidden_dates=_hidden_pins(p))
 end
 
-model_capabilities(problem::InferenceProblem; kwargs...) = model_capabilities(MCMC(problem); kwargs...)
-outbreak_profile(problem::InferenceProblem; kwargs...) = outbreak_profile(MCMC(problem); kwargs...)
+model_capabilities(fit::MCMC; kwargs...) = model_capabilities(fit.problem; kwargs...)
+outbreak_profile(fit::MCMC; kwargs...) = outbreak_profile(fit.problem; kwargs...)
 
 _planning_span(xs) = isempty(xs) ? missing : extrema(xs)
 _planning_interval(xs) = isempty(xs) ? missing :
@@ -132,8 +132,8 @@ function _source_capacity(r::SourceRates, n, infectious)
   return max_local + 1
 end
 
-function _profile_inputs(fit::MCMC{DiseaseGraph}, household)
-  p, m = fit.problem, fit.problem.model
+function _profile_inputs(p::InferenceProblem, household)
+  m = p.model
   n = length(m.initial)
   visits = NamedTuple[]
   reports = NamedTuple[]
@@ -172,12 +172,12 @@ function _profile_inputs(fit::MCMC{DiseaseGraph}, household)
             maximum(r -> _source_capacity(r,n,!isempty(m.graph.infectious)),acquisitions)
   observed = (roster=n, entry_episode_people=count(s -> s in m.graph.episode_states,m.initial),
               entry_infectious=count(s -> s in m.graph.infectious,m.initial),
-              fixed_followup_case_count=_has_case_roster(p) ? count(w -> _is_acquisition(m.graph, w.transition), p.constraints) : missing,
+              fixed_followup_case_count=_has_case_roster(p) ? count(w -> _is_acquisition(m.graph, w.transition), p.constraints.windows) : missing,
               reported_people=length(report_people),
               report_date_span=_planning_span(report_times), visits=visits, reports=reports,
               unclassified_observation_channels=unclassified, sequences=sequences)
   declared = (window=m.window, change_points=length(m.changes),
-              hard_event_windows=length(p.constraints),
+              hard_event_windows=length(p.constraints.windows),
               forbidden_occurrences=length(_forbidden(p.constraints)),
               duration_constraints=length(_durations(p.constraints)),
               history_event_limit=p.nmax == typemax(Int) ? nothing : p.nmax,
@@ -233,20 +233,20 @@ function _pilot_link_profile(links, dates, households)
           known=known, within=within)
 end
 
-function _planning_pilot(fit, pilot_draws, household, covariate_contrasts)
+function _planning_pilot(problem, pilot_draws, household, covariate_contrasts)
   cases, episodes, peaks, introductions = Int[], Int[], Int[], Int[]
   internal_links, generation_links, known_household_links = Int[], Int[], Int[]
   durations, origins, intervals = Float64[], Float64[], Float64[]
   household_fractions = Float64[]
   labels = keys(covariate_contrasts)
   contrast_values = NamedTuple{labels}(map(_ -> Float64[],labels))
-  pop = fit.model.population
+  pop = problem.model.population
   households = household === nothing ? nothing : pop.risks[!,household]
   for draw in pilot_draws
     h = draw.history
-    m = _draw_model(fit, h)
+    m = problem.model
     _check_history(m,h)
-    p = _fit_parameters(fit.problem,draw)
+    p = _fit_parameters(problem,draw)
     for (name,contrast) in pairs(covariate_contrasts)
       value = contrast(p)
       ismissing(value) && continue
@@ -330,22 +330,25 @@ rate is `base + extra_home * same_household`, use
 `base`. The ratio compares otherwise identical pairs under that model.
 Each contrast is calculated within a draw, so parameters can vary jointly.
 """
-function outbreak_profile(fit::MCMC; pilot_draws=(), household::Union{Nothing,Symbol}=nothing,
+function outbreak_profile(problem::InferenceProblem; pilot_draws=(), household::Union{Nothing,Symbol}=nothing,
                           covariate_contrasts::NamedTuple=NamedTuple())
-  observed, declared = _profile_inputs(fit,household)
+  observed, declared = _profile_inputs(problem,household)
   return (observed=observed, declared=declared,
-          pilot=_planning_pilot(fit,pilot_draws,household,covariate_contrasts))
+          pilot=_planning_pilot(problem,pilot_draws,household,covariate_contrasts))
 end
 
-function _planning_recommendation(fit::MCMC, capabilities, profile, questions;
+_planning_recommendation(fit::MCMC,args...;kwargs...) =
+  _planning_recommendation(fit.problem,args...;kwargs...)
+
+function _planning_recommendation(problem::InferenceProblem, capabilities, profile, questions;
                                   path_attempts=nothing,event_batches=nothing,source_proposals=nothing)
   notes = String[]
   n = capabilities.hidden_people
   attempts, batches, proposals = nothing, nothing, nothing
-  if capabilities.conditioning === :fixed && n > 0 && !_has_case_roster(fit.problem)
+  if capabilities.conditioning === :fixed && n > 0 && !_has_case_roster(problem)
     # Half as many uniformly selected attempts as hidden people reaches
     # about 39% for large rosters. Each attempt may revisit the whole roster.
-    attempts = path_attempts === nothing ? min(16,cld(n,2)) : _path_attempts(fit.problem,path_attempts)
+    attempts = path_attempts === nothing ? min(16,cld(n,2)) : _path_attempts(problem,path_attempts)
     percent = n == 1 ? 100 : round(Int,100*(-expm1(attempts*log1p(-1/n))))
     count = attempts == 1 ? "one whole-path attempt" : "$attempts whole-path attempts"
     people = n == 1 ? "one hidden person" : "$n hidden people"
@@ -353,7 +356,7 @@ function _planning_recommendation(fit::MCMC, capabilities, profile, questions;
                 "Uniform selection reaches about $percent% per sweep before checking feasibility or acceptance.")
     n > 32 && path_attempts === nothing && push!(notes,"The default caps path work at 16 attempts per sweep. Increase it for more coverage per sweep.")
   end
-  if capabilities.sequences && fit isa MCMC{DiseaseGraph}
+  if capabilities.sequences
     bound = profile.declared.source_origins_upper_bound
     pilot = profile.pilot
     typical = ismissing(pilot) ? missing : pilot.mean_origins_per_acquisition

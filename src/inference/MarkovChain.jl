@@ -5,8 +5,11 @@ mutable struct _MoveStats
   changed::Int
   infeasible::Int
   nanoseconds::UInt64
+  # Only accumulate IDs for a fixed event roster. In a recurrent study
+  # the same person may have different events in the next draw.
+  attempted_dates::Union{Nothing,Set{Int}}
 end
-_MoveStats(kind) = _MoveStats(kind, 0, 0, 0, 0, 0)
+_MoveStats(kind) = _MoveStats(kind, 0, 0, 0, 0, 0, nothing)
 
 function _count_move!(stats, outcome, changed, start)
   stats.attempts += 1
@@ -46,7 +49,7 @@ A resumable chain. `current` is the most recent completed state.
 `draws` and `saved_sweeps` include initialization at sweep zero, then
 the selected completed sweeps. `length(chain)` counts all completed sweeps.
 """
-mutable struct MarkovChain{S,M<:AbstractILM,D,A}
+mutable struct MarkovChain{M<:AbstractILM,D,A}
   current::D
   draws::Vector{D}
   saved_sweeps::Vector{Int}
@@ -60,10 +63,10 @@ mutable struct MarkovChain{S,M<:AbstractILM,D,A}
   adaptation_regularization::Float64
 end
 
-function _chain(::Type{S}, ::Type{M}, state::D, rng, tuning::A;
-                save_initial=true, analysis_id=zero(UInt128)) where {S,M,D,A}
+function _chain(::Type{M}, state::D, rng, tuning::A;
+                save_initial=true, analysis_id=zero(UInt128)) where {M,D,A}
   draws = save_initial ? D[_snapshot(state)] : D[]
-  return MarkovChain{S,M,D,A}(state, draws, save_initial ? [0] : Int[], 0, rng, tuning,
+  return MarkovChain{M,D,A}(state, draws, save_initial ? [0] : Int[], 0, rng, tuning,
                                Dict{String,_MoveStats}(), analysis_id, 0, 100, 1.e-6)
 end
 
@@ -103,8 +106,8 @@ function _append_chunk!(mc, chunk)
 end
 
 Base.length(mc::MarkovChain) = mc.iterations
-function Base.show(io::IO, mc::MarkovChain{S,M}) where {S,M}
-  print(io, "$S $M Markov chain (iterations = $(length(mc)))")
+function Base.show(io::IO, mc::MarkovChain{M}) where M
+  print(io, "$M Markov chain (iterations = $(length(mc)))")
 end
 
 # Expose the familiar columns without building a second set of draws.

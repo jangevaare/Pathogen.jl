@@ -42,16 +42,23 @@ end
   panel = posteriorplot!(figures[1,1],count)
   @test panel.series.values == [0.,1.,2.]
   @test panel.series.probabilities ≈ [0.25,0.50,0.25]
-  absent = posterior(fit,InfectionDate(2;episode=2);burnin=0)
+  @test_throws ArgumentError posterior(fit,InfectionDate(2;episode=2);burnin=0)
+  absent = posterior(QuestionExamples.competing_histories(),InfectionDate(1;episode=3);burnin=0)
   empty = posteriorplot!(figures[1,2],absent)
   @test empty.series.kind === :empty && isempty(empty.series.values)
   average = posterior(fit,ReproductionNumber();burnin=0)
-  mean_panel = posteriorplot!(figures[2,1],average)
+  @test average.distribution.values == [0.0,0.5]
+  @test average.distribution.probabilities ≈ [0.5,0.5]
+  @test summary(average).estimate ≈ 0.25
+  @test posteriorplot!(Figure()[1,1],average).layers.marks isa Makie.BarPlot
+  mean_only = posterior(fit,ReproductionNumber();burnin=0,distribution=false)
+  mean_panel = posteriorplot!(figures[2,1],mean_only)
   @test mean_panel.series.kind === :mean_only && isempty(mean_panel.series.values)
   custom = CustomQuestion("How many state changes occurred during follow-up?",
                           draw -> length(draw.state.history);outcome=:count,units="changes")
   axis = Axis(figures[2,2])
-  custom_panel = posteriorplot!(axis,posterior(fit,custom;burnin=0);wrap=30)
+  custom_result = posterior(QuestionExamples.competing_histories(),custom;burnin=0)
+  custom_panel = posteriorplot!(axis,custom_result;wrap=30)
   @test custom_panel.axis === axis
   @test axis.xlabel[] == "Changes"
   @test occursin("\n",axis.title[])
@@ -66,11 +73,16 @@ end
   fig = Figure(size=(1450,870))
   panel = posteriorplot!(fig[1,1],date;examples,report_window=(3.8,4.8))
   @test panel.series.cdf ≈ [0.5,1.]
+  @test panel.series.probabilities ≈ [0.5,0.5]
+  @test panel.layers.marks isa Makie.BarPlot
+  peak = outbreak_distribution(date,:peak)
+  @test posteriorplot!(Figure()[1,1],peak).layers.marks isa Makie.Text
   @test occursin("No such episode 33.3%",replace(panel.axis.subtitle[], "\n"=>" "))
   parameter = posteriorplot!(fig[1,2],clock;prior=Gamma(2.,0.15),logscale=true)
   @test parameter.axis.xscale[] === log10
   precision = precisionplot!(fig[2,1],date)
   @test precision.series === date.draws
+  @test occursin("illustrative histories",precision.axis.subtitle[])
   @test isequal(precision.series.value,[4.,missing,4.5])
   @test precisionplot(clock) isa Figure
   @test_throws ArgumentError posteriorplot(clock;examples)
@@ -82,6 +94,10 @@ end
   particle_result = posterior(particles,date.question)
   concentration = precisionplot!(fig[2,2],particle_result)
   @test concentration.series.weight ≈ weights
+  @test concentration.series.conditional_weight ≈ [1/3,0,2/3]
+  @test concentration.answer.effective_lineages ≈ 1
+  @test concentration.axis.xticks[][2] == ["1\nfrom 1","2\nfrom 2","3\nfrom 1"]
+  @test last.(concentration.layers.marks[1][]) ≈ [1/3,0,2/3]
   @test occursin("lineages",concentration.axis.subtitle[])
   @test !occursin("R-hat",concentration.axis.subtitle[])
   @test !isempty(Makie.colorbuffer(fig))
@@ -99,6 +115,7 @@ end
   @test !isnothing(curve.layers.observations[2])
   @test_throws ArgumentError posteriorplot(incidence;visits=[5. => true])
   @test curve.series.x == [0.,3.,5.]
+  @test curve.layers.marks isa Makie.Scatter
   @test curve.series.probabilities ≈ [0.,0.,2/3]
   @test posteriorplot!(fig[3,1],sources).series.probabilities ≈ [0.5,0.5]
   @test_throws ArgumentError posteriorplot([sources;read_answer(InfectedBy(1,2))])
@@ -106,5 +123,71 @@ end
   # if a chain continued between the two calls to posterior.
   iterate!(fit, 1)
   @test_throws ArgumentError posteriorplot([first(incidence), read_answer(EverInfected(2))])
+  @test !isempty(Makie.colorbuffer(fig))
+end
+
+@testset "A second episode has two denominators and one source method" begin
+  fit = QuestionExamples.competing_histories()
+  source = posterior(fit,InfectedBy(1,2;episode=2,estimator=:draw); burnin=0)
+  fig = Figure(size=(850,900))
+  panel = posteriorplot!(fig[1,1],source)
+  @test panel.layers.names == ["B","Outside"]
+  @test panel.layers.conditional ≈ [1/2,1/2]
+  @test panel.layers.unconditional ≈ [1/3,1/3,1/3]
+  matrix = transmissionplot!(fig[2,1],source)
+  @test occursin("episode 2",matrix.title[])
+  @test occursin("draw",matrix.subtitle[])
+  @test first(matrix.scene.plots)[3][][3,1] ≈ 1/2
+  changed = transmissionplot!(Figure()[1,1],source;episode=1,estimator=:conditional)
+  @test occursin("episode 1",changed.title[])
+  @test occursin("conditional",changed.subtitle[])
+  @test occursin("override",changed.subtitle[])
+  @test first(changed.scene.plots)[3][][3,1] == 0
+  examples = realizations(MersenneTwister(50),source; strata=(true,false,:undefined),n=3)
+  @test plot(examples) isa Figure
+  @test !isempty(Makie.colorbuffer(fig))
+end
+
+@testset "Six recorded links out of eight and a rate share of two fifths" begin
+  people = Population(DataFrame(name=["A","B"]))
+  model = TNILM(people, SI(SourceRates(3.,[0. 2.; 0. 0.])); initial=[:I,:S],window=(0.,2.))
+  event = Event(42,2,:S=>:I,1.)
+  history = History(model,[event])
+  study = MCMC(model;fixed_paths=Dict(1=>Event[],2=>[event]))
+  rng = MersenneTwister(815)
+  for i in 1:8
+    parent = i <= 6 ? EpisodeID(1,0) : nothing
+    start!(rng,study;history,sources=[Transmission(EpisodeID(2,42),parent)])
+  end
+  for (method, expected) in ((:conditional,0.4),(:draw,0.75))
+    source = posterior(study,InfectedBy(2,1;estimator=method);burnin=0)
+    panel = posteriorplot!(Figure()[1,1],source)
+    @test first(panel.layers.names) == "A"
+    @test first(panel.layers.conditional) ≈ expected
+    @test posteriorplot!(Figure()[1,1],[source]).series.probabilities ≈ [expected]
+    matrix = transmissionplot!(Figure()[1,1],source)
+    @test first(matrix.scene.plots)[3][][2,2] ≈ expected
+  end
+  averaged = posterior(study,InfectedBy(2,1;estimator=:conditional);burnin=0)
+  outside = posterior(study,InfectedBy(2,0;estimator=:draw);burnin=0)
+  @test_throws ArgumentError posteriorplot([averaged,outside])
+end
+
+@testset "Rare but supported episodes still have a conditional distribution" begin
+  fit = QuestionExamples.competing_histories()
+  q = InfectedBy(1,2;episode=2,estimator=:draw)
+  particles = ParticleFit(fit,sampling_plan(fit,q),3,
+    [chain.current for chain in fit.markov_chains],[0.,1.,0.],[-800.,0.,-Inf],
+    [1,2,1],DataFrame(),0.)
+  result = posterior(particles,q)
+  fig = Figure(size=(470,920))
+  panel = posteriorplot!(fig[1,1],result;wrap=29)
+  @test occursin("log probability -800", replace(panel.axis.subtitle[], "\n"=>" "))
+  @test panel.layers.conditional == [1.,0.]
+  @test panel.layers.unconditional == [0.,0.,1.]
+  weights = precisionplot!(fig[2,1],result;wrap=29)
+  @test weights.series.conditional_weight == [1.,0.,0.]
+  @test occursin("log probability -800", replace(weights.axis.subtitle[], "\n"=>" "))
+  @test_throws ArgumentError traceplot(result)
   @test !isempty(Makie.colorbuffer(fig))
 end

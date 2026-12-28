@@ -310,23 +310,21 @@ says which state can affect a partner's rate. A PCR test measures a
 marker of infection. Infectiousness requires a separate assumption.
 
 ```julia
-fit = HouseholdPCR.individual_fit(; scale=0.02, seed=801)
-moves = HouseholdPCR.moves()
-iterate!(fit, 1600; moves, save_every=0)
-iterate!(fit, 8000; moves, save_every=8)
+starts = HouseholdPCR.individual_fit(; scale=0.02, seed=801)
 questions = (EverInfected(60),
              InfectiousAt(60; time=4),
              InfectedBy(60, 59))
-plan = sampling_plan(fit, questions...)
-answers = posterior_estimates(fit, plan)
+plan = recommend(StableRNG(802), starts, questions...; pilot=(warmup=64, sweeps=128, batches=8))
+display(plan)
+fit = infer(StableRNG(803), starts, plan; warmup=1600, sweeps=8000, save_every=8)
+answers = posterior_estimates(fit)
 source = answers[3, :]
 joint = source.occurrence * source.estimate
 (; ever=answers.estimate[1], on_day_4=answers.estimate[2],
    first_from_partner=joint, given_positive=source.estimate)
 ```
 
-Here we use the plan only to estimate the answers. The code applies the
-eight-path schedule above. This pair's last swab falls at the process
+Inspect the plan for the path updates and estimator chosen for each question. This pair's last swab falls at the process
 endpoint. For a seven-day pair, restrict the calculation to their first
 seven days. All three questions use conditional averages,
 with a different calculation for the third.

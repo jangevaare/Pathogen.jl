@@ -91,7 +91,7 @@ end
     m = EpidemicModel(ILM,g,pop,initial,t,(acquire=rate,recover=0.0))
     h = History(g,initial,t,events)
     p = (x=x,)
-    fit = MCMC(m;parameters=p,priors=(x=Gamma(2.,1.),),hidden=Int[])
+    fit = MCMC(m;parameters=p,priors=(x=Gamma(2.,1.),),fixed_paths=h)
     score = replay(m,h,p;priors=fit.problem.priors)
     return fit.problem, HistoryDraw(h,p,nothing,score), LikelihoodWorkspace(m)
   end
@@ -141,9 +141,9 @@ end
   m = EpidemicModel(ILM, g, pop, initial, window, (acquire=rate, recover=0.5);
                     conditioning=:first_event, changes=[2.5,6.])
   p, q = (beta=0.6,), (beta=1.4,)
-  fit = MCMC(m; parameters=p)
   h = History(g, initial, window, [Event(1,2,:acquire,1.), Event(2,1,:recover,2.),
                                    Event(3,3,:acquire,3.), Event(4,2,:recover,5.)])
+  fit = MCMC(m; parameters=p, event_roster=h)
   current = HistoryDraw(h,p,nothing,replay(m,h,p))
   for (id,date,patched) in ((2,3.5,1), (3,1.8,1), (1,2.7,0), (4,6.5,0))
     w = LikelihoodWorkspace(m)
@@ -168,9 +168,9 @@ end
   p, q = (x=1.,), (x=.4,)
   for (clock,t) in ((:fixed,1.),(:first_event,.75))
     m = EpidemicModel(ILM,g,pop,init,window,rates; conditioning=clock)
-    fit = MCMC(m; parameters=p)
     firstjump, lastjump = Event(1,2,:acquire,.25), Event(2,1,:acquire,t)
     h = History(g,init,window,[firstjump,lastjump])
+    fit = MCMC(m; parameters=p, event_roster=clock === :first_event ? h : nothing)
     alt = History(g,init,window,[firstjump,Event(3,2,:recover,.5),lastjump])
     w = LikelihoodWorkspace(m)
     old = HistoryDraw(h,p,nothing,replay(m,h,p))
@@ -194,7 +194,7 @@ end
                SourceRates(0., FactorizedRates(2., .5*hazard)))
     m = EpidemicModel(ILM,g,pop,[:I,:S],(0.,1.),(acquire=rate,recover=0.))
     h = History(g,m.initial,m.window)
-    fit = MCMC(m; hidden=Int[], parameters=p, priors=(x=Uniform(0.,1.),))
+    fit = MCMC(m; fixed_paths=h, parameters=p, priors=(x=Uniform(0.,1.),))
     score = replay(m,h,p; priors=fit.problem.priors)
     @test score.epidemic == replay(m,h,q).epidemic == -1.e16
     # With a constant prior only the difference in survival remains.
@@ -218,7 +218,7 @@ end
   for pair in (RateFormula(:baseline)+direct, FactorizedRates(1.,RateFormula(:baseline)+source))
     rate = SourceRates(1.,pair; candidates=[Int[],[1]])
     m = EpidemicModel(ILM,g,pop,[:carrier,:carrier],(0.,1.),(acquire=rate,))
-    fit = MCMC(m; parameters=p,hidden=[1])
+    fit = MCMC(m; parameters=p,fixed_paths=Dict(2=>Event[]))
     start!(StableRNG(17),fit;history=History(g,m.initial,m.window))
     work = LikelihoodWorkspace(m)
     Pathogen._reset!(work,m)

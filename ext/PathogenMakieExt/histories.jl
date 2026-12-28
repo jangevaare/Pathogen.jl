@@ -1,15 +1,6 @@
 # A panel receives either a space in a layout or an axis that already
 # belongs to its caller. Shared axes keep the caller's font and theme.
-function _history_axis(panel; axis=(;), options...)
-  settings = merge((; options...), axis)
-  if panel isa Axis
-    for (attribute, value) in pairs(settings)
-      setproperty!(panel, attribute, value)
-    end
-    return panel
-  end
-  return Axis(panel; settings...)
-end
+_history_axis(panel; axis=(;), options...) = _plot_axis(panel, (; options...); axis)
 
 function _history_figure(draw!, source; size=(760, 390), figure=(;), legend=false, options...)
   canvas = Figure(; merge((; size), figure)...)
@@ -138,21 +129,29 @@ function _bound_labels!(names, problem)
       isempty(events_for(fixed,i)) && (names[i] *= "\nKnown to have no events")
     end
   end
-  if hasproperty(constraints, :durations)
-    for rule in constraints.durations
-      bounds = rule.lower == rule.upper ? string(rule.lower) : "$(rule.lower)–$(rule.upper)"
-      names[rule.individual] *= "\n$(rule.first) to $(rule.second) in $bounds"
+  if !isnothing(constraints.unordered)
+    for i in constraints.unordered.people
+      names[i] *= "\nCase, date unassigned"
     end
   end
-  if hasproperty(constraints, :forbidden)
-    for rule in constraints.forbidden
-      names[rule.individual] *= "\nNo $(rule.transition) #$(rule.occurrence)"
-    end
+  for rule in constraints.durations
+    bounds = rule.lower == rule.upper ? string(rule.lower) : "$(rule.lower)–$(rule.upper)"
+    names[rule.individual] *= "\n$(rule.first) to $(rule.second) in $bounds"
+  end
+  for rule in constraints.forbidden
+    names[rule.individual] *= "\nNo $(rule.transition) #$(rule.occurrence)"
   end
 end
 
 function _evidence_bounds!(ax, problem)
-  for rule in problem.constraints
+  # The acquisition dates are known as a group. Connecting their extremes
+  # would suggest that any date in between could be assigned to a case.
+  cases = problem.constraints.unordered
+  if !isnothing(cases)
+    vlines!(ax, cases.dates; linestyle=:dash, color=colour(1), label="Dates awaiting assignment")
+    return
+  end
+  for rule in problem.constraints.windows
     i = rule.individual
     if rule.lower == rule.upper
       scatter!(ax, [rule.lower], [i+0.21]; marker=:rect, markersize=9, color=colour(1),
@@ -225,6 +224,29 @@ end
 Pathogen.evidenceplot(data; legend=true, options...) =
   _history_figure(evidenceplot!, data; legend, options...)
 
+# Draw the same intervals in a roster or across several possible paths
+# for one person. Only an acquisition starts a new numbered episode.
+function _state_intervals(draw, history, person)
+  state = history.initial[person]
+  had_episode = state in history.graph.episode_states
+  previous, number = first(history.window), 0
+  for event in events_for(history, person)
+    edge = transition(history.graph, event.transition)
+    edge.acquisition && (number += 1)
+    draw(previous, event.time, state, had_episode, edge.acquisition ? number : nothing)
+    had_episode |= edge.acquisition
+    previous, state = event.time, edge.to
+  end
+  draw(previous, last(history.window), state, had_episode, nothing)
+end
+
+function _episode_numbers!(ax, markers, numbers, selected=falses(length(markers)))
+  isempty(markers) && return
+  scatter!(ax, markers; marker=:circle, markersize=19, color=:white,
+           strokewidth=ifelse.(selected, 3.0, 1.2), strokecolor=ifelse.(selected, colour(2), colour(7)))
+  text!(ax, markers; text=numbers, align=(:center,:center), color=:black, fontsize=11)
+end
+
 # An acquisition is marked even when several adjacent stages belong to a
 # single episode. This distinguishes reinfection from progression.
 function Pathogen.timelineplot!(panel, example::SingleHistory; labels=nothing, person=nothing,
@@ -242,31 +264,22 @@ function Pathogen.timelineplot!(panel, example::SingleHistory; labels=nothing, p
   markers = Point2d[]
   numbers = String[]
   selected = Bool[]
-  for (i, initial) in enumerate(history.initial)
-    previous, state, number = first(history.window), initial, 0
-    for event in events_for(history, i)
-      push!(intervals[state], Point2d(previous,i), Point2d(event.time,i))
-      edge = transition(graph, event.transition)
-      if edge.acquisition
-        number += 1
-        push!(markers, Point2d(event.time,i))
-        push!(numbers, string(number))
-        push!(selected, i == person && number == episode)
+  for i in eachindex(history.initial)
+    _state_intervals(history, i) do start, stop, state, had_episode, next_episode
+      push!(intervals[state], Point2d(start,i), Point2d(stop,i))
+      if !isnothing(next_episode)
+        push!(markers, Point2d(stop,i))
+        push!(numbers, string(next_episode))
+        push!(selected, i == person && next_episode == episode)
       end
-      previous, state = event.time, edge.to
     end
-    push!(intervals[state], Point2d(previous,i), Point2d(last(history.window),i))
   end
   for state in graph.states
     isempty(intervals[state]) && continue
     linesegments!(ax, intervals[state]; linewidth=9, color=_stage_colour(graph, state),
                   label=graph.labels[state])
   end
-  if !isempty(markers)
-    scatter!(ax, markers; marker=:circle, markersize=19, color=:white,
-             strokewidth=ifelse.(selected, 3.0, 1.2), strokecolor=ifelse.(selected, colour(2), colour(7)))
-    text!(ax, markers; text=numbers, align=(:center,:center), color=:black, fontsize=11)
-  end
+  _episode_numbers!(ax, markers, numbers, selected)
   _clock!(ax, time)
   return ax
 end
@@ -280,57 +293,77 @@ function _curve_points(table, values)
   return vec(permutedims(hcat(table.left, table.right))), repeat(values; inner=2)
 end
 
-function _outbreak_distribution!(panel, source, quantity, title, axis, selection)
-  label = get(Dict(:people=>"People with a new episode", :episodes=>"New episodes",
-                   :first_acquisition=>"First acquisition time", :peak=>"Peak infectious count",
-                   :peak_time=>"Time of peak prevalence"), quantity, nothing)
-  isnothing(label) && throw(ArgumentError("Unknown outbreak measure $quantity"))
-  rows = selected_histories(source; selection...)
-  values = [getproperty(outbreak_measures(row.state.history), quantity) for row in rows]
-  valid = [i for i in eachindex(rows) if !ismissing(values[i]) && isfinite(rows[i].logweight)]
-  # Condition before exponentiating. Even when all the dated histories
-  # have log weights below -800, their relative probabilities are known.
-  logs = Float64[rows[i].logweight for i in valid]
-  peak = maximum(logs; init=-Inf)
-  relative = exp.(logs .- peak)
-  total = sum(relative)
-  logmass = isempty(valid) ? -Inf : peak + log(total)
-  subtitle = "Chance of a defined answer   ·   $(_history_probability(logmass))"
-  ax = _history_axis(panel; title=something(title, label), subtitle, xlabel=label,
-                     ylabel="Cumulative probability when defined", axis)
-  if !isempty(valid)
-    order = sortperm(values[valid])
-    x = Float64.(values[valid[order]])
-    y = cumsum(relative[order]) ./ total
-    stairs!(ax, [first(x); x], [0.; y]; step=:post, color=colour(1), linewidth=2.2)
-  else
-    text!(ax, 0.5, 0.5; text="No defined dates", align=(:center,:center), space=:relative)
+# The band and mean use a shared time grid. For a complete history we
+# also know the exact times of the jumps between those grid points.
+function _example_curves(curve, times)
+  paths = NamedTuple[]
+  for path in curve.paths
+    if curve.quantity === :prevalence && isnothing(times)
+      counts = epidemic_trajectory(path.history; state=curve.state).table
+      # Changes that leave the count unchanged do not distinguish two curves.
+      changes = [true; diff(counts.count) .!= 0]
+      changes[end] = true
+      x, y = counts.time[changes], counts.count[changes]
+    else
+      x, y = _curve_points(curve.table, path.counts)
+    end
+    position = findfirst(p -> p.x == x && p.y == y, paths)
+    if isnothing(position)
+      push!(paths, (; x, y, number=1))
+    else
+      paths[position] = (; x, y, number=paths[position].number+1)
+    end
   end
-  ylims!(ax, -0.025, 1.025)
-  return ax
+  return paths
+end
+
+function _epidemic_marks!(ax, x, y, points; color, linewidth, linestyle=:solid, marker=:circle)
+  if points
+    scatter!(ax, x, y; color, marker, markersize=9)
+  else
+    stairs!(ax, x, y; color, linewidth, linestyle, step=:post)
+  end
 end
 
 function Pathogen.epidemicplot!(panel, source::Union{Ensemble,SingleHistory};
-    quantity=:prevalence, state=nothing, times=nothing, examples=0, level=0.95, title=nothing,
-    time=nothing, person=nothing, episode=1, axis=(;), selection...)
+    quantity=:prevalence, state=nothing, times=nothing, examples=0, rng=nothing, level=0.95,
+    title=nothing, time=nothing, person=nothing, episode=1, axis=(;), selection...)
+  source isa PosteriorResult && !isempty(selection) &&
+    throw(ArgumentError("The result already identifies the selected histories."))
   if !(quantity in (:prevalence, :incidence))
     source isa Ensemble || throw(ArgumentError("Select a fit or a result for an outbreak distribution"))
-    return _outbreak_distribution!(panel, source, quantity, title, axis, selection)
+    result = outbreak_distribution(source, quantity; level, selection...)
+    ax = _history_axis(panel; axis)
+    return posteriorplot!(ax, result; title=something(title,result.label)).axis
   end
   single = source isa SingleHistory
   curve = single ? epidemic_trajectory(_as_history(source); quantity, state, times) :
-    epidemic_trajectory(source; quantity, state, times, examples, level, selection...)
+    epidemic_trajectory(source; quantity, state, times, examples, rng, level, selection...)
   counts = curve.table
   prevalence = quantity === :prevalence
+  points = prevalence && !isnothing(times) && length(times) <= 12
   name = !prevalence ? "New episodes per interval (left, right]" :
          isnothing(state) ? "People infectious" : "People in state $state"
-  subtitle = single ? "One complete history" :
-    "Posterior mean and $(percentage(level)) pointwise credible band"
+  if single
+    subtitle = "One complete history"
+  else
+    paths = _example_curves(curve, times)
+    sample = source isa PosteriorResult && _illustrative(source) ?
+             "Illustrative histories" : "Posterior"
+    mean_mark = points ? "Dots show" : "Solid line shows"
+    subtitle = "$sample  ·  $(percentage(level)) pointwise interval"
+    subtitle *= "\n$mean_mark the mean"
+    if !isempty(paths)
+      style = points ? "crosses" : "broken lines"
+      subtitle *= "  ·  $style show examples"
+      subtitle *= "\n$(length(curve.paths)) examples  ·  $(length(paths)) distinct curves"
+    end
+  end
   ax = _history_axis(panel; title=something(title, name), subtitle, xlabel="Study time",
                      ylabel=prevalence ? "People" : "Episodes", axis)
   if single
     x, y = _curve_points(counts, counts.count)
-    stairs!(ax, x, y; step=:post, color=colour(1), linewidth=2.4)
+    _epidemic_marks!(ax, x, y, points; color=colour(1), linewidth=2.4)
     if person !== nothing
       episodes = collect(acquisitions(_as_history(source), person))
       if episode in eachindex(episodes)
@@ -342,19 +375,24 @@ function Pathogen.epidemicplot!(panel, source::Union{Ensemble,SingleHistory};
   else
     x, lower = _curve_points(counts, counts.lower)
     _, upper = _curve_points(counts, counts.upper)
-    band!(ax, x, lower, upper; color=(colour(6), 0.25))
-    highest = max(maximum(counts.upper), maximum(counts.mean))
-    for path in curve.paths
-      _, y = _curve_points(counts, path.counts)
-      highest = max(highest, maximum(y))
-      stairs!(ax, x, y; step=:post, color=(colour(7), 0.26), linewidth=1)
+    if points
+      rangebars!(ax, x, lower, upper; color=colour(6), linewidth=3, whiskerwidth=12)
+    else
+      band!(ax, x, lower, upper; color=(colour(6), 0.25))
     end
-    _, y = _curve_points(counts, counts.mean)
-    lines!(ax, x, y; color=colour(1), linewidth=2.4)
+    highest = max(maximum(counts.upper), maximum(counts.mean))
+    _, mean = _curve_points(counts, counts.mean)
+    _epidemic_marks!(ax, x, mean, points; color=colour(1), linewidth=2.8)
+    for (i, path) in enumerate(paths)
+      highest = max(highest, maximum(path.y))
+      _epidemic_marks!(ax, path.x, path.y, points; color=(colour(2), 0.8), linewidth=1.6,
+                       linestyle=isodd(i) ? :dash : :dot, marker=:xcross)
+    end
   end
   _clock!(ax, time)
-  xlims!(ax, first(x), last(x))
-  ylims!(ax, 0, max(1.0, 1.1 * highest))
+  padding = points ? 0.04 * (last(x) - first(x)) : 0.
+  xlims!(ax, first(x)-padding, last(x)+padding)
+  ylims!(ax, -0.05 * max(1,highest), max(1.0, 1.1 * highest))
   return ax
 end
 Pathogen.epidemicplot(data; options...) = _history_figure(epidemicplot!, data; options...)

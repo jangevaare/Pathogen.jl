@@ -3,24 +3,46 @@ function _stored_plan(fit::MCMC)
   return fit.plan
 end
 
-function _question_spec(fit::MCMC,plan::SamplingPlan,parameters=nothing)
-  _check_plan(fit,plan)
+_stored_plan(result::Union{TemperedMCMC,ParticleFit}) = result.plan
+
+function _question_spec(source,plan::SamplingPlan)
+  _check_plan(_analysis_fit(source),plan)
   isempty(plan.questions) && throw(ArgumentError("Select at least one question"))
   return plan.questions,plan.estimators
 end
 
-_question_spec(fit::MCMC,q::InferenceQuestion,parameters=nothing) = _question_spec(fit,(q,),parameters)
-function _question_spec(fit::MCMC,request::Union{Tuple,AbstractVector},parameters=nothing)
+# Keep the pilot's decision for the original request, including its time
+# and episode. A new question gets a fresh choice. An explicit estimator
+# always requests that method, even after a fit selected another one.
+_same_question(a,b) = typeof(a) === typeof(b) &&
+  all(name -> isequal(getfield(a,name),getfield(b,name)),fieldnames(typeof(a)))
+
+_question_spec(source,q::InferenceQuestion) = _question_spec(source,(q,))
+function _question_spec(source,request::Union{Tuple,AbstractVector})
   isempty(request) && throw(ArgumentError("Select at least one question"))
   all(q -> q isa InferenceQuestion,request) || throw(ArgumentError("Supply epidemiological questions"))
   questions = InferenceQuestion[request...]
-  return questions,Symbol[_estimator(fit,q;parameters=parameters) for q in questions]
+  fit, plan = _analysis_fit(source), source.plan
+  if !isnothing(plan)
+    _check_plan(fit,plan)
+    if length(questions) == length(plan.questions) && all(_same_question.(questions,plan.questions))
+      return questions,plan.estimators
+    end
+  end
+  methods = map(questions) do q
+    if !isnothing(plan) && _requested_estimator(q) === :auto
+      matches = findall(other -> _same_question(q,other),plan.questions)
+      if !isempty(matches)
+        choices = plan.estimators[matches]
+        allequal(choices) || throw(ArgumentError(
+          "This question has several estimators in the plan. Supply the whole plan or choose one explicitly."))
+        return first(choices)
+      end
+    end
+    return _estimator(fit,q)
+  end
+  return questions,methods
 end
-
-# The private particle fit has no chains. Use a saved state's parameter
-# names, including those of concrete one-pass substitution models.
-_question_spec(result::ParticleFit,request) =
-  _question_spec(result.fit,request,first(result.draws).parameters)
 
 """
     question_draws(fit, [questions]; burnin=1, thin=1)
@@ -28,7 +50,10 @@ _question_spec(result::ParticleFit,request) =
 
 Return one row per question and saved state. Supply a question, a tuple
 or vector of questions, or a [`sampling_plan`](@ref). For a fit from `infer`, omitting the questions selects its saved plan. A tempered run
-defaults to the stored plan and reads only the cold chains. `chain` and
+defaults to the stored plan and reads only the cold chains. A question
+repeated with `:auto` keeps its planned estimator. If identical requests
+had different estimators, supply the whole plan or choose one explicitly.
+New questions use the methods available for the fitted model. `chain` and
 `sweep` identify chain draws. `burnin` and `thin` select retained draws
 within each chain, including for a tempered run.
 
@@ -39,8 +64,10 @@ when working with weights. Missing values indicate an undefined answer
 in that draw, including zero-mass particles. Keep missing rows to
 estimate the probability that the question is defined.
 """
-function question_draws(fit::MCMC,request=_stored_plan(fit);burnin::Integer=1,thin::Integer=1)
-  questions,estimators = _question_spec(fit,request)
+function question_draws(source::Union{MCMC,TemperedMCMC},request=_stored_plan(source);
+                        burnin::Integer=1,thin::Integer=1)
+  fit = _analysis_fit(source)
+  questions,estimators = _question_spec(source,request)
   chain,sweep,index = Int[],Int[],Int[]
   values = Union{Missing,Float64}[]
   answers = _answer_reader(fit,questions,estimators)
@@ -54,9 +81,6 @@ function question_draws(fit::MCMC,request=_stored_plan(fit);burnin::Integer=1,th
   end
   return _question_frame(questions,estimators,chain,sweep,index,values)
 end
-
-question_draws(result::TemperedMCMC,request=result.plan;kwargs...) =
-  question_draws(result.cold,request;kwargs...)
 
 function _particle_question_values(result,questions,estimators)
   answers = _answer_reader(result.fit,questions,estimators)
@@ -86,7 +110,7 @@ function _particle_weights(result)
   logs = copy(result.logweights)
   _normalize_particles!(logs)
   normalized = exp.(logs)
-  weights = result.weights ≈ normalized ? copy(result.weights) : normalized
+  weights = all(isapprox.(result.weights,normalized)) ? copy(result.weights) : normalized
   return weights, logs
 end
 
@@ -251,8 +275,10 @@ These are weight diagnostics. Compare independent fits for Monte Carlo
 error. A flat chain trace can be a known probability, a fixed path or a
 warning that a chain is stuck. Inspect traces and agreement across chains.
 """
-function posterior_estimates(fit::MCMC,request=_stored_plan(fit);burnin::Integer=1,thin::Integer=1)
-  questions,methods = _question_spec(fit,request)
+function posterior_estimates(source::Union{MCMC,TemperedMCMC},request=_stored_plan(source);
+                             burnin::Integer=1,thin::Integer=1)
+  fit = _analysis_fit(source)
+  questions,methods = _question_spec(source,request)
   retained = _retained(fit,burnin,thin)
   clock = _answer_clock(fit,burnin,thin)
   accumulators = [_answer_accumulator(clock) for q in questions]
@@ -268,9 +294,6 @@ function posterior_estimates(fit::MCMC,request=_stored_plan(fit);burnin::Integer
   return DataFrame(rows)
 end
 
-posterior_estimates(result::TemperedMCMC,request=result.plan;kwargs...) =
-  posterior_estimates(result.cold,request;kwargs...)
-
 function posterior_estimates(result::ParticleFit,request=result.plan)
   questions,methods = _question_spec(result,request)
   answers = _particle_question_values(result,questions,methods)
@@ -282,21 +305,24 @@ function posterior_estimates(result::ParticleFit,request=result.plan)
 end
 
 """
-    target_draws(fit; burnin=1, thin=1)
+    target_draws(fit; burnin=1, thin=1, target=fit.problem.target)
 
-Read the ordinary log posterior (up to an additive constant) and its
-five contributions on the original sweep clock. Use these values to see
+Read the log posterior (up to an additive constant) and its five raw
+contributions on the original sweep clock. The posterior uses the fit's
+sequence weight unless you supply another `target`. The `genetic` column
+always gives the full sequence log likelihood. Use these values to see
 whether a change in fit to the observations accompanies a change in the
 epidemic or transmission history. A tempered run contributes only its
 cold chains. Values come from each saved state's component record.
 To check a proposed history independently, use [`logtarget`](@ref).
 """
-function target_draws(fit::MCMC; burnin::Integer=1, thin::Integer=1)
+function target_draws(fit::MCMC; burnin::Integer=1, thin::Integer=1,
+                      target::GeneticTarget=fit.problem.target)
   rows = DataFrame(chain=Int[], sweep=Int[], posterior=Float64[], epidemic=Float64[],
                    source=Float64[], observation=Float64[], genetic=Float64[], prior=Float64[])
   for (chain,sweep,draw) in _retained(fit,burnin,thin)
     terms = draw.components
-    push!(rows,(chain,sweep,logtarget(terms),terms.epidemic,terms.source,
+    push!(rows,(chain,sweep,logtarget(target,terms),terms.epidemic,terms.source,
                 terms.observation,terms.genetic,terms.prior))
   end
   return rows

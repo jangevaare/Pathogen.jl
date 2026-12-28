@@ -2,6 +2,10 @@ module TwoPersonStudy
 
 using Pathogen, DataFrames, Random
 
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
 function study()
     people = Population(DataFrame(name=["A", "B"]))
     last_visit = log(4.0)
@@ -32,10 +36,14 @@ function study()
     return (; model, synthetic, records, fixed_paths, problem, questions, last_visit, known_time)
 end
 
-function analyse(; chains=4, warmup=250, sweeps=1_000, pilot=nothing)
+function analyse(; full=false, chains=full ? 4 : 2, sweeps=full ? 10_000 : 100,
+                 warmup=sweeps ÷ 4, pilot=StudyTools.pilot_budget(full))
     outbreak = study()
     plan = recommend(MersenneTwister(52), outbreak.problem, outbreak.questions...; chains, pilot)
-    fit = infer(MersenneTwister(53), outbreak.problem, plan; warmup, sweeps)
+    StudyTools.explain(plan)
+    production = MersenneTwister(53)
+    StudyTools.save_decision(plan, production; warmup, sweeps)
+    fit = infer(production, outbreak.problem, plan; warmup, sweeps)
     result = posterior(fit, InfectedBy(1, 2))
     examples = realizations(MersenneTwister(54), fit, result; n=6)
     return (; outbreak, plan, fit, result, examples)
@@ -43,7 +51,6 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     analysis = analyse()
-    display(analysis.plan)
     display(posterior_estimates(analysis.fit))
     display(summary(analysis.result))
 end

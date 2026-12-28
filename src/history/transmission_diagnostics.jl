@@ -293,8 +293,8 @@ These are descriptive checks. Short chains, rare episodes and many possible
 parents can give large differences by chance. Chains stuck in the same
 region can agree. A missing comparison differs from a measured zero.
 """
-function transmission_diagnostics(fit::MCMC{S,M}; burnin::Integer=1, thin::Integer=1,
-                                  max_cases::Integer=24, min_present::Integer=1) where {S,M}
+function transmission_diagnostics(fit::MCMC{M}; burnin::Integer=1, thin::Integer=1,
+                                  max_cases::Integer=24, min_present::Integer=1) where M
   M === ILM && throw(ArgumentError("Transmission diagnostics require retained sources"))
   traces = [_TransmissionTrace() for _ in fit.markov_chains]
   for (c, sweep, draw) in _retained(fit, burnin, thin)

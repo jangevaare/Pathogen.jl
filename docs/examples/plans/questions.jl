@@ -26,7 +26,7 @@ function fit(family, evidence)
     model = kind(people, SIS(acquire, 0.24); initial=fill(:S, 4), window=(0, 12), genetics)
     prior = (outside=Gamma(2,0.03), contact=Gamma(2,0.06))
     options = (priors=prior, parameters=(outside=0.06, contact=0.12))
-    evidence === :complete && return MCMC(model; hidden=Int[], options...)
+    evidence === :complete && return MCMC(model; fixed_paths=recorded(model), options...)
     evidence === :none && return MCMC(model; options...)
     schedule = VisitSchedule([(1,5.5),(4,2.0),(4,11.0)]; sensitivity=0.9, specificity=0.95)
     inputs = evidence === :pin ? [EventWindow(2,:S => :I,2.0,2.0)] : EventWindow[]
@@ -35,8 +35,7 @@ end
 
 # One fully recorded outbreak. A has two episodes, each containing
 # one of the sequence samples in the phylodynamic version.
-function recorded()
-    model = fit(:marginal, :complete).problem.model
+function recorded(model=fit(:marginal, :none).problem.model)
     History(model, [
         Event(1,1,:S => :I,1.0),   Event(2,2,:S => :I,2.0),
         Event(3,3,:S => :I,3.25),  Event(4,1,:I => :S,4.0),

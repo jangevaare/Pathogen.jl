@@ -37,12 +37,19 @@ for example `disease[:S, :I, :household]`.
 If several exits are possible they compete.
 A state with no exits is **absorbing**, so a person who enters it stays
 there for the rest of follow-up. See [more presets](decisions.md) and
-[a nine-state illness with two severity branches](../examples/progression/progression.ipynb).
+[a four-state illness with two severity branches](../examples/progression/progression.ipynb).
 
 An **episode** begins on a transition marked with `Acquisition`. In SEIR
 this is the change from S to E. The person can be a source only after
 entering one of the graph's `infectious` states. The episode can include
 other stages, for example a latent period while in E.
+
+Changing the rate keeps the role of the transition. For instance,
+after `d = SIS(0.5, 0.5)` and `d[:S, :I] = 0.6`, every S to I change
+still starts an episode. For a person who enters susceptible, the chance
+of having acquired infection by day one is `1 - exp(-0.6)`, about 45%.
+The chance of being infectious on day one is lower, about 36%, because
+some people recover before then.
 
 By default `episode_states` includes acquisition destinations, infectious
 states and their precursors reached by tracing backwards without crossing
@@ -76,8 +83,14 @@ The initial states apply at time zero and the window includes its right
 endpoint. Use distinct event times across the roster. For uncertain
 order on a rounded date, use [an interval](surveillance.md) for the
 unobserved event. When conditioning on a first event with known
-event order, `History(model, events; ties=:course)` processes ties
-in transition order and then roster order.
+event order, `History(model, events; ties=:course)` processes exposure,
+onset and removal in that order for a one-pass disease course. With
+zero latency, exposure and onset share one date. Swapping the order
+in which you declare the rates leaves this progression unchanged. Within
+a stage we use roster order. An earlier person in that order can therefore
+be a source for a later person if they are already infectious when the
+later acquisition is processed. For courses without this single progression,
+the convention is declared transition order, then roster order.
 
 ```@example room
 @assert state_at(h, 1, 1.5; side=:left) == :I
@@ -192,7 +205,7 @@ combined = logtarget(InferenceProblem(joint), linked; components=true)
 
 The joint score adds the log probability of the sampled parents once.
 Summing the densities over assignments gives the marginal density when
-the source probabilities normalize. `TNPrior` weights each origin before
+the source probabilities normalize. `TransmissionNetworkPrior` weights each origin before
 normalization. If every positive-rate origin has zero weight, the acquisition
 has no supported source. Simulation retries under that restriction. Fitting
 uses the restriction as evidence while retaining the epidemic density. A
@@ -223,7 +236,6 @@ How often do they occur together?
 
 ```@example routes
 using Pathogen
-using Distributions: mode
 function route(a, b, c)
     net = TransmissionNetwork(3)
     net.external[a] = true
@@ -232,17 +244,14 @@ function route(a, b, c)
     net
 end
 draws = [route(1,2,3), route(2,3,1), route(3,1,2)]
-frequencies = TNPosterior(draws)
+frequencies = link_frequencies(draws)
 cycle(x) = x.internal[1,2] && x.internal[2,3] && x.internal[3,1]
-@assert count(cycle, draws) == 0 && cycle(mode(frequencies)) # hide
-(individual_link=frequencies.internal[1,2],
- all_three=count(cycle, draws), combined_modes=cycle(mode(frequencies)))
+@assert count(cycle, draws) == 0 # hide
+(individual_link=frequencies.internal[1,2], all_three=count(cycle, draws))
 ```
 
 **Never.** Choosing the most frequent parent for each person separately
-would give a directed cycle. No one could be first. The
-[Hagelloch example](../examples/hagelloch/hagelloch.ipynb) uses `mode` to compare one parent at a
-time with a historical reconstruction. To ask whether three people
+would give a directed cycle. No one could be first. To ask whether three people
 belong to the same cluster, follow complete networks from the fit.
 
 A return to the **same person** can be perfectly valid when reinfection

@@ -17,25 +17,59 @@ function _sampled_parent(d,e)
   throw(ArgumentError("No recorded source for this acquisition"))
 end
 
-function _conditional_parents(fit,d,q)
-  h = d.history
-  _acquired_event(h,q.person,q.episode) === nothing && return nothing
-  p = d.parameters
-  m = _draw_model(fit, h)
-  request = (person=q.person,episode=q.episode,ordinals=zeros(Int,length(h.initial)))
-  result = Dict{Int,Float64}()
-  supported = _each_source(m,h,p,request) do child,logs
-    if m isa EpidemicModel{PhyloILM}
-      logs = _genetic_source_logs(m,h,p,d.sources,child,logs)
+# Event IDs identify episodes within a history. Across histories we
+# compare the first, second, ... acquisition by each person instead.
+# Entry episodes have ordinal zero and an outside source has no episode.
+function _episode_sources(visit,fit,state,method,episode,recipient=nothing)
+  h = state.history
+  ordinals = zeros(Int,length(h.initial))
+  numbers = Dict{EpisodeID,Int}()
+  selected = Set{Int}()
+  for event in acquisitions(h)
+    person = event.individual
+    ordinals[person] += 1
+    numbers[EpisodeID(person,event.id)] = ordinals[person]
+    if ordinals[person] == episode && (isnothing(recipient) || person == recipient)
+      push!(selected,event.id)
+      isnothing(recipient) || break
     end
-    for (origin,logprob) in logs
-      j = origin === nothing ? 0 : origin.individual
-      result[j] = get(result,j,0.0) + exp(logprob)
+  end
+  isempty(selected) && return
+  ordinal(parent) = iszero(parent.id) ? 0 : numbers[parent]
+  if method === :draw
+    for link in state.transmissions
+      link.child.id in selected || continue
+      visit(link.child,(link.source => 0.,),ordinal)
+      delete!(selected,link.child.id)
+      isempty(selected) && return
     end
+    throw(ArgumentError("No recorded source for a selected acquisition"))
+  end
+
+  model = _draw_model(fit,h)
+  supported = _each_source(model,h,state.parameters;ids=selected) do child,logs
+    if model isa EpidemicModel{PhyloILM}
+      # Compare replacement parents holding the other links fixed.
+      # Impossible trees remain excluded even at sequence power zero.
+      logs = _genetic_source_logs(model,h,state.parameters,state.transmissions,
+                                  child,logs,nothing,fit.problem.target)
+    end
+    visit(child,logs,ordinal)
     return true
   end
-  supported || throw(ArgumentError("No supported source for this acquisition"))
-  return result
+  supported || throw(ArgumentError("No supported source for a selected acquisition"))
+  return
+end
+
+function _parent_shares(fit,draw,q,method)
+  shares = Dict{Int,Float64}()
+  _episode_sources(fit,draw.state,method,q.episode,q.person) do child,logs,ordinal
+    for (origin,logprob) in logs
+      person = isnothing(origin) ? 0 : origin.individual
+      shares[person] = get(shares,person,0.) + exp(logprob)
+    end
+  end
+  return isempty(shares) ? nothing : shares
 end
 
 function _route_links(h,q)
@@ -88,47 +122,53 @@ function _cohort_question_limits(fit,q)
   return from,upper,stop
 end
 
-function _offspring_answer(fit,d,q,method)
-  h = d.history
+# Which children can be counted, which origins qualify, and how many
+# episodes share the count? Entry episodes may be parents but are never
+# in a cohort of follow-up acquisitions.
+_count_definition(fit,h,q::IntroductionCount) = (origins=(nothing,),ids=nothing,denominator=1)
+function _count_definition(fit,h,q::ReproductionNumber)
   from,to,cutoff = _cohort_question_limits(fit,q)
-  if method === :draw
-    lower = from === nothing ? first(h.window) : from
-    upper = min(to,last(h.window))
-    lower < upper || return missing
-    count = first(_offspring(h,d.sources,[lower,upper],min(cutoff,last(h.window)),h.inferred_window))
-    return count.episodes == 0 ? missing : count.offspring/count.episodes
-  end
   cohort = Set{EpisodeID}()
   children = Set{Int}()
-  for e in acquisitions(h)
-    e.time > cutoff && break
-    push!(children,e.id)
-    if (from === nothing || from < e.time) && e.time <= to
-      push!(cohort,EpisodeID(e.individual,e.id))
+  for event in acquisitions(h)
+    event.time > cutoff && break
+    push!(children,event.id)
+    if (isnothing(from) || from < event.time) && event.time <= to
+      push!(cohort,EpisodeID(event.individual,event.id))
     end
   end
-  isempty(cohort) && return missing
-  return _conditional_source_count(fit,d,h,cohort;ids=children)/length(cohort)
+  return (origins=cohort,ids=children,denominator=length(cohort))
 end
 
-function _conditional_source_count(fit,d,h,origins;ids=nothing)
-  m = _draw_model(fit, h)
-  total = 0.0
-  supported = _each_source(m,h,d.parameters;ids=ids) do _,logs
-    for (source,logprobability) in logs
-      source in origins && (total += exp(logprobability))
+function _each_child_probability(visit,fit,d,definition)
+  model = _draw_model(fit,d.history)
+  supported = _each_source(model,d.history,d.parameters;ids=definition.ids) do _,logs
+    probability = 0.
+    for (source,logp) in logs
+      source in definition.origins && (probability += exp(logp))
     end
+    visit(min(1.,probability))
     return true
   end
   supported || throw(ArgumentError("No supported source for an acquisition"))
-  return total
 end
 
 _multi_source_answer(fit,d,q::TransmissionRoute,method) = _route_answer(fit,d,q,method)
-_multi_source_answer(fit,d,q::ReproductionNumber,method) = _offspring_answer(fit,d,q,method)
-function _multi_source_answer(fit,d,q::IntroductionCount,method)
-  method === :draw && return Float64(count(link -> link.source === nothing,d.sources))
-  return _conditional_source_count(fit,d,d.history,(nothing,))
+function _multi_source_answer(fit,d,q::Union{ReproductionNumber,IntroductionCount},method)
+  definition = _count_definition(fit,d.history,q)
+  iszero(definition.denominator) && return missing
+  if method === :draw
+    children = count(d.sources) do link
+      (isnothing(definition.ids) || link.child.id in definition.ids) &&
+        link.source in definition.origins
+    end
+    return children/definition.denominator
+  end
+  total = 0.
+  _each_child_probability(fit,d,definition) do probability
+    total += probability
+  end
+  return total/definition.denominator
 end
 
 function _sampled_answer(fit,d,q::CustomQuestion)
@@ -175,82 +215,83 @@ function _sampled_answer(fit,d,q::Before)
 end
 _sampled_answer(fit,d,q::_MultipleSources) = _multi_source_answer(fit,d,q,:draw)
 
-function _check_question(fit::MCMC{S}, q::ParameterValue; parameters=nothing) where S
-  names = _draw_names(fit,parameters)
-  q.parameter in names || throw(ArgumentError("No estimated parameter named $(q.parameter)"))
+# These checks depend only on the study design and the evidence. Planning
+# can perform them before any chain exists.
+function _check_question(problem,q::ParameterValue)
+  q.parameter in keys(problem.priors) ||
+    throw(ArgumentError("No estimated parameter named $(q.parameter)"))
 end
 
-_check_question(fit, q::Union{CustomQuestion,IntroductionCount}; parameters=nothing) = nothing
+_check_question(problem,q::Union{CustomQuestion,IntroductionCount}) = nothing
 
-function _check_episode(fit::MCMC{S}, person, episode) where S
-  checkbounds(_roster(fit),person)
-  S !== DiseaseGraph && episode > 1 &&
-    throw(ArgumentError("One-pass fits have at most one follow-up episode per person"))
+function _check_episode(problem,person,episode)
+  checkbounds(problem.model.initial,person)
+  episode > 1 || return
+  graph = problem.model.graph
+  destinations = (edge.to for edge in graph.transitions if edge.acquisition)
+  _can_reach_acquisition(graph,destinations,length(graph.states)) ||
+    throw(ArgumentError("This disease process cannot cause a second acquisition"))
 end
 
-function _check_question(fit, q::Union{InfectedBy,InfectionDate,Before}; parameters=nothing)
-  _check_episode(fit,q.person,q.episode)
-  q isa Before && _check_episode(fit,q.other,q.other_episode)
-  q isa InfectedBy && q.other > 0 && checkbounds(_roster(fit),q.other)
+function _check_question(problem,q::Union{InfectedBy,InfectionDate,Before})
+  _check_episode(problem,q.person,q.episode)
+  q isa Before && _check_episode(problem,q.other,q.other_episode)
+  q isa InfectedBy && q.other > 0 && checkbounds(problem.model.initial,q.other)
 end
 
-function _check_question(fit, q::TransmissionRoute; parameters=nothing)
+function _check_question(problem,q::TransmissionRoute)
   for (person,episode) in q.route
-    _check_episode(fit,person,episode)
+    _check_episode(problem,person,episode)
   end
 end
 
-function _check_question(fit, q::ReproductionNumber; parameters=nothing)
-  limits = _cohort_question_limits(fit,q)
-  if fit isa MCMC{DiseaseGraph}
-    for time in limits
-      time === nothing || _check_time(fit.problem.model,time,:right)
-    end
+function _check_question(problem,q::ReproductionNumber)
+  for time in _cohort_question_limits(problem,q)
+    isnothing(time) || _check_time(problem.model,time,:right)
   end
 end
 
-function _check_question(fit, q::_TimedQuestion; parameters=nothing)
-  checkbounds(_roster(fit),q.person)
-  if fit isa MCMC{DiseaseGraph} && q.time !== nothing
-    _check_time(fit.problem.model,q.time,:right)
-  end
+function _check_question(problem,q::_TimedQuestion)
+  checkbounds(problem.model.initial,q.person)
+  isnothing(q.time) || _check_time(problem.model,q.time,:right)
 end
 
-function _estimator(fit::MCMC{S,M}, q::InferenceQuestion, prefer_draw=false; parameters=nothing) where {S,M}
-  _check_question(fit,q;parameters)
+_estimator(fit::MCMC,q::InferenceQuestion,prefer_draw=false) =
+  _estimator(fit.problem,q,prefer_draw)
+
+function _estimator(problem::InferenceProblem,q::InferenceQuestion,prefer_draw=false)
+  _check_question(problem,q)
   if q isa _SourceQuestion
-    _require_sources(fit.problem.model)
-    if q.estimator === :draw && M === ILM
+    _require_sources(problem.model)
+    if q.estimator === :draw && problem.model isa EpidemicModel{ILM}
       throw(ArgumentError("Use conditional source probabilities or explicitly augment an ILM with realizations"))
     end
   end
-  return _choose_estimator(fit,q,prefer_draw)
+  return _choose_estimator(problem,q,prefer_draw)
 end
 
-_choose_estimator(fit, q::InferenceQuestion, prefer_draw) = :draw
+_choose_estimator(problem,q::InferenceQuestion,prefer_draw) = :draw
 
-function _choose_estimator(fit::MCMC{S,M}, q::_MultipleSources, prefer_draw) where {S,M}
-  if q.estimator === :conditional && M === PhyloILM
+function _choose_estimator(problem,q::_MultipleSources,prefer_draw)
+  if q.estimator === :conditional && problem.model isa EpidemicModel{PhyloILM}
     throw(ArgumentError("Sequence evidence couples source assignments. Use retained links for this question"))
   end
   q.estimator === :auto || return q.estimator
-  return M === ILM ? :conditional : :draw
+  return problem.model isa EpidemicModel{ILM} ? :conditional : :draw
 end
 
-function _choose_estimator(fit::MCMC{S,M}, q::InfectedBy, prefer_draw) where {S,M}
+function _choose_estimator(problem,q::InfectedBy,prefer_draw)
   q.estimator === :auto || return q.estimator
-  return prefer_draw && M !== ILM ? :draw : :conditional
+  return prefer_draw && !(problem.model isa EpidemicModel{ILM}) ? :draw : :conditional
 end
 
-function _choose_estimator(fit, q::_StatusQuestion, prefer_draw)
-  allowed = _conditional_status_support(fit,q.person)
-  if q.estimator === :conditional && !allowed
-    reason = fit isa MCMC{DiseaseGraph} ? _conditional_status_issue(fit.problem,q.person) :
-             "Conditional status requires a fixed follow-up window"
-    throw(ArgumentError(reason))
+function _choose_estimator(problem,q::_StatusQuestion,prefer_draw)
+  issue = _conditional_status_issue(problem,q.person)
+  if q.estimator === :conditional && !isnothing(issue)
+    throw(ArgumentError(issue))
   end
   q.estimator === :auto || return q.estimator
-  return !prefer_draw && allowed ? :conditional : :draw
+  return !prefer_draw && isnothing(issue) ? :conditional : :draw
 end
 
 # One filter answers both status questions at a given time. Likewise,
@@ -262,11 +303,11 @@ function _question_groups(fit,questions,methods,skip=nothing)
   for j in eachindex(questions)
     skip === nothing || methods[j] !== skip[j] || continue
     q = questions[j]
-    if methods[j] === :draw || _multi_source_question(q)
+    if (methods[j] === :draw && !(q isa InfectedBy)) || _multi_source_question(q)
       push!(groups,[j])
       continue
     end
-    key = q isa InfectedBy ? (:source,q.person,q.episode) :
+    key = q isa InfectedBy ? (:source,q.person,q.episode,methods[j]) :
           (:status,q.person,q.time === nothing ? _summary_end(fit) : q.time)
     slot = get!(index,key,length(groups)+1)
     slot > length(groups) && push!(groups,Int[])
@@ -280,13 +321,13 @@ function _answer_group!(out,fit,d,questions,methods,group)
   q = questions[j]
   if _multi_source_question(q)
     out[j] = _multi_source_answer(fit,d,q,methods[j])
-  elseif methods[j] === :draw
-    out[j] = _sampled_answer(fit,d,q)
   elseif q isa InfectedBy
-    probabilities = _conditional_parents(fit,d,q)
+    probabilities = _parent_shares(fit,d,q,methods[j])
     for k in group
       out[k] = probabilities === nothing ? missing : get(probabilities,questions[k].other,0.0)
     end
+  elseif methods[j] === :draw
+    out[j] = _sampled_answer(fit,d,q)
   else
     t = q.time === nothing ? _summary_end(fit) : q.time
     status = _conditional_status(fit.problem,d,q.person,t)

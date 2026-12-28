@@ -103,7 +103,7 @@ end
   @test length(cohort_reproduction(fit,0:4;burnin=0,by_draw=true).sweep) == 8
   @test estimate_Rt(fit,0:4,[1.];prehistory=[0],burnin=0).status[1] == :incompatible
 
-  legacy = MCMC(EpidemicModel(TNILM,g,pop,initial,t,rates;conditioning=:first_event))
+  legacy = MCMC(EpidemicModel(TNILM,g,pop,initial,t,rates;conditioning=:first_event);event_roster=h)
   start!(rng,legacy;history=h,sources=links)
   @test_throws ArgumentError estimate_Rt(legacy,0:4,Exponential();burnin=0)
   @test_throws ArgumentError cohort_reproduction(legacy,0:4;burnin=0)

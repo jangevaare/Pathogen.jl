@@ -8,7 +8,7 @@
     Event(1,2,:acquire,2.5), Event(2,1,:recover,3.), Event(3,1,:acquire,4.0)])
   links = [Transmission(EpisodeID(2,1),EpisodeID(1,0)),
            Transmission(EpisodeID(1,3),EpisodeID(2,1))]
-  prior = TNPrior([0.3,0.7,1.0], [0.0 0.6 0.4; 0.9 0.0 0.2; 0.2 0.2 0.0])
+  prior = TransmissionNetworkPrior([0.3,0.7,1.0], [0.0 0.6 0.4; 0.9 0.0 0.2; 0.2 0.2 0.0])
   x, y = RateFormula(:x), RateFormula(:y)
   factor = LocalRate((q,pop,i,s,k)->pop.risks.x[i] * k * q.range;
                      parameters=(:range,), cache=10, states=false)
@@ -86,13 +86,13 @@ end
   links = [Transmission(EpisodeID(2,1),EpisodeID(1,0))]
   # The prior allows only external infection for person 2. All
   # positive pressure for this acquisition comes from person 1.
-  outside = TNPrior(ones(2),zeros(2,2))
+  outside = TransmissionNetworkPrior(ones(2),zeros(2,2))
   rates = (acquire=SourceRates(0.,RateFormula(:x)*ones(2,2)),recover=0.1)
   m = EpidemicModel(TNILM,g,pop,h.initial,t,rates;tnprior=outside)
   @test_throws ArgumentError prepare_rates(m,h)
   # The weighted rate overflows or underflows when multiplied directly.
   for (v,w) in ((1.e25,1.e300),(1.e-30,1.e-300))
-    prior = TNPrior(zeros(2),[0.0 w;0.0 0.0])
+    prior = TransmissionNetworkPrior(zeros(2),[0.0 w;0.0 0.0])
     rates = (acquire=SourceRates(0.,RateFormula(:x)*[0.0 v;0.0 0.0]),recover=0.1)
     model = EpidemicModel(TNILM,g,pop,h.initial,t,rates;tnprior=prior)
     p = (x=1/v,)

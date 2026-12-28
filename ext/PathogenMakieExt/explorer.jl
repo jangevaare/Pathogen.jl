@@ -1,7 +1,7 @@
 # All five panels take the same OutbreakRealization. The probability panel
 # belongs to the full selection and stays fixed while a reader moves in time.
 function Pathogen.explore(source::Union{Ensemble,RealizationSet}; draw=1, time=nothing,
-    person=1, episode=1, labels=nothing, size=(1320, 1040), figure=(;),
+    person=nothing, episode=nothing, labels=nothing, size=(1320, 1190), figure=(;),
     return_controls=false, selection...)
   from_examples = source isa RealizationSet
   result = from_examples ? source.result : source isa PosteriorResult ? source : nothing
@@ -17,20 +17,23 @@ function Pathogen.explore(source::Union{Ensemble,RealizationSet}; draw=1, time=n
   population = fit.model.population
   history = first(rows).state.history
   roster = eachindex(history.initial)
-  person in roster || throw(ArgumentError("Select a person in the study roster."))
+  question = isnothing(result) ? nothing : result.question
+  person = something(person, hasproperty(question, :person) ? question.person : 1)
+  episode = something(episode, hasproperty(question, :episode) ? question.episode : 1)
+  person isa Integer && person in roster || throw(ArgumentError("Select a person in the study roster."))
   start, stop = history.window
   date = something(time, start)
   start <= date <= stop || throw(ArgumentError("Choose a time within the study."))
-  episode >= 1 || throw(ArgumentError("Episodes during follow-up start at one."))
+  episode isa Integer && episode >= 1 || throw(ArgumentError("Episodes during follow-up start at one."))
   names = isnothing(labels) && !isnothing(result) ? result.labels :
           _roster_names(length(roster), labels, population)
 
   canvas = Figure(; merge((; size), figure)...)
   heading = Observable("")
-  Label(canvas[1,1:2], heading; fontsize=21, tellwidth=false)
-  panels = (timeline=Axis(canvas[2,1]), epidemic=Axis(canvas[2,2]),
-            transmission=Axis(canvas[3,1]), location=Axis(canvas[3,2]),
-            genealogy=Axis(canvas[4,1]))
+  Label(canvas[1,1:2], heading; fontsize=18, tellwidth=false)
+  panels = (timeline=_history_axis(canvas[2,1]), epidemic=_history_axis(canvas[2,2]),
+            transmission=_history_axis(canvas[3,1]), location=_history_axis(canvas[3,2]),
+            genealogy=_history_axis(canvas[4,1]))
   # Build the key from the process so a state keeps its label and colour
   # when an individual history skips that state altogether.
   graph = history.graph
@@ -38,7 +41,7 @@ function Pathogen.explore(source::Union{Ensemble,RealizationSet}; draw=1, time=n
   state_names = [graph.labels[state] for state in graph.states]
   Legend(canvas[6,1:2], state_keys, state_names; orientation=:horizontal, framevisible=false,
          nbanks=cld(length(state_keys), 6), labelsize=14)
-  if isnothing(result)
+  posterior = if isnothing(result)
     epidemicplot!(canvas[4,2], source; selection..., title="All selected histories")
   else
     posteriorplot!(canvas[4,2], result)
@@ -55,14 +58,21 @@ function Pathogen.explore(source::Union{Ensemble,RealizationSet}; draw=1, time=n
     end
   end
   selected = Observable{OutbreakRealization}(outbreak(draw))
+  illustration = !isnothing(result) && _illustrative(result) ? "Illustrative histories  ·  " : ""
   function refresh(index, date, individual, occurrence)
     example = outbreak(index)
     selected[] = example
     for panel in panels
       empty!(panel)
+      panel.title[] = panel.subtitle[] = ""
+      panel.xlabel[] = panel.ylabel[] = ""
     end
     options = (; time=date, person=individual, episode=occurrence)
-    heading[] = "$(_example_heading(example))    ·    $(names[individual]), episode $occurrence    ·    time $(round(date; digits=3))"
+    present = length(collect(acquisitions(example.state.history, individual))) >= occurrence
+    status = present ? "" : " (absent)"
+    identity = "$illustration$(_example_heading(example))"
+    focus = "$(names[individual]), episode $occurrence$status  ·  time $(round(date; digits=3))"
+    heading[] = question_lines(identity, 100) * "\n" * question_lines("$focus  ·  $(_link_description(example))", 100)
     timelineplot!(panels.timeline, example; labels=names, options...)
     epidemicplot!(panels.epidemic, example; options...)
     transmissionplot!(panels.transmission, example; labels=names, options...)
@@ -73,8 +83,9 @@ function Pathogen.explore(source::Union{Ensemble,RealizationSet}; draw=1, time=n
     end
   end
 
+  counts = zeros(Int, length(roster))
   max_episode = maximum(rows; init=episode) do row
-    counts = zeros(Int, length(roster))
+    fill!(counts, 0)
     for event in acquisitions(row.state.history)
       counts[event.individual] += 1
     end
@@ -86,7 +97,12 @@ function Pathogen.explore(source::Union{Ensemble,RealizationSet}; draw=1, time=n
     value = Observable(initial)
     if length(values) > 1
       slider = Slider(box[2,1]; range=values, startvalue=initial)
-      on(v -> (value[] = v), slider.value)
+      on(slider.value) do v
+        v == value[] || (value[] = v)
+      end
+      on(value) do v
+        v == slider.value[] || set_close_to!(slider, v)
+      end
     end
     display_value = lift(value) do number
       shown = number isa Integer ? number : round(number; digits=3)
@@ -105,5 +121,5 @@ function Pathogen.explore(source::Union{Ensemble,RealizationSet}; draw=1, time=n
   onany(refresh, current_draw, current_time, current_person, current_episode)
   refresh(draw, date, person, episode)
   controls = (draw=current_draw, time=current_time, person=current_person, episode=current_episode)
-  return return_controls ? (; figure=canvas, selected, controls, panels) : canvas
+  return return_controls ? (; figure=canvas, selected, controls, panels, posterior, heading) : canvas
 end

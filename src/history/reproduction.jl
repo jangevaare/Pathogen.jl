@@ -100,7 +100,7 @@ function episode_incidence(h::History,edges;sources=nothing,external=:imported,a
                    imported=counts.imports)
 end
 
-function _reproduction_history(rng,sim::Simulation{S,M},needlinks) where {S,M}
+function _reproduction_history(rng,sim::Simulation{M},needlinks) where M
   h = sim.history
   h === nothing && throw(ArgumentError("Simulate a history first"))
   links = needlinks && M === ILM ? sample_sources(rng,sim.model,h,sim.parameters) : sim.sources
@@ -548,13 +548,13 @@ end
 estimate_Rt(sim::Simulation,edges,generation;kwargs...) =
   estimate_Rt(_default_rng(),sim,edges,generation;kwargs...)
 
-function _reproduction_draws(visit,rng,fit::MCMC{S,M},needlinks,complete,burnin,thin) where {S,M}
-  if !complete && (S !== DiseaseGraph || fit.problem.model.conditioning === :first_event)
+function _reproduction_draws(visit,rng,fit::MCMC{M},needlinks,complete,burnin,thin) where M
+  if !complete && fit.problem.model.conditioning === :first_event
     throw(ArgumentError("Confirm that the case series covers these bins with assume_complete=true"))
   end
   for (c,s,d) in _retained(fit,burnin,thin)
     h = d.history
-    if S === DiseaseGraph && h.inferred_window
+    if h.inferred_window
       # A graph fit supplies its process interval even if start! was
       # given a matching conversion from a one-pass table.
       h = History(h.graph,h.initial,fit.problem.model.window,h.events;ties=h.ties)

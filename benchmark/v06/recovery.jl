@@ -7,7 +7,10 @@ include("../../test/interaction_oracle.jl")
 function check_recovery(seed; sweeps=10_000)
     study = TwoPersonStudy.study()
     reference = interaction_oracle(study.known_time, 0.8)
-    fit = infer(MersenneTwister(seed), study.problem; study.questions, chains=4, warmup=250, sweeps)
+    plan = recommend(MersenneTwister(seed - 1), study.problem, study.questions...;
+                     chains=4, pilot=(refine=4, warmup=64, sweeps=128, batches=8))
+    display(plan)
+    fit = infer(MersenneTwister(seed), study.problem, plan; warmup=250, sweeps)
     for (question, expected) in ((InfectedBy(2, 1), reference.to_other),
                                  (InfectedBy(1, 2), reference.from_other),
                                  (EverInfected(1; estimator=:draw), reference.acquired))

@@ -5,7 +5,7 @@ B caused one of those second episodes. That makes B the source in **one
 half of the histories where A had a second episode** and **one third of
 all histories**. The figure shows both denominators.
 
-These are the deliberately selected histories in [Reading a posterior answer](@ref).
+These are **illustrative histories** in [Reading a posterior answer](@ref).
 Their equal weights let us check each plotted value by hand. We keep the
 three starts with `burnin=0` for this exercise. In an analysis, use retained
 draws after warmup.
@@ -28,6 +28,38 @@ in which the selected episode did not occur.
 source.draws[:, [:chain, :sweep, :weight, :defined, :value]]
 ```
 
+## Three explanations for the same record
+
+The first column follows A₁ → B₁ → A₂. The second shows an outside
+introduction. The third has no second illness. We deliberately request
+one of each. Panel counts alone cannot tell us how probable a route is.
+
+```@example gallery
+histories = realizations(MersenneTwister(43), source; n=3, strata=(true, false, :undefined))
+[(h.key, h.stratum, h.basis, h.probability) for h in histories]
+```
+
+```@example gallery
+plot(histories; person=1, episode=2)
+```
+
+The heatmap and individual paths below use these same illustrative histories.
+A negative visit is a measurement with imperfect sensitivity. A can test
+negative while infectious. Returning to susceptibility after recovery
+leaves an earlier episode in the record.
+
+```@example gallery
+stateplot(source; person=1, stacked=true, examples=histories)
+```
+
+```@example gallery
+source_ranking(source)
+```
+
+```@example gallery
+transmissionplot(source)
+```
+
 ## Presence, timing and recurrence
 
 A acquired infection at least once in all three histories. At day 5,
@@ -43,7 +75,7 @@ fig
 ```
 
 A tested negative on day 5. The dashed line marks that observation.
-The curve joins estimated probabilities at the requested times. A
+Each point shows the estimate at one requested time. A
 negative test can occur during an infectious episode. To show a missed
 visit, pair its scheduled time with `missing`.
 
@@ -54,12 +86,12 @@ posteriorplot(status; visits=[5.0 => false])
 
 One episode has probability ⅓ and two have probability ⅔. The second
 episode began on day 4 or 4.5, with equal conditional probability.
-A vertical jump in the cumulative curve marks the full mass at a date.
+A separate mark gives the probability mass at each date.
 The triangles identify two explicitly selected histories.
 
 ```@example gallery
 date = answer(InfectionDate(1; episode=2))
-examples = realizations(MersenneTwister(54), fit, date; n=2, given=:defined)
+examples = realizations(MersenneTwister(54), date; n=2, given=:defined)
 fig = Figure(size=(940,440))
 posteriorplot!(fig[1,1], answer(EpisodeCount(1)); wrap=32)
 posteriorplot!(fig[1,2], date; examples, wrap=32)
@@ -132,12 +164,15 @@ posteriorplot!(fig[1,2], answer(ClockRate()); prior=Gamma(2.,0.15),
 fig
 ```
 
-## When the answer is missing or only a mean is available
+## When a date is missing or a cohort has no children
 
 None of the selected histories has a third episode for A. In the marginal
 example, conditional averaging gives a mean of 0.25 child acquisitions per
-episode. The latter calculation does not identify the spread of realized
-offspring counts. These panels make the two limitations visible.
+episode. Within this history the two children have independent source choices.
+Only one could have a parent in the two-episode cohort. Its chance is
+one half. Dividing by the two cohort members gives equal probability to
+zero and 0.5 children per episode. This is a realized count per episode,
+a different question from a renewal estimate of transmission over time.
 
 ```@example gallery
 fig = Figure(size=(1000,410))
@@ -146,6 +181,36 @@ cohort = posterior(marginal, ReproductionNumber(); burnin=0)
 posteriorplot!(fig[1,2], cohort; wrap=32)
 fig
 ```
+
+## Follow a fitted result into one history
+
+Now use a separate fitted study. A has two known episodes. B is infectious
+throughout. Outside exposure contributes a rate of three and B contributes
+two. The conditional chance that B caused the second episode is 40%.
+Counting the links in a short run can produce a different estimate.
+
+```@example gallery
+fitted = QuestionExamples.second_episode()
+table = only(eachrow(posterior_estimates(fitted.fit)))
+rank = only(eachrow(filter(row -> row.source == 2, source_ranking(fitted))))
+matrix = only(eachrow(filter(row -> row.source == 2 && row.recipient == 1,
+                             transmission_probabilities(fitted))))
+@assert table.estimator == rank.estimator == matrix.estimator == fitted.estimator
+@assert table.estimate ≈ rank.probability ≈ matrix.probability ≈ summary(fitted).estimate
+@assert rank.episode == matrix.episode == 2
+(; table.estimate, table.estimator, rank.episode, matrix.occurrence)
+```
+
+```@example gallery
+chosen = realizations(MersenneTwister(902), fitted; n=3)
+explore(chosen)
+```
+
+The lower probability panel summarizes the entire retained sample. In the
+timeline and network above it, one possible outbreak has exactly one
+parent for this episode. The recorded parent for that draw cannot tell
+us the probability across all possible outbreaks. Use a connected Makie
+session to browse the alternatives. The static manual shows one selection.
 
 ## Checking numerical precision
 
@@ -157,6 +222,13 @@ concentration. Use independent particle runs to assess simulation error.
 
 ```@example gallery
 precisionplot(date)
+```
+
+Here is the corresponding precision check with actual production draws.
+The estimates come from the same fit as the linked view.
+
+```@example gallery
+precisionplot(fitted)
 ```
 
 To reuse a panel in a larger figure, supply a grid position or an existing

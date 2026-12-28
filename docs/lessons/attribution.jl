@@ -11,7 +11,7 @@ full = get(ENV, "PATHOGEN_FULL_RUN", "false") == "true"
 sweeps = full ? 10_000 : 100
 # The short run checks that the analysis works. Inspect precision before reporting an estimate.
 include("attribution.jl")
-study = attribution(; sweeps)
+study = attribution(; full, sweeps)
 fit = study.joint
 answer = posterior(fit, InfectedBy(2, 1))
 summary(answer)
@@ -33,4 +33,4 @@ posteriorplot(answer)
 # ## What to check
 #
 # Two plausible arrows may form an impossible cycle when combined. Select a whole history before following a chain of infection.
-# Review agreement across chains started in opposite orders.
+# Check that each chain visits both orders and compare their frequencies.

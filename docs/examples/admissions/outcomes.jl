@@ -1,5 +1,9 @@
 module WardOutcomes
 
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
 using Pathogen, CSV, StableRNGs, Statistics
 using DataFrames, Distributions
 
@@ -76,7 +80,7 @@ function Pathogen.apply_move(rng, ::WithinDay, problem, draw, work)
     offset = -log1p(rand(rng) * expm1(-rate)) / rate
     Event(w.individual, w.individual, w.transition, w.lower + offset)
   end
-  events = exit_event.(problem.constraints)
+  events = exit_event.(problem.constraints.windows)
   state = EpidemicState(History(m, events); parameters=p)
   score = logtarget(problem, state; components=true)
   return HistoryDraw(state, score.components)
@@ -88,10 +92,10 @@ function moves(change=nothing)
 end
 
 function sample(; warmup=100, draws=500, change=nothing, kwargs...)
-  fit = build(; change, kwargs...)
-  schedule = moves(change)
-  iterate!(fit, warmup; moves=schedule, save_every=0)
-  iterate!(fit, draws; moves=schedule)
+  starts = build(; change, kwargs...)
+  questions = map(ParameterValue, keys(starts.problem.priors))
+  fit = StudyTools.analyse(starts, questions; planning=StableRNG(32), production=StableRNG(33),
+                           chains=length(starts.markov_chains), warmup, sweeps=draws)
   rates = history_draws(fit, 1)
   rates.total = rates.a + rates.b
   rates.share = rates.b ./ rates.total

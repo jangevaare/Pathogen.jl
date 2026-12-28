@@ -8,6 +8,7 @@ addprocs(parse(Int, get(ENV, "PATHOGEN_TEST_WORKERS", "1")))
 @everywhere import Pathogen: simulate!
 Random.seed!(543210)
 
+include("reference_graphs.jl")
 include("disease_process.jl")
 include("covariance.jl")
 include("network_probabilities.jl")

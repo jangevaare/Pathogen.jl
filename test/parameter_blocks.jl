@@ -5,7 +5,7 @@ using Serialization
   pop = Population(DataFrame(id=[1]))
   graph = DiseaseGraph(:SIS)
   model = EpidemicModel(ILM, graph, pop, [:S], (0, 1), (acquire=0.5, recover=0.5))
-  fit = MCMC(model; parameters=(x=0.2, y=0.7, z=8.0), hidden=Int[],
+  fit = MCMC(model; parameters=(x=0.2, y=0.7, z=8.0), fixed_paths=History(model),
              priors=(x=Beta(2, 2), y=Beta(1.5, 1.5)))
   start!(StableRNG(29), fit, 2; history=History(graph, [:S], (0, 1)))
   other = deepcopy(fit)
@@ -72,7 +72,7 @@ end
       genetics=genetics)
   priors = (spark=Uniform(0.05, 0.95), clock=Uniform(0.05, 0.95))
   p = (spark=0.5, clock=0.2)
-  fit = MCMC(model; parameters=p, priors=priors, hidden=Int[], substitution_parameters=(:clock,))
+  fit = MCMC(model; parameters=p, priors=priors, fixed_paths=h, substitution_parameters=(:clock,))
   rng = StableRNG(901)
   start!(rng, fit; history=h)
   calls = Ref(0)
@@ -112,7 +112,7 @@ end
   h = History(g, initial, (-1, 1), [Event(1, 1, :infection, 0), Event(2, 2, :infection, 1)])
   model = EpidemicModel(ILM, g, pop, initial, h.window,
     (infection=(p, pop, i, s, t) -> spark((p.λ,), pop, i),); conditioning=:first_event)
-  graph_fit = MCMC(model; parameters=(λ=1.0,), priors=(λ=Uniform(0.5, 2.5),), hidden=Int[])
+  graph_fit = MCMC(model; parameters=(λ=1.0,), priors=(λ=Uniform(0.5, 2.5),), fixed_paths=h)
   start!(StableRNG(9), graph_fit; history=h)
   iterate!(StableRNG(10), graph_fit, 1; risk_update=probe)
   @test last(first(graph_fit.markov_chains).draws).score.epidemic == -1e20
@@ -128,7 +128,7 @@ end
   for family in (ILM,TNILM), spark in (1e20,1e100)
     m = EpidemicModel(family, SI, pop, [:I,:S], (0,1),
                       (infection=SourceRates(spark, pair),); changes=[0.125, 0.75])
-    fit = MCMC(m; parameters=(weight=1.0,), priors=(weight=Uniform(0.5,2.5),), hidden=Int[])
+    fit = MCMC(m; parameters=(weight=1.0,), priors=(weight=Uniform(0.5,2.5),), fixed_paths=History(m))
     start!(StableRNG(10), fit; history=History(m.graph, m.initial, m.window))
     iterate!(StableRNG(11), fit, 1; risk_update=compare)
     @test first(fit.markov_chains).current.score.epidemic == -spark

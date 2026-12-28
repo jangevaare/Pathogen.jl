@@ -16,12 +16,18 @@ using Test, Random, DataFrames, Pathogen, CairoMakie
   fit = infer(MersenneTwister(88),problem,plan;warmup=2,sweeps=8,save_every=2)
   answer = posterior(fit,question)
   @test answer.draws.sweep == target_draws(fit).sweep == repeat([4,6,8,10],2)
-  @test all(value -> value ≈ 2/3,answer.draws.value)
+  @test answer.estimator == only(plan.estimators)
+  @test summary(answer).estimate ≈ only(posterior_estimates(fit).estimate)
+  averaged = posterior(fit,InfectedBy(2,1;estimator=:conditional))
+  @test all(value -> value ≈ 2/3,averaged.draws.value)
   @test all(!ismissing,answer.draws.value)
   candidates,reasons = graphics._pilot_points(plan)
   @test any(candidates.selected)
-  @test first(candidates.error) == 0.0
-  @test first(candidates.seconds) == first(plan.assessment.sampler.comparisons.seconds)
+  @test any(iszero,candidates.error)
+  for row in eachrow(candidates)
+    group = filter(r -> r.candidate == row.candidate,plan.assessment.sampler.comparisons)
+    @test row.seconds == first(group.seconds)
+  end
   @test !isempty(last(graphics._pilot_points(recommend(problem))))
 
   replicates = posterior_predictive(MersenneTwister(5),fit,answer;n=12,outbreak=:same)
@@ -40,6 +46,10 @@ using Test, Random, DataFrames, Pathogen, CairoMakie
   pilotplot!(figure[2,1],plan)
   predictiveplot!(figure[2,2],fit,replicates)
   @test trace.xlabel[] == "Completed sweep"
+  precision = precisionplot!(Figure()[1,1],answer)
+  @test precision.axis.ylabel[] == trace.ylabel[]
+  @test first(precision.layers.marks)[1][] == first(trace.scene.plots)[1][]
+  @test occursin("Monte Carlo standard error",precision.axis.subtitle[])
   labelled = Axis(Figure()[1,1];title="Local title")
   @test traceplot!(labelled,answer) === labelled
   @test labelled.title[] == "Local title"

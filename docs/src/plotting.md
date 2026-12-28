@@ -1,87 +1,133 @@
 # Choose what to show
 
-A [posterior result](posterior.md) describes uncertainty about an outbreak.
-A complete history illustrates one possible explanation. Keep all its
-dates, links and samples together when comparing explanations.
+Did B cause A's second infection? Start with `plot(result)` for the
+probabilities, `plot(examples)` for whole outbreaks that could explain
+the observations and `explore(result)` to follow one outbreak across views.
 
-Use `epidemic_trajectory(fit)` for prevalence at each time and
-`epidemic_trajectory(fit; quantity=:incidence)` for new episodes in each
-interval. Use `outbreak_measures(history)` to distinguish people from episodes.
-A person who recovers and becomes infected again contributes two episodes.
-The peak of an average curve can differ from the average of the individual peaks.
-
-Use `transmission_probabilities(fit)` to compare possible sources and
-`realizations` to select entire networks. A collection of likely arrows
-may imply contradictory dates. Label the origin of any reconstructed links.
-
-## Follow one possible explanation
-
-In the first teaching history A infects B, recovers, then acquires infection
-from B. In the third history A's second episode comes from outside. The
-sampled histories keep time, state and ancestry together. The frequencies
-in these deliberately chosen illustrations have no inferential meaning.
+These **illustrative histories** are three deliberately chosen starting
+states at sweep zero. We include them with `burnin=0` to check the arithmetic
+by hand. In a fitted study use the draws retained after warmup.
 
 ```@example linked
 using Pathogen, CairoMakie, Random
 CairoMakie.activate!(type="svg")
 include("docs/examples/questions/answers.jl")
 fit = QuestionExamples.competing_histories()
-answer = posterior(fit, EpisodeCount(1); burnin=0)
-rows = selected_histories(answer)
-first_outbreak = saved_outbreak(answer, rows[1])
-other_outbreak = saved_outbreak(answer, rows[3])
-fig = Figure(size=(1050, 720))
-for (column, outbreak) in enumerate((first_outbreak, other_outbreak))
-    timeline = timelineplot!(fig[1,column], outbreak; labels=answer.labels, person=1, episode=2)
-    if column == 1
-        Legend(fig[3,1:2], timeline; orientation=:horizontal, framevisible=false)
-    end
-    transmissionplot!(fig[2,column], outbreak; labels=answer.labels, person=1, episode=2)
-end
-fig
+result = posterior(fit, InfectedBy(1, 2; episode=2, estimator=:draw); burnin=0)
+plot(result)
 ```
 
-The two panels in each column describe the same outbreak. A transmission
-arrow identifies who infected whom. Branches in the genealogy trace sampled
-lineages back to shared ancestry. A branching time can predate transmission.
+A has a second episode in two of the three histories. In one B is the
+source, so B accounts for half of second episodes and one third of all
+histories. [Read the numerical answer](posterior.md) for the same calculation.
+
+## Compare three explanations
+
+Choose one example for each outcome. Each column keeps its original dates
+and links. The number of columns per outcome is our choice. Estimate the
+frequency of each outcome from the full sample.
 
 ```@example linked
-fig = Figure(size=(1040, 440))
-locationplot!(fig[1,1], first_outbreak; population=fit.model.population, time=4.2)
-genealogyplot!(fig[1,2], first_outbreak; labels=answer.labels, time=4.2)
-fig
+examples = realizations(MersenneTwister(61), result; n=3, strata=(true, false, :undefined))
+plot(examples)
 ```
+
+- **B is the source.** A infects B on day 2. A recovers on day 3 and
+  acquires infection from B on day 4. The route is A₁ → B₁ → A₂.
+- **Outside is the source.** A's second episode starts on day 4.5.
+- **No second episode.** A stays susceptible after recovery.
+
+Seeing individual outcomes alongside a probability summary helps show
+which events can occur together. [Hullman, Resnick and Adar (2015)](https://doi.org/10.1371/journal.pone.0142444)
+studied this idea with animated draws. Here the three alternatives stay
+side by side so you can trace each arrow.
+
+## Read the state of each person
+
+The heatmap shows the probability of being infectious on a fixed scale
+from zero to one. Symbols show observed test results and missed visits.
+On day 5, A's test was negative even though two histories have A infectious
+then. Imperfect tests allow that combination.
+
+```@example linked
+stateplot(result; person=1, examples, stacked=true, times=0:0.1:6)
+```
+
+A starts susceptible (S), becomes infectious (I) and returns to S. In the
+middle panel the thickness of each band gives a probability. The bands add
+to one at each time. They separate susceptibility before the first infection
+from susceptibility after recovery. The rows below give A's actual changes
+in each example. Numbered circles mark acquisitions. Compare the probability
+of being in S with the probability of being in S after an episode.
+
+```@example linked
+states = state_probabilities(result; people=1, times=[0., 3., 5.])
+states[states.state .== :S, [:time, :probability, :with_episode, :without_episode]]
+```
+
+Use `people=[2,1]` to select and order roster rows. In a larger study,
+choose a manageable subset and supply `person` as the original roster
+number. In an SEIR model, `state=:E` shows exposure before infectiousness.
+Leaving `state` unset combines only the infectious states. Each
+[heatmap cell](https://docs.makie.org/stable/reference/plots/heatmap)
+shows the value at the nearest query time. Use a finer grid when an
+episode may be short. With a few query times, the individual panel uses
+points or stacked bars. These frequencies always use saved paths and
+can differ from an estimate that averages over other possible paths.
 
 ## Compare the record with a possible history
 
 ```@example linked
-fig = Figure(size=(980, 680))
+fig = Figure(size=(1060, 790))
+Label(fig[0,1:2], "Illustrative histories", font=:bold)
 processplot!(fig[1,1], fit.model)
-evidenceplot!(fig[1,2], fit)
-epidemicplot!(fig[2,1], answer; examples=2)
-epidemicplot!(fig[2,2], answer; quantity=:peak_time)
+evidence = evidenceplot!(fig[1,2], fit; example=first(examples))
+Legend(fig[2,1:2], evidence; orientation=:horizontal, framevisible=false, unique=true)
+epidemicplot!(fig[3,1], result; examples)
+epidemicplot!(fig[3,2], result; quantity=:peak_time)
 fig
 ```
 
-The first two panels describe the study design and what was recorded.
-The lower panels summarize the histories. A pointwise interval describes
-uncertainty at one time. Its upper edge need not follow a possible history.
+The top row shows allowed transitions and observed records alongside one
+possible history. The lower left panel shows prevalence, the number of
+infectious people. The blue mean and pointwise interval summarize all
+selected histories at each grid time. An interval's upper edge can come
+from different histories at different times. The orange
+[steps](https://docs.makie.org/stable/reference/plots/stairs) change at
+the actual event times of each example. All three histories first reach
+a peak of two infectious people on day 2.
+
+Use `epidemic_trajectory(result; quantity=:incidence, times=0:6)` for new
+episodes in successive daily intervals. Each interval excludes its left
+endpoint and includes its right endpoint. A contributes twice in two
+histories. Use `outbreak_distribution(result, :peak_time)` to find the
+first peak in each history before summarizing. A day when the average
+curve peaks need not be the most common peak day.
 
 ## Browse the same draw across panels
 
 ```@example linked
 CairoMakie.activate!(type="png")
-explore(answer; draw=1, person=1, episode=2, time=4.2)
+explore(result; draw=1, time=4.2)
 ```
 
-CairoMakie produces a still image. With a running Julia session, load
-GLMakie and call `explore(fit)` to move the sliders. WGLMakie can display
-the same figure in a connected notebook. Changing a selection updates the
-five views of that outbreak. The posterior panel continues to summarize the
-same set of draws. To use reconstructed sources, pass the examples you
-already selected with `realizations`. Browsing a marginal fit alone leaves
-unassigned sources unassigned.
+The first draw has B as the source of A's second episode. A single
+outbreak has a single assigned source even though the source probability
+across outbreaks is below one. The map and timeline show the same people.
+Arrows identify transmission events. Branches in the genealogy trace
+sampled sequences to shared ancestors and can predate transmission.
 
-Keep the numerical summary and the identity of each selected history with
-any figure you share. For print, use `save("outbreak.pdf", fig)`. SVG works
-well for lines and text. PNG keeps dense plots small in notebooks.
+CairoMakie produces a still image. In a running Julia session, load
+GLMakie and call `explore(result)` to move the sliders. WGLMakie can show
+the figure in a connected notebook. Changing the selection updates the
+five views of that outbreak. The posterior panel continues to summarize
+the same draws. A source question selects its recipient and episode by
+default. When a model averages over sources, pass `explore(examples)` to
+see the links sampled for each illustration. The heading records their
+origin. Moving through time keeps those links fixed.
+
+To compose a figure, call `stateplot!(fig[1,1], result; person=1)` in a
+free grid position. Its `table` field contains the plotted probabilities.
+Keep that table and the identities of the selected histories with your
+figure. Use `save("outbreak.pdf", fig)` for print or a PNG file for a
+notebook.

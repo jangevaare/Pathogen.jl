@@ -3,8 +3,12 @@ using Pathogen, Random
 using DataFrames, Distributions, Statistics
 import Pathogen: simulate!
 
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
 function severity_reports(rng=MersenneTwister(204);
-                          ascertainment=(mild=0.25, severe=0.9, mean_delay=1.5), sweeps=500)
+                          ascertainment=(mild=0.25, severe=0.9, mean_delay=1.5), full=false, sweeps=full ? 10_000 : 100)
     disease = DiseaseProcess(:susceptible, :mild_illness, :severe_illness, :recovered;
                              infectious=[:mild_illness, :severe_illness])
     disease[:susceptible, :mild_illness] = Acquisition(0.25)
@@ -20,8 +24,8 @@ function severity_reports(rng=MersenneTwister(204);
     # People 9–16 enter surveillance late and have a gap. People 17–20 have no coverage.
     coverage = Dict(i => (i <= 8 ? [(0.0, 8.0)] : [(1.0, 3.0), (5.0, 8.0)]) for i in 1:16)
     function detection(history, onset, parameters)
-        illness = transition(history.graph, onset.transition).to
-        return illness == :severe_illness ? parameters.severe : parameters.mild
+        severity = transition(history.graph, onset.transition).to
+        return severity == :severe_illness ? parameters.severe : parameters.mild
     end
     onsets = [:susceptible => :mild_illness, :susceptible => :severe_illness]
     recoveries = [:mild_illness => :recovered, :severe_illness => :recovered]
@@ -35,19 +39,23 @@ function severity_reports(rng=MersenneTwister(204);
 
     # Without priors, the supplied reporting parameters stay fixed. The second
     # fit estimates severe ascertainment under an informative Beta prior.
-    fixed = MCMC(model, law, reports; parameters=ascertainment)
-    uncertain = MCMC(model, law, reports;
+    known = InferenceProblem(HistoryObservations(model, law, reports); parameters=ascertainment)
+    estimated = InferenceProblem(HistoryObservations(model, law, reports);
         parameters=merge(ascertainment, (severe=0.9,)), priors=(severe=Beta(90, 10),))
-    for fit in (fixed, uncertain)
-        # Reconstruct paths from the observed reports and surveillance windows.
-        start!(rng, fit; initializer=GuidedStart())
-        iterate!(rng, fit, sweeps; moves=(ConditionalPath(), UpdateParameters()))
+    # Count severe illnesses even when a report arrived late or was missed.
+    function severe_cases(draw)
+        history = draw.history
+        return count(event -> transition(history.graph, event.transition).to == :severe_illness,
+                     acquisitions(history))
     end
-    # This short run illustrates the fit specifications. Use longer chains
-    # and check diagnostics before drawing conclusions about ascertainment.
-    estimates = history_draws(uncertain, 1; burnin=1 + sweeps ÷ 2)
-    println("Fixed severe ascertainment = ", ascertainment.severe)
-    println("Short-run mean under the Beta(90, 10) prior = ", mean(estimates.severe))
+    burden = CustomQuestion("How many people developed severe illness?", severe_cases;
+                            outcome=:count, units="people")
+    fixed = StudyTools.analyse(known, (burden,); full, sweeps,
+        planning=MersenneTwister(205), production=MersenneTwister(206))
+    uncertain = StudyTools.analyse(estimated, (burden, ParameterValue(:severe)); full, sweeps,
+        planning=MersenneTwister(207), production=MersenneTwister(208))
+    display(posterior_estimates(fixed))
+    display(posterior_estimates(uncertain))
     return (history=simulation.history, reports=reports, law=law, ascertainment=ascertainment,
             score=score, fixed=fixed, uncertain=uncertain)
 end

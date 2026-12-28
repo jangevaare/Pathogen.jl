@@ -301,18 +301,16 @@ Hard bounds can omit constants, fixed dates are conditioned upon, and
 adaptive powers can introduce bias. Avoid using this as a Bayes factor
 without specifying compatible normalized models and checking precision.
 """
-function annealed_smc(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampling_plan(fit);
+function annealed_smc(rng::AbstractRNG, fit::MCMC{M}, plan::SamplingPlan=sampling_plan(fit);
                       particles::Integer=128, sweeps::Integer=1, powers=nothing,
                       conditional_ess::Real=0.8, resample_threshold::Real=0.5,
                       max_stages::Integer=128, history=nothing, proposal=nothing,
-                      source_mix::Real=0., source_block=nothing) where {S,M}
+                      source_mix::Real=0., source_block=nothing) where M
   M === PhyloILM || throw(ArgumentError("Annealing sequence evidence requires a PhyloILM"))
   particles > 0 && max_stages > 0 && sweeps >= 0 ||
     throw(ArgumentError("Use positive particles and max_stages and nonnegative sweeps"))
   0 < conditional_ess < 1 && 0 <= resample_threshold <= 1 && 0 <= source_mix <= 1 ||
     throw(ArgumentError("Use fractions in [0,1], and conditional_ess strictly between zero and one"))
-  S === DiseaseGraph || proposal === nothing ||
-    throw(ArgumentError("A custom path proposal needs a graph fit"))
   _check_source_block(source_block,fit; sampling=true)
   settings = (particles=Int(particles), sweeps=Int(sweeps), max_stages=Int(max_stages), block=source_block,
               powers=_annealing_powers(powers,max_stages), conditional_ess=Float64(conditional_ess),

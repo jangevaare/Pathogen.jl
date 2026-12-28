@@ -83,3 +83,43 @@ those calls. Later studies can reuse compiled methods from earlier ones.
 Timing is sensitive to other work on the machine. Compare revisions with
 the same evidence, environment, schedule and accuracy goal on an otherwise
 idle host. Timing thresholds are deliberately absent from the test suite.
+
+For the SI and SEIR studies, the [date comparison](date_scans.md) holds
+parameters fixed and uses the same number of attempted dates across
+three schedules. It reports elapsed time and coverage for both roster sizes.
+
+## Repeat a teaching study
+
+Use Julia 1.13 from the repository root. Run one lesson per process.
+Choose `sis`, `attribution`, `progression`, `sir`, `phylo`, `hagelloch` or
+`tomato`. The short version exercises the same planning and reporting code.
+
+```sh
+julia --project=docs -e 'using Pkg; Pkg.instantiate()'
+PATHOGEN_FULL_RUN=true PATHOGEN_DECISIONS="$PWD/decisions" julia --project=docs benchmark/v06/studies.jl sis
+```
+
+The full study workflow keeps the log, manifest and one file per primary
+MCMC decision. Match the analysis ID in the log to the file name. The
+plan contains the starting states, moves, estimator choices, adaptation
+policy and measured work. The saved random stream starts immediately
+before production. The lesson source records the original seeds.
+For the field studies, compare the number of distinct dates visited
+for the same person or plant across chains and inspect correlations
+with the rate scale. See [equal work across date schedules](date_scans.md)
+for a separate experiment that fixes the rates.
+
+To reproduce a decision, load the same lesson's helper definitions in
+the same module and software environment. Only load files you trust.
+This example replays the SIS analysis without timing the candidates again.
+
+```julia
+using Pathogen, Serialization
+module Lesson
+include("docs/examples/sis/first_study.jl")
+end
+saved = deserialize(only(readdir("decisions"; join=true)))
+fit = infer(saved.production, saved.plan.problem, saved.plan;
+            warmup=saved.warmup, sweeps=saved.sweeps, save_every=saved.save_every)
+posterior_estimates(fit)
+```

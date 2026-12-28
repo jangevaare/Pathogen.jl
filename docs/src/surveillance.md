@@ -13,8 +13,8 @@ fitting, alongside the [process that generates infections](histories.md).
 | Missed scheduled test | Evidence about attendance, with no test result | `missing` with a compatible attendance rule |
 | No coverage | No visit or report could be recorded then | Omit that visit or interval of coverage |
 | No report during coverage | An onset could have been missed, delayed or absent | Include coverage and supply no report for that person |
-| Known never infected after entry | The history itself is constrained | Supply a fixed path and exclude the person from `hidden` |
-| Roster member with no records | Their history can still affect others | Include them in `hidden`, the default |
+| Known never infected after entry | The history itself is constrained | Use an empty fixed path for an initially susceptible person |
+| Roster member with no records | Their history can still affect others | Leave their path unspecified |
 
 A gap in surveillance leaves the disease process running. Dates of
 observations do not ordinarily tell us the exact dates of infection.
@@ -67,10 +67,12 @@ has very few test results. The choice of prior can have substantial
 influence.
 
 ```@example clinic
-uncertain = MCMC(model, schedule, tests; parameters=p,
-                 priors=(sensitivity=Beta(17, 3),))
-start!(rng, uncertain, 4; initializer=GuidedStart())
-iterate!(uncertain, 20; moves=(ConditionalPath(), UpdateParameters()))
+problem = InferenceProblem(HistoryObservations(model, schedule, tests);
+                           parameters=p, priors=(sensitivity=Beta(17, 3),))
+plan = recommend(StableRNG(105), problem, ParameterValue(:sensitivity);
+                 chains=4, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+display(plan)
+uncertain = infer(StableRNG(106), problem, plan; warmup=5, sweeps=20)
 draw = last(first(uncertain.markov_chains).draws)
 @assert logtarget(uncertain, draw.state) ≈ sum(draw.components)
 draw.parameters
@@ -199,9 +201,10 @@ continuous simulation would almost surely miss.
 
 ```@example clinic
 fixed_paths = Dict(2 => [Event(2, :I => :S, 3.0)])
-pinned = MCMC(model; fixed_paths, constraints=[EventWindow(1, :S => :I, 1.25)])
-start!(rng, pinned; initializer=GuidedStart())
-iterate!(rng, pinned, 20)
+known = InferenceProblem(model; fixed_paths, constraints=[EventWindow(1, :S => :I, 1.25)])
+plan = recommend(StableRNG(107), known, EpisodeCount(1); chains=2, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+display(plan)
+pinned = infer(StableRNG(108), known, plan; warmup=5, sweeps=20)
 collect(events_for(first(pinned.markov_chains).current.history, 1))
 ```
 

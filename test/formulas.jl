@@ -89,8 +89,8 @@ end
   rng = StableRNG(658)
   for initial in ([:I],[:S])
     m = ILM(pop,SI,rates;initial=initial,window=(0.,1.))
-    fit = MCMC(m;parameters=(beta=.5,),priors=(beta=Uniform(-1.,1.),),hidden=Int[])
     h = History(m.graph,m.initial,m.window)
+    fit = MCMC(m;parameters=(beta=.5,),priors=(beta=Uniform(-1.,1.),),fixed_paths=h)
     start!(rng,fit;history=h)
     invalid = (beta=-.5,)
     @test replay(m,h,invalid).prior == -Inf

@@ -16,3 +16,35 @@ function _history_probability(logmass)
   return isfinite(logmass) && logmass < log(0.0005) ?
     "log probability $(question_number(logmass))" : percentage(exp(logmass))
 end
+
+# Keep the author's own titles and labels when adding marks to an existing
+# axis. Explicit axis options take precedence on either kind of panel.
+function _plot_axis(panel, options; axis=(;))
+  if panel isa Axis
+    for (name, value) in pairs(options)
+      if name in (:title,:subtitle,:xlabel,:ylabel) && !isempty(getproperty(panel,name)[])
+        continue
+      end
+      setproperty!(panel,name,value)
+    end
+    for (name,value) in pairs(axis)
+      setproperty!(panel,name,value)
+    end
+    return panel
+  end
+  defaults = (titlealign=:left, titlesize=18, subtitlesize=13, subtitlegap=5, titlegap=13,
+              xlabelsize=14, ylabelsize=14, xticklabelsize=13, yticklabelsize=13)
+  ax = Axis(panel; merge(defaults,options,axis)...)
+  hidespines!(ax,:t,:r)
+  return ax
+end
+
+function _link_description(example)
+  example.provenance === :augmented && return "Sources added for this example"
+  example.provenance === :unavailable && return "No assigned sources"
+  return "Recorded sources"
+end
+
+function _illustrative(result)
+  result.selection.method !== :particles && all(iszero,result.draws.sweep)
+end

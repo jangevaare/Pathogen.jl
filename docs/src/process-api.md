@@ -26,8 +26,6 @@ Pathogen.AbstractILM
 Pathogen.ILM
 Pathogen.TNILM
 Pathogen.PhyloILM
-Pathogen.TransmissionNetworkILM
-Pathogen.PhylodynamicILM
 Pathogen.EpidemicModel
 Pathogen.EpidemicState
 ```

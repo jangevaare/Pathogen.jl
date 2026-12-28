@@ -26,7 +26,7 @@ time_tape(d, tail...; n=2) = PairTimeTestRNG([d; fill(0.5,n); Float64[tail...]])
   pair = (EpisodeID(2, 21), EpisodeID(1, 31))
   windows = [EventWindow(1, :acquire, 1.5, 3.25; occurrence=2),
              EventWindow(2, :progress, 1.75, 4.125)]
-  fit = MCMC(m; hidden=[1, 2], constraints=windows)
+  fit = MCMC(m; fixed_paths=Dict(3=>events_for(h,3)), constraints=windows)
   problem = fit.problem
   gap, translation = PairTimeMove(:gap; width=1), PairTimeMove(:translate)
   direction = Pathogen._pair_time_direction(h, pair, :gap)
@@ -49,7 +49,7 @@ time_tape(d, tail...; n=2) = PairTimeTestRNG([d; fill(0.5,n); Float64[tail...]])
   @test correction ≈ 0
   @test dates(shifted)[21] - dates(shifted)[31] ≈ old[21] - old[31]
 
-  pinned = MCMC(m; hidden=[1, 2], constraints=[windows; EventWindow(1, :progress, 2.125; occurrence=2)])
+  pinned = MCMC(m; fixed_paths=Dict(3=>events_for(h,3)), constraints=[windows; EventWindow(1, :progress, 2.125; occurrence=2)])
   @test first(Pathogen._draw_pair_times(PairTimeTestRNG(Float64[]), gap, pinned.problem, h, pair)) === nothing
   @test_throws ArgumentError PairTimeMove(:other)
   @test_throws ArgumentError PairTimeMove(:gap; width=0)
@@ -76,7 +76,7 @@ function pair_time_fixture(family; reverse_weight=2.2, competing=false)
   weights[3,:] .-= spark
   rates = (infection=SourceRates(spark, weights),)
   prior = family === ILM ? nothing :
-    TNPrior([.6,1.7,0.], [0.0 0.8 0.0; reverse_weight 0.0 0.0; 0.6 1.7 0.0])
+    TransmissionNetworkPrior([.6,1.7,0.], [0.0 0.8 0.0; reverse_weight 0.0 0.0; 0.6 1.7 0.0])
   genetics = family === PhyloILM ?
     GeneticData(JC69(0.37), [SequenceSample(1, 1, 2.0, RNASeq("A")),
                             SequenceSample(2, 2, 2.0, RNASeq("C"))]) : nothing
@@ -85,7 +85,7 @@ function pair_time_fixture(family; reverse_weight=2.2, competing=false)
   # Include the event set and a continuous observation contribution.
   law = CallbackObservation((rng, h, p) -> nothing,
     (h, data, p) -> length(h) == 2 ? -0.25 * first(events_for(h, 1)).time : -Inf)
-  fit = MCMC(m, law; hidden=[1, 2])
+  fit = MCMC(m, law; fixed_paths=Dict(3=>Event[]))
   h = History(g, initial, window, [Event(101, 1, :infection, 0.5), Event(92, 2, :infection, 1.25)])
   a, b, c = EpisodeID(1, 101), EpisodeID(2, 92), EpisodeID(3, 0)
   links = family === ILM ? nothing : [Transmission(a, c), Transmission(b, a)]

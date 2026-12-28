@@ -25,13 +25,7 @@ function question_lines(text, width)
   return join(lines,"\n")
 end
 
-function question_axis(position,settings)
-  defaults = (titlealign=:left,titlesize=18,subtitlesize=13,subtitlegap=5,titlegap=13,
-              xlabelsize=14,ylabelsize=14,xticklabelsize=13,yticklabelsize=13)
-  axis = Axis(position;merge(defaults,settings)...)
-  hidespines!(axis,:t,:r)
-  return axis
-end
+question_axis(position,settings) = _plot_axis(position,(;);axis=settings)
 
 function question_heading!(axis,title,subtitle,wrap)
   isempty(axis.title[]) && (axis.title[] = question_lines(title,wrap))
@@ -48,7 +42,13 @@ function question_subtitle(result)
   method = result.estimator === :draw ? "draw estimator" : "conditional estimator"
   population = result.selection.method === :particles ?
     "$(answer.draws) weighted particles" : "$(answer.used) of $(answer.draws) histories"
+  if _illustrative(result)
+    population = answer.draws == 1 ? "1 illustrative history" : "$(answer.draws) illustrative histories"
+  end
   lines = ["$horizon  ·  $population  ·  $method"]
+  if result.question isa InfectedBy && result.distribution.kind === :binary
+    return first(lines) * "\nProbability of episode  ·  $(_history_probability(answer.log_occurrence))"
+  end
   if result.conditioning != "all histories"
     mass = _history_probability(answer.log_occurrence)
     condition = "Given $(result.conditioning) ($mass)"
@@ -85,9 +85,50 @@ end
 binary_labels(q::EverInfected) = ("No acquisition","Acquired")
 binary_labels(q::InfectiousAt) = ("Not infectious","Infectious")
 binary_labels(q::Before) = ("Later or tied","Earlier")
-binary_labels(q::InfectedBy) = ("Other source","Selected source")
 binary_labels(q::TransmissionRoute) = ("Other route","Selected route")
 binary_labels(q::CustomQuestion) = ("No","Yes")
+
+_source_name(result,index) = iszero(index) ? "Outside" : result.labels[index]
+_absence(episode) = episode == 2 ? "No second episode" : "No episode $episode"
+
+# Put the requested person first in both groups. With a large roster,
+# retain outside and the leading alternatives on the original scale.
+function source_panel!(axis,result,color)
+  ranked = source_ranking(result)
+  requested = result.question.other
+  order = unique([requested; 0; ranked.source])
+  shown = first(order,4)
+  names = [_source_name(result,i) for i in shown]
+  rows = ranked[Int.(indexin(shown,ranked.source)),:]
+  conditional = Float64.(rows.probability)
+  absence = -expm1(summary(result).log_occurrence)
+  unconditional = [rows.joint_probability; absence]
+  n = length(shown)
+  labels = [question_lines(name,19) for name in names]
+  ticks = [labels;labels;_absence(result.question.episode)]
+  positions = [collect(1:n);collect(n+2:2n+2)]
+  axis.yticks[] = (positions,ticks)
+  axis.ygridvisible[] = false
+  axis.xlabel[] = length(order) > n ? "Probability  ·  $n of $(length(order)) sources shown" : "Probability"
+  colors = [i == requested ? color : colour(7) for i in shown]
+  values = [conditional; unconditional]
+  marks = barplot!(axis,positions,values;direction=:x,width=0.65,color=[colors;colors;colour(2)])
+  for (y,message) in ((0,"Given the episode"), (n+1,"All histories"))
+    text!(axis,0,y;text=message,fontsize=13,font=:bold,align=(:left,:center))
+  end
+  # A joint probability can underflow even though the episode occurred.
+  logs = [rows.log_joint_probability .- summary(result).log_occurrence;
+          rows.log_joint_probability; log(absence)]
+  for (y,v,logp) in zip(positions,values,logs)
+    inside = v >= 0.66
+    text!(axis,v,y;text=_history_probability(logp),fontsize=12,
+          align=(inside ? :right : :left,:center),offset=(inside ? -4 : 4,0),
+          color=inside ? :white : axis.xticklabelcolor[])
+  end
+  ylims!(axis,2n+2.6,-0.5)
+  probability_scale!(axis;horizontal=true)
+  return (;marks,names,conditional,unconditional)
+end
 
 function binary_panel!(axis,result,color)
   probabilities = result.distribution.probabilities
@@ -99,6 +140,19 @@ function binary_panel!(axis,result,color)
   ylims!(axis,0.35,2.65)
   probability_scale!(axis;horizontal=true)
   return (; marks)
+end
+
+function _example_marks!(axis,examples)
+  isnothing(examples) && return
+  actual = collect(skipmissing([e.answer for e in examples]))
+  isempty(actual) && return
+  distinct = unique(actual)
+  scatter!(axis,distinct,fill(0.04,length(distinct));color=colour(2),marker=:utriangle,
+           markersize=13,label="Selected histories")
+  for x in distinct
+    n = count(==(x),actual)
+    n > 1 && text!(axis,x,0.04;text="×$n",offset=(8,0),align=(:left,:center),fontsize=13)
+  end
 end
 
 function mass_panel!(axis,result,color,prior)
@@ -131,7 +185,7 @@ function mass_panel!(axis,result,color,prior)
   return (; marks, overlay)
 end
 
-function cumulative_panel!(axis,result,color,prior,logscale,examples,report_window)
+function cumulative_panel!(axis,result,color,prior,logscale)
   answer, distribution = summary(result),result.distribution
   values = distribution.values
   axis.ylabel[] = "Probability at or below"
@@ -142,11 +196,6 @@ function cumulative_panel!(axis,result,color,prior,logscale,examples,report_wind
     # before changing scale, then let the plotted values set the limits.
     xlims!(axis, 1., 10.)
     axis.xscale[] = log10
-  end
-  if !isnothing(report_window)
-    left,right = report_window
-    left <= right || throw(ArgumentError("Supply an increasing report window"))
-    vspan!(axis,left,right;color=(colour(2),0.15),label="Reported window")
   end
   if answer.lower < answer.upper
     vspan!(axis,answer.lower,answer.upper;color=(color,0.12))
@@ -166,11 +215,6 @@ function cumulative_panel!(axis,result,color,prior,logscale,examples,report_wind
     lines!(axis,grid,Distributions.cdf.(Ref(prior),grid);
            color=colour(2),linewidth=2,linestyle=:dashdot,label="Prior distribution")
   end
-  if !isnothing(examples)
-    actual = collect(skipmissing([e.answer for e in examples]))
-    isempty(actual) || scatter!(axis,actual,fill(0.035,length(actual));
-       color=colour(2),marker=:utriangle,markersize=13,label="Selected histories")
-  end
   logscale && xlims!(axis, nothing, nothing)
   probability_scale!(axis)
   return (; marks, overlay)
@@ -180,15 +224,18 @@ function explanation_panel!(axis,result,color)
   hidespines!(axis)
   hidedecorations!(axis)
   answer = summary(result)
-  if result.distribution.kind === :empty
+  if length(result.distribution.values) == 1
+    headline = "Every defined history gives $(question_number(only(result.distribution.values))) $(result.units)."
+    explanation = ""
+  elseif result.distribution.kind === :empty
     headline = "No defined answer"
     explanation = answer.diagnostic
   else
     headline = "Mean  $(question_number(answer.estimate))"
     explanation = "$(result.units)\nOnly the mean is available for this estimate."
   end
-  text!(axis,0.5,0.62; text=headline,space=:relative,align=(:center,:center),fontsize=22,color)
-  marks = text!(axis,0.5,0.38; text=explanation,space=:relative,align=(:center,:center),fontsize=14)
+  text!(axis,0.5,0.62; text=question_lines(headline,34),space=:relative,align=(:center,:center),fontsize=17,color)
+  marks = text!(axis,0.5,0.38; text=question_lines(explanation,40),space=:relative,align=(:center,:center),fontsize=14)
   return (; marks)
 end
 
@@ -211,15 +258,28 @@ function Pathogen.posteriorplot!(axis::Axis,result::PosteriorResult;
     throw(ArgumentError("A report window applies to an infection date distribution"))
   end
   question_heading!(axis,title,question_subtitle(result),wrap)
-  layers = if kind === :binary
+  if !isnothing(report_window)
+    left,right = report_window
+    left <= right || throw(ArgumentError("Supply an increasing report window"))
+    vspan!(axis,left,right;color=(colour(2),0.15),label="Reported window")
+  end
+  sparse = kind === :continuous && length(result.distribution.values) <= 8 &&
+           isnothing(prior) && !logscale && !(result.question isa ParameterValue)
+  layers = if kind === :binary && result.question isa InfectedBy
+    source_panel!(axis,result,color)
+  elseif kind === :binary
     binary_panel!(axis,result,color)
-  elseif kind in (:count,:discrete)
+  elseif kind in (:continuous,:count) && length(result.distribution.values) == 1 &&
+         isnothing(prior) && !logscale && isnothing(examples) && isnothing(report_window)
+    explanation_panel!(axis,result,color)
+  elseif kind in (:count,:discrete) || sparse
     mass_panel!(axis,result,color,prior)
   elseif kind === :continuous
-    cumulative_panel!(axis,result,color,prior,logscale,examples,report_window)
+    cumulative_panel!(axis,result,color,prior,logscale)
   else
     explanation_panel!(axis,result,color)
   end
+  _example_marks!(axis,examples)
   if !isnothing(prior) || !isnothing(report_window) ||
      (!isnothing(examples) && any(e -> !ismissing(e.answer),examples))
     axislegend(axis;position=:lt,labelsize=12)
@@ -232,7 +292,8 @@ function Pathogen.posteriorplot!(position::QuestionPosition,data::QuestionInput;
 end
 
 function Pathogen.posteriorplot(data::QuestionInput; figure=(;),kwargs...)
-  fig = Figure(;merge((size=(720,390),),figure)...)
+  source = data isa PosteriorResult && data.question isa InfectedBy
+  fig = Figure(;merge((size=(720,source ? 490 : 390),),figure)...)
   Pathogen.posteriorplot!(fig[1,1],data;kwargs...)
   return fig
 end
@@ -261,11 +322,12 @@ function comparison_table(results)
   probabilities = [summary(result).estimate for result in results]
   names = reference.labels
   if all(q -> q isa InfectedBy,questions)
-    all(q -> (q.person,q.episode) == (first_question.person,first_question.episode),questions) ||
-      throw(ArgumentError("Choose one recipient and episode to compare sources"))
-    labels = [q.other == 0 ? "Outside" : names[q.other] for q in questions]
+    ranked = source_ranking(results)
+    labels = [_source_name(reference,i) for i in ranked.source]
+    probabilities = ranked.probability
     title = "Possible sources for $(names[first_question.person]), episode $(first_question.episode)"
     subtitle = "Given $(reference.conditioning) ($(_history_probability(summary(reference).log_occurrence)))"
+    first(ranked.complete) || (subtitle *= "  ·  Selected sources only")
   elseif all(q -> q isa InfectiousAt && q.person == first_question.person,questions)
     times = [isnothing(q.time) ? last(reference.window) : q.time for q in questions]
     allunique(times) || throw(ArgumentError("Use one result per time"))
@@ -317,12 +379,13 @@ function Pathogen.posteriorplot!(axis::Axis,results::QuestionCollection;
   end
   methods = unique(string(result.estimator) for result in results)
   subtitle = string(table.subtitle,"  ·  ",join(methods," and ")," estimator")
+  _illustrative(first(results)) && (subtitle *= "  ·  illustrative histories")
   question_heading!(axis,something(title,table.title),subtitle,wrap)
   observations = isnothing(visits) ? nothing : visit_marks!(axis,visits,first(results).window)
   if table.kind === :time
     axis.xlabel[] = "Time"
     axis.ylabel[] = "Probability infectious"
-    marks = scatterlines!(axis,table.x,table.probabilities;color,linewidth=2,markersize=9)
+    marks = scatter!(axis,table.x,table.probabilities;color,markersize=10)
     probability_scale!(axis)
   else
     positions = collect(eachindex(table.labels))
@@ -335,67 +398,4 @@ function Pathogen.posteriorplot!(axis::Axis,results::QuestionCollection;
     probability_scale!(axis;horizontal=true)
   end
   return (; axis, layers=(; marks,observations), series=table, answer=summary.(results))
-end
-
-function precision_subtitle(result)
-  answer = summary(result)
-  if result.selection.method === :particles
-    return "Effective particles $(question_number(answer.effective_particles))  ·  " *
-           "Effective lineages $(question_number(answer.effective_lineages))\n" *
-           "Repeat independently to measure Monte Carlo error."
-  end
-  mcse = question_number(answer.mcse)
-  occurrence = question_number(answer.occurrence_mcse)
-  ess = question_number(answer.effective_samples)
-  rhat = question_number(answer.rhat)
-  text = "Monte Carlo error $mcse  ·  Error for occurrence $occurrence\n" *
-         "Effective samples $ess  ·  Split R-hat $rhat"
-  return isnothing(answer.diagnostic) ? text : text * "\n" * answer.diagnostic
-end
-
-function Pathogen.precisionplot!(axis::Axis,result::PosteriorResult;
-                                 title=result.label,wrap=48,legend=true)
-  rows = result.draws
-  question_heading!(axis,title,precision_subtitle(result),wrap)
-  if result.selection.method === :particles
-    axis.xlabel[] = "Particle"
-    axis.ylabel[] = "Posterior weight"
-    # Repeated colours represent shared initial ancestry. Numeric particle
-    # and ancestor IDs are available in the returned table.
-    marks = barplot!(axis,rows.particle,rows.weight;color=colour.(rows.ancestor))
-    probability_scale!(axis)
-    return (; axis, layers=(; marks), series=rows, answer=summary(result))
-  end
-  axis.xlabel[] = "Completed sweep"
-  axis.ylabel[] = result.estimator === :conditional ? "Conditional answer" :
-                  isempty(result.units) ? "Realized answer" : uppercasefirst(result.units)
-  shapes = (:circle,:rect,:utriangle,:diamond)
-  styles = (:solid,:dash,:dot,:dashdot)
-  marks = map(collect(groupby(rows,:chain))) do chain
-    number = first(chain.chain)
-    style = mod1(number,length(styles))
-    # A NaN separates line segments across absent episodes. The point
-    # markers preserve an isolated answer between two missing sweeps.
-    scatterlines!(axis,chain.sweep,coalesce.(chain.value,NaN);color=colour(number),
-                  marker=shapes[style],linestyle=styles[style],markersize=6,linewidth=1.3,
-                  label="Chain $number")
-  end
-  result.outcome === :binary && probability_scale!(axis)
-  if all(ismissing,rows.value)
-    text!(axis,0.5,0.5;space=:relative,align=(:center,:center),text="No defined answers")
-  elseif legend && 1 < length(marks) <= 4
-    axislegend(axis;position=:rt,labelsize=11)
-  end
-  return (; axis, layers=(; marks), series=rows, answer=summary(result))
-end
-
-function Pathogen.precisionplot!(position::QuestionPosition,result::PosteriorResult;
-                                 axis=(;),kwargs...)
-  return Pathogen.precisionplot!(question_axis(position,axis),result;kwargs...)
-end
-
-function Pathogen.precisionplot(result::PosteriorResult;figure=(;),kwargs...)
-  fig = Figure(;merge((size=(760,440),),figure)...)
-  Pathogen.precisionplot!(fig[1,1],result;kwargs...)
-  return fig
 end

@@ -26,10 +26,10 @@ function _person_draw(h, i, time)
           events=events, episodes=episodes, first_time=first_time)
 end
 
-_summary_end(fit::MCMC{DiseaseGraph}) = fit.problem.model.window[2]
+_summary_end(study::Union{MCMC,InferenceProblem}) = last(study.model.window)
 
-_draw_names(fit::MCMC{DiseaseGraph}, p) = keys(fit.problem.priors)
-_draw_values(fit::MCMC{DiseaseGraph}, p) = _parameter_vector(p, fit.problem.priors)
+_draw_names(fit::MCMC, p) = keys(fit.problem.priors)
+_draw_values(fit::MCMC, p) = _parameter_vector(p, fit.problem.priors)
 
 """
     history_draws(fit, person; time=stop, burnin=1, thin=1)
@@ -73,12 +73,13 @@ end
 """
     summary(fit; time=stop, burnin=1, thin=1)
 
-Pool retained histories by person. Report the probability of acquiring at
+Pool retained histories by person. The estimator is the observed frequency
+in saved histories (`:draw`), even when a plan averages over possible paths. Report the probability of acquiring at
 least once during follow-up, infectiousness at the specified time, mean
 event and episode counts, and the mean first acquisition time conditional
 on occurrence. `hidden` identifies the roster selected for path updates.
 """
-function Base.summary(fit::MCMC{DiseaseGraph}; time=fit.problem.model.window[2],
+function Base.summary(fit::MCMC; time=fit.problem.model.window[2],
                       burnin::Integer=1, thin::Integer=1)
   m = fit.problem.model
   _check_time(m, time, :right)
@@ -115,52 +116,12 @@ function Base.summary(fit::MCMC{DiseaseGraph}; time=fit.problem.model.window[2],
     end
   end
   conditional = Union{Missing,Float64}[acquired[i] == 0 ? missing : dates[i] / acquired[i] for i in 1:n]
-  return DataFrame(individual=1:n, hidden=hidden, p_acquired=acquired ./ draws,
+  return DataFrame(individual=1:n, hidden=hidden, estimator=fill(:draw,n), p_acquired=acquired ./ draws,
                    p_infectious=infectious ./ draws, mean_events=events ./ draws,
                    mean_episodes=episodes ./ draws, mean_first_time=conditional)
 end
 
 _roster(fit::MCMC) = fit.model.initial
-
-"""
-    source_probabilities(fit, person; episode=1, burnin=1, thin=1)
-
-Probability of the person's kth acquisition during follow-up and mean
-source probabilities conditional on that acquisition. Across histories
-the source keys are `(individual, episode_number)` with zero for an initial
-episode and `nothing` for an external source. If no retained history has
-the requested acquisition, the conditional probabilities are missing.
-"""
-function source_probabilities(fit::MCMC, i::Integer;
-                              episode::Integer=1, burnin::Integer=1, thin::Integer=1)
-  checkbounds(_roster(fit), i)
-  episode > 0 || throw(ArgumentError("Use a positive episode number"))
-  totals = Dict{Union{Nothing,Tuple{Int,Int}},Float64}()
-  ordinals = zeros(Int, length(_roster(fit)))
-  request = (person=i, episode=episode, ordinals=ordinals)
-  draws, count = 0, 0
-  for (_, _, d) in _retained(fit, burnin, thin)
-    draws += 1
-    h, p = d.history, d.parameters
-    m = _draw_model(fit, h)
-    supported = _each_source(m, h, p, request) do child, logs
-      if m isa EpidemicModel{PhyloILM}
-        logs = _genetic_source_logs(m, h, p, d.sources, child, logs)
-      end
-      for (source, logweight) in logs
-        key = source === nothing ? nothing : (source.individual, ordinals[source.individual])
-        totals[key] = get(totals, key, 0.0) + exp(logweight)
-      end
-      return true
-    end
-    supported || throw(ArgumentError("No supported source for the requested acquisition"))
-    count += ordinals[i] == episode
-  end
-  for k in keys(totals)
-    totals[k] /= count
-  end
-  return (occurrence=count/draws, probabilities=count == 0 ? missing : totals)
-end
 
 """
     sample_sources(rng, fit, draw)
@@ -170,7 +131,7 @@ A network or genetic fit already contains those links, so the function
 copies them without consuming randomness. A marginal fit samples the
 missing links conditional on this history and its parameter values.
 """
-function sample_sources(rng::AbstractRNG, fit::MCMC{S,M}, draw::HistoryDraw) where {S,M}
+function sample_sources(rng::AbstractRNG, fit::MCMC{M}, draw::HistoryDraw) where M
   isfinite(logtarget(fit, draw.state)) ||
     throw(ArgumentError("The selected history is incompatible with this study"))
   if M !== ILM

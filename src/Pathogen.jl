@@ -19,7 +19,6 @@ module Pathogen
 
   # Methods for functions not in Base
   import StatsBase.mean,
-         StatsBase.mode,
          ProgressMeter.next!
 
   _default_rng() = Random.default_rng()
@@ -41,7 +40,7 @@ module Pathogen
   include("simulation/Simulation.jl")
 
   # Inference
-  include("inference/TransmissionNetworkDistribution.jl")
+  include("inference/TransmissionNetworkPrior.jl")
   include("history/genetic_partials.jl")
   include("inference/LikelihoodWorkspace.jl")
   include("likelihood/score.jl")
@@ -119,7 +118,7 @@ module Pathogen
   include("figures.jl")
 
   export
-    AbstractILM, ILM, TNILM, PhyloILM, TransmissionNetworkILM, PhylodynamicILM,
+    AbstractILM, ILM, TNILM, PhyloILM,
     DiseaseProcess, Acquisition, SI, SIR, SEI, SEIR, SIS, SIRS, SEIRS, generator,
     Event, History, transition,
     acquisitions, events_for, state_at, state_counts, retime,
@@ -130,6 +129,7 @@ module Pathogen
     recommend, infer, model_capabilities, outbreak_profile,
     PosteriorResult, posterior, posterior_predictive,
     realizations, RealizationSet, OutbreakRealization,
+    state_probabilities, source_ranking, outbreak_distribution,
     saved_outbreak, selected_histories, epidemic_trajectory, outbreak_measures, transmission_probabilities,
     CustomQuestion, InferenceQuestion, Schedule, sampling_plan, question_draws, question_draws!, posterior_estimates,
     tune_sampler, tune_transmission,
@@ -139,7 +139,7 @@ module Pathogen
     HistoryObservations, InferenceProblem, SamplingPlan, StartExhausted,
     GeneticTarget, target_draws, logtarget, logprior, loglikelihood,
     VisitSchedule, DelayedReports, Report, CallbackObservation, IndependentObservations,
-    observation_loglikelihood, EventWindow, EventOccurrence, DurationConstraint, CaseReports, AllCauses,
+    observation_loglikelihood, EventWindow, EventOccurrence, DurationConstraint, CaseReports, UnorderedCaseDates, AllCauses,
     SequenceSample, GeneticData, genealogy,
     EpisodeID, Transmission, source_probabilities, sample_sources,
     HistoryDraw, history_draws, conditional_status, move_diagnostics, transmission_diagnostics,
@@ -150,9 +150,7 @@ module Pathogen
     Population,
     AbstractTransmissionNetwork,
     TransmissionNetwork,
-    TransmissionNetworkDistribution, TNDistribution,
-    TransmissionNetworkPrior, TNPrior,
-    TransmissionNetworkPosterior, TNPosterior,
+    TransmissionNetworkPrior, link_frequencies,
     EndogenousTransmission, ExogenousTransmission,
     Simulation,
     simulate!,

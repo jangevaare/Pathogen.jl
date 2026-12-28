@@ -13,17 +13,19 @@ function selected_histories(fit::MCMC; burnin=1, thin=1)
   retained = collect(_retained(fit, burnin, thin))
   isempty(retained) && throw(ArgumentError("Retain complete histories before asking for trajectories."))
   weight = inv(length(retained))
-  return [(; key=(; chain, sweep), weight, logweight=log(weight), state=draw.state)
+  return [(; key=(; chain, sweep), weight, logweight=-log(length(retained)), state=draw.state)
           for (chain, sweep, draw) in retained]
 end
 selected_histories(fit::TemperedMCMC; kwargs...) = selected_histories(fit.cold; kwargs...)
 
 function selected_histories(fit::ParticleFit)
-  return [(; key=(particle=i, ancestor=fit.ancestors[i]), weight=fit.weights[i],
-           logweight=fit.logweights[i], state=draw.state) for (i, draw) in enumerate(fit.draws)]
+  weights, logs = _particle_weights(fit)
+  return [(; key=(particle=i, ancestor=fit.ancestors[i]), weight=weights[i],
+           logweight=logs[i], state=draw.state) for (i, draw) in enumerate(fit.draws)]
 end
 
 function selected_histories(result::PosteriorResult)
+  _check_result(result.fit,result)
   return [(; key=_draw_key(result.fit, row), weight=row.weight, logweight=row.logweight,
            state=_draw_at(result.fit, row).state) for row in eachrow(result.draws)]
 end
@@ -62,6 +64,119 @@ function outbreak_measures(history::History)
   return (; people=length(people), episodes, first_acquisition, peak, peak_time)
 end
 
+"""
+    outbreak_distribution(source, quantity; level=0.95, distribution=true, ...)
+
+Measure each saved history before mixing across histories. Choose `:people`,
+`:episodes`, `:first_acquisition`, `:peak` or `:peak_time`. The returned
+[`PosteriorResult`](@ref) includes the probability that a date exists,
+conditional intervals, and a weighted CDF in `distribution.cdf`. An absent
+date is missing, even when other histories record it at time zero.
+"""
+function outbreak_distribution(source,quantity::Symbol;level=0.95,distribution=true,selection...)
+  labels = (people="People with a new episode",episodes="New episodes",
+            first_acquisition="First acquisition time",peak="Peak infectious count",
+            peak_time="Time of peak prevalence")
+  haskey(labels,quantity) || throw(ArgumentError("Unknown outbreak measure $quantity"))
+  date = quantity in (:first_acquisition,:peak_time)
+  conditioning = quantity === :first_acquisition ? "at least one new episode" :
+                 quantity === :peak_time ? "someone was infectious" : "all histories"
+  units = date ? "time units" : quantity === :episodes ? "episodes" : "people"
+  q = CustomQuestion(labels[quantity],d -> getproperty(outbreak_measures(d.history),quantity);
+                     outcome=date ? :continuous : :count,units,conditioning)
+  if source isa PosteriorResult
+    _check_result(source.fit,source)
+    isempty(selection) || throw(ArgumentError("A result already specifies the selected histories."))
+    return posterior(source.fit,q;source.selection.burnin,source.selection.thin,level,distribution)
+  end
+  return posterior(source,q;level,distribution,selection...)
+end
+
+"""
+    state_probabilities(source; people=nothing, times=nothing, ...)
+
+Return one row per person, time and disease state. `probability` is the
+weighted frequency of that state in the saved histories after events at
+that time. The estimator is always `:draw`. For each state, `with_episode`
+is the joint probability of this state and infection at entry or by that
+time. It separates susceptible people after recovery from those with no
+episode in the study. The remaining probability in that state is
+`without_episode`.
+
+Within each person and time, `infectious` sums over infectious states and
+`acquired` counts at least one follow-up acquisition. `ever_infected` also
+includes infection active at entry. These three probabilities repeat on
+each state row. Filter with a person number or a collection of numbers.
+"""
+function state_probabilities(source;people=nothing,times=nothing,selection...)
+  rows = selected_histories(source;selection...)
+  h = first(rows).state.history
+  graph = h.graph
+  roster = isnothing(people) ? collect(eachindex(h.initial)) :
+           people isa Integer ? [people] : collect(people)
+  !isempty(roster) && allunique(roster) || throw(ArgumentError("Select distinct people."))
+  slots = zeros(Int,length(h.initial))
+  for (slot,person) in enumerate(roster)
+    slots[person] = slot
+  end
+  start, stop = h.window
+  grid = isnothing(times) ? collect(range(start,stop;length=101)) : collect(times)
+  !isempty(grid) && issorted(grid) && allunique(grid) && start <= first(grid) && last(grid) <= stop ||
+    throw(ArgumentError("Use increasing times within follow-up."))
+
+  # Add each change at the first requested time that sees it. Cumulative
+  # sums then give the whole curve without revisiting each saved history
+  # for every person and time. Everyone starts in a known state.
+  n, t = length(roster), length(grid)
+  change = zeros(n,t,length(graph.states))
+  known = similar(change)
+  fill!(known,0.)
+  acquired = zeros(n,t)
+  for (slot,i) in enumerate(roster)
+    first_state = graph.state_index[h.initial[i]]
+    change[slot,1,first_state] = 1.
+    known[slot,1,first_state] = h.initial[i] in graph.episode_states
+  end
+  seen = falses(n)
+  for row in rows
+    w = row.weight
+    iszero(w) && continue
+    fill!(seen,false)
+    for event in row.state.history
+      event.time > last(grid) && break
+      i = event.individual
+      slot = slots[i]
+      iszero(slot) && continue
+      k = searchsortedfirst(grid,event.time)
+      edge = transition(graph,event.transition)
+      before, after = graph.state_index[edge.from], graph.state_index[edge.to]
+      change[slot,k,before] -= w
+      change[slot,k,after] += w
+      previous = seen[slot] || h.initial[i] in graph.episode_states
+      previous && (known[slot,k,before] -= w)
+      (previous || edge.acquisition) && (known[slot,k,after] += w)
+      if edge.acquisition && !seen[slot]
+        acquired[slot,k] += w
+        seen[slot] = true
+      end
+    end
+  end
+  for values in (change,known,acquired)
+    cumsum!(values,values;dims=2)
+    clamp!(values,0.,1.)
+  end
+  infectious = [graph.state_index[s] for s in graph.infectious]
+  return DataFrame([(; person=i,time=grid[k],state,probability=change[j,k,s],
+                      with_episode=known[j,k,s],
+                      without_episode=max(0., change[j,k,s] - known[j,k,s]),
+                      acquired=acquired[j,k],
+                      infectious=sum(view(change,j,k,infectious)),
+                      ever_infected=h.initial[i] in graph.episode_states ? 1. : acquired[j,k],
+                      estimator=:draw)
+                    for (j,i) in enumerate(roster) for k in eachindex(grid)
+                    for (s,state) in enumerate(graph.states)])
+end
+
 function _trajectory_values(history, quantity, state, grid)
   if quantity === :incidence
     # Count every acquisition, regardless of its origin. There is no need
@@ -85,9 +200,33 @@ function _trajectory_values(history, quantity, state, grid)
   return counts
 end
 
+function _trajectory_examples(source,examples,rng,rows,counts,quantity,state,grid)
+  if examples isa RealizationSet
+    result = examples.result
+    run = source isa PosteriorResult ? source.fit : source
+    _check_result(run,result)
+    supported = filter(r -> isfinite(r.logweight),selected_histories(result))
+    length(supported) == length(rows) && all(a.key == b.key && a.logweight == b.logweight
+      for (a,b) in zip(supported,rows)) ||
+      throw(ArgumentError("Choose examples from the same posterior sample as the curve."))
+    return [(; key=e.key,history=e.state.history,counts=_trajectory_values(e.state.history,quantity,state,grid),
+              e.stratum,e.basis,e.probability,e.log_probability) for e in examples]
+  end
+  examples isa Integer && examples >= 0 ||
+    throw(ArgumentError("Supply a RealizationSet or a nonnegative number of curves."))
+  iszero(examples) && return NamedTuple[]
+  rng isa AbstractRNG ||
+    throw(ArgumentError("Supply rng for random curves or pass a RealizationSet as examples."))
+  choices = _supported_choices([row.weight for row in rows])
+  return map(1:examples) do _
+    i = _choose_supported(rng,choices)
+    (; key=rows[i].key,history=rows[i].state.history,counts=counts[i],stratum=:all,basis=:all,probability=1.,log_probability=0.)
+  end
+end
+
 """
     epidemic_trajectory(fit_or_result; quantity=:prevalence, state=nothing,
-                        times=nothing, level=0.95, examples=0)
+                        times=nothing, level=0.95, examples=0, rng=nothing)
 
 Compute the weighted mean and equal-tail pointwise credible band over
 the same saved histories as [`selected_histories`](@ref). Prevalence
@@ -97,16 +236,16 @@ are counts, so no person-time denominator is implied. Provide a grid with
 `times`, or use the default of 100 equal intervals across follow-up.
 
 The returned `table` includes the observation times or bin edges. For
-context, `paths` holds up to `examples` complete curves in storage order.
-Impossible particles are excluded. Finite log weights remain eligible
-even when the ordinary probability rounds to zero. The band is pointwise.
+context, pass a [`RealizationSet`](@ref) as `examples` to overlay exactly those
+histories. Alternatively supply an explicit `rng` and a count to sample
+curves with replacement by posterior weight. To illustrate a rare group,
+use [`realizations`](@ref) with a named stratum. The band is pointwise.
 Use [`outbreak_measures`](@ref) on each history
 to study peak timing, which can differ from the peak of the mean curve.
 """
 function epidemic_trajectory(source; quantity=:prevalence, state=nothing, times=nothing,
-                             level=0.95, examples::Integer=0, selection...)
+                             level=0.95, examples=0, rng=nothing, selection...)
   tail = _credible_tail(level)
-  examples >= 0 || throw(ArgumentError("Use a nonnegative number of example curves"))
   quantity === :incidence && state !== nothing &&
     throw(ArgumentError("Incidence counts new episodes. Select a state for prevalence only."))
   rows = selected_histories(source; selection...)
@@ -132,63 +271,170 @@ function epidemic_trajectory(source; quantity=:prevalence, state=nothing, times=
     push!(upper, values[order[searchsortedfirst(cumulative, 1-tail)]])
   end
   table.mean, table.lower, table.upper = averages, lower, upper
-  paths = [(key=rows[i].key, counts=counts[i]) for i in 1:min(examples, length(rows))]
+  paths = _trajectory_examples(source,examples,rng,rows,counts,quantity,state,grid)
   return (; table, paths, quantity, state, level, window=(start, stop))
 end
 
-"""
-    transmission_probabilities(fit_or_result; episode=1)
+# One denominator for every possible parent of a given child. Keep the
+# individual source episodes until the requested summary combines them.
+const _ParentEpisode = Union{Nothing,Tuple{Int,Int}}
 
-Give the probability of each source, including source zero for an
-outside introduction, conditional on the recipient's selected episode
-existing. `occurrence` gives its denominator. The joint probability is
-also reported. Rows give marginal answers and cannot be assembled into
-a single outbreak. Use [`realizations`](@ref) for compatible whole networks.
-"""
-function transmission_probabilities(source; episode::Integer=1, selection...)
-  episode > 0 || throw(ArgumentError("Use a positive episode number"))
-  fit = _analysis_fit(source isa PosteriorResult ? source.fit : source)
-  model = fit.problem.model
-  _require_sources(model)
-  n = length(model.initial)
-  occurrence = fill(-Inf, n)
-  joint = fill(-Inf, n+1, n)
-  for row in selected_histories(source; selection...)
+function _source_method(source,recipient,episode,estimator)
+  run = source isa PosteriorResult ? source.fit : source
+  fit = _analysis_fit(run)
+  if isnothing(estimator)
+    if source isa PosteriorResult && source.question isa _SourceQuestion
+      estimator = source.estimator
+    elseif !isnothing(run.plan)
+      planned = [method for (q,method) in zip(run.plan.questions,run.plan.estimators)
+                 if q isa InfectedBy && q.episode == episode &&
+                    (isnothing(recipient) || recipient == q.person)]
+      allequal(planned) || throw(ArgumentError(
+        "The plan used different estimators for these links. Pass a source result or choose one estimator."))
+      isempty(planned) || (estimator = first(planned))
+    end
+  end
+  q = InfectedBy(something(recipient,1),0;episode,estimator=something(estimator,:auto))
+  return _estimator(fit,q)
+end
+
+function _source_totals(source,recipient,episode,estimator;selection...)
+  result = source isa PosteriorResult
+  run = result ? source.fit : source
+  fit = _analysis_fit(run)
+  inherited = result && source.question isa Union{InfectedBy,InfectionDate} ? source.question.episode : 1
+  episode = something(episode,inherited)
+  method = _source_method(source,recipient,episode,estimator)
+  episode_override = result && episode != inherited
+  estimator_override = result && source.question isa _SourceQuestion && method != source.estimator
+  rows = selected_histories(source;selection...)
+  people = isnothing(recipient) ? eachindex(fit.model.initial) : (recipient,)
+  totals = Dict(i => Dict{_ParentEpisode,Float64}() for i in people)
+  used = zeros(Int,length(fit.model.initial))
+  occurrence = fill(-Inf,length(used))
+  for row in rows
     isfinite(row.logweight) || continue
-    history = row.state.history
-    counts = zeros(Int, n)
-    chosen = Set{EpisodeID}()
-    for event in acquisitions(history)
-      i = event.individual
-      counts[i] += 1
-      counts[i] == episode || continue
-      push!(chosen, EpisodeID(i, event.id))
-      occurrence[i] = _report_logadd(occurrence[i], row.logweight)
-    end
-    isempty(chosen) && continue
-    function accumulate_link(child, parent, logprobability)
-      i, j = child.individual, parent === nothing ? 0 : parent.individual
-      joint[j+1,i] = _report_logadd(joint[j+1,i], row.logweight+logprobability)
-    end
-    if row.state.transmissions === nothing
-      _each_source(model, history, row.state.parameters) do child, options
-        if child in chosen
-          for (parent, logprobability) in options
-            accumulate_link(child, parent, logprobability)
-          end
-        end
-        return true
-      end
-    else
-      for link in row.state.transmissions
-        link.child in chosen && accumulate_link(link.child, link.source, 0.0)
+    _episode_sources(fit,row.state,method,episode,recipient) do child,logs,ordinal
+      i = child.individual
+      used[i] += 1
+      occurrence[i] = _report_logadd(occurrence[i],row.logweight)
+      mass = totals[i]
+      for (parent,logp) in logs
+        key = isnothing(parent) ? nothing : (parent.individual,ordinal(parent))
+        mass[key] = _report_logadd(get(mass,key,-Inf),row.logweight+logp)
       end
     end
   end
-  return DataFrame([(; recipient=i, episode, source=j,
-                    probability=occurrence[i] == -Inf ? missing : exp(joint[j+1,i]-occurrence[i]),
-                    occurrence=exp(occurrence[i]), log_occurrence=occurrence[i],
-                    joint_probability=exp(joint[j+1,i])) for i in 1:n for j in 0:n])
+  return map(people) do i
+    # For equal weights, preserve the same fraction as posterior_estimates.
+    fraction = run isa ParticleFit ? exp(min(0.,occurrence[i])) : used[i]/length(rows)
+    logmass = run isa ParticleFit ? min(0.,occurrence[i]) : log(fraction)
+    joint = totals[i]
+    probabilities = used[i] == 0 ? missing :
+      Dict(parent => exp(min(0.,value-logmass)) for (parent,value) in joint)
+    (; recipient=i,episode,estimator=method,episode_override,estimator_override,
+       occurrence=fraction,log_occurrence=logmass,probabilities,
+       joint_probabilities=Dict(parent => exp(value) for (parent,value) in joint),
+       log_joint_probabilities=joint)
+  end
+end
+
+"""
+    source_probabilities(fit, person; episode=1, estimator=nothing, burnin=1, thin=1)
+    source_probabilities(result; episode=nothing, estimator=nothing)
+
+Report the chance of this acquisition and the probability of each parent
+episode given the acquisition. The keys are `(person, episode_number)`,
+with zero for an entry episode and `nothing` for outside. The corresponding
+`joint_probabilities` include the chance of the acquisition. If it never
+occurred, `probabilities` is missing. A source result supplies the recipient,
+episode, selection and estimator. Overrides are flagged in the answer.
+"""
+function source_probabilities(source::Union{MCMC,TemperedMCMC,ParticleFit,PosteriorResult},
+                              person::Integer;episode=nothing,estimator=nothing,selection...)
+  return only(_source_totals(source,person,episode,estimator;selection...))
+end
+
+function source_probabilities(result::PosteriorResult;kwargs...)
+  result.question isa Union{InfectedBy,InfectionDate} ||
+    throw(ArgumentError("Supply the recipient number for this question."))
+  return source_probabilities(result,result.question.person;kwargs...)
+end
+
+function _source_rows(totals,n)
+  rows = NamedTuple[]
+  for answer in totals
+    joint = fill(-Inf,n+1)
+    for (parent,logp) in answer.log_joint_probabilities
+      j = isnothing(parent) ? 0 : first(parent)
+      joint[j+1] = _report_logadd(joint[j+1],logp)
+    end
+    for j in 0:n
+      logp = joint[j+1]
+      probability = isfinite(answer.log_occurrence) ? exp(min(0.,logp-answer.log_occurrence)) : missing
+      push!(rows,(; answer.recipient,answer.episode,source=j,answer.estimator,
+                   answer.episode_override,answer.estimator_override,
+                   probability,answer.occurrence,answer.log_occurrence,
+                   joint_probability=exp(logp),log_joint_probability=logp))
+    end
+  end
+  return DataFrame(rows)
+end
+
+"""
+    transmission_probabilities(fit_or_result; episode=nothing, estimator=nothing)
+
+Give one row per source and recipient, including source zero for an outside
+introduction. `probability` conditions on the episode existing. Multiply by
+`occurrence` to obtain the joint probability. A source result supplies its
+episode and estimator. A fit defaults to episode one. Explicit changes are
+flagged by `episode_override` and `estimator_override` on results.
+
+Marginal answers cannot be assembled into one outbreak. Use
+[`realizations`](@ref) for compatible whole networks.
+"""
+function transmission_probabilities(source;episode=nothing,estimator=nothing,selection...)
+  totals = _source_totals(source,nothing,episode,estimator;selection...)
+  return _source_rows(totals,length(totals))
+end
+
+"""
+    source_ranking(result)
+    source_ranking(results)
+
+Rank possible parents of the requested acquisition by conditional probability.
+A single `InfectedBy` result includes all sources. A collection compares only
+the named sources, without rescaling their probabilities. All entries must
+use the same sample, recipient, episode and estimator. `complete` tells whether
+every possible source was requested, including outside.
+"""
+function source_ranking(result::PosteriorResult;kwargs...)
+  result.question isa InfectedBy || throw(ArgumentError("Supply an InfectedBy result."))
+  answer = source_probabilities(result;kwargs...)
+  table = _source_rows((answer,),length(result.labels))
+  filter!(row -> row.source != row.recipient,table)
+  table.complete = trues(nrow(table))
+  return sort!(table,:probability;rev=true)
+end
+
+function source_ranking(results::Union{Tuple,AbstractVector})
+  isempty(results) && throw(ArgumentError("Supply at least one source result."))
+  reference = first(results)
+  all(r -> r isa PosteriorResult && r.question isa InfectedBy,results) ||
+    throw(ArgumentError("Supply InfectedBy results."))
+  q = reference.question
+  for r in results
+    _check_result(reference.fit,r)
+    r.selection == reference.selection && r.question.person == q.person &&
+      r.question.episode == q.episode && r.estimator == reference.estimator ||
+      throw(ArgumentError("Compare one recipient, episode, sample and estimator."))
+  end
+  allunique(r.question.other for r in results) || throw(ArgumentError("Use each source once."))
+  table = source_ranking(reference)
+  named = Set(r.question.other for r in results)
+  filter!(row -> row.source in named,table)
+  table.complete .= length(named) == length(reference.labels)
+  return table
 end
 
 """
@@ -254,11 +500,12 @@ function saved_outbreak(source, selected)
   state === selected.state ||
     throw(ArgumentError("This history does not belong to the supplied fit."))
   if source isa PosteriorResult
+    _check_result(run,source)
     _in_result(source,selected) ||
       throw(ArgumentError("This history was not part of the selected posterior sample."))
   elseif source isa ParticleFit
-    source.logweights[key.particle] == selected.logweight &&
-      source.weights[key.particle] == selected.weight ||
+    weights, logs = _particle_weights(source)
+    logs[key.particle] == selected.logweight && weights[key.particle] == selected.weight ||
       throw(ArgumentError("The selected particle has a different weight in this population."))
   end
   fit = _analysis_fit(run)
@@ -266,5 +513,5 @@ function saved_outbreak(source, selected)
   provenance = isnothing(links) ? :unavailable : :retained
   forest = fit.model isa EpidemicModel{PhyloILM} ? genealogy(fit, state) : nothing
   return OutbreakRealization(selected.key, selected.weight, selected.logweight, state,
-                             links, forest, provenance, :all, 1., 0., missing)
+                             links, forest, provenance, :all, :all, 1., 0., missing)
 end

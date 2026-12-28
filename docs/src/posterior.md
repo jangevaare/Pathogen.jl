@@ -36,8 +36,49 @@ A missing answer keeps its place in the table. Replacing it by zero changes
 the denominator. A zero means the episode occurred and B was not its source.
 
 ```@example answers
-result.draws[:, [:chain, :sweep, :defined, :value]]
+result.draws[:, [:chain, :sweep, :defined, :value, :weight, :conditional_weight]]
 ```
+
+Each history has weight ⅓. Given the second episode, histories 1 and 3
+each have weight ½. The second history keeps its row and has conditional
+weight zero. The source ranking and matrix use that same episode and method.
+
+```@example answers
+ranked = source_ranking(result)
+links = transmission_probabilities(result)
+@assert all(links.episode .== 2)
+@assert all(ranked.probability .≈ 1/2)
+@assert all(ranked.joint_probability .≈ 1/3)
+ranked[:, [:source, :episode, :estimator, :probability, :occurrence, :joint_probability]]
+```
+
+The outside source has index zero. The matrix groups all of B's episodes.
+Use `source_probabilities(result)` to separate them. A person already
+infected at entry can transmit from episode zero. A ranking of a subset,
+such as `source_ranking([result])`, leaves out the other sources and keeps
+the original probabilities.
+
+### Why can two estimates differ?
+
+Suppose the rate from A is 2 and the outside rate is 3. Given these rates
+and the dates, A's share is 2/5. Six of eight recorded links might still
+come from A. The conditional estimate is 40% and the recorded frequency
+is 75%. A valid comparison uses 60% outside with the former or 25% with
+the latter. A ranking rejects mixed methods. When sequences inform the
+tree, the conditional calculation weighs each replacement parent using
+the sequence likelihood, keeping all other links fixed.
+
+An automatic question repeated after fitting keeps the plan's estimator.
+A different person, time or episode is a new request. Specify
+`estimator=:draw` or `estimator=:conditional` for a deliberate comparison.
+If the same automatic question appears twice in a plan with different
+methods, use `posterior(fit, fit.plan)` to see both in order.
+Recalculate results after continuing a chain before selecting histories.
+
+The benefit of averaging over possible links depends on the sampler and
+the time taken for each calculation. Compare simulation error at equal
+cost. [Liu, Wong and Kong (1994)](https://doi.org/10.1093/biomet/81.1.27)
+analyze this variance comparison for data augmentation.
 
 ## Check every question against the same examples
 
@@ -78,7 +119,7 @@ end of the study could have additional children after follow-up.
 ## Keep alternative histories intact
 
 ```@example answers
-examples = realizations(MersenneTwister(54), fit, result;
+examples = realizations(MersenneTwister(54), result;
                         n=3, strata=(true, false, :undefined))
 [(example.stratum, example.key.chain, example.probability) for example in examples]
 ```
@@ -89,6 +130,23 @@ a retained network, an ILM with decomposed rates can draw compatible links
 once for an entire example. `example.provenance` identifies that augmentation.
 Use `example.links` for every panel. Balancing the panels is a display
 choice. Read the actual stratum probabilities from the returned examples.
+The `basis` field tells you how a stratum was identified. For recorded
+links, a request for examples where A was the parent uses the actual
+matches, even when the reported estimate averages over possible parents.
+
+```@example answers
+curves = epidemic_trajectory(result; examples, times=0:6)
+@assert [path.key for path in curves.paths] == [e.key for e in examples]
+states = state_probabilities(result; people=1, times=[0., 3., 5.])
+states[:, [:time, :state, :probability, :with_episode]]
+```
+
+State probabilities count saved paths. The `with_episode` column tells
+how often someone was in that state and had already experienced infection
+during the study, including infection at entry. A is susceptible at entry
+and again on day 3. Only the latter follows recovery. For a peak date use
+`outbreak_distribution(result, :peak_time)`, which finds a peak within each
+history. The peak of the average curve can be on a different day.
 
 ## Distinguish the spread of the outbreak from the error of an estimate
 
@@ -109,6 +167,26 @@ actually occurred. A result with `resolution=:mean_only` supports a mean
 alone. For dates and counts with full distribution support, read `lower`,
 `median`, `upper` and `level` as a conditional equal-tail interval and median.
 
+In this example B and C acquired infection during follow-up. B may have
+infected C. A was infected at entry, so A is outside this acquisition
+cohort. With probability ½ the cohort produced zero children, and with
+probability ½ it produced one. Dividing by two episodes gives equal mass
+at 0 and 0.5 children per episode and a mean of 0.25.
+
+```@example answers
+offspring = posterior(marginal, ReproductionNumber(); burnin=0)
+@assert offspring.distribution.probabilities ≈ [0.5, 0.5]
+offspring.distribution
+```
+
+For independent origins within a history, combine one yes/no probability
+per child using the [Poisson-binomial distribution](https://www3.stat.sinica.edu.tw/statistica/j7n4/j7n44/j7n44.htm).
+Divide each possible count by that history's cohort size before mixing
+over histories. Empty cohorts contribute to the probability of absence
+and have no ratio. Sequence evidence can make the links dependent. In
+that case use the jointly recorded links. Renewal estimates from
+incidence answer [a different question](reproduction.md).
+
 For an MCMC analysis, `mcse` estimates the simulation error of the mean.
 It uses non-overlapping batches on each chain's original saved time scale,
 with a check against variation between chains. Undefined dates contribute
@@ -117,6 +195,9 @@ occurrence estimate and its own `occurrence_mcse`. `effective_samples` uses
 the variance of that same series. `rhat` compares split chains on its
 original scale. A missing diagnostic can reflect short runs, sparse events
 or a flat trace. Read `diagnostic` and inspect the individual chains.
+An error estimate based on eight batches per chain can itself be noisy,
+even after a long run. For a more dependable check, compare independent
+runs and increase both the size and the number of batches.
 See [Flegal and Jones (2010)](https://doi.org/10.1214/09-AOS735) on
 batch means and [Vehtari et al. (2021)](https://doi.org/10.1214/20-BA1221)
 on the limitations of conventional split-chain diagnostics.
@@ -130,7 +211,7 @@ when `occurrence` is too small to represent on the ordinary scale.
 ## Repeat the measurement or repeat the outbreak
 
 ```@example answers
-checks = posterior_predictive(MersenneTwister(55), fit, result;
+checks = posterior_predictive(MersenneTwister(55), result;
                               n=3, outbreak=:same)
 [check.observations.data for check in checks]
 ```

@@ -12,7 +12,7 @@ full = get(ENV, "PATHOGEN_FULL_RUN", "false") == "true"
 sweeps = full ? 10_000 : 100
 # The short run checks that the analysis works. Inspect precision before reporting an estimate.
 include("first_study.jl")
-study = TwoPersonStudy.analyse(; sweeps, warmup=sweeps ÷ 4)
+study = TwoPersonStudy.analyse(; full, sweeps)
 fit = study.fit
 posterior_estimates(fit)
 
@@ -26,8 +26,11 @@ posterior_estimates(fit)
 answer = study.result
 summary(answer)
 
-# %% code | Prevalence in the pair over follow-up, with a pointwise interval and three possible outbreak curves.
-epidemicplot(fit; examples=3)
+# %% code | Prevalence in the pair over follow-up, with a pointwise interval and six possible outbreak curves.
+epidemicplot(answer; examples=study.examples)
+
+# %% code | A’s chance of being infectious at each visit and the six histories in the prevalence figure.
+stateplot(answer; person=1, examples=study.examples, stacked=true)
 
 # %% markdown
 # ## What to check

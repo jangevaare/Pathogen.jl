@@ -20,7 +20,7 @@ Random.rand(rng::IntroductionTestRNG, parents::Vector{EpisodeID}) =
                     genetics=GeneticData(JC69(0.21), samples; root=-1.0))
   h = History(m.graph, m.initial, m.window,
               [Event(episode(i).id, i, :infection, dates[i]) for i in 1:4])
-  fit = MCMC(m; hidden=Int[])
+  fit = MCMC(m; fixed_paths=h)
   options = [[0; findall(t -> t < dates[i], dates)] for i in 1:4]
   assignments = vec(collect(Iterators.product(options...)))
   links(z) = [Transmission(episode(i), z[i] == 0 ? nothing : episode(z[i])) for i in order]
@@ -114,7 +114,7 @@ function introduction_recurrence(; spark5=0.4, outside6=1.0)
   sparks[5], outside[6] = spark5, outside6
   m = EpidemicModel(TNILM, g, Population(DataFrame(id=1:7)), initial, (0, 4),
                     (acquire=SourceRates(sparks, rates), recover=0.6);
-                    tnprior=TNPrior(outside, weights))
+                    tnprior=TransmissionNetworkPrior(outside, weights))
   h = History(g, initial, m.window, [Event(195,5,:acquire,1.0), Event(16,1,:recover,1.25),
                                     Event(200,1,:acquire,1.5), Event(196,5,:recover,1.75),
                                     Event(42,6,:acquire,2.0), Event(173,5,:acquire,3.0)])
@@ -122,7 +122,7 @@ function introduction_recurrence(; spark5=0.4, outside6=1.0)
   c, new_parent, entry = EpisodeID(6,42), EpisodeID(1,200), EpisodeID(2,0)
   links = [Transmission(b, entry), Transmission(new_parent, nothing),
            Transmission(c, entry), Transmission(a, entry)]
-  fit = MCMC(m; hidden=Int[])
+  fit = MCMC(m; fixed_paths=h)
   return fit, operator_draw(fit, h, links), (a, b, c, new_parent, entry)
 end
 
@@ -189,7 +189,7 @@ end
   m = EpidemicModel(PhyloILM,SI,Population(DataFrame(id=1:5)),[:I,:I,:I,:S,:S],(0.,3.),
                     (infection=SourceRates(0.2,pair),); genetics=GeneticData(JC69(0.4),samples))
   h = History(m.graph,m.initial,m.window,[Event(42,4,:infection,1.),Event(24,5,:infection,2.)])
-  fit = MCMC(m;hidden=Int[])
+  fit = MCMC(m;fixed_paths=h)
   parent(i) = i == 0 ? nothing : EpisodeID(i,0)
   links(i,j) = [Transmission(EpisodeID(5,24),parent(j)),Transmission(EpisodeID(4,42),parent(i))]
   origins = vec(collect(Iterators.product(0:3,0:3)))

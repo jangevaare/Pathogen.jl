@@ -135,9 +135,9 @@ function _ladder_settings(plan)
   return pilot === nothing ? (powers=(1,0.5,0.2,0),swap_every=5) : pilot
 end
 
-function TemperedMCMC(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampling_plan(fit);
+function TemperedMCMC(rng::AbstractRNG, fit::MCMC{M}, plan::SamplingPlan=sampling_plan(fit);
                       powers=_ladder_settings(plan).powers,
-                      swap_every::Integer=_ladder_settings(plan).swap_every) where {S,M}
+                      swap_every::Integer=_ladder_settings(plan).swap_every) where M
   M === PhyloILM || throw(ArgumentError("Genetic tempering requires a PhyloILM"))
   isempty(fit.markov_chains) && throw(ArgumentError("Start the input chains first"))
   swap_every > 0 || throw(ArgumentError("Use a positive number of sweeps between exchanges"))

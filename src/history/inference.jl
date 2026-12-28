@@ -10,9 +10,9 @@ end
 const _ParameterBlocks = Dict{Int,_ParameterTuning}
 
 
-_model_only(fit::MCMC{DiseaseGraph}) = fit.problem
+_model_only(fit::MCMC) = fit.problem
 
-function Base.show(io::IO, fit::MCMC{DiseaseGraph})
+function Base.show(io::IO, fit::MCMC)
   print(io, fit.problem.model, ", ", length(fit.markov_chains), " history chains")
 end
 
@@ -39,8 +39,8 @@ entry state throughout follow-up. The remaining paths can change. Observation da
 An optional finite `nmax` restricts the target to at most that many jumps
 per hidden person. Exceeding it rejects a proposal. Fixed paths are exempt.
 Use `constraints` for [`EventWindow`](@ref) bounds or exact dates on just
-part of a person's path. Under `conditioning=:first_event` supply a complete
-history to `start!`. Only the times of its given transitions can change.
+part of a person's path. Under `conditioning=:first_event`, first bind
+a complete case series or an `event_roster`. Only its dates can change.
 Use fixed follow-up to infer whether an episode occurred.
 
 `parameters` contains fixed values and starting values. A named independent
@@ -52,100 +52,17 @@ values are never copied from a simulation by `MCMC(observations)`.
 In a PhyloILM, list the prior names for the substitution parameters in
 `substitution_parameters` to enable `split_parameters=true` during sampling.
 """
-function MCMC(m::EpidemicModel{M}, law, data;
-              parameters::NamedTuple=NamedTuple(), priors::NamedTuple=NamedTuple(),
-              hidden=eachindex(m.initial), fixed_paths=nothing, nmax::Integer=typemax(Int),
-              constraints=EventWindow[], substitution_parameters=(), samples=nothing) where M
-  law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
-  for (channel,records) in _observations(law,data)
-    channel isa Union{DelayedReports,VisitSchedule} && records === nothing &&
-      throw(ArgumentError("Supply observation records. Use an empty list of reports for observed silence."))
-  end
-  people, fixed = _fixed_paths(m, hidden, fixed_paths)
-  allunique(people) && all(i -> 1 <= i <= length(m.initial), people) ||
-    throw(ArgumentError("Hidden individuals must be distinct roster indices"))
-  nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
-  for (key, prior) in pairs(priors)
-    prior isa UnivariateDistribution ||
-      throw(ArgumentError("Expected a univariate prior for $key"))
-    if !haskey(parameters, key)
-      centre = try
-        quantile(prior, 0.5)
-      catch err
-        err isa MethodError || rethrow()
-        throw(ArgumentError("Supply a starting value for $key because its prior has no median method"))
-      end
-      isfinite(centre) && insupport(prior, centre) ||
-        throw(ArgumentError("Supply a finite starting value within the prior support for $key"))
-      parameters = merge(parameters, NamedTuple{(key,)}((centre,)))
-    end
-  end
-  p = _parameters_from_vector(parameters, priors, _parameter_vector(parameters, priors))
-  m = _bind_samples(m,samples)
-  alignment = M === PhyloILM ? m.genetics.alignment : nothing
-  M === PhyloILM && alignment === nothing &&
-    throw(ArgumentError("A genetic fit needs at least one sequence"))
-  block = Tuple(substitution_parameters)
-  if !isempty(block)
-    M === PhyloILM || throw(ArgumentError("Substitution parameters require a PhyloILM"))
-    allunique(block) && all(k -> k isa Symbol && haskey(priors, k), block) ||
-      throw(ArgumentError("Specify distinct substitution parameters with priors"))
-  end
-  evidence = Evidence(data, people, _constraints(m, constraints), alignment, fixed)
-  _check_fixed_support(evidence)
-  model = _model_with(_with_alignment(m,nothing);observations=law)
-  problem = InferenceProblem(model, priors, evidence, p, Int(nmax),
-                             block, _observation_index(law, data), GeneticTarget())
-  return _graph_fit(problem)
-end
+MCMC(m::EpidemicModel, law, data; kwargs...) = MCMC(InferenceProblem(m,law,data; kwargs...))
 
 function _graph_fit(problem::InferenceProblem{<:EpidemicModel{M}}) where M
   p = problem.parameters
   links = M === ILM ? Nothing : Vector{Transmission}
-  chain = MarkovChain{DiseaseGraph,M,HistoryDraw{typeof(p),links,History},_ParameterBlocks}
-  return _fit(DiseaseGraph, M, problem, chain)
+  chain = MarkovChain{M,HistoryDraw{typeof(p),links,History},_ParameterBlocks}
+  return _fit(M, problem, chain)
 end
 MCMC(m::EpidemicModel, law=m.observations; data=nothing, kwargs...) =
-  MCMC(m, law, data; kwargs...)
-MCMC(obs::HistoryObservations; kwargs...) = MCMC(obs.model, obs.law, obs.data; kwargs...)
-
-function _within_limit(problem, h)
-  length(h) <= problem.nmax && return true
-  return all(i -> h.offsets[i+1] - h.offsets[i] <= problem.nmax, problem.hidden)
-end
-
-# First-event conditioning omits the waiting law of the first jump. It is
-# defined for an observed set of jumps, not for comparing event counts.
-function _same_marks(a, b)
-  a.offsets == b.offsets || return false
-  for k in eachindex(a.order)
-    a.events[a.order[k]].transition == b.events[b.order[k]].transition || return false
-  end
-  return true
-end
-
-# The first supported start defines the data for people with known paths.
-# Ignore arbitrary editing IDs when checking a dispersed start or a replay.
-function _same_fixed_paths(fit, h)
-  problem = fit.problem
-  _matches_fixed(problem,h) || return false
-  isempty(fit.markov_chains) && return true
-  reference = first(first(fit.markov_chains).draws).history
-  return _matches_template(problem,reference,h)
-end
-
-function _matches_template(problem, reference, h)
-  problem.model.conditioning === :first_event && !_same_marks(reference,h) && return false
-  length(problem.hidden) == length(problem.model.initial) && return true
-  hidden = Set(problem.hidden)
-  fixed(path) = [(e.individual, e.transition, e.time) for e in path if !(e.individual in hidden)]
-  return fixed(reference) == fixed(h)
-end
-
-function _allowed_path(problem, h)
-  return h !== nothing && _within_limit(problem, h) && _matches_fixed(problem,h) &&
-         _satisfies(h, problem.constraints)
-end
+  MCMC(InferenceProblem(m, law, data; kwargs...))
+MCMC(obs::HistoryObservations; kwargs...) = MCMC(InferenceProblem(obs;kwargs...))
 
 _supported(problem, h, p, score) = isfinite(_marginal(score)) && _has_support(problem.model, h, p)
 
@@ -192,23 +109,23 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
   m = problem.model
   work = LikelihoodWorkspace(m)
   cases = history === nothing && _has_case_roster(problem)
-  if !cases && history === nothing && problem.evidence.fixed_paths !== nothing
-    history = problem.evidence.fixed_paths
-    if !isempty(problem.hidden) && !(initializer isa GuidedStart)
-      initializer = GuidedStart()
+  roster = history === nothing ? problem.evidence.event_roster : nothing
+  guided = initializer isa GuidedStart
+  if history !== nothing
+    _check_history(m,history)
+    _matches_evidence(problem,history) ||
+      throw(ArgumentError("The supplied history conflicts with the fixed paths or event roster."))
+  elseif !cases && roster === nothing && problem.evidence.fixed_paths !== nothing
+    if isempty(problem.hidden)
+      history = problem.evidence.fixed_paths
+      guided = false
+    else
+      guided || throw(ArgumentError("Use GuidedStart() to simulate around fixed paths."))
+      history = problem.evidence.fixed_paths
     end
   end
-  guided = initializer isa GuidedStart
-  if !cases && m.conditioning === :first_event && (guided || history === nothing)
-    throw(ArgumentError("First-event conditioning needs a supplied history with fixed events. Use fixed follow-up to sample event counts."))
-  end
-  guided || initializer === :simulation ||
-    throw(ArgumentError("Choose GuidedStart() or :simulation as the initializer"))
-  if history === nothing
-    cases || length(problem.hidden) == length(m.initial) ||
-      throw(ArgumentError("Specify the fixed paths in a starting history"))
-  else
-    _check_history(m, history)
+  if guided && !cases && m.conditioning === :first_event
+    throw(ArgumentError("Use the known event roster to draw dates under first-event conditioning."))
   end
   if sources !== nothing
     !(m isa EpidemicModel{ILM}) && sources isa AbstractVector{Transmission} ||
@@ -228,6 +145,10 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
     if cases
       h = _case_start(rng,problem)
       h === nothing && continue
+    elseif roster !== nothing
+      proposal = _fixed_membership_dates(rng,problem,roster)
+      proposal === nothing && continue
+      h = proposal.history
     elseif guided
       try
         h = _guided_start(rng, problem, p, history, initializer, disperse)
@@ -268,9 +189,9 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
     check = _fresh_history_score(problem,draw)
     isfinite(sum(check)) || error("Initialization returned an unsupported state")
     state = HistoryDraw(draw.history, p, draw.sources, check)
-    return _chain(DiseaseGraph, M, state, rng, _ParameterBlocks(); analysis_id=problem.analysis_id)
+    return _chain(M, state, rng, _ParameterBlocks(); analysis_id=problem.analysis_id)
   end
-  (guided || cases || search) && throw(StartExhausted("Search stopped after $attempts attempts. $conflict"))
+  (guided || cases || roster !== nothing || search) && throw(StartExhausted("Search stopped after $attempts attempts. $conflict"))
   throw(ArgumentError("$conflict. Supply a feasible history or choose GuidedStart()"))
 end
 
@@ -280,34 +201,31 @@ end
 
 Start independent chains. Supply a supported history and optionally
 its transmission links, or use forward simulation. With no history,
-`:auto` selects guided initialization if a hidden event is pinned to
-an exact date and forward simulation otherwise. For strong evidence,
-`initializer=GuidedStart()` constructs hidden paths from observations.
-With guided starts a supplied history specifies only the non-hidden paths.
-Fixed paths must agree across starts. The first row is initialization.
+`:auto` uses the bound case series, or guides the start with hard
+constraints, observations and fixed paths when feasible. With no such
+evidence it uses forward simulation. A supplied history must agree with
+the study evidence. The first row is initialization.
 """
-function start!(rng::AbstractRNG, fit::MCMC{DiseaseGraph}, chains::Integer=1;
-                history=nothing, parameters=nothing, attempts::Integer=1000,
-                distributed::Bool=false, initializer=:auto, sources=nothing)
-  chains > 0 && attempts > 0 || throw(ArgumentError("chains and attempts must be positive"))
+function start!(rng::AbstractRNG, fit::MCMC, chains::Integer=1;
+                history=nothing, distributed::Bool=false, kwargs...)
+  chains > 0 || throw(ArgumentError("chains must be positive"))
   problem = _model_only(fit)
+  options = _start_options(problem, history, 100000, (;kwargs...))
   if history !== nothing
-    _same_fixed_paths(fit, history) ||
-      throw(ArgumentError("Fixed paths differ from the first start. Use a separate fit for different data"))
-  end
-  if initializer === :auto
-    initializer = history === nothing && _hidden_pins(problem) ? GuidedStart() : :simulation
+    _check_history(problem.model, history)
+    _matches_evidence(problem, history) ||
+      throw(ArgumentError("The starting history conflicts with the fixed paths or event roster."))
   end
   seeds = rand(rng, UInt64, chains)
-  initialize_one(seed) = _start_history(MersenneTwister(seed), problem, history, parameters,
-                                         attempts, initializer, sources)
+  initialize_one(seed) = _start_history(MersenneTwister(seed), problem, history, options.parameters,
+                                         options.attempts, options.initializer, options.sources)
   results = _chain_jobs(seeds, distributed, false, 1, "Initialization progress") do seed, channel
     initialize_one(seed)
   end
   append!(fit.markov_chains, results)
   return fit
 end
-start!(fit::MCMC{DiseaseGraph}, args...; kwargs...) = start!(_default_rng(), fit, args...; kwargs...)
+start!(fit::MCMC, args...; kwargs...) = start!(_default_rng(), fit, args...; kwargs...)
 
 _move_name(move) = string(nameof(typeof(move)))
 _move_name(move::WithSources) = "WithSources(" * _move_name(move.move) * ")"
@@ -375,8 +293,11 @@ function _sources_changed(a,b,same_ids)
   return !issetequal((Transmission(rename(t.child), rename(t.source)) for t in left), right)
 end
 
-function _apply_step(rng, step, problem, old, work, interval)
-  move, block = step.move, step.block
+_apply_step(rng, step, problem, old, work, interval) =
+  _apply_step(rng, step.move, step, problem, old, work, interval)
+
+function _apply_step(rng, move, step, problem, old, work, interval)
+  block = step.block
   if block !== nothing
     covariance = interval == 0 ? block.initial : block.covariance
     move = UpdateParameters(nothing, move.block, covariance)
@@ -457,6 +378,8 @@ function _default_moves(problem, risk_update, split_parameters)
   model = problem.model
   steps = if isempty(problem.hidden)
     ()
+  elseif _unordered_dates(problem) !== nothing
+    (SwapPaths(),)
   elseif model.conditioning === :first_event || _has_case_roster(problem)
     width = (model.window[2] - model.window[1]) / 20
     (ShiftEventTime(max(width, nextfloat(0.0))),)
@@ -531,6 +454,6 @@ For one serial chain an explicit RNG drives the sweeps. Otherwise each
 chain continues its own stream from initialization, independent of worker
 placement. Load Pathogen and any named callbacks on all workers.
 """
-iterate!(rng::AbstractRNG, fit::MCMC{DiseaseGraph}, n::Integer; kwargs...) =
+iterate!(rng::AbstractRNG, fit::MCMC, n::Integer; kwargs...) =
   _iterate_history!(rng, fit, n; kwargs...)
-iterate!(fit::MCMC{DiseaseGraph}, n::Integer; kwargs...) = _iterate_history!(nothing, fit, n; kwargs...)
+iterate!(fit::MCMC, n::Integer; kwargs...) = _iterate_history!(nothing, fit, n; kwargs...)

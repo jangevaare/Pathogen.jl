@@ -28,7 +28,13 @@
   one_path = epidemic_trajectory(first(selected).state.history)
   @test one_path.table.time == [0, 1, 1.5, 2, 3.5, 4]
   @test one_path.table.count == [0, 1, 2, 1, 2, 2]
-  prevalence = epidemic_trajectory(result; times=0:4, examples=1)
+  examples = realizations(MersenneTwister(15),result;n=1)
+  prevalence = epidemic_trajectory(result;times=0:4,examples)
+  @test only(prevalence.paths).key == only(examples).key
+  @test only(prevalence.paths).history === only(examples).state.history
+  @test_throws ArgumentError epidemic_trajectory(fit;examples)
+  @test_throws ArgumentError epidemic_trajectory(fit;examples=1)
+  @test_throws ArgumentError epidemic_trajectory(other;examples)
   @test prevalence.table.mean == [0, 1, 1, 1, 2]
   @test prevalence.table.lower == prevalence.table.upper == only(prevalence.paths).counts
   @test epidemic_trajectory(fit; state=:S, times=0:4).table.mean == [2,1,1,1,0]
@@ -36,6 +42,22 @@
   @test incidence.table.mean == [1, 1, 0, 1]
   @test incidence.table.left == [0, 1, 2, 3]
   @test_throws ArgumentError epidemic_trajectory(fit; times=-1:4)
+  states = state_probabilities(result;people=1,times=0:4)
+  @test states.with_episode + states.without_episode ≈ states.probability
+  @test all(states.estimator .== :draw)
+  @test all(sum(g.probability) ≈ 1 for g in groupby(states,[:person,:time]))
+  susceptible = filter(row -> row.state == :S,states)
+  @test susceptible.probability == [1.,0.,1.,1.,0.]
+  @test susceptible.with_episode == [0.,0.,1.,1.,0.]
+  @test susceptible.acquired == [0.,1.,1.,1.,1.]
+  @test susceptible.infectious == [0.,1.,0.,0.,1.]
+  @test_throws ArgumentError state_probabilities(result;times=[-1])
+  peak = outbreak_distribution(result,:peak_time)
+  @test summary(peak).estimate == 1.5
+  @test peak.draws.sweep == result.draws.sweep
+  @test peak.distribution.values == [1.5]
+  @test peak.distribution.cdf == [1.]
+  @test_throws ArgumentError outbreak_distribution(result,:peak_time;burnin=0)
   edges = transmission_probabilities(result; episode=2)
   @test edges.probability[edges.recipient .== 1] == [0.5, 0.0, 0.5]
   @test all(ismissing, edges.probability[edges.recipient .== 2])
@@ -64,9 +86,15 @@ end
     @test_throws ArgumentError saved_outbreak(source,first(rows))
     @test saved_outbreak(source,last(rows)).key == (particle=3,ancestor=3)
     @test last(rows).logweight == -800.
-    curve = epidemic_trajectory(source;times=0:2,examples=3)
-    @test [path.key.particle for path in curve.paths] == [2,3]
+    curve = epidemic_trajectory(source;times=0:2,examples=3,rng=MersenneTwister(17))
+    @test [path.key.particle for path in curve.paths] == [2,2,2]
     @test curve.table.mean == [0.,0.,0.]
+    date = outbreak_distribution(source,:first_acquisition)
+    @test summary(date).log_occurrence == -800.
+    @test date.distribution.cdf == [1.]
+    @test date.distribution.values == [1.]
+    rare = realizations(MersenneTwister(17),answer;n=1,given=:defined)
+    @test only(epidemic_trajectory(source;times=0:2,examples=rare).paths).key.particle == 3
     # Stored particles 1 and 3 have identical states, but particle 1 has
     # no support. A copied key cannot make that history eligible.
     impossible = merge(last(rows),(key=(particle=1,ancestor=1),))

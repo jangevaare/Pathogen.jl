@@ -85,12 +85,13 @@ function evidenceplot! end
 export evidenceplot, evidenceplot!
 
 """
-    epidemicplot(source; quantity=:prevalence, state=nothing, times=nothing, level=0.95, examples=0)
+    epidemicplot(source; quantity=:prevalence, state=nothing, times=nothing, level=0.95, examples=0, rng=nothing)
 
 Count people in a state or episodes beginning in each time interval.
 Choose `:incidence` for new episodes. For prevalence, the default counts
 infectious people. A fit gives pointwise intervals and can show individual
-trajectories. Use `:peak_time` to find the peak in each history before
+trajectories. Pass the same `RealizationSet` used by your other panels as
+`examples`, or supply an example count and an explicit `rng`. Use `:peak_time` to find the peak in each history before
 summarizing dates. Other summaries include `:people`, `:episodes`,
 `:first_acquisition` and `:peak`.
 
@@ -99,13 +100,37 @@ Load a Makie backend such as CairoMakie. Return a new figure.
 function epidemicplot end
 
 """
-    epidemicplot!(panel, source; quantity=:prevalence, state=nothing, times=nothing, level=0.95, examples=0)
+    epidemicplot!(panel, source; quantity=:prevalence, state=nothing, times=nothing, level=0.95, examples=0, rng=nothing)
 
 Add the view described by [`epidemicplot`](@ref) to a figure position or an
 existing axis. Keep the returned handles to inspect or label the panel.
 """
 function epidemicplot! end
 export epidemicplot, epidemicplot!
+
+"""
+    stateplot(source; state=nothing, people=nothing, person=nothing, times=nothing,
+              stacked=false, examples=nothing, labels=nothing)
+
+Compare people over time on a common probability scale. The default
+counts infectious states in the selected histories. Choose `state=:E`
+to ask about exposure, for example. Visits are shown where available.
+Restrict the roster with `people` and choose a `person` for a detailed
+view of all their states. Set `stacked=true` to stack state probabilities.
+Supply a [`RealizationSet`](@ref) to show individual paths below the
+probabilities. Each path belongs to one whole outbreak.
+
+See [`state_probabilities`](@ref) for the underlying numerical table.
+"""
+function stateplot end
+
+"""
+    stateplot!(panel, source; kwargs...)
+
+Add [`stateplot`](@ref) to a grid position in an existing figure.
+"""
+function stateplot! end
+export stateplot, stateplot!
 
 """
     timelineplot(example; labels=nothing, person=nothing, episode=1, time=nothing)
@@ -128,9 +153,12 @@ function timelineplot! end
 export timelineplot, timelineplot!
 
 """
-    transmissionplot(source; episode=1)
+    transmissionplot(source; episode=nothing, estimator=nothing)
 
-Show the possible origins of a particular episode. A fit gives a matrix
+Show the possible origins of a particular episode. A source result
+carries its episode, estimator and retained histories into the plot.
+For a fit, request the episode explicitly to look beyond the first.
+A fit gives a matrix
 of marginal probabilities. A selected outbreak gives a coherent network,
 including outside introductions. A set of examples shows alternative
 networks side by side. Combining likely arrows can create a cycle that
@@ -272,7 +300,7 @@ function predictiveplot! end
 export predictiveplot, predictiveplot!
 
 """
-    explore(source; draw=1, time=nothing, person=1, episode=1, return_controls=false)
+    explore(source; draw=1, time=nothing, person=nothing, episode=nothing, return_controls=false)
 
 Follow one saved outbreak across a timeline, prevalence curve, map,
 transmission network and genealogy. Supply a fit, a posterior result or

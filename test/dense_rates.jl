@@ -134,7 +134,7 @@ end
     small = prepare_rates(m,h;maxbytes=0)
     @test :events in small.backends
     @test small(p) ≈ automatic(p)
-    fit = MCMC(m;hidden=Int[],parameters=p)
+    fit = MCMC(m;fixed_paths=h,parameters=p)
     start!(StableRNG(10),fit;history=h)
     draw = first(fit.markov_chains).current
     @test draw.score ≈ replay(fit,draw)

@@ -268,13 +268,13 @@ to disable this. Optionally restrict clock shifts to selected `people`.
 For tied one-pass dates or unbounded report windows the pilot reports
 diagnostics and keeps the one-pass moves without adding graph proposals.
 """
-function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=sampling_plan(fit);
+function tune_transmission(rng::AbstractRNG, fit::MCMC{M}, plan::SamplingPlan=sampling_plan(fit);
                            warmup::Integer=64, sweeps::Integer=128, max_pairs::Integer=2,
                            max_sources::Integer=2, max_cases::Integer=24,
                            max_assignments::Integer=16, source_proposals::Integer=4,
                            min_present::Integer=max(2,cld(sweeps,10)), threshold::Real=0.25,
                            clock=:auto, people=nothing, min_correlation::Real=0.3,
-                           check_budget=nothing) where {S,M}
+                           check_budget=nothing) where M
   M === ILM && throw(ArgumentError("A transmission pilot requires retained sources"))
   _check_plan(fit, plan)
   isempty(fit.markov_chains) && throw(ArgumentError("Start the fit before running a transmission pilot"))

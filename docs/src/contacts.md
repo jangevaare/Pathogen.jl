@@ -101,9 +101,9 @@ shapes moves prior weight between the two explanations.
 ```@example sensors
 model,h = ContactMeasures.outbreak()
 priors = (x=Gamma(1,0.05), y=Gamma(1,0.05))
-fit = MCMC(model; hidden=Int[], parameters=(x=0.05,y=0.05), priors)
-start!(StableRNG(1634),fit; history=h)
-plan = sampling_plan(fit, InfectedBy(1,5))
+problem = InferenceProblem(model; fixed_paths=h, parameters=(x=0.05, y=0.05), priors)
+plan = recommend(StableRNG(1633), problem, InfectedBy(1, 5); chains=4,
+                 pilot=(refine=1, warmup=4, sweeps=8, batches=2))
 display(plan)
 nothing # hide
 ```
@@ -120,7 +120,7 @@ fit,plan = ContactMeasures.fit_rates()
 display(posterior_estimates(fit,plan))
 ```
 
-`fit_rates` repeats the setup with four different starting shares and
+`fit_rates` prepares four starts and
 samples the rates. Here we also have an exact check for the probability
 that E infected A. We can use it to test the fit.
 

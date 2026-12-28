@@ -81,7 +81,7 @@ function small_example(; outside=0.56, clock=0.15)
     events = [Event(22, 1, :S => :I, 0.5), Event(12, 2, :S => :I, 1.5),
               Event(6, 3, :S => :I, 2.5)]
     history = History(model, events)
-    fit = MCMC(model; hidden=Int[], parameters=(; clock), priors=(clock=Gamma(2, 0.1),),
+    fit = MCMC(model; fixed_paths=history, parameters=(; clock), priors=(clock=Gamma(2, 0.1),),
                substitution_parameters=(:clock,))
     sources = [Transmission(EpisodeID(e.individual, e.id), nothing) for e in events]
     start!(StableRNG(27), fit; history, sources)

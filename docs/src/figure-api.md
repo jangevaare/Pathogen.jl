@@ -13,6 +13,8 @@ Pathogen.processplot
 Pathogen.processplot!
 Pathogen.evidenceplot
 Pathogen.evidenceplot!
+Pathogen.stateplot
+Pathogen.stateplot!
 Pathogen.epidemicplot
 Pathogen.epidemicplot!
 Pathogen.timelineplot

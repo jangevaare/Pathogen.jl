@@ -112,17 +112,50 @@ function _constraints(model, reports::CaseReports)
   return _constraints(model, constraints; case_roster=complete, reports=deepcopy(reports))
 end
 
+function _constraints(model, records::UnorderedCaseDates)
+  roles = _one_pass_edges(model.graph)
+  roles !== nothing && roles.acquisition === roles.onset && roles.removal === nothing ||
+    throw(ArgumentError("UnorderedCaseDates requires an SI process"))
+  edge = roles.acquisition
+  cases = UnorderedCaseDates(records.people, records.dates)
+  all(i -> i in eachindex(model.initial) && model.initial[i] === edge.from, cases.people) ||
+    throw(ArgumentError("Every case must be susceptible at entry"))
+  first(model.window) < first(cases.dates) && last(cases.dates) <= last(model.window) ||
+    throw(ArgumentError("The acquisition dates must fall within follow-up"))
+  rules = Union{EventWindow,EventOccurrence}[]
+  for (i,entry) in enumerate(model.initial)
+    entry === edge.from || continue
+    if i in cases.people
+      push!(rules,EventWindow(i,edge.name,first(cases.dates),last(cases.dates)))
+    else
+      push!(rules,EventOccurrence(i,edge.name,false))
+    end
+  end
+  return _constraints(model, rules; case_roster=true, unordered=cases)
+end
+
+# Each matching of people to dates has proposal probability 1/n!.
+# Importance sampling needs this probability even when starting MCMC does not.
+function _unordered_proposal(rng, model, cases)
+  edge = _one_pass_edges(model.graph).acquisition
+  people = shuffle(rng,cases.people)
+  events = [Event(i,edge.name,t) for (i,t) in zip(people,cases.dates)]
+  return (history=History(model,events), logdensity=-sum(log,eachindex(people)))
+end
+
 # Draw the reported dates first, then draw exposure given onset. A zero
 # latent period simply copies that date and adds no proposal density.
 # MCMC uses the history only. Importance sampling also needs its density.
 function _case_proposal(rng, problem)
   model = problem.model
+  cases = _unordered_dates(problem)
+  cases === nothing || return _unordered_proposal(rng,model,cases)
   roles = _one_pass_edges(model.graph)
   fixed = problem.evidence.fixed_paths
   events = fixed === nothing ? Event[] : copy(fixed.events)
   logdensity = 0.0
   durations = Dict(rule.individual => rule for rule in _durations(problem.constraints))
-  for w in problem.constraints
+  for w in problem.constraints.windows
     w.individual in problem.hidden || continue
     rule = get(durations, w.individual, nothing)
     rule !== nothing && w.transition === rule.first && continue

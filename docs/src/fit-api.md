@@ -4,11 +4,12 @@ Use [the worked example](estimation.md) to build a schedule and [the guide to up
 
 ## Plan and run an analysis
 
-Use `plan = recommend(model, questions...; data=records, ...)`, inspect
+Bind the records in `problem = InferenceProblem(records)`. Use
+`plan = recommend(planning_rng, problem, questions...; chains=4, pilot=(warmup=64, sweeps=128, batches=8))`, inspect
 `plan.schedule` and `plan.assessment`, and run
-`fit = infer(rng, model, plan; chains=4)`. Either call also accepts
+`fit = infer(production_rng, problem, plan)`. Either call also accepts
 `HistoryObservations` or a configured `MCMC`. To plan and fit in one
-call, use `infer(rng, model; data=records, questions=questions)`.
+call, use `infer(rng, problem; questions, pilot=(warmup=64, sweeps=128, batches=8))`.
 When you supply a plan, it already holds the evidence, priors and
 questions. Make a new plan if any of them change before fitting.
 

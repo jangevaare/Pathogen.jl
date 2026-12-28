@@ -24,9 +24,28 @@ include("../docs/examples/reproduction/uncertain.jl")
 include("../docs/examples/voyages/voyages.jl")
 include("../docs/examples/admissions/outcomes.jl")
 
+function check_decision(fit)
+    plan = fit.plan
+    @assert plan.assessment.rounds > 0
+    @assert plan.assessment.status in (:assessed, :ranked, :inconclusive)
+    @assert plan.chains == length(fit.markov_chains) == length(plan.starts)
+    @assert plan.problem.analysis_id == fit.problem.analysis_id
+    @assert all(chain.draws[1].history.events == state.history.events
+                for (chain, state) in zip(fit.markov_chains, plan.starts))
+    estimates = posterior_estimates(fit)
+    for (question, method, row) in zip(plan.questions, plan.estimators, eachrow(estimates))
+        result = posterior(fit, question)
+        @assert result.estimator === method === row.estimator
+        @assert isequal(summary(result).estimate, row.estimate)
+        @assert summary(result).draws == row.draws
+    end
+    return fit
+end
+
 function check_examples()
     ExtensionLesson.cedar_court()
     sis = sis_visits(; data_rng=StableRNG(618), sweeps=100, warmup=25)
+    foreach(check_decision, (sis.one, sis.interaction, sis.alternative))
     @assert length(sis.interaction.markov_chains) == 4
     @assert any(ismissing, sis.observations.data)
     @assert all(c -> c.current.sources === nothing, sis.interaction.markov_chains)
@@ -38,24 +57,41 @@ function check_examples()
     @assert one.infectious ≈ 0.2796013244347453
     @assert one.from_A ≈ 0.1355384784237799
     @assert one.intermediary ≈ one.from_A / 2
+    check_decision(ContactSequences.analyse(:match; sweeps=12))
     matching = ContactSequences.estimate(:match; particles=12)
     @assert ContactSequences.exact(:different).intermediary < one.intermediary < matching.reference.intermediary
     @assert sum(matching.run.weights) ≈ 1
+    @assert matching.run.plan.assessment.rounds > 0
+    @assert matching.run.plan.starts === nothing
     @assert all(d -> d.score ≈ replay(matching.run.fit,d),matching.run.draws)
 
     reports = severity_reports(; sweeps=100)
+    foreach(check_decision, (reports.fixed, reports.uncertain))
     @assert hasproperty(first(reports.uncertain.markov_chains).current.parameters, :severe)
+    @assert only(reports.fixed.plan.questions) === first(reports.uncertain.plan.questions)
     @assert isempty(reports.fixed.problem.priors)
     @assert haskey(reports.uncertain.problem.priors, :severe)
 
     sources = attribution(; sweeps=100)
+    @assert sources.probabilities ≈ [0.495, 0.005, 0.495, 0.005]
+    for fit in (sources.marginal, sources.joint)
+        check_decision(fit)
+        dates = history_draws(fit, 1).first_time
+        @assert Set(dates) == Set([1., 2.])
+    end
     @assert first(sources.marginal.markov_chains).current.sources === nothing
     @assert length(first(sources.joint.markov_chains).current.sources) == 2
     d = first(sources.joint.markov_chains).current
     @assert !isempty(outbreak_measures(d.history))
     @assert length(custom_course().initial) == 40
+    problem = sir_problem()
+    check_decision(sir_study(problem; sweeps=12))
     for fit in (hagelloch_ilm(; sweeps=3, chains=1).fit, inspections(; sweeps=3, chains=1).fit,
-                slice_example(; sweeps=3))
+                slice_example(problem; sweeps=3))
+        if fit.plan !== nothing
+            check_decision(fit)
+            @assert nrow(fit.plan.assessment.sampler.timing) >= 2
+        end
         draw = first(fit.markov_chains).current
         @assert logtarget(fit, draw.state) ≈ sum(draw.components)
     end

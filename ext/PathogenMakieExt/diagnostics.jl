@@ -7,60 +7,121 @@ const _LogLabels = (posterior="Log posterior", epidemic="Epidemic log density",
                     observation="Log likelihood of recorded observations",
                     genetic="Sequence log likelihood", prior="Log prior")
 
-# A panel may also be an axis in a larger figure. Keep the author's
-# labels and styling there. Categorical rows still need their own ticks.
-function _diagnostic_axis(panel,options)
-  panel isa Axis || return Axis(panel;options...)
-  for key in (:xlabel,:ylabel,:title,:subtitle)
-    haskey(options,key) && isempty(getproperty(panel,key)[]) &&
-      setproperty!(panel,key,options[key])
-  end
-  haskey(options,:yticks) && (panel.yticks = options.yticks)
-  haskey(options,:yreversed) && (panel.yreversed = options.yreversed)
-  return panel
-end
-
-function _trace_axis(panel, rows, values, title, ylabel; axis=(;), probability=false)
-  options = merge((; title, titlealign=:left, xlabel="Completed sweep", ylabel),axis)
-  ax = _diagnostic_axis(panel,options)
+function _trace_marks!(ax,rows,values; probability=false,legend=true)
   chains = unique(rows.chain)
   styles = (:solid,:dash,:dot,:dashdot)
   symbols = (:circle,:rect,:utriangle,:diamond)
-  for chain in chains
+  marks = map(chains) do chain
     keep = findall(==(chain),rows.chain)
     time = rows.sweep[keep]
     answer = Float64[ismissing(values[i]) ? NaN : values[i] for i in keep]
     style = mod1(chain,length(styles))
-    lines!(ax,time,answer; color=colour(chain),linestyle=styles[style],
-           linewidth=1.5,label="Chain $chain")
-    # Mark isolated points even when a long trace would otherwise hide
-    # all individual observations behind a solid band of markers.
+    line = lines!(ax,time,answer; color=colour(chain),linestyle=styles[style],
+                  linewidth=1.5,label="Chain $chain")
+    # Even a single answer between two missing sweeps must remain visible.
     markers = [j for j in eachindex(time) if isfinite(answer[j]) &&
       (length(time) <= 80 || j == 1 || j == length(time) ||
        !isfinite(answer[j-1]) || !isfinite(answer[j+1]))]
     isempty(markers) || scatter!(ax,time[markers],answer[markers]; color=colour(chain),
                                  marker=symbols[style],markersize=7)
+    line
   end
   if all(ismissing,values)
     text!(ax,0.5,0.5;text="No defined answer in the selected draws",space=:relative,
           align=(:center,:center))
   end
-  probability && ylims!(ax,-0.04,1.04)
-  length(chains) > 1 && axislegend(ax;position=:rt,framevisible=false)
-  return ax
+  if probability
+    ax.yticks[] = PROBABILITY_TICKS
+    ylims!(ax,-0.04,1.04)
+  end
+  if legend && length(chains) > 1
+    axislegend(ax;position=:rt,framevisible=false,nbanks=cld(length(chains),4),labelsize=11)
+  end
+  return (;marks)
 end
 
-function Pathogen.traceplot!(panel, result::PosteriorResult; occurrence=false,axis=(;))
-  result.fit isa ParticleFit && throw(ArgumentError(
-    "A particle population has no sweep order. Use precisionplot(result) to inspect weights and ancestry."))
-  if occurrence
-    return _trace_axis(panel,result.draws,Float64.(result.draws.defined),result.conditioning,
-                       "Defined in this draw";axis,probability=true)
-  end
+function _trace_label(result)
   label = result.estimator === :conditional ? "Conditional mean" : "Draw value"
   isempty(result.units) || (label *= " ($(result.units))")
-  return _trace_axis(panel,result.draws,result.draws.value,result.label,label;
-                     axis,probability=result.outcome === :binary)
+  return question_lines(label,30)
+end
+
+function _precision_subtitle(result)
+  answer = summary(result)
+  if result.selection.method === :particles
+    return "Defined answers  ·  $(_history_probability(answer.log_occurrence)) of total weight\n" *
+           "Effective particles $(question_number(answer.effective_particles))  ·  " *
+           "Effective lineages $(question_number(answer.effective_lineages))\n" * answer.diagnostic
+  end
+  if _illustrative(result)
+    return "$(answer.draws) illustrative histories at sweep zero. No production sweeps to assess."
+  end
+  mcse = question_number(answer.mcse)
+  occurrence = question_number(answer.occurrence_mcse)
+  ess = question_number(answer.effective_samples)
+  rhat = question_number(answer.rhat)
+  text = "Monte Carlo standard error $mcse  ·  For occurrence $occurrence\n" *
+         "Effective samples $ess  ·  Split R-hat $rhat"
+  return isnothing(answer.diagnostic) ? text : text * "\n" * answer.diagnostic
+end
+
+function _particle_marks!(ax,rows)
+  ax.xlabel[] = "Particle and initial ancestor"
+  ax.ylabel[] = "Weight given a defined answer"
+  # Show ancestry explicitly, since unrelated lineages can share a colour.
+  # Space labels out for large populations, even when many weights tie.
+  indices = nrow(rows) <= 10 ? eachindex(rows.particle) :
+            round.(Int,range(1,nrow(rows);length=6))
+  labels = ["$(rows.particle[i])\nfrom $(rows.ancestor[i])" for i in indices]
+  ax.xticks[] = (rows.particle[indices],labels)
+  marks = barplot!(ax,rows.particle,rows.conditional_weight;color=colour.(rows.ancestor),width=0.9)
+  if nrow(rows) <= 10
+    probability_scale!(ax)
+    for row in eachrow(rows)
+      p = row.conditional_weight
+      label = row.defined ? _history_probability(row.conditional_logweight) : "Excluded"
+      text!(ax,row.particle,p;text=label,fontsize=12,align=(:center,p > 0.92 ? :top : :bottom),
+            offset=(0,p > 0.92 ? -4 : 4))
+    end
+  end
+  return (;marks)
+end
+
+function Pathogen.precisionplot!(axis::Axis,result::PosteriorResult;
+                                 title=result.label,wrap=48,legend=true)
+  rows = result.draws
+  question_heading!(axis,title,_precision_subtitle(result),wrap)
+  layers = if result.selection.method === :particles
+    _particle_marks!(axis,rows)
+  else
+    axis.xlabel[] = "Completed sweep"
+    axis.ylabel[] = _trace_label(result)
+    _trace_marks!(axis,rows,rows.value;legend,probability=result.outcome === :binary)
+  end
+  return (; axis,layers,series=rows,answer=summary(result))
+end
+
+function Pathogen.precisionplot!(position::QuestionPosition,result::PosteriorResult;
+                                 axis=(;),kwargs...)
+  return Pathogen.precisionplot!(question_axis(position,axis),result;kwargs...)
+end
+
+function Pathogen.precisionplot(result::PosteriorResult;figure=(;),kwargs...)
+  fig = Figure(;merge((size=(760,440),),figure)...)
+  Pathogen.precisionplot!(fig[1,1],result;kwargs...)
+  return fig
+end
+
+function Pathogen.traceplot!(panel, result::PosteriorResult; occurrence=false,axis=(;),legend=true)
+  result.fit isa ParticleFit && throw(ArgumentError(
+    "A particle population has no sweep order. Use precisionplot(result) to inspect weights and ancestry."))
+  title = occurrence ? result.conditioning : result.label
+  ylabel = occurrence ? "Defined in this draw" : _trace_label(result)
+  values = occurrence ? Float64.(result.draws.defined) : result.draws.value
+  subtitle = _illustrative(result) ? "Illustrative histories at sweep zero" : ""
+  ax = _plot_axis(panel,(;title=question_lines(title,50),subtitle,xlabel="Completed sweep",ylabel);axis)
+  _trace_marks!(ax,result.draws,values;legend,probability=occurrence || result.outcome === :binary)
+  return ax
 end
 
 function Pathogen.traceplot!(panel,fit::_ChainFit,question::InferenceQuestion;
@@ -69,13 +130,15 @@ function Pathogen.traceplot!(panel,fit::_ChainFit,question::InferenceQuestion;
   return Pathogen.traceplot!(panel,result;kwargs...)
 end
 
-function Pathogen.traceplot!(panel, fit::_ChainFit; component=:posterior,burnin=1,thin=1,axis=(;))
+function Pathogen.traceplot!(panel, fit::_ChainFit; component=:posterior,burnin=1,thin=1,axis=(;),legend=true)
   haskey(_LogLabels,component) || throw(ArgumentError(
     "Choose :posterior, :epidemic, :source, :observation, :genetic or :prior"))
   table = target_draws(fit;burnin,thin)
   label = _LogLabels[component]
   title = fit isa TemperedMCMC ? "$label in cold chains" : "$label by chain"
-  return _trace_axis(panel,table,table[!,component],title,"Natural log units";axis)
+  ax = _plot_axis(panel,(;title,xlabel="Completed sweep",ylabel="Natural log units");axis)
+  _trace_marks!(ax,table,table[!,component];legend)
+  return ax
 end
 
 function Pathogen.traceplot(data::_TraceFit,args...; size=(760,365),kwargs...)
@@ -89,10 +152,10 @@ end
 function _switch_panel(panel,fit,burnin,thin,axis)
   rows = transmission_diagnostics(fit;burnin,thin).chains
   labels = ["Chain $(r.chain)   ·   $(r.draws) draws" for r in eachrow(rows)]
-  options = merge((title="What changed between consecutive saved outbreaks?",
+  options = (title="What changed between consecutive saved outbreaks?",
     titlealign=:left,xlabel="Number of changes across all episodes",
-    yticks=(rows.chain,labels)),axis)
-  ax = _diagnostic_axis(panel,options)
+    yticks=(rows.chain,labels))
+  ax = _plot_axis(panel,options;axis)
   scatter!(ax,rows.parent_switches,rows.chain .+ 0.12; color=colour(1),marker=:circle,
            markersize=13,label="Source changed")
   scatter!(ax,rows.occurrence_switches,rows.chain .- 0.12; color=colour(2),marker=:diamond,
@@ -106,9 +169,9 @@ function _movement_panel(panel,fit,axis)
   rows = move_diagnostics(fit)
   isempty(rows) && throw(ArgumentError("Run at least one sweep with an active move before plotting movement"))
   labels = ["$(r.move)   ·   chain $(r.chain)" for r in eachrow(rows)]
-  options = merge((title="How often did each move change the state?",titlealign=:left,
-    xlabel="Fraction of attempts",yticks=(1:nrow(rows),labels),yreversed=true),axis)
-  ax = _diagnostic_axis(panel,options)
+  options = (title="How often did each move change the state?",titlealign=:left,
+    xlabel="Fraction of attempts",yticks=(1:nrow(rows),labels),yreversed=true)
+  ax = _plot_axis(panel,options;axis)
   for (index,row) in enumerate(eachrow(rows))
     if row.attempts == 0
       text!(ax,0.,index;text="No attempts",align=(:left,:center))
@@ -129,11 +192,11 @@ function _exchange_panel(panel,run,axis)
   rows = diagnostics.exchanges
   labels = ["Chain $(r.chain)   ·   $(r.left) ↔ $(r.right)" for r in eachrow(rows)]
   trips = sum(diagnostics.visits.round_trips)
-  options = merge((title="Exchange between neighbouring genetic powers",titlealign=:left,
+  options = (title="Exchange between neighbouring genetic powers",titlealign=:left,
     subtitle="$trips completed round trips across the full ladder, including unrecorded sweeps",
     xlabel="Fraction of proposed exchanges accepted",yticks=(1:nrow(rows),labels),
-    yreversed=true),axis)
-  ax = _diagnostic_axis(panel,options)
+    yreversed=true)
+  ax = _plot_axis(panel,options;axis)
   for (index,row) in enumerate(eachrow(rows))
     if ismissing(row.rate)
       text!(ax,0.,index;text="No attempts",align=(:left,:center))
@@ -206,13 +269,19 @@ function Pathogen.pilotplot!(panel,plan::SamplingPlan;axis=(;))
   points,reasons = _pilot_points(plan)
   title = if isempty(points)
     "No ranking available"
+  elseif plan.assessment.status === :assessed
+    "One schedule measured  ·  no schedule ranking"
+  elseif plan.assessment.status === :inconclusive
+    "Comparison inconclusive  ·  original schedule retained"
   else
-    "How much time did each strategy need for this precision?"
+    "Time and estimated error in the pilot"
   end
-  subtitle = isempty(reasons) ? "Lower error and shorter elapsed time are better." : join(reasons,"\n")
-  options = merge((;title,subtitle,titlealign=:left,subtitlesize=12,
-                   xlabel="Measured seconds across all chains",ylabel="Largest scaled Monte Carlo error"),axis)
-  ax = _diagnostic_axis(panel,options)
+  subtitle = isempty(reasons) ? "Lower error and shorter elapsed time are better." :
+             join((question_lines(reason,78) for reason in first(unique(reasons),3)),"\n")
+  length(unique(reasons)) > 3 && (subtitle *= "\nSee the pilot tables for further exclusions.")
+  options = (;title,subtitle,titlealign=:left,subtitlesize=12,
+                   xlabel="Measured seconds across all chains",ylabel="Largest scaled Monte Carlo error")
+  ax = _plot_axis(panel,options;axis)
   if isempty(points)
     hidedecorations!(ax)
     hidespines!(ax)
@@ -271,9 +340,9 @@ function Pathogen.predictiveplot!(panel, records::HistoryObservations, replicate
                                     "Repeated measurements of the same outbreak"
   discrete = all(==(first(check.simulated)),check.simulated) ||
              (all(isinteger,check.simulated) && length(unique(check.simulated)) <= 40)
-  options = merge((;title,titlealign=:left,xlabel=check.label,ylabel="Number of replicates",
-       subtitle="$(length(replicates)) replicates   ·   observed $(check.observed)"),axis)
-  ax = _diagnostic_axis(panel,options)
+  options = (;title,titlealign=:left,xlabel=check.label,ylabel="Number of replicates",
+       subtitle="$(length(replicates)) replicates   ·   observed $(check.observed)")
+  ax = _plot_axis(panel,options;axis)
   if discrete
     outcomes = sort(unique(check.simulated))
     barplot!(ax,outcomes,[count(==(x),check.simulated) for x in outcomes];

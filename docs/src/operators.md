@@ -50,7 +50,7 @@ correction for those terms. Scheduled visits supplied through
 `ConditionalPath()` is an auxiliary-variable Gibbs step with an unrestricted
 jump count, no network prior or sequences, and scheduled visits or no
 observation law. A finite jump bound rejects paths outside the fitted support.
-A `TNPrior` can remove all eligible parents for an acquisition, so the
+A `TransmissionNetworkPrior` can remove all eligible parents for an acquisition, so the
 trajectory proposal checks support before completing the draw. Reports and
 callbacks enter the Metropolis–Hastings correction. A PhyloILM also proposes
 links from the epidemic source probabilities and corrects for the resulting
@@ -231,7 +231,7 @@ prior remains in the Gaussian move's acceptance ratio. A custom
 `UpdateParameters(update; block=...)` receives
 `update(rng, logdensity, current)` with the parameter vector in block order.
 The callback owns a complete invariant transition, and the returned point is
-scored independently. If `hidden=Int[]`, the default
+scored independently. If `fixed_paths` covers the roster, the default
 schedule skips path proposals. A TNILM with both paths and parameters
 fixed still samples sources. Use explicit parameter moves when giving a
 `moves` tuple. With the default schedule, `risk_update=update` replaces

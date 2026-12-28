@@ -64,3 +64,30 @@ end
     @test_throws DomainError ILM(people, SI(invalid); initial=[:I,:S], window=(0.,3.))
   end
 end
+
+@testset "Changing a rate retains the start of an episode" begin
+  people = Population(DataFrame(id=[1]))
+  edited = SIS(0.5,0.5)
+  edited[:S,:I] = 0.6
+  for process in (edited, SIS(0.6,0.5))
+    model = ILM(people, process; initial=[:S], window=(0,1))
+    @test generator(model, (;), 1, [:S]) ≈ [-0.6 0.6; 0.5 -0.5]
+    fit = MCMC(model)
+    start!(MersenneTwister(19),fit; history=History(model))
+    status = conditional_status(fit, only(fit.markov_chains).current, 1)
+    @test status.infectious ≈ 0.6/1.1 * (-expm1(-1.1))
+    @test status.ever ≈ -expm1(-0.6)
+    path = History(model, [Event(1,:S=>:I,0.1), Event(1,:I=>:S,0.4), Event(1,:S=>:I,0.8)])
+    @test length(collect(acquisitions(path))) == 2
+  end
+  for process in (SI(1), SIR(1,2), SEI(1,2), SEIR(1,2,3),
+                  SIS(1,2), SIRS(1,2,3), SEIRS(1,2,3,4))
+    dest = process.states[2]
+    process[:S,dest] = 0.3
+    @test only(filter(t -> t.acquisition, process.transitions)).to == dest
+    process[:S,dest] = SourceRates(0.3, [0.0 1.5; 0.2 0.0])
+    m = TNILM(Population(DataFrame(id=1:2)),process;initial=[:I,:S],window=(0,1))
+    path = History(m,[Event(2,:S=>dest,0.5)])
+    @test source_probabilities(m,path)[EpisodeID(2,1)][EpisodeID(1,0)] ≈ 1.5/1.8
+  end
+end

@@ -1,7 +1,7 @@
 # Two sampled people with one uncertain link. With independent origins the
 # sites have probability 1/16. A common parent multiplies that probability
 # by 1-exp(-clock*(5-2t)) for the two different bases.
-function powered_fixture(; hidden=Int[], estimate=false, constrained=false)
+function powered_fixture(; free_date=false, estimate=false, constrained=false)
   samples = [SequenceSample(1, 1, 2.0, DNASeq("A")), SequenceSample(2, 2, 3.0, DNASeq("C"))]
   genetics = GeneticData(p -> JC69(p.clock), samples)
   model = EpidemicModel(PhyloILM, SI, Population(DataFrame(id=1:2)), [:I, :S], (0, 4),
@@ -10,7 +10,7 @@ function powered_fixture(; hidden=Int[], estimate=false, constrained=false)
   p = (clock=0.25,)
   priors = estimate ? (clock=Gamma(2,0.2),) : NamedTuple()
   windows = constrained ? [EventWindow(2,:infection,0.5,1.95)] : EventWindow[]
-  fit = MCMC(model; hidden=hidden, parameters=p, priors=priors, constraints=windows,
+  fit = MCMC(model; fixed_paths=free_date ? Dict(1=>Event[]) : h, parameters=p, priors=priors, constraints=windows,
              substitution_parameters=keys(priors))
   child = EpisodeID(2,42)
   external = [Transmission(child,nothing)]
@@ -39,6 +39,20 @@ end
   for beta in (0.0,0.3,1.0)
     target = GeneticTarget(beta)
     problem = Pathogen._with_target(fit.problem,target)
+    for input in (problem, MCMC(problem))
+      @test logtarget(input,d.state) ≈ logtarget(problem,d.components)
+      @test logtarget(input,d) ≈ logtarget(problem,d.components)
+      @test logtarget(input,d.components) ≈ logtarget(target,d.score)
+      @test logtarget(input,d.components; target=GeneticTarget()) ≈ sum(d.components)
+      @test logtarget(input,d; components=true).components == d.components
+      @test logtarget(input,d.state; target=GeneticTarget()) ≈ sum(d.components)
+    end
+    # The saved score table follows the same power as a fresh evaluation.
+    powered = start!(StableRNG(27),MCMC(problem);history=h,sources=internal)
+    table = target_draws(powered;burnin=0)
+    @test only(table.posterior) ≈ logtarget(problem,d.state)
+    @test only(table.genetic) ≈ d.score.genetic
+    @test only(target_draws(powered;burnin=0,target=GeneticTarget()).posterior) ≈ sum(d.score)
     @test Pathogen._with_rate_cache(problem).target === target
     odds = 2 * (-expm1(-0.5))^beta
     unknown = EpidemicState(h; parameters=p)
@@ -54,6 +68,8 @@ end
     work = LikelihoodWorkspace(m)
     a, change = Pathogen._joint_edit(work,problem,d,h,external)
     @test change ≈ -log(odds)
+    @test change ≈ logtarget(problem,a.state) - logtarget(problem,d.state)
+    @test logtarget(problem,unknown; integrate_sources=:all) ≈ exact
     @test a.score ≈ x
     # An external sampler sees the same conditional. Its last density
     # evaluation may be different from the point it returns.
@@ -85,7 +101,7 @@ Random.rand(rng::OriginEndpointRNG) = rng.u
   m = EpidemicModel(PhyloILM, SI, Population(DataFrame(id=1:3)), [:I,:I,:S], (0,2),
                     (infection=SourceRates(0.,ones(3,3)),); genetics=GeneticData(JC69(0.2),seq))
   h = History(m.graph,m.initial,m.window,[Event(6,3,:infection,1.)])
-  fit = MCMC(m;hidden=Int[])
+  fit = MCMC(m;fixed_paths=h)
   links = [Transmission(EpisodeID(3,6),EpisodeID(2,0))]
   d = HistoryDraw(h,NamedTuple(),links,replay(m,h;sources=links))
   @test isfinite(d.score.genetic)

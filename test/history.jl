@@ -2,8 +2,6 @@
   @test ILM <: AbstractILM
   @test TNILM <: AbstractILM && !(TNILM <: ILM)
   @test PhyloILM <: AbstractILM && !(PhyloILM <: ILM)
-  @test TransmissionNetworkILM === TNILM
-  @test PhylodynamicILM === PhyloILM
 end
 
 @testset "Transition identities and finite histories" begin

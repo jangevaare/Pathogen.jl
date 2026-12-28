@@ -58,20 +58,27 @@ function _block_covariance(move, priors)
 end
 
 """
-    ShiftEventTime(width)
+    ShiftEventTime(width; scan=:single)
 
-Move one uniformly selected event of a hidden person by a centered
-Gaussian increment of standard deviation `width`. Keep the same event
-identities, within-person order and, in a joint chain, source assignments.
-This move alone cannot change infection status or event count.
+Propose a centred Gaussian change with standard deviation `width` to a
+random movable date. An exact duration links the two dates into one
+group. Pinned dates stay fixed. For `n` groups, `scan=:batch` visits
+`ceil(sqrt(n))` distinct groups and `scan=:pass` visits all of them in
+random order. Decide on each change before trying the next. Keep event
+identities, within-person order and any stored parents. This move alone
+cannot change infection status or event count.
 """
 struct ShiftEventTime
   width::Float64
-  function ShiftEventTime(width::Real)
-    isfinite(width) && width > 0 || throw(ArgumentError("Use a positive finite width"))
-    return new(width)
+  scan::Symbol
+  function ShiftEventTime(width::Real; scan=:single)
+    0 < Float64(width) < Inf || throw(ArgumentError("Use a positive finite width"))
+    scan in (:single,:batch,:pass) || throw(ArgumentError("Choose :single, :batch or :pass"))
+    return new(width,scan)
   end
 end
+
+_move_name(m::ShiftEventTime) = "ShiftEventTime($(m.width), scan=$(m.scan))"
 
 """
     ResampleSources(; proposals=0)
@@ -395,15 +402,74 @@ function _time_edit(h, e, time)
   return _retime(h, Retime(e, time))
 end
 
-function apply_move(rng, move::ShiftEventTime, problem, draw, work)
-  h = draw.history
-  options = [e for e in h if e.individual in problem.hidden]
-  isempty(options) && return _infeasible(work, draw)
-  e = rand(rng, options)
-  displacement = move.width * randn(rng)
-  hnew = _shift_dates(problem, h, e, displacement)
-  return _accept_edit(rng, work, problem, draw, hnew, draw.sources, 0.0)
+# A group has one free time. For example, with exactly two latent days,
+# moving exposure always moves onset. Use one stable event ID per group.
+# Select using evidence alone. A date that currently has little room to
+# move is still eligible, just as it would be in the reverse direction.
+function _date_groups(problem, h)
+  _unordered_dates(problem) === nothing || return Event[]
+  linked = Dict{Int,Int}()
+  function representative(id)
+    while haskey(linked,id)
+      id = linked[id]
+    end
+    return id
+  end
+  for rule in _durations(problem.constraints)
+    rule.lower == rule.upper || continue
+    a,b = _duration_events(h,rule)
+    left,right = minmax(representative(a.id),representative(b.id))
+    left == right || (linked[right] = left)
+  end
+  fixed = Set{Int}()
+  for w in problem.constraints.windows
+    w.lower == w.upper || continue
+    event = _occurrence_event(h,w)
+    push!(fixed,representative(event.id))
+  end
+  hidden = Set(problem.hidden)
+  return [e for e in h if e.individual in hidden && !haskey(linked,e.id) && !(e.id in fixed)]
 end
+
+function _date_attempts(scan,n)
+  scan === :single && return min(n,1)
+  scan === :batch && return ceil(Int,sqrt(n))
+  return n
+end
+
+# A prefix of a uniform shuffle chooses k distinct groups. Its probability
+# is 1/(n * (n-1) * ... * (n-k+1)), the same for the reversed order.
+# Each symmetric proposal is accepted separately, against the most recent
+# history. Unvisited groups keep their original event IDs and times.
+function _move_dates(rng,move,problem,draw,work,stats)
+  started = time_ns()
+  groups = _date_groups(problem,draw.history)
+  n = length(groups)
+  n == 0 && return _infeasible(work,draw)
+  for i in 1:_date_attempts(move.scan,n)
+    j = rand(rng,i:n)
+    groups[i],groups[j] = groups[j],groups[i]
+    proposed = _shift_dates(problem,draw.history,groups[i],move.width*randn(rng))
+    state = _accept_edit(rng,work,problem,draw,proposed,draw.sources,0.0)
+    if stats !== nothing
+      if _has_case_roster(problem) || problem.model.conditioning === :first_event
+        stats.attempted_dates === nothing && (stats.attempted_dates = Set{Int}())
+        push!(stats.attempted_dates,groups[i].id)
+      end
+      _count_move!(stats,work.outcome,_state_changed(draw,state),started)
+      started = time_ns()
+    end
+    draw = state
+  end
+  return draw
+end
+
+apply_move(rng,move::ShiftEventTime,problem,draw,work) =
+  _move_dates(rng,move,problem,draw,work,nothing)
+
+# Count attempted dates individually even when one sweep covers the roster.
+_apply_step(rng,move::ShiftEventTime,step,problem,draw,work,interval) =
+  _move_dates(rng,move,problem,draw,work,step.stats)
 
 """
     SwapPaths()
@@ -430,8 +496,7 @@ function apply_move(rng, ::SwapPaths, problem, draw, work)
   return _path_accept(rng, work, problem, draw, _exchange(h, i, j), 0.0)
 end
 
-# An exact latent period leaves one time coordinate. Selecting either
-# endpoint moves the same block, with the same probability in reverse.
+# An exact latent period leaves one free date.
 # The proposal is symmetric and the change of coordinate has unit slope.
 function _shift_dates(problem, history, selected, displacement)
   dates = Dict(selected.id => selected.time + displacement)
@@ -449,9 +514,18 @@ function _shift_dates(problem, history, selected, displacement)
     length(dates) == count && break
   end
   length(dates) == 1 && return _time_edit(history, selected, dates[selected.id])
+  # Reject a split or a new tie with another group. A reverse move
+  # could otherwise have zero probability. Preserve each person's order.
+  previous = -Inf
+  original = Set(event.time for event in history if haskey(dates,event.id))
   for event in history
-    haskey(dates, event.id) && continue
-    any(==(event.time), values(dates)) && return nothing
+    if !haskey(dates,event.id)
+      (event.time in original || event.time in values(dates)) && return nothing
+    end
+    event.individual == selected.individual || continue
+    next = get(dates,event.id,event.time)
+    previous <= next || return nothing
+    previous = next
   end
   return _edited_history(history, dates, Dict{Int,Vector{Event}}())
 end

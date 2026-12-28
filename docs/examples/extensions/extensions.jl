@@ -1,5 +1,9 @@
 module ExtensionLesson
 
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
 using Pathogen, Random, StableRNGs
 using DataFrames
 import Pathogen: simulate!
@@ -66,15 +70,20 @@ function cedar_court()
     question = CustomQuestion("At least two infectious residents between checks",
         draw -> infectious_overlap(draw.history, 2.0, 4.0))
 
+    fit = StudyTools.analyse(InferenceProblem(records), (question,);
+        planning=StableRNG(416), production=StableRNG(417), chains=1, warmup=8, sweeps=48)
+
+    # Advanced comparison on the same evidence. Check that a custom move runs
+    # once in every sweep, including the eight discarded warmup sweeps.
     schedule = Schedule(ResamplePath(), TwoTimeScales(ShiftEventTime(0.2), ShiftEventTime(1.25));
         path_attempts=4)
-    fit_rng = StableRNG(417)
-    plan = recommend(fit_rng, records, question; schedule)
-    fit = infer(fit_rng, records, plan; history=empty, chains=1, warmup=8, sweeps=48)
+    fit_rng = StableRNG(419)
+    plan = recommend(fit_rng, fit.problem, question; schedule)
+    comparison = infer(fit_rng, fit.problem, plan; history=empty, chains=1, warmup=8, sweeps=48)
     draws = only(fit.markov_chains).draws[2:end]
 
     @assert length(draws) == 48
-    moves = move_diagnostics(fit)
+    moves = move_diagnostics(comparison)
     @assert only(moves.attempts[moves.kind .== :callback]) == 56
     @assert all(draw -> sum(draw.components) ≈ logtarget(fit, draw.state), draws)
 

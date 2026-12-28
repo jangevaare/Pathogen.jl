@@ -15,14 +15,35 @@ seven notebooks focuses on a different question.
 | [Recurrent infection](../examples/sis/sis.ipynb) | Could A have recovered between two negative tests? | Compare current infectiousness with the chance of ever acquiring infection. Check both against exact answers. |
 | [Source attribution](../examples/attribution/attribution.ipynb) | Which route is most likely given two unordered dates? | Enumerate the alternatives and compare a marginal fit with one that retains links. |
 | [Disease progression and reporting](../examples/progression/progression.ipynb) | How often will severe cases be reported? | Compare fixed reporting probabilities with an estimate that allows uncertainty. |
-| [SIR transmission network](../examples/sir/sir.ipynb) | Could the second person have infected the third? | Use symptom dates to bound acquisition times. Estimate contact and recovery rates with a slice sampler. |
-| [Dated specimens](../examples/phylo/phylo.ipynb) | Do matching specimens change the likely source? | Follow weighted histories that allow an unsampled intermediary. |
+| [SIR transmission network](../examples/sir/sir.ipynb) | Could the second person have infected the third? | Use symptom dates to bound acquisition times. Plan the rate and source analysis, then compare an external slice sampler. |
+| [Dated specimens](../examples/phylo/phylo.ipynb) | Do matching specimens change the likely source? | Compare a measured MCMC plan and independently weighted particles with an exact calculation. |
 | [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) | How much risk did household members share? | Distinguish a shared address from classroom contact and distance. Inspect agreement across chains. |
 | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) | What happened between inspections? | Bound acquisition dates by inspection intervals. Estimate how contact changes with distance. |
 
 Each analysis page in the built manual links to its notebook file.
 The [sampling presentation](../presentation.html) works without a Julia
 kernel once the manual has been built.
+
+## How the analyses are fitted
+
+All seven primary analyses compare updates on private pilot chains, show the
+decision and pass it to `infer`. The [shared helper](../examples/study_tools.jl)
+sets the work budget and prints the comparison. The [first study](first-study.md)
+shows both calls in full. Set `PATHOGEN_FULL_RUN=true` for the full study sizes.
+A short run checks code and can easily leave the comparison inconclusive.
+
+| Files or lessons | Purpose |
+| --- | --- |
+| SIS visits, household swabs, contact weights, admissions, synthetic contacts, dates and parents, reproduction and surveillance | The fitted analyses use a measured recommendation. Some supply known valid starts for records with narrow constraints. |
+| SIR slice update, panel schedules, the extension lesson and within-day exits | The main fit uses the pilot. A separate comparison or test holds a particular move fixed to illustrate it. |
+| Genetic tempering, introductions and source blocks | Controlled comparisons deliberately vary the move, temperature or integration strategy. Their independent checks use exact probabilities when available. |
+| Question gallery, transition illustrations and the planner grid | Chosen histories illustrate possibilities, individual proposal attempts or compatibility. The grid inspects the rules without fitting 64 studies. |
+| Notification counts, voyages, sheep, household integration and simulation studies | Exact calculations, checks of support or simulated data do not require production draws. |
+| Timing and likelihood benchmarks | Hold the scientific inputs and specified work fixed to compare costs. The recovery check uses measured planning on each replicate. |
+
+A schedule comparison says nothing about agreement between inference families.
+For the sequence example, each particle run draws its own weighted starting
+population. Read the surviving lineage count alongside the particle weights.
 
 ## Run a study as a script
 

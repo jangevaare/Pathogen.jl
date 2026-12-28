@@ -70,7 +70,7 @@ end
 
   for family in (ILM,TNILM)
     model = EpidemicModel(family,graph,pop,initial,window,rates)
-    fit = MCMC(model;parameters=p,priors=priors,hidden=Int[])
+    fit = MCMC(model;parameters=p,priors=priors,fixed_paths=h)
     start!(rng,fit;history=h)
     current = fit.markov_chains[1].current
     fixed = RateGibbs(:x,:y;condition_on_network=true)
@@ -98,12 +98,12 @@ end
     @test first(Pathogen.Distributions.params(Pathogen._scale_law(pref,p,priors,keys(priors)))) ==
           2+1.5+2+3-1
     law = VisitSchedule([(1,2.)];sensitivity=(i,t,p)->1-exp(-p.x))
-    fit = MCMC(m,law,[true];parameters=p,priors=priors,hidden=Int[])
+    fit = MCMC(m,law,[true];parameters=p,priors=priors,fixed_paths=h)
     start!(rng,fit;history=h)
     @test_throws ArgumentError apply_move(rng,step,fit.problem,fit.markov_chains[1].current,
                                           LikelihoodWorkspace(m))
     weighted = EpidemicModel(TNILM,graph,pop,initial,window,rates;
-                             tnprior=TNPrior(ones(3),fill(0.5,3,3)))
+                             tnprior=TransmissionNetworkPrior(ones(3),fill(0.5,3,3)))
     links = sample_sources(rng,weighted,h,p)
     joint = prepare_rates(weighted,h;sources=links)
     @test_throws ArgumentError Pathogen._pair_law(joint,p,priors,step.block)
@@ -195,7 +195,7 @@ end
   law = Pathogen._scale_law(rates,p,priors,(:x,))
   @test Pathogen.Distributions.params(law) == (2.,0.5)
   rng = StableRNG(38)
-  fit = MCMC(m;parameters=p,priors=priors,hidden=Int[])
+  fit = MCMC(m;parameters=p,priors=priors,fixed_paths=h)
   start!(rng,fit;history=h)
   plan = sampling_plan(fit,ParameterValue(:x))
   @test first(plan.moves) isa RateGibbs
@@ -211,7 +211,7 @@ end
   rates = (acquire=1.e40*RateFormula(:x),recover=1.e40*RateFormula(:y))
   m = EpidemicModel(ILM,g,pop,[:S,:I],t,rates)
   p, prior = (x=1.,y=1.), Gamma(2.,1.)
-  fit = MCMC(m;hidden=Int[],parameters=p,priors=(x=prior,y=prior))
+  fit = MCMC(m;fixed_paths=History(m),parameters=p,priors=(x=prior,y=prior))
   rng = StableRNG(2841)
   start!(rng,fit;history=History(g,m.initial,t))
   plan = sampling_plan(fit)
@@ -260,11 +260,11 @@ end
   @test_throws DomainError Pathogen._scale_law(prepared,tiny,priors,(:x,:y))
   # Recovery is never evaluated on an empty susceptible path.
   dormant = EpidemicModel(ILM,g,pop,h.initial,h.window,(acquire=x,recover=z))
-  fit = MCMC(dormant;hidden=Int[],parameters=tiny,priors=(x=priors.x,))
+  fit = MCMC(dormant;fixed_paths=History(dormant),parameters=tiny,priors=(x=priors.x,))
   start!(rng,fit;history=History(g,h.initial,h.window))
   iterate!(rng,fit,2;moves=(UpdateParameters(),))
   @test all(d -> replay(fit,d) ≈ d.score, first(fit.markov_chains).draws)
-  fixed = MCMC(m;hidden=Int[],parameters=p,priors=priors)
+  fixed = MCMC(m;fixed_paths=h,parameters=p,priors=priors)
   start!(rng,fixed;history=h)
   step = first(sampling_plan(fixed).moves)
   @test step isa RateGibbs && step.block == (:x,:y)
@@ -287,7 +287,7 @@ end
   for (rate,p) in ((x,(x=1.,)),(x+y,(x=1.,y=1.)),(x+y+z,(x=1.,y=1.,z=1.)))
     m = EpidemicModel(ILM,g,pop,[:S],(0.,1.),(acquire=rate,recover=0.))
     priors = NamedTuple{keys(p)}(map(_ -> prior,values(p)))
-    fit = MCMC(m;hidden=Int[],parameters=p,priors=priors)
+    fit = MCMC(m;fixed_paths=h,parameters=p,priors=priors)
     initial = NamedTuple{keys(p)}(map(_ -> 0.,values(p)))
     start!(rng,fit;history=h,parameters=initial)
     plan = sampling_plan(fit)
@@ -310,7 +310,7 @@ end
   # A normalized direction is allowed to be smaller than either input.
   m = EpidemicModel(ILM,g,pop,[:S],(0.,1.),(acquire=x+y+z,recover=0.))
   p = (x=2.0^-144,y=2.0^144,z=1.)
-  fit = MCMC(m;hidden=Int[],parameters=p,priors=(x=prior,y=prior,z=prior))
+  fit = MCMC(m;fixed_paths=h,parameters=p,priors=(x=prior,y=prior,z=prior))
   start!(rng,fit;history=h)
   move = first(sampling_plan(fit).moves)
   @test move isa RateScale
@@ -334,7 +334,7 @@ end
   # Two days in each state, with 1 + z = 3.
   @test (law.a,law.b,law.rx,law.ry) == (2.,4.,8.,7.)
   @test isempty(law.u) && isempty(law.v)
-  fit = MCMC(m; parameters=p,priors=priors,hidden=Int[])
+  fit = MCMC(m; parameters=p,priors=priors,fixed_paths=h)
   rng = StableRNG(15)
   start!(rng,fit;history=h)
   iterate!(rng,fit,2;moves=(RateGibbs(:x,:y),))
@@ -353,7 +353,7 @@ end
   law = Pathogen._pair_law(prepare_rates(m,h),p,priors,(:x,:y))
   @test law.rx == law.ry == law.a == law.b == 2.
   @test isempty(law.u) && isempty(law.v)
-  fit = MCMC(m;hidden=Int[],parameters=p,priors=priors)
+  fit = MCMC(m;fixed_paths=h,parameters=p,priors=priors)
   step = first(sampling_plan(fit).moves)
   @test step isa RateGibbs && step.block == (:x,:y)
 
@@ -378,7 +378,7 @@ end
   rates = (infection=SourceRates(RateFormula(:x),RateFormula(:y)*ones(3,3)),)
   pop = Population(DataFrame(id=1:3))
   function model(w)
-    prior = TNPrior([0.,2.,w],[0. 2. 3.;0. 0. 3.;0. 0. 0.])
+    prior = TransmissionNetworkPrior([0.,2.,w],[0. 2. 3.;0. 0. 3.;0. 0. 0.])
     EpidemicModel(TNILM,g,pop,h.initial,h.window,rates;tnprior=prior)
   end
   m = model(3.)
@@ -388,7 +388,7 @@ end
   pair = Pathogen._pair_law(plan,p,priors,(:x,:y))
   @test (pair.a,pair.b,pair.rx,pair.ry) == (2.,4.,2.25,2.5)
   rng = StableRNG(414)
-  fit = MCMC(m;parameters=p,priors=priors,hidden=Int[])
+  fit = MCMC(m;parameters=p,priors=priors,fixed_paths=h)
   start!(rng,fit;history=h,sources=links)
   iterate!(rng,fit,2;moves=(RateGibbs(:x,:y;condition_on_network=true),))
   for d in first(fit.markov_chains).draws

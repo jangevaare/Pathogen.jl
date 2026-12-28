@@ -15,7 +15,7 @@ function _marginal_change(work, problem, draw, h, q)
   end
   if h !== old
     _check_history(m, h)
-    _allowed_path(problem, h) && _matches_template(problem, old, h) || return nothing
+    _allowed_path(problem, h) || return nothing
     if q === p
       change = _edit_score!(work, problem, draw, h)
       change === nothing && return nothing

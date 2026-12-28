@@ -9,7 +9,7 @@
   g, a, b = EpisodeID(1,0), EpisodeID(2,9), EpisodeID(3,6)
   links = [Transmission(a,g),Transmission(b,a)]
   fit = MCMC(model;data=[true],parameters=(clock=.25,fixed=2.,flag=NaN),priors=(clock=Uniform(.01,1.),),
-             hidden=[2,3])
+             fixed_paths=Dict(1=>Event[],4=>Event[]))
   rng = StableRNG(8891)
   start!(rng,fit;history=h,sources=links)
   mc = first(fit.markov_chains)
@@ -60,9 +60,9 @@ end
   m = TNILM(Population(DataFrame(id=1:4)),DiseaseGraph(:SIS),
             (acquire=SourceRates(0.,ones(4,4)),recover=0.5);
             initial=[:I,:S,:S,:S],window=(0.,4.))
-  fit = MCMC(m;hidden=[2],constraints=[EventWindow(3,:acquire,2.)])
   events = [Event(5,2,:acquire,1.), Event(6,2,:recover,3.)]
   h = History(m.graph,m.initial,m.window,[events; Event(8,3,:acquire,2.)])
+  fit = MCMC(m;fixed_paths=Dict(1=>Event[],3=>events_for(h,3),4=>Event[]),constraints=[EventWindow(3,:acquire,2.)])
   g, a, b = EpisodeID(1,0),EpisodeID(2,5),EpisodeID(3,8)
   start!(StableRNG(98),fit;history=h,sources=[Transmission(a,g),Transmission(b,a)])
   current = first(fit.markov_chains).current
@@ -89,8 +89,8 @@ end
   m = TNILM(Population(DataFrame(id=1:2)),SI,
             (infection=SourceRates(RateFormula(:spark),ones(2,2)),);
             initial=[:I,:S],window=(0.,2.),observations=VisitSchedule([(2,1.5)]))
-  fit = MCMC(m;parameters=(spark=.5,),priors=(spark=Exponential(1.),),hidden=Int[],data=[true])
   h = History(m.graph,m.initial,m.window,[Event(9,2,:infection,1.)])
+  fit = MCMC(m;parameters=(spark=.5,),priors=(spark=Exponential(1.),),fixed_paths=h,data=[true])
   z = [Transmission(EpisodeID(2,9),nothing)]
   start!(StableRNG(2),fit;history=h,sources=z)
   d = first(fit.markov_chains).current

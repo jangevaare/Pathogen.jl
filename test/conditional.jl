@@ -9,7 +9,7 @@
                        changes=[date])
   history = History(graph, model.initial, model.window, [Event(19, 2, :acquire, date)])
   law = VisitSchedule([(1, date)]; sensitivity=0.8, specificity=0.9)
-  fit = MCMC(model, law, [false]; hidden=[1])
+  fit = MCMC(model, law, [false]; fixed_paths=Dict(2=>history.events,3=>Event[]))
   p = fit.problem.parameters
   visits = Pathogen._path_visits(fit.problem, p, 1)
   indices = Dict(s => i for (i, s) in enumerate(graph.states))
@@ -100,7 +100,7 @@ end
   downstream = Event(91, 3, :acquire, 1.0)
   child = EpisodeID(3, downstream.id)
   known = History(graph, initial, window, [downstream])
-  fit = MCMC(model; hidden=[2])
+  fit = MCMC(model; fixed_paths=Dict(1=>Event[],3=>[downstream]))
   start!(rng, fit; history=known, sources=[Transmission(child, EpisodeID(1, 0))])
   iterate!(rng, fit, 64; moves=(ConditionalPath(),))
   draws = first(fit.markov_chains).draws
@@ -238,7 +238,7 @@ end
                                    Dict(:carrier => 1, :active => 2), (), visits)
       @test sum(step.gap * step.other_exit[2] for step in steps) ≈ 1.0
 
-      fit = MCMC(m; hidden=[1])
+      fit = MCMC(m; fixed_paths=Dict(i=>Event[] for i in 2:4))
       start!(StableRNG(32), fit; history=h)
       draw = first(fit.markov_chains).current
       # The no-jump mass and the acquisition density at any t are both
@@ -321,7 +321,7 @@ end
   law = DelayedReports([:infection], Dict(i=>[(0.0,limit)] for i=1:2);
                        delay=Exponential(), detection=1.0)
   data = [Report(1,1.0), Report(2,limit)]
-  fit = MCMC(model, law, data; hidden=[1])
+  fit = MCMC(model, law, data; fixed_paths=Dict(2=>events_for(h,2)))
   p = NamedTuple()
   @test observation_loglikelihood(h,law,data) == observation_loglikelihood(proposed,law,data)
   change = Pathogen._observation_difference(fit.problem, h, p, proposed, p; skip_visits=true)

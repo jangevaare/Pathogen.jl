@@ -6,7 +6,7 @@
            recover=0.5)
   m = EpidemicModel(ILM, g, pop, fill(:S, 3), (0, 1.5), rates; changes=[0.7])
   law = VisitSchedule([(1, 0.5), (1, 1.4)]; sensitivity=0.8, specificity=0.9)
-  fit = MCMC(m, law, [false, true]; hidden=[1, 2], constraints=[EventWindow(2, :acquire, 0.7)])
+  fit = MCMC(m, law, [false, true]; fixed_paths=Dict(3=>Event[]), constraints=[EventWindow(2, :acquire, 0.7)])
   events = [Event(1, 2, :acquire, 0.7), Event(2, 2, :recover, 1.2)]
   start!(StableRNG(7), fit; history=History(g, m.initial, m.window, events))
   d = first(fit.markov_chains).current
@@ -89,8 +89,8 @@ end
   acquire(p, pop, i, states, period) = i == 1 ? 1.0 : i == 3 ? 1e20 : 0.0
   recover(p, pop, i, states, period) = i == 2 ? (states[1] === :I ? 3.0 : 1.0) : 0.0
   m = EpidemicModel(ILM, g, pop, [:S, :I, :S], (0, 1), (acquire=acquire, recover=recover))
-  fit = MCMC(m; hidden=[1])
   h = History(g, m.initial, m.window, [Event(1, 2, :recover, 0.5)])
+  fit = MCMC(m; fixed_paths=Dict(2=>h.events,3=>Event[]))
   start!(StableRNG(1), fit; history=h)
   d = first(fit.markov_chains).current
   # Before recovery, the other person's exit rate increases by 2
@@ -157,11 +157,11 @@ end
   rates = (acquire=SourceRates(0.5, [0.0 1.0; 0.0 0.0]), recover=0.5)
   function makefit(M; kwargs...)
     m = EpidemicModel(M, g, pop, [:S, :S], (0, 1), rates; kwargs...)
-    return MCMC(m; hidden=[1])
+    return MCMC(m; fixed_paths=Dict(2=>[Event(2,2,:acquire,0.5)]))
   end
   ilm = makefit(ILM)
   tn = makefit(TNILM)
-  fail = makefit(TNILM; tnprior=TNPrior([1.0, 0.0], ones(2, 2)))
+  fail = makefit(TNILM; tnprior=TransmissionNetworkPrior([1.0, 0.0], ones(2, 2)))
   h = History(g, [:S, :S], (0, 1), [Event(1, 1, :acquire, 0.2), Event(2, 2, :acquire, 0.5)])
   start!(StableRNG(3), ilm; history=h)
   start!(StableRNG(3), tn; history=h, sources=[Transmission(EpisodeID(1, 1), nothing),
@@ -225,7 +225,7 @@ end
                        (acquire=SourceRates(1.0, zeros(1, 1)), recover=1.0);
                        genetics=GeneticData(JC69(0.25), [SequenceSample(20, 1, 0.5, RNASeq("A"))]))
   for fit in (MCMC(phylo), MCMC(m; nmax=5), MCMC(m; constraints=[EventWindow(1, :acquire, 0.7)]),
-              MCMC(m, callback, true), MCMC(legacy))
+              MCMC(m, callback, true), MCMC(legacy; event_roster=h))
     @test !Pathogen._conditional_status_support(fit, 1)
     @test_throws ArgumentError conditional_status(fit, d, 1)
   end
@@ -240,7 +240,7 @@ end
   g = DiseaseGraph(:SIS)
   pop = Population(DataFrame(id=1:3))
   m = EpidemicModel(ILM, g, pop, fill(:S, 3), (0, 1), (acquire=1.0, recover=1.0))
-  fit = MCMC(m; hidden=[1])
+  fit = MCMC(m)
   h = History(g, m.initial, m.window, [Event(1, 2, :acquire, 0.5), Event(2, 3, :acquire, 0.5)];
               ties=:course)
   draw = HistoryDraw(h, fit.problem.parameters, nothing, replay(m, h))
@@ -259,7 +259,7 @@ end
   # focal path, even though an unused graph state has zero cost.
   m = EpidemicModel(ILM, g, pop, [:S, :B], (0, 1),
                     (acquire=1.0, escape=0.0, other=survival))
-  fit = MCMC(m; parameters=(fast=1e20,), hidden=[1])
+  fit = MCMC(m; parameters=(fast=1e20,), fixed_paths=Dict(2=>Event[]))
   start!(StableRNG(80), fit; history=History(g, m.initial, m.window))
   d = first(fit.markov_chains).current
   for t in (0.4, 1.0)
@@ -275,7 +275,7 @@ end
   m = EpidemicModel(ILM, g, pop, [:S, :B], (0, 1),
                     (acquire=1.0, escape=1.0, other=survival))
   visit = VisitSchedule([(1, 1.0)]; positive_states=[:S, :I])
-  fit = MCMC(m, visit, [true]; parameters=(fast=1e20,), hidden=[1])
+  fit = MCMC(m, visit, [true]; parameters=(fast=1e20,), fixed_paths=Dict(2=>Event[]))
   start!(StableRNG(81), fit; history=History(g, m.initial, m.window))
   d = first(fit.markov_chains).current
   for t in (0.5, 1.0)
@@ -284,7 +284,7 @@ end
     @test status.infectious ≈ status.ever
   end
 
-  extreme = MCMC(m, visit, [true]; parameters=(fast=1e200,), hidden=[1])
+  extreme = MCMC(m, visit, [true]; parameters=(fast=1e200,), fixed_paths=Dict(2=>Event[]))
   start!(StableRNG(82), extreme; history=History(g, m.initial, m.window))
   @test_throws ArgumentError conditional_status(extreme, first(extreme.markov_chains).current, 1)
 end
@@ -305,7 +305,7 @@ end
                     (choose_S=choose_S, choose_I=choose_I, other=other, extra=extra);
                     changes=[0.25, 0.5])
   visit = VisitSchedule([(1, 0.25)]; positive_states=[:S, :I])
-  fit = MCMC(m, visit, [true]; hidden=[1])
+  fit = MCMC(m, visit, [true]; fixed_paths=Dict(2=>Event[]))
   h = History(g, m.initial, m.window, [Event(1, 1, :choose_S, 0.125)])
   start!(StableRNG(83), fit; history=h)
   d = first(fit.markov_chains).current
@@ -339,7 +339,7 @@ end
   pop = Population(DataFrame(id=[1]))
   g = DiseaseGraph(SI)
   m = EpidemicModel(ILM,g,pop,[:S],(0.,2.),(infection=1.,))
-  fixed = MCMC(m;hidden=Int[])
+  fixed = MCMC(m;fixed_paths=History(m,[Event(8,1,:infection,1.)]))
   rng = StableRNG(721)
   start!(rng,fixed;history=History(g,m.initial,m.window,[Event(8,1,:infection,1.)]))
   q = EverInfected(1;time=before,estimator=:draw)

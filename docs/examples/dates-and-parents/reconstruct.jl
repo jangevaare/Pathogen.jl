@@ -1,5 +1,9 @@
 module DatesAndParents
 
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
 using Pathogen, CSV, StableRNGs, Statistics
 using DataFrames, Distributions, PhyloModels
 
@@ -65,10 +69,10 @@ end
 
 function run_fit(; warmup=500, sweeps=2500, every=5, kwargs...)
   0 < every <= sweeps || throw(ArgumentError("Choose a recording interval within the production run"))
-  fit = build(; kwargs...)
-  schedule = moves()
-  iterate!(fit, warmup; moves=schedule, save_every=0)
-  iterate!(fit, sweeps; moves=schedule, save_every=every)
+  starts = build(; kwargs...)
+  fit = StudyTools.analyse(starts, (ClockRate(), InfectionDate(1), InfectedBy(1, 0));
+      planning=StableRNG(485), production=StableRNG(486), chains=length(starts.markov_chains),
+      warmup, sweeps, save_every=every)
   return fit
 end
 

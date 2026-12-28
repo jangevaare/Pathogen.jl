@@ -18,7 +18,9 @@ function _example_heading(example)
   date = hasproperty(key, :chain) ? "Chain $(key.chain), sweep $(key.sweep)" :
                                     "Particle $(key.particle), ancestor $(key.ancestor)"
   example.stratum === :all && return date
-  return "$date   ·   $(example.stratum) group $(_history_probability(example.log_probability))"
+  basis = example.basis === :conditional_links ? "conditional links" :
+          example.basis === :saved_outcomes ? "saved outcomes" : "answer availability"
+  return "$date\n$(example.stratum) group $(_history_probability(example.log_probability)) ($basis)"
 end
 
 function _no_history_data!(panel, title, message, axis)
@@ -51,9 +53,8 @@ function Pathogen.transmissionplot!(panel, source::Union{OutbreakRealization,Epi
   history = _as_history(source)
   population = source isa Simulation ? source.model.population : nothing
   names = _roster_names(length(history.initial), labels, population)
-  augmented = source isa OutbreakRealization && source.provenance === :augmented
-  subtitle = augmented ? "Sources added for this example   ·   E = entry episode" :
-                         "Recorded sources in this draw   ·   E = entry episode"
+  provenance = source isa OutbreakRealization ? _link_description(source) : "Recorded sources"
+  subtitle = "$provenance   ·   E = entry episode"
   ax = _roster_axis(panel, [names; "Outside"], history.window; person, title, axis, subtitle)
   positions = _episode_positions(history)
   outside = length(names) + 1
@@ -82,9 +83,15 @@ end
 # A matrix describes separate marginal probabilities. Giving the
 # denominator beside each recipient prevents a rare second episode from
 # looking as well supported as a first episode in every sampled history.
-function Pathogen.transmissionplot!(panel, source::Ensemble; episode=1, labels=nothing,
-    title="Possible sources of episode $episode", axis=(;), selection...)
-  probabilities = transmission_probabilities(source; episode, selection...)
+function Pathogen.transmissionplot!(panel, source::Ensemble; episode=nothing, estimator=nothing,
+    labels=nothing, title=nothing, axis=(;), selection...)
+  probabilities = transmission_probabilities(source; episode, estimator, selection...)
+  firstrow = first(probabilities)
+  heading = something(title,"Possible sources of episode $(firstrow.episode)")
+  subtitle = "$(firstrow.estimator) estimator   ·   Grey = undefined"
+  firstrow.episode_override && (subtitle *= "   ·   episode override")
+  firstrow.estimator_override && (subtitle *= "   ·   estimator override")
+  source isa PosteriorResult && _illustrative(source) && (subtitle *= "   ·   illustrative histories")
   population = _observations(source).model.population
   n = nrow(population.risks)
   names = _roster_names(n, labels, population)
@@ -94,10 +101,21 @@ function Pathogen.transmissionplot!(panel, source::Ensemble; episode=1, labels=n
     recipients[row.recipient] = "$(names[row.recipient])  $(_history_probability(row.log_occurrence))"
     values[row.source+1,row.recipient] = coalesce(row.probability, NaN)
   end
-  ax = _history_axis(panel; title, xlabel="Source, given the episode occurred",
-    ylabel="Recipient and probability of episode", yticks=(1:n, recipients),
-    xticks=(1:n+1, ["Outside"; names]), yreversed=true, axis,
-    subtitle="Separate probabilities for each recipient   ·   Grey = undefined")
+  # Thin the ticks on a large roster, keeping the requested pair visible.
+  stride = cld(n,12)
+  people = collect(1:stride:n)
+  if source isa PosteriorResult && source.question isa InfectedBy
+    q = source.question
+    push!(people,q.person)
+    q.other == 0 || push!(people,q.other)
+    sort!(unique!(people))
+  end
+  sources = ["Outside";names[people]]
+  ax = _history_axis(panel; title=heading, xlabel="Source, given the episode occurred",
+    ylabel="Recipient and probability of episode", yticks=(people, recipients[people]),
+    xticks=([1;people .+ 1],sources), yreversed=true, axis,
+    xticklabelrotation=n > 6 || maximum(length,sources) > 10 ? pi/3 : 0.,
+    subtitle=question_lines(subtitle,62))
   heatmap!(ax, 1:n+1, 1:n, values; colorrange=(0,1), colormap=[:white, colour(1)], nan_color=:lightgrey)
   if n <= 12
     for i in axes(values, 1), j in axes(values, 2)
@@ -234,6 +252,20 @@ function Pathogen.locationplot!(panel, example::SingleHistory;
 end
 Pathogen.locationplot(data; options...) = _history_figure(locationplot!, data; options...)
 
+# Name the actual parent in this draw. The group probability may describe
+# several possible parents if selection asked for any alternative source.
+function _explanation(example,question,labels)
+  question isa InfectedBy || return _example_heading(example)
+  history = _as_history(example)
+  events = collect(acquisitions(history,question.person))
+  question.episode > length(events) && return _absence(question.episode)
+  isnothing(example.links) && return "No assigned source"
+  child = EpisodeID(question.person,events[question.episode].id)
+  link = only(link for link in example.links if link.child == child)
+  origin = isnothing(link.source) ? "Outside" : labels[link.source.individual]
+  return "Source of episode $(question.episode)  ·  $origin"
+end
+
 function Pathogen.transmissionplot!(panel, examples::RealizationSet;
     columns=min(3,length(examples)), labels=examples.result.labels, options...)
   columns > 0 || throw(ArgumentError("Use at least one column"))
@@ -241,7 +273,8 @@ function Pathogen.transmissionplot!(panel, examples::RealizationSet;
   axes = Axis[]
   for (k, example) in enumerate(examples)
     position = layout[cld(k,columns),mod1(k,columns)]
-    push!(axes, transmissionplot!(position, example; labels, title=_example_heading(example), options...))
+    heading = _explanation(example,examples.result.question,labels)
+    push!(axes, transmissionplot!(position, example; labels, title=question_lines(heading,35), options...))
   end
   return axes
 end
@@ -255,7 +288,7 @@ end
 function _state_key!(panel, graph)
   elements = [LineElement(; color=_stage_colour(graph, state), linewidth=6) for state in graph.states]
   names = [graph.labels[state] for state in graph.states]
-  Legend(panel, elements, names; framevisible=false, orientation=:horizontal)
+  Legend(panel, elements, names; framevisible=false, orientation=:horizontal, tellwidth=false)
 end
 
 function Makie.plot(example::OutbreakRealization; labels=nothing, time=nothing, person=nothing,
@@ -276,17 +309,30 @@ function Makie.plot(example::OutbreakRealization; labels=nothing, time=nothing, 
 end
 
 function Makie.plot(examples::RealizationSet; labels=examples.result.labels, time=nothing,
-    person=nothing, episode=1, size=(1040, 270length(examples)+85))
-  canvas = Figure(; size)
-  Label(canvas[0,1:2], examples.result.label; fontsize=18)
-  selection = (; labels, time, person, episode)
-  for (i, example) in enumerate(examples)
-    timelineplot!(canvas[i,1], example; title=_example_heading(example), selection...)
-    transmissionplot!(canvas[i,2], example; title="Origins in the same outbreak", selection...)
+    person=nothing, episode=nothing, columns=min(3,length(examples)), size=nothing)
+  columns > 0 || throw(ArgumentError("Use at least one column"))
+  result = examples.result
+  q = result.question
+  if q isa Union{InfectedBy,InfectionDate}
+    person = something(person,q.person)
+    episode = something(episode,q.episode)
   end
-  _state_key!(canvas[length(examples)+1,1:2], _as_history(first(examples)).graph)
-  Label(canvas[length(examples)+2,1:2],
-    "Examples illustrate complete outbreaks. Group probabilities come from the original draws.";
-    fontsize=13)
+  selection = (; labels, time, person, episode=something(episode,1))
+  groups = cld(length(examples),columns)
+  canvas = Figure(;size=something(size,(410columns,640groups+130)))
+  title = _illustrative(result) ? "$(result.label)  ·  illustrative histories" : result.label
+  Label(canvas[0,1:columns],question_lines(title,36columns);fontsize=18,tellwidth=false)
+  for (i,example) in enumerate(examples)
+    row, column = 3cld(i,columns)-2, mod1(i,columns)
+    heading = q isa InfectedBy ? _explanation(example,q,labels) : "Example $i"
+    Label(canvas[row,column],question_lines(heading,33);font=:bold,fontsize=16,tellwidth=false)
+    timelineplot!(canvas[row+1,column],example;title="Disease history",
+                  axis=(subtitle=_example_heading(example),),selection...)
+    transmissionplot!(canvas[row+2,column],example;title="Transmission links",selection...)
+  end
+  _state_key!(canvas[3groups+1,1:columns],_as_history(first(examples)).graph)
+  Label(canvas[3groups+2,1:columns],
+    question_lines("Group probabilities describe the selection rule. Panel counts do not estimate probabilities.",46columns);
+    fontsize=13,tellwidth=false)
   return canvas
 end
