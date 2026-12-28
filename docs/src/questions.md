@@ -102,11 +102,18 @@ They require a follow-up window that covers day 5.
 
 ```julia
 infectious_count(d) = state_counts(d.history, 5.0)[:I]
-counts = CustomQuestion("Infectious on day 5", infectious_count)
-two_or_more = CustomQuestion("At least two", d -> infectious_count(d) >= 2)
+counts = CustomQuestion("Infectious on day 5", infectious_count; outcome=:count, always_defined=true)
+two_or_more = CustomQuestion("At least two", d -> infectious_count(d) >= 2;
+                             outcome=:binary, always_defined=true)
 rows = question_draws(fit, counts)
 posterior_estimates(fit, two_or_more)
 ```
+
+Both functions have a value even if nobody was infectious. Declaring
+`always_defined=true` lets the pilot use a known denominator. Pathogen
+checks the declaration every time it evaluates the function. Leave the
+default for a quantity such as the date of an illness that might never
+occur, and return `missing` in histories without an answer.
 
 For ordinary chains, each retained row contributes equally. For
 particles, weight each value by its `weight` and normalize within
@@ -179,7 +186,8 @@ function missed_count(draw)
     return length(cases)
 end
 indicators = map(0:2) do n
-    CustomQuestion("Exactly $n people", draw -> missed_count(draw) == n; outcome=:binary)
+    CustomQuestion("Exactly $n people", draw -> missed_count(draw) == n;
+                   outcome=:binary, always_defined=true)
 end
 plan = recommend(StableRNG(542), study, indicators...; chains=4, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
 display(plan)
@@ -210,11 +218,9 @@ before dividing by their sum. Compare each discrepancy with its MCSE.
 If it persists across longer runs, check the study assumptions, the
 calculation and how well the chains explore different histories.
 
-If you compare schedules with `tune_sampler`, a custom question with an
-answer on every pilot draw leaves the ranking inconclusive. The planner
-cannot tell whether the function could return `missing` on another history.
-Compare schedules on related built-in questions, then check precision for
-the count itself.
+A pilot can still be inconclusive if one of the three indicators never
+changes. Declaring that a count always exists does not establish that
+the pilot has explored all possible counts.
 
 See the [question constructors and their arguments](results-api.md#Questions-about-an-outbreak)
 for the full list, or [extend the model](extensions.md) to combine a custom question with your own surveillance rules.

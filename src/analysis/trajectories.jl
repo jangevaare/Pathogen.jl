@@ -83,7 +83,7 @@ function outbreak_distribution(source,quantity::Symbol;level=0.95,distribution=t
                  quantity === :peak_time ? "someone was infectious" : "all histories"
   units = date ? "time units" : quantity === :episodes ? "episodes" : "people"
   q = CustomQuestion(labels[quantity],d -> getproperty(outbreak_measures(d.history),quantity);
-                     outcome=date ? :continuous : :count,units,conditioning)
+                     outcome=date ? :continuous : :count,units,conditioning,always_defined=!date)
   if source isa PosteriorResult
     _check_result(source.fit,source)
     isempty(selection) || throw(ArgumentError("A result already specifies the selected histories."))
