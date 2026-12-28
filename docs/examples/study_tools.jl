@@ -17,8 +17,8 @@ function explain(plan)
     if comparison !== nothing
         display(comparison.timing)
         isempty(comparison.skipped) || display(comparison.skipped)
-        # Several questions may share one calculation. Inspect the full table
-        # to see which question was charged for its elapsed time.
+        # Several questions may share one calculation. The elapsed time
+        # in each row covers the whole set of answers for that schedule.
         display(comparison.comparisons)
     end
     return plan

@@ -144,6 +144,19 @@ Random.rand(::FirstPossibleChoice) = 0.
   boundary = only(realizations(FirstPossibleChoice(),rare,conditional;n=1,given=true))
   @test boundary.key == (particle=2,ancestor=2)
   @test boundary.answer == 1.
+
+  # Both histories contain A's second episode. Only the rare one has B as parent.
+  q = InfectedBy(1,2;episode=2,estimator=:draw)
+  for logp in (-50.,-800.,-Inf), order in ([1,2],[2,1])
+    logs = [logp,0.][order]
+    sample = ParticleFit(fit,plan,2,draws[[1,3][order]],exp.(logs),logs,order,DataFrame(),0.)
+    answer = posterior(sample,q)
+    @test summary(answer).estimate ≈ exp(logp)
+    @test summary(answer).log_joint_probability == logp
+    @test only(posterior_estimates(sample,q).log_joint_probability) == logp
+    @test last(source_ranking(answer).log_joint_probability) == logp
+    @test occursin("Log probability given occurrence -800",repr(answer)) == (logp == -800.)
+  end
 end
 
 @testset "Chain precision keeps the original gaps in a conditional answer" begin

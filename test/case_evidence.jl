@@ -241,7 +241,32 @@ end
     @test isempty(Pathogen._date_groups(problem,h))
     @test source_probabilities(model,h)[EpisodeID(2,1)][EpisodeID(1,2)] ≈ 2/3
     @test logtarget(problem,EpidemicState(h)) ≈ log(3/2)
+    @test length(start!(rng,MCMC(problem),EpidemicState(h)).markov_chains) == 1
+    # The same times are a poor starting guess when neither date is fixed.
+    free = InferenceProblem(model; event_roster=roster)
+    @test_throws ArgumentError start!(rng,MCMC(free); history=h)
+    @test_throws ArgumentError start!(rng,MCMC(free),EpidemicState(h))
     fit = start!(rng,MCMC(problem);attempts=1)
     @test only(fit.markov_chains).current.history.events == h.events
   end
+end
+
+@testset "Zero hazards can separate orders under pair exchanges" begin
+  pop = Population(DataFrame(id=1:3))
+  # Only 123 and 312 are possible. Neither can reach the other in one swap.
+  rates = (infection=(p,pop,i,states,period) -> i == (2,3,1)[period] ? 0.0 : 1.0,)
+  model = EpidemicModel(ILM,DiseaseGraph(SI),pop,fill(:S,3),(0.,4.),rates;
+                        changes=[1.5,2.5])
+  problem = InferenceProblem(model;constraints=UnorderedCaseDates(1:3,1:3))
+  history = History(model,[Event(i,:infection,i) for i in 1:3])
+  for (i,j) in ((1,2),(1,3),(2,3))
+    @test logtarget(problem,EpidemicState(Pathogen._exchange(history,i,j))) == -Inf
+  end
+  rng = MersenneTwister(502)
+  fit = start!(rng,MCMC(problem);history)
+  iterate!(rng,fit,128)
+  draws = only(fit.markov_chains).draws
+  @test Set(Tuple(e.individual for e in d.history) for d in draws) ==
+        Set([(1,2,3),(3,1,2)])
+  @test all(d -> logtarget(problem,d) ≈ sum(d.components),draws)
 end

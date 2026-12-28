@@ -8,15 +8,18 @@
 - Use a single chronology for simulation and inference. Each acquisition identifies an episode, including a return to infection after recovery.
 - Bind visits, delayed reports, known paths, dated specimens and case reports to one study. An unknown event can still occur. A known absence excludes it.
 - Choose a fixed observation window or condition on the first event in a known case series.
+- Change a transition rate without losing its role as an acquisition. Bind exact dates, forbidden events and complete paths before supplying a starting history.
 
 ### Fit the model
 
 - Supply parameters and priors by name. Evaluate a state with `logtarget` and inspect its contributions with `components=true`. Use `loglikelihood` for a complete history without its prior.
 - Request a static recommendation, or let the planner prepare starts and compare schedules with a fixed amount of work or a shared time budget. Only production draws enter the answer.
 - Accumulate proposal covariances within each chain. The package no longer needs OnlineStats or OnlineStatsBase.
+- All seven fitted tutorials now run a measured pilot and use its decision. An assessment of one schedule is separate from a ranking of several. Larger case series compare one date, a batch and a shuffled pass.
 
 ### Read the answer
 
+- Keep the requested episode, estimator and selected histories when ranking sources or making a transmission matrix. Distinguish susceptibility after recovery from susceptibility before a first infection.
 - Use `posterior` for an individual question. Report how often an episode occurred alongside the estimate given that episode. Check simulation error separately.
 - Inspect cold draws or weighted particles using the same questions. Keep related events, origins and specimen ancestry together with `realizations`.
 - Use `posterior_predictive` to repeat measurements or simulate a fresh outbreak. Compare the simulated records with observed records on the same scale.

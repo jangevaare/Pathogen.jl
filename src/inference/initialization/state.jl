@@ -16,6 +16,7 @@ function _checked_chain(fit, state, rng; save_initial=true)
   s = _stored_start(fit,state)
   score = replay(fit,s; incremental=_checked_incremental(fit.model,s.history))
   isfinite(sum(score)) || throw(ArgumentError("The initial state has zero posterior support"))
+  _check_starting_dates(fit.problem,s.history)
   return _scored_chain(fit, HistoryDraw(s,score), rng; save_initial=save_initial)
 end
 

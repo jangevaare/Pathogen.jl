@@ -59,7 +59,7 @@ function alternative(move::SwitchIntroductions, problem, draw)
     next = HistoryDraw(state, score.components)
     # The reverse edit divides by the same multiplier. With respect to
     # the clock itself, the absolute Jacobian of this edit is multiplier.
-    return next, score.value - sum(draw.components) + log(multiplier)
+    return next, score.value - logtarget(problem, draw.components) + log(multiplier)
 end
 
 function Pathogen.apply_move(rng, move::SwitchIntroductions, problem, draw, workspace)

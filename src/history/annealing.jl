@@ -384,8 +384,16 @@ function _conditional_average(values,logs)
   for (x,w) in zip(values,weights)
     iszero(w) && continue
     isfinite(x) || throw(ArgumentError("Return a finite number or missing for each particle"))
-    delta, step = x - mean, w/(w+mass)
-    mean = isfinite(delta) ? mean + step*delta : (mass/(mass+w))*mean + step*x
+    # Start at the value with greater weight. Adding a dominant zero last
+    # otherwise rounds the step to one and erases a rare positive answer.
+    delta = x - mean
+    if !isfinite(delta)
+      mean = (mass/(mass+w))*mean + (w/(mass+w))*x
+    elseif w > mass
+      mean = x - (mass/(mass+w))*delta
+    else
+      mean += (w/(mass+w))*delta
+    end
     mass += w
   end
   return mean, min(0.,logmass), used, weights

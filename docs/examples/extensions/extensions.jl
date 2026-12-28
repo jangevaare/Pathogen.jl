@@ -68,10 +68,10 @@ function cedar_court()
         @assert infectious_overlap(one_acquisition, 2.0, 4.0) == expected
     end
     question = CustomQuestion("At least two infectious residents between checks",
-        draw -> infectious_overlap(draw.history, 2.0, 4.0))
+        draw -> infectious_overlap(draw.history, 2.0, 4.0); outcome=:binary)
 
     fit = StudyTools.analyse(InferenceProblem(records), (question,);
-        planning=StableRNG(416), production=StableRNG(417), chains=1, warmup=8, sweeps=48)
+        planning=StableRNG(415), production=StableRNG(417), chains=1, warmup=8, sweeps=48)
 
     # Advanced comparison on the same evidence. Check that a custom move runs
     # once in every sweep, including the eight discarded warmup sweeps.
