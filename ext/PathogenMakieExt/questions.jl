@@ -105,27 +105,34 @@ function source_panel!(axis,result,color)
   unconditional = [rows.joint_probability; absence]
   n = length(shown)
   labels = [question_lines(name,19) for name in names]
-  ticks = [labels;labels;_absence(result.question.episode)]
-  positions = [collect(1:n);collect(n+2:2n+2)]
+  # A complete case series has identical denominators. Check the actual
+  # draws so rounding a rare absence to zero cannot hide a second group.
+  both = !all(result.draws.defined)
+  ticks = both ? [labels;labels;_absence(result.question.episode)] : labels
+  positions = both ? [collect(1:n);collect(n+2:2n+2)] : collect(1:n)
   axis.yticks[] = (positions,ticks)
   axis.ygridvisible[] = false
   axis.xlabel[] = length(order) > n ? "Probability  ·  $n of $(length(order)) sources shown" : "Probability"
   colors = [i == requested ? color : colour(7) for i in shown]
-  values = [conditional; unconditional]
-  marks = barplot!(axis,positions,values;direction=:x,width=0.65,color=[colors;colors;colour(2)])
-  for (y,message) in ((0,"Given the episode"), (n+1,"All histories"))
-    text!(axis,0,y;text=message,fontsize=13,font=:bold,align=(:left,:center))
-  end
+  values = both ? [conditional;unconditional] : conditional
+  marks = barplot!(axis,positions,values;direction=:x,width=0.65,
+                   color=both ? [colors;colors;colour(2)] : colors)
   # A joint probability can underflow even though the episode occurred.
-  logs = [rows.log_joint_probability .- summary(result).log_occurrence;
-          rows.log_joint_probability; log(absence)]
+  logs = rows.log_joint_probability .- summary(result).log_occurrence
+  if both
+    for (y,message) in ((0,"Given the episode"), (n+1,"All histories"))
+      text!(axis,0,y;text=message,fontsize=13,font=:bold,align=(:left,:center))
+    end
+    append!(logs,rows.log_joint_probability)
+    push!(logs,log(absence))
+  end
   for (y,v,logp) in zip(positions,values,logs)
     inside = v >= 0.66
     text!(axis,v,y;text=_history_probability(logp),fontsize=12,
           align=(inside ? :right : :left,:center),offset=(inside ? -4 : 4,0),
           color=inside ? :white : axis.xticklabelcolor[])
   end
-  ylims!(axis,2n+2.6,-0.5)
+  ylims!(axis,last(positions)+0.6,both ? -0.5 : 0.4)
   probability_scale!(axis;horizontal=true)
   return (;marks,names,conditional,unconditional)
 end
@@ -295,8 +302,8 @@ function Pathogen.posteriorplot!(position::QuestionPosition,data::QuestionInput;
 end
 
 function Pathogen.posteriorplot(data::QuestionInput; figure=(;),kwargs...)
-  source = data isa PosteriorResult && data.question isa InfectedBy
-  fig = Figure(;merge((size=(720,source ? 490 : 390),),figure)...)
+  both = data isa PosteriorResult && data.question isa InfectedBy && !all(data.draws.defined)
+  fig = Figure(;merge((size=(720,both ? 490 : 390),),figure)...)
   Pathogen.posteriorplot!(fig[1,1],data;kwargs...)
   return fig
 end

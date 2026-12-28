@@ -42,7 +42,7 @@ end
 function _link_description(example)
   example.provenance === :augmented && return "Sources added for this example"
   example.provenance === :unavailable && return "No assigned sources"
-  return "Recorded sources"
+  return "Retained sources"
 end
 
 function _illustrative(result)

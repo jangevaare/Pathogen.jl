@@ -32,9 +32,20 @@ function _no_history_data!(panel, title, message, axis)
 end
 
 function _source_arrow!(ax, x1, y1, x2, y2, color)
-  # Stop before the child marker so that even a short link keeps a
-  # visible arrowhead. The marker itself shows the acquisition date.
-  dx, dy = 0.82*(x2-x1), 0.82*(y2-y1)
+  # A direct link across several rows can look like a chain through an
+  # intervening episode. Bend its first half, meeting the straight shaft
+  # tangentially. Endpoints stay at the sampled acquisition dates.
+  across = abs(y2-y1) > 1 && x2 != x1
+  if across
+    t = range(0.,0.5;length=16)
+    x = @. x1 + (x2-x1)*t
+    y = @. y1 + (y2-y1)*(4/3)*t^2
+    lines!(ax,x,y; color,linewidth=1.8)
+    x1,y1 = last(x),last(y)
+  end
+  # Leave room for the child's marker after the arrowhead.
+  fraction = across ? 0.72 : 0.82
+  dx, dy = fraction*(x2-x1), fraction*(y2-y1)
   lines!(ax, [x1+dx, x2], [y1+dy, y2]; color, linewidth=1.8)
   arrows2d!(ax, [x1], [y1], [dx], [dy]; color, shaftwidth=1.8, tipwidth=9, tiplength=10)
 end
@@ -53,7 +64,8 @@ function Pathogen.transmissionplot!(panel, source::Union{OutbreakRealization,Epi
   history = _as_history(source)
   population = source isa Simulation ? source.model.population : nothing
   names = _roster_names(length(history.initial), labels, population)
-  provenance = source isa OutbreakRealization ? _link_description(source) : "Recorded sources"
+  provenance = source isa OutbreakRealization ? _link_description(source) :
+               source isa Simulation ? "Simulated sources" : "Assigned sources"
   subtitle = "$provenance   ·   E = entry episode"
   ax = _roster_axis(panel, [names; "Outside"], history.window; person, title, axis, subtitle)
   positions = _episode_positions(history)
@@ -268,7 +280,7 @@ function _explanation(example,question,labels)
   child = EpisodeID(question.person,events[question.episode].id)
   link = only(link for link in example.links if link.child == child)
   origin = isnothing(link.source) ? "Outside" : labels[link.source.individual]
-  return "Source of episode $(question.episode)  ·  $origin"
+  return "$origin → $(labels[question.person]) · episode $(question.episode)"
 end
 
 function Pathogen.transmissionplot!(panel, examples::RealizationSet;

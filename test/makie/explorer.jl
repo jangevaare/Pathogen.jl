@@ -33,7 +33,7 @@ end
   browser = explore(result; return_controls=true)
   @test browser.controls.person[] == 1
   @test browser.controls.episode[] == 2
-  @test occursin("Recorded sources", browser.heading[])
+  @test occursin("Retained sources", browser.heading[])
   @test occursin("illustrative histories", lowercase(browser.heading[]))
   @test browser.posterior.series === result.distribution
   browser.controls.draw[] = 2

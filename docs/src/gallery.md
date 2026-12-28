@@ -3,7 +3,9 @@
 In two of our three example histories, A acquired infection twice.
 B caused one of those second episodes. That makes B the source in **one
 half of the histories where A had a second episode** and **one third of
-all histories**. The figure shows both denominators.
+all histories**. The figure shows both denominators. When the episode
+appears in every selected history, the denominators coincide and the
+source probabilities appear just once.
 
 These are **illustrative histories** in [Reading a posterior answer](@ref).
 Their equal weights let us check each plotted value by hand. We keep the

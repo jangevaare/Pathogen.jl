@@ -134,6 +134,7 @@ end
   panel = posteriorplot!(fig[1,1],source)
   @test panel.layers.names == ["B","Outside"]
   @test panel.layers.conditional ≈ [1/2,1/2]
+  @test panel.axis.yticks[][2] == ["B","Outside","B","Outside","No second episode"]
   @test panel.layers.unconditional ≈ [1/3,1/3,1/3]
   matrix = transmissionplot!(fig[2,1],source)
   @test occursin("episode 2",matrix.title[])
@@ -164,6 +165,8 @@ end
     source = posterior(study,InfectedBy(2,1;estimator=method);burnin=0)
     panel = posteriorplot!(Figure()[1,1],source)
     @test first(panel.layers.names) == "A"
+    @test panel.axis.yticks[][2] == ["A","Outside"]
+    @test panel.layers.unconditional ≈ [expected,1-expected,0]
     @test first(panel.layers.conditional) ≈ expected
     @test posteriorplot!(Figure()[1,1],[source]).series.probabilities ≈ [expected]
     matrix = transmissionplot!(Figure()[1,1],source)

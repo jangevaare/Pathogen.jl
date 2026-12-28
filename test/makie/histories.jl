@@ -65,7 +65,10 @@ using Test, Random, DataFrames, CairoMakie, Pathogen
   before = [copy(ex.links) for ex in examples]
   @test all(ex -> ex.provenance === :augmented, examples)
   @test plot(examples) isa Figure
-  @test length(transmissionplot!(Figure()[1,1], examples)) == 2
+  networks = transmissionplot!(Figure()[1,1], examples)
+  @test length(networks) == 2
+  @test networks[1].title[] == "Bo → Ada · episode 2"
+  @test networks[2].title[] == "Outside → Ada · episode 2"
   @test [ex.links for ex in examples] == before
   @test transmissionplot(answer; episode=2) isa Figure
   @test epidemicplot(answer; quantity=:incidence, times=0:4, examples=1, rng) isa Figure
