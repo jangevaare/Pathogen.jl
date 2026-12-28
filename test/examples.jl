@@ -142,6 +142,10 @@ function check_examples()
     # by a factor of two. The other sources cancel in the per-draw ratio.
     near = posterior(tomato.fit, InfectedBy(1, 27; estimator=:conditional))
     @assert near.draws.value ≈ exp2.(tomato.exponent.draws.value) .* tomato.source.draws.value
+    # Children 5 and 3 are 2.5 metres apart on one axis and 20 on the other.
+    spatial_scale, distance_exponent = hagelloch.answers[3:4]
+    @assert hagelloch.from_5.draws.value ≈ spatial_scale.draws.value .*
+            hypot(2.5, 20.0) .^ (-distance_exponent.draws.value)
     # Children 1 and 2 have identical contact rates to child 3 whenever
     # both are infectious, even if the pilot chose to count sampled links.
     a, b = [posterior(hagelloch.fit, InfectedBy(3, j; estimator=:conditional)).draws.value
