@@ -1,9 +1,5 @@
 module UncertainDates
 
-if !isdefined(@__MODULE__, :StudyTools)
-    include("../study_tools.jl")
-end
-
 using Pathogen, StableRNGs
 using DataFrames, Distributions, Statistics
 
@@ -23,8 +19,9 @@ function fit_dates(; seed=176, sweeps=500)
     records = HistoryObservations(model, test, [true])
     known = Dict(1 => [Event(1, 1, :S => :I, 1.0)])
     problem = InferenceProblem(records; fixed_paths=known)
-    fit = StudyTools.analyse(problem, (InfectionDate(2), InfectedBy(2, 1));
-        chains=4, sweeps, planning=StableRNG(seed - 1), production=StableRNG(seed))
+    plan = recommend(StableRNG(seed - 1), problem, InfectionDate(2), InfectedBy(2, 1);
+        chains=4, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+    fit = infer(StableRNG(seed), problem, plan; warmup=sweeps ÷ 4, sweeps)
     return fit
 end
 

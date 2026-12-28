@@ -1,9 +1,5 @@
 module ContactMeasures
 
-if !isdefined(@__MODULE__, :StudyTools)
-    include("../study_tools.jl")
-end
-
 using Pathogen, CSV, StableRNGs, Statistics
 using DataFrames, Distributions
 
@@ -75,9 +71,9 @@ function fit_rates(a=1., b=1.; draws=1000, seed=1634)
     model,h = outbreak()
     priors = (x=Gamma(a,0.05), y=Gamma(b,0.05))
     problem = InferenceProblem(model; fixed_paths=h, parameters=(x=0.05, y=0.05), priors)
-    fit = StudyTools.analyse(problem, (InfectedBy(1, 5),); chains=4, sweeps=draws,
-                             planning=StableRNG(seed - 1), production=StableRNG(seed))
-    plan = fit.plan
+    plan = recommend(StableRNG(seed - 1), problem, InfectedBy(1, 5);
+        chains=4, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+    fit = infer(StableRNG(seed), problem, plan; warmup=draws ÷ 4, sweeps=draws)
     return fit,plan
 end
 

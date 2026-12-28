@@ -1,9 +1,5 @@
 module SyntheticContacts
 
-if !isdefined(@__MODULE__, :StudyTools)
-    include("../study_tools.jl")
-end
-
 using Pathogen, StableRNGs, Statistics, Random
 using DataFrames, Distributions
 
@@ -61,9 +57,9 @@ moves() = (ShiftEventTime(0.4), RateGibbs(:a, :b))
 
 function sample(data; warmup=250, draws=1000, kwargs...)
   starts = build(data; kwargs...)
-  fit = StudyTools.analyse(starts, (ParameterValue(:a), ParameterValue(:b));
-      planning=StableRNG(743), production=StableRNG(744), chains=length(starts.markov_chains),
-      warmup, sweeps=draws)
+  plan = recommend(StableRNG(743), starts, ParameterValue(:a), ParameterValue(:b);
+      pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+  fit = infer(StableRNG(744), starts, plan; warmup, sweeps=draws)
   rates = history_draws(fit, 1)
   return DataFrame(chain=rates.chain, sweep=rates.sweep,
                    a=-expm1.(-rates.a), b=-expm1.(-rates.b))
