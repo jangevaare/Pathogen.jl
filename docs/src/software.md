@@ -70,7 +70,8 @@ can pass the same pair weights to `SourceRates`. The `ILM` model sums
 over the possible transmission parents.
 
 ```@example known
-using Pathogen, LinearAlgebra
+using Pathogen, LinearAlgebra, DataFrames
+import Pathogen: DiseaseGraph, replay
 g = DiseaseGraph(SIR)
 pop = Population(DataFrame(id=1:4))
 W = ones(4, 4) - I

@@ -4,7 +4,7 @@ Start from a [disease course](decisions.md). Use names for possible transitions 
 
 ## Study population and model
 
-`ILM(pop, disease, rates; initial, window)` integrates over sources.
+`ILM(pop, disease; initial, window)` integrates over sources.
 `TNILM` retains a source assignment per acquisition and `PhyloILM` adds
 a model for dated sequences. The family-first `EpidemicModel` constructors
 also accept a preset course or graph. `EpidemicModel(pop, disease, rates;
@@ -19,6 +19,9 @@ chain owns its restart state and tuning. Treat saved draws and shared
 model inputs as read-only.
 
 ```@docs
+Pathogen.SIS
+Pathogen.SIRS
+Pathogen.SEIRS
 Pathogen.Population
 Pathogen.AbstractILM
 Pathogen.ILM
@@ -33,32 +36,25 @@ Pathogen.EpidemicState
 ## States and transitions
 
 ```@docs
-Pathogen.DiseaseGraph
-Pathogen.Transition
+Pathogen.DiseaseProcess
+Pathogen.Acquisition
+Pathogen.generator
 Pathogen.transition
-Pathogen.DiseaseStateSequence
 Pathogen.SI
 Pathogen.SIR
 Pathogen.SEI
 Pathogen.SEIR
-Pathogen.DiseaseState
-Pathogen.DiseaseStates
-Pathogen.State_S
-Pathogen.State_E
-Pathogen.State_I
-Pathogen.State_R
 ```
 
 ## Rates and score calculations
 
-`replay(fit, draw)` recomputes the epidemic, source, observation, prior and
-genetic contributions. Use `sum(score)` for the full log target or
-`logtarget` for a powered genetic target or an exact sum over selected
-source assignments. The full replay is available independently of the
-sampler's cached calculations.
+Use `logtarget(fit, draw.state; components=true)` to recompute the log
+posterior. Compare the individual terms with `draw.components`. A prior
+on a rate belongs to the prior term. An observation contributes through
+the observation law even if its infection time is unknown.
 
 Fixed follow-up scores survival from entry through the end of the process
-window, including histories with no jumps. `conditioning=:legacy`
+window, including histories with no jumps. `conditioning=:first_event`
 conditions on a first jump and ends the score at the last jump. Use
 fixed follow-up to infer whether an episode occurred. See
 [the conditioning conventions](migration.md#Choose-follow-up-separately-from-surveillance).
@@ -70,9 +66,8 @@ Pathogen.LocalRate
 Pathogen.RateFormula
 Pathogen.prepare_rates
 Pathogen.rate_gradient
-Pathogen.HistoryScore
-Pathogen.LikelihoodWorkspace
-Pathogen.replay
+Pathogen.logprior
+Pathogen.loglikelihood
 ```
 
 ## Simulations and recorded changes

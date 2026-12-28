@@ -27,7 +27,7 @@ of the outcome, the complete records may give a biased picture.
 
 ```@example wards
 include("docs/examples/admissions/outcomes.jl")
-using Pathogen, Statistics
+using Pathogen, Statistics, DataFrames
 data = WardOutcomes.recorded_outcomes()
 combine(groupby(data, :outcome), nrow => :admissions, :days => mean)
 ```

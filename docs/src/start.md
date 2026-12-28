@@ -90,11 +90,11 @@ follow-up interval. In a conventional individual-level model (`ILM`),
 we can supply the total rate without assigning a transmission source.
 
 ```@example firstfit
-using Pathogen, Random
+using Pathogen, Random, DataFrames
 T = log(4.0)
 people = Population(DataFrame(name=["A"]))
 visit = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
-model = ILM(people, :SIS, (acquire=0.5, recover=0.5);
+model = ILM(people, SIS(0.5, 0.5);
             initial=[:S], window=(0.0, T), observations=visit)
 records = HistoryObservations(model, [false])
 nothing # hide
@@ -164,12 +164,12 @@ more complex analysis will work.
 ## Check one possible history
 
 Take the last draw of the first chain. Its `state` holds one possible
-history. Use `replay` to check the score against the model and records.
+history. Use `logtarget` to check the score against the model and records.
 
 ```@example firstfit
 draw = first(fit.markov_chains).current
-score = replay(fit, draw.state)
-@assert score ≈ draw.score
+score = logtarget(fit, draw.state; components=true).components
+@assert score ≈ draw.components
 @assert logtarget(fit, draw.state) ≈ sum(score)
 (at_visit=state_at(draw.history, 1, T), observation=score.observation)
 ```

@@ -210,7 +210,7 @@ the study could also explain associations between tests.
 ### Fit the individual paths
 
 ```julia
-using Pathogen, Statistics
+using Pathogen, Statistics, DataFrames
 import MCMCDiagnosticTools as Diagnostics
 include("docs/examples/households/pairs.jl")
 draws = HouseholdPCR.sample_paths(; scale=0.02, chains=4, warmup=1600, draws=8000)

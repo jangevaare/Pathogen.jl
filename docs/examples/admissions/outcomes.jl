@@ -2,7 +2,6 @@ module WardOutcomes
 
 using Pathogen, CSV, StableRNGs, Statistics
 using DataFrames, Distributions
-import Pathogen: DiseaseGraph, Transition, replay
 
 admissions() = CSV.read(joinpath(@__DIR__, "admissions.csv"), DataFrame)
 
@@ -31,10 +30,6 @@ end
 function build(; change=nothing, seed=31, chains=4)
   data = recorded_outcomes()
   n = nrow(data)
-  g = DiseaseGraph([:admitted, :discharged, :died], [
-    Transition(:discharge, :admitted, :discharged),
-    Transition(:death, :admitted, :died)
-  ])
   days = maximum(data.days)+1
   rates = (discharge=RateFormula(:a), death=RateFormula(:b))
   changes = Int[]
@@ -50,9 +45,12 @@ function build(; change=nothing, seed=31, chains=4)
              death=RateFormula(:b)*early + RateFormula(:later_b)*late)
     parameters = (a=0.1, b=0.1, later_a=0.1, later_b=0.1)
   end
-  m = EpidemicModel(ILM, g, Population(data), fill(:admitted, n),
-                    (0, days), rates; changes)
-  constraints = [EventWindow(i, Symbol(r.outcome), r.days, r.days+1)
+  course = DiseaseProcess(:admitted, :discharged, :died)
+  course[:admitted, :discharged] = rates.discharge
+  course[:admitted, :died] = rates.death
+  m = ILM(Population(data), course; initial=fill(:admitted, n), window=(0, days), changes)
+  destination = Dict("discharge" => :discharged, "death" => :died)
+  constraints = [EventWindow(i, :admitted => destination[r.outcome], r.days, r.days+1)
                  for (i,r) in enumerate(eachrow(data))]
   priors = map(_ -> Gamma(1,0.1), parameters)
   fit = MCMC(m; parameters, priors, constraints)
@@ -60,7 +58,7 @@ function build(; change=nothing, seed=31, chains=4)
   for c in 1:chains
     events = [Event(w.individual, w.individual, w.transition, w.lower + rand(rng))
               for w in constraints]
-    initial = History(g, m.initial, m.window, events)
+    initial = History(m, events)
     start!(rng, fit; history=initial, parameters=map(_ -> 0.02+0.2rand(rng), parameters))
   end
   return fit
@@ -79,9 +77,9 @@ function Pathogen.apply_move(rng, ::WithinDay, problem, draw, work)
     Event(w.individual, w.individual, w.transition, w.lower + offset)
   end
   events = exit_event.(problem.constraints)
-  h = History(m.graph, m.initial, m.window, events)
-  score = replay(m, h, p; priors=problem.priors, incremental=true)
-  return HistoryDraw(h, p, nothing, score)
+  state = EpidemicState(History(m, events); parameters=p)
+  score = logtarget(problem, state; components=true)
+  return HistoryDraw(state, score.components)
 end
 
 function moves(change=nothing)

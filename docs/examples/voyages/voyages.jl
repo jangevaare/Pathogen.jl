@@ -2,7 +2,6 @@ module VoyageReports
 
 using Pathogen, CSV, Random
 using DataFrames, Distributions
-import Pathogen: DiseaseGraph, Transition
 
 # Public counts from the CDC, in source order. See NOTICE.txt.
 voyages() = CSV.read(joinpath(@__DIR__, "counts.csv"), DataFrame)
@@ -52,8 +51,9 @@ function model(r; crew_probability=0.02, odds_ratio=1.0)
     passenger = (1:(a+b)) .<= a
     roster = Population(DataFrame(; passenger))
     rate = log1p.(crew_odds .* ifelse.(passenger,odds_ratio,1.0))
-    g = DiseaseGraph([:unreported, :reported], [Transition(:report,:unreported,:reported)])
-    return EpidemicModel(ILM, g, roster, fill(:unreported, a+b), (0,1), (report=rate,))
+    reporting = DiseaseProcess(:unreported, :reported)
+    reporting[:unreported, :reported] = rate
+    return ILM(roster, reporting; initial=fill(:unreported, a+b), window=(0, 1))
 end
 
 """Draw one possible set of report times given the two recorded counts."""
@@ -64,15 +64,15 @@ function history(rng, r, process)
     events = Event[]
     for (id, i) in enumerate(chosen)
         # Invert the exponential CDF conditional on a report during (0, 1].
-        h = process.rates.report[i]
+        h = generator(process, NamedTuple(), i, process.initial)[1, 2]
         u = rand(rng)
         while iszero(u)
             u = rand(rng)
         end
         t = -log1p(u*expm1(-h)) / h
-        push!(events, Event(id,i,:report,t))
+        push!(events, Event(id, i, :unreported => :reported, t))
     end
-    return History(process.graph, process.initial, process.window, events)
+    return History(process, events)
 end
 
 end

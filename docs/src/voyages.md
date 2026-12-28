@@ -58,7 +58,7 @@ The **reported attack proportion** here is the fraction of people in
 that group reporting illness over a voyage.
 
 ```@example voyages
-using Pathogen, StableRNGs
+using Pathogen, StableRNGs, DataFrames
 include("docs/examples/voyages/voyages.jl")
 v = VoyageReports.voyages()
 passenger_higher = v.passenger_reports ./ v.passengers .> v.crew_reports ./ v.crew
@@ -130,7 +130,7 @@ process = VoyageReports.model(r; crew_probability=0.02, odds_ratio=1.5)
 h = VoyageReports.history(StableRNG(721), r, process)
 @assert length(h) == 78
 @assert count(e -> e.individual <= r.passengers, h) == 72
-@assert isfinite(replay(process, h; incremental=true).epidemic)
+@assert isfinite(loglikelihood(InferenceProblem(process), EpidemicState(h)))
 (first_half=count(e -> e.time <= 0.5, h), whole_voyage=length(h))
 ```
 

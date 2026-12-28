@@ -31,7 +31,7 @@ is uncertain. A time move can update dates and durations between path moves.
 | `ConditionalPath()` | One person's trajectory, including event count and labels | Fixed follow-up. Uses visits, event windows, incoming risk and the effects of the proposed path on other people. It can move the free dates on a path with exact pins. |
 | `ResamplePath()` | One person's trajectory | Fixed follow-up with no exact dates on the selected path. Simulates with the other paths held fixed and applies a Metropolis–Hastings correction for the full target and proposal densities. |
 | `EventTimeGibbs()` | One event time, with labels and any retained links fixed | Untied histories under either follow-up convention. Uses the epidemic, scheduled visit and retained source terms to propose the date. |
-| `ShiftEventTime(width)` | One existing event time | Proposes a Gaussian displacement with standard deviation `width`, preserves within-person order and retained links, and corrects for the full target. Works with legacy conditioning. |
+| `ShiftEventTime(width)` | One existing event time | Proposes a Gaussian displacement with standard deviation `width`, preserves within-person order and retained links, and corrects for the full target. Works with first-event conditioning. |
 | `SwapPaths()` | The paths assigned to two people | Exchanges paths of hidden people with the same initial state. Can change who acquired first while preserving the unordered dates. Observations and covariates stay with their original people. |
 | `ClockShift(slope=0.1)` | Acquisition dates and a positive clock rate | Use with sequences when dates and clock move together. [Estimate a slope during warmup](transmission-pilots.md). |
 | `JointIntroductions()` | Two sources together | Try a common local source versus two external sources. Use with other parent updates. |
@@ -187,7 +187,8 @@ rates can use the direct path and time moves.
 ## Run a recurrent TNILM without sequences
 
 ```@example jointfit
-using Pathogen, StableRNGs
+using Pathogen, StableRNGs, DataFrames, Distributions
+import Pathogen: DiseaseGraph
 
 rng = StableRNG(25)
 graph = DiseaseGraph(:SIS)

@@ -2,7 +2,6 @@ module FixedTrees
 
 using Pathogen
 using DataFrames, PhyloModels
-import Pathogen: replay
 
 # Newick for this study. Tip labels use sample IDs so that two samples
 # from the same host would still have different names. Keep times in days.
@@ -39,8 +38,8 @@ function table(fit)
       draw = chain.draws[j]
       part = only(genealogy(fit.problem.model, draw))
       @assert length(part.leaves) == 30
-      score = replay(fit,draw).genetic
-      @assert isapprox(draw.score.genetic, score; atol=1e-8, rtol=0.0)
+      score = logtarget(fit, draw.state; components=true).components.genetic
+      @assert isapprox(draw.components.genetic, score; atol=1e-8, rtol=0.0)
       push!(rows, (i, chain.saved_sweeps[j], draw.parameters.clock, score, newick(part)))
     end
   end

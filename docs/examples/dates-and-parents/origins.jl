@@ -2,7 +2,6 @@ module OriginChoices
 
 using Pathogen, StableRNGs
 using DataFrames, Distributions, PhyloModels
-import Pathogen: DiseaseGraph, replay
 
 """
     SwitchIntroductions(anchor, children, factor)
@@ -54,13 +53,13 @@ function alternative(move::SwitchIntroductions, problem, draw)
     p = merge(draw.parameters, (; clock))
     h = draw.history
     # Dates and paths stay fixed, so all their hard constraints still hold.
-    score = replay(problem.model, h, p; sources=proposed, law=problem.law,
-                   data=problem.data, priors=problem.priors)
-    isfinite(sum(score)) || return nothing
-    next = HistoryDraw(h, p, proposed, score)
+    state = EpidemicState(h; parameters=p, transmissions=proposed)
+    score = logtarget(problem, state; components=true)
+    isfinite(score.value) || return nothing
+    next = HistoryDraw(state, score.components)
     # The reverse edit divides by the same multiplier. With respect to
     # the clock itself, the absolute Jacobian of this edit is multiplier.
-    return next, sum(score) - sum(draw.score) + log(multiplier)
+    return next, score.value - sum(draw.components) + log(multiplier)
 end
 
 function Pathogen.apply_move(rng, move::SwitchIntroductions, problem, draw, workspace)
@@ -73,17 +72,15 @@ end
 # A, B and C each acquire infection once. Only B and C are sampled.
 function small_example(; outside=0.56, clock=0.15)
     outside > 0 && clock > 0 || error("Choose positive rates")
-    graph = DiseaseGraph(SI)
     pop = Population(DataFrame(id=1:3))
     risk = SourceRates(outside, [0.0 0.8 0.4; 0.0 0.0 0.1; 0.0 0.0 0.0])
     samples = [SequenceSample(21, 2, 3.0, DNASeq("AA")),
                SequenceSample(13, 3, 3.5, DNASeq("AC"))]
     data = GeneticData(p -> JC69(p.clock), samples; root=-2.0)
-    model = EpidemicModel(PhyloILM, graph, pop, fill(:S, 3), (0.0, 4.0),
-                          (infection=risk,); genetics=data)
-    events = [Event(22, 1, :infection, 0.5), Event(12, 2, :infection, 1.5),
-              Event(6, 3, :infection, 2.5)]
-    history = History(graph, model.initial, model.window, events)
+    model = PhyloILM(pop, SI(risk); initial=fill(:S, 3), window=(0.0, 4.0), genetics=data)
+    events = [Event(22, 1, :S => :I, 0.5), Event(12, 2, :S => :I, 1.5),
+              Event(6, 3, :S => :I, 2.5)]
+    history = History(model, events)
     fit = MCMC(model; hidden=Int[], parameters=(; clock), priors=(clock=Gamma(2, 0.1),),
                substitution_parameters=(:clock,))
     sources = [Transmission(EpisodeID(e.individual, e.id), nothing) for e in events]

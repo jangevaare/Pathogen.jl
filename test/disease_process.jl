@@ -55,3 +55,12 @@ end
   combined = DelayedReports(AllCauses(:S, :I), coverage; delay=Uniform(0, 1), recurrent=true)
   @test observation_loglikelihood(path, combined, [Report(1,1.5), Report(1,3.5)]) == 0.0
 end
+
+@testset "Validate each source of risk before inference" begin
+  people = Population(DataFrame(name=["A", "B"]))
+  for invalid in (SourceRates([0.2, NaN], zeros(2,2)),
+                  SourceRates(0., [0. -0.2; 0.2 0.]),
+                  SourceRates(0., FactorizedRates([1., Inf], [1.,2.])))
+    @test_throws DomainError ILM(people, SI(invalid); initial=[:I,:S], window=(0.,3.))
+  end
+end

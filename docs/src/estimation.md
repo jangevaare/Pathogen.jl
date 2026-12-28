@@ -35,7 +35,8 @@ transmission network. [See the small matrix calculation](../../test/interaction_
 ## Fit the same study in Julia
 
 ```@example estimate
-using Pathogen, StableRNGs
+using Pathogen, StableRNGs, DataFrames
+import Pathogen: DiseaseGraph
 rng = StableRNG(723)
 T = log(4.0)
 pop = Population(DataFrame(id=1:2))

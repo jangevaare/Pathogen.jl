@@ -13,6 +13,7 @@ does not connect the two. This is the SIS graph, written out in full.
 
 ```@example room
 using Pathogen, StableRNGs
+import Pathogen: DiseaseGraph, Transition
 graph = DiseaseGraph([:S, :I], [
     Transition(:acquire, :S, :I; acquisition=true),
     Transition(:recover, :I, :S)
@@ -122,7 +123,7 @@ hand
 The final 0.825 includes time when B could have acquired another
 infection. An event at zero rate has log density `-Inf`. An empty
 history still carries evidence under fixed follow-up. The setting
-`conditioning=:legacy` [changes the endpoints](migration.md).
+`conditioning=:first_event` [changes the endpoints](migration.md).
 For another check, count [susceptible exposure time in an SIR outbreak](software.md).
 
 ## Simulate from the same rates

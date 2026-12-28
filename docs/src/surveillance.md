@@ -32,7 +32,8 @@ detectable state. **Specificity** is the chance of a negative result in
 any other state.
 
 ```@example clinic
-using Pathogen, StableRNGs
+using Pathogen, StableRNGs, DataFrames
+import Pathogen: DiseaseGraph
 rng = StableRNG(104)
 pop = Population(DataFrame(id=1:2))
 graph = DiseaseGraph(:SIS)

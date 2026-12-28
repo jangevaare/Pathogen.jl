@@ -1,15 +1,11 @@
 # julia --project=. "docs/examples/sis/sis_visits.jl"
 using Pathogen, Random, Statistics
 using DataFrames
-import Pathogen: DiseaseGraph, Transition, simulate!
+import Pathogen: simulate!
 
 function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
                     sweeps=20_000, warmup=500)
     T = log(4.0)
-    graph = DiseaseGraph([:S, :I], [
-        Transition(:acquire, :S, :I; acquisition=true),
-        Transition(:recover, :I, :S)
-    ]; infectious=[:I])
 
     # Check the one-person calculation before trying to estimate it.
     infectious = (1 - exp(-T)) / 2
@@ -29,15 +25,15 @@ function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
             events = copy(known)
             offset = isempty(known) ? 0 : maximum(e.id for e in known)
             for (k, t) in enumerate(times)
-                push!(events, Event(offset + k, 1, isodd(k) ? :acquire : :recover, t))
+                change = isodd(k) ? (:S => :I) : (:I => :S)
+                push!(events, Event(offset + k, 1, change, t))
             end
-            start!(rng, fit; history=History(graph, model.initial, model.window, events))
+            start!(rng, fit; history=History(model, events))
         end
     end
 
     population = Population(DataFrame(id=[1]))
-    one = EpidemicModel(ILM, graph, population, [:S], (0, T),
-                        (acquire=0.5, recover=0.5))
+    one = ILM(population, SIS(0.5, 0.5); initial=[:S], window=(0, T))
     law = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
     fit = MCMC(one, law, [false])
     start_paths!(fit, one)
@@ -51,8 +47,8 @@ function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
     # separate population. The data stream is independent of the fit, so
     # changing warmup or rerunning inference need not change the observations.
     pair = [0.0 1.0; 1.0 0.0]
-    two = EpidemicModel(ILM, graph, Population(DataFrame(id=[1, 2])),
-                         [:S, :S], (0, T), (acquire=SourceRates(0.5, pair), recover=0.5))
+    disease = SIS(SourceRates(0.5, pair), 0.5)
+    two = ILM(Population(DataFrame(id=[1, 2])), disease; initial=[:S, :S], window=(0, T))
     sim = simulate!(data_rng, Simulation(two))
     visits = [(1, T/3), (1, 2T/3), (1, T), (2, T/3), (2, T)]
     # Condition on an ignorable missed second visit. It cannot count as a negative.

@@ -2,7 +2,6 @@ module SyntheticContacts
 
 using Pathogen, StableRNGs, Statistics, Random
 using DataFrames, Distributions
-import Pathogen: DiseaseGraph, Transition
 
 # Both fictional rosters match the published totals. Their episode sizes,
 # contact attributes and the pairing between attributes and outcomes are invented.
@@ -34,20 +33,18 @@ function exact(data)
 end
 
 function build(data; chains=4, seed=742)
-  graph = DiseaseGraph([:eligible, :recorded], [
-    Transition(:report, :eligible, :recorded)
-  ])
-  risk = RateFormula(:a) * data.a + RateFormula(:b) * (.!data.a)
-  model = EpidemicModel(ILM, graph, Population(select(data, :episode, :a)),
-                        fill(:eligible, nrow(data)), (0, 1), (report=risk,))
+  reporting = DiseaseProcess(:eligible, :recorded)
+  reporting[:eligible, :recorded] = RateFormula(:a) * data.a + RateFormula(:b) * (.!data.a)
+  roster = Population(select(data, :episode, :a))
+  model = ILM(roster, reporting; initial=fill(:eligible, nrow(data)), window=(0, 1))
   visits = VisitSchedule([(i, 1.0) for i in 1:nrow(data)]; positive_states=[:recorded])
   cases = findall(data.recorded)
   fit = MCMC(model, visits, data.recorded; hidden=cases, parameters=(a=0.1, b=0.1),
              priors=(a=Gamma(1,1), b=Gamma(1,1)))
   rng = StableRNG(seed)
   for c in 1:chains
-    events = [Event(i, i, :report, 1 - rand(rng)) for i in cases]
-    start!(rng, fit; history=History(graph, model.initial, model.window, events),
+    events = [Event(i, i, :eligible => :recorded, 1 - rand(rng)) for i in cases]
+    start!(rng, fit; history=History(model, events),
            parameters=(a=0.02+rand(rng)/4, b=0.02+rand(rng)/4))
   end
   return fit

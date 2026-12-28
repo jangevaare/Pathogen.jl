@@ -2,7 +2,7 @@ module CoKids
 
 using Pathogen, CSV, StableRNGs
 using DataFrames, Distributions, Statistics
-import Pathogen: DiseaseGraph, Transition, simulate!
+import Pathogen: simulate!
 
 # Optional check using data/data_finalsize_stan_05072022 from the
 # original release. Only eight grouped counts accompany this example.
@@ -51,18 +51,16 @@ function model(group; stages=50, W=rates())
     primary === nothing && throw(ArgumentError("Choose child or adult"))
     stages > 0 || throw(ArgumentError("Use at least one infectious stage"))
     phases = [Symbol("infectious",k) for k in 1:stages]
-    steps = [Symbol("leave",k) for k in 1:stages]
-    edges = [Transition(:acquire,:S,first(phases); acquisition=true)]
+    disease = DiseaseProcess(:S, phases..., :removed; infectious=phases)
+    disease[:S, first(phases)] = Acquisition(SourceRates(0.0, W))
     for k in 1:stages
-        next = k == stages ? :removed : phases[k+1]
-        push!(edges,Transition(steps[k],phases[k],next))
+        destination = k == stages ? :removed : phases[k+1]
+        disease[phases[k], destination] = Float64(stages)
     end
-    graph = DiseaseGraph([:S; phases; :removed],edges; infectious=phases)
     initial = fill(:S,4)
     initial[primary] = first(phases)
-    parameters = NamedTuple{(:acquire,steps...)}((SourceRates(0.0,W),fill(Float64(stages),stages)...))
-    pop = Population(DataFrame(person=1:4,age=age))
-    EpidemicModel(TNILM, graph, pop, initial, (0,100), parameters)
+    pop = Population(DataFrame(person=1:4, age=age))
+    return TNILM(pop, disease; initial, window=(0, 100))
 end
 
 function household(rng, m)

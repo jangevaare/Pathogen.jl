@@ -2,7 +2,6 @@ module ContactMeasures
 
 using Pathogen, CSV, StableRNGs, Statistics
 using DataFrames, Distributions
-import Pathogen: DiseaseGraph, replay
 
 # Each row is an unordered pair, observed over the same three days.
 observed() = CSV.read(joinpath(@__DIR__, "pairs.csv"), DataFrame)
@@ -25,14 +24,13 @@ end
 # The contacts are measured. The cases and their dates are invented.
 function outbreak()
     pop = Population(DataFrame(label=collect('A':'F')))
-    graph = DiseaseGraph(SIR)
     c, d = weights()
     risk = RateFormula(:x)*c + RateFormula(:y)*d
-    rates = (infection=SourceRates(0.,risk), removal=0.5)
-    model = EpidemicModel(ILM,graph,pop,[:S,:S,:S,:S,:I,:S],(0,5),rates)
-    h = History(graph,model.initial,model.window,[
-        Event(1,6,:infection,1), Event(2,1,:infection,2),
-        Event(3,5,:removal,3), Event(4,6,:removal,4), Event(5,1,:removal,5)
+    disease = SIR(SourceRates(0., risk), 0.5)
+    model = ILM(pop, disease; initial=[:S, :S, :S, :S, :I, :S], window=(0, 5))
+    h = History(model, [
+        Event(1,6,:S => :I,1), Event(2,1,:S => :I,2),
+        Event(3,5,:I => :R,3), Event(4,6,:I => :R,4), Event(5,1,:I => :R,5)
     ])
     return model,h
 end
@@ -43,7 +41,9 @@ function compare()
     for q in (0.,0.5,1.)
         p = (x=0.1*q, y=0.1*(1-q))
         sources = source_probabilities(model,h,p)[EpisodeID(1,2)]
-        push!(rows, (q,sources[EpisodeID(5,0)],replay(model,h,p).epidemic))
+        problem = InferenceProblem(model; parameters=p)
+        score = loglikelihood(problem, EpidemicState(h))
+        push!(rows, (q, sources[EpisodeID(5,0)], score))
     end
     return rows
 end

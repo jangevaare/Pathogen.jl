@@ -18,6 +18,7 @@ end
 const pages = [
     "Home" => "index.md",
     "Getting started" => [
+        "Two people, three visits" => "first-study.md",
         "Your first outbreak" => "start.md",
         "Choosing a model" => "decisions.md",
         "Running the examples" => "examples.md",
@@ -53,6 +54,7 @@ const pages = [
     "Sampling" => [
         "From question to estimate" => "estimation.md",
         "Questions about an outbreak" => "questions.md",
+        "Read a posterior distribution" => "posterior.md",
         "Choosing updates" => "choosing.md",
         "Sampler animations" => "sampling.md",
         "Checking the results" => "diagnostics.md",

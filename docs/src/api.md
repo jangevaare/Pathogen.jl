@@ -29,7 +29,7 @@ a name with `?VisitSchedule` at the prompt after `using Pathogen`.
 | Recover parents | `source_probabilities`, `sample_sources`, `EpisodeID`, `Transmission` | [Source attribution](../examples/attribution/attribution.ipynb) |
 | Use dated samples | `GeneticData`, `SequenceSample`, `genealogy` | [Ancestry and sequences](genetics.md) |
 | Summarize transmission | `episode_incidence`, `estimate_Rt`, `cohort_reproduction` | [Reproduction](reproduction.md) |
-| Adapt a one-pass fit | `EventObservations`, `EventExtents`, `RiskFunctions`, `RiskParameters`, `RiskPriors`, `SIRTimeGibbs` | [Changes in 0.6](migration.md) |
+| Adapt a one-pass fit | `CaseReports`, `DurationConstraint`, `EventOccurrence`, `SIRTimeGibbs` | [Changes in 0.6](migration.md) |
 
 Supply a random generator to `start!` or `infer` for reproducible starts.
 Each chain has its own stream. `iterate!(fit, n, plan)` continues those

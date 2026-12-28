@@ -2,7 +2,7 @@ module PanelStudy
 
 using Pathogen, StableRNGs, Statistics
 using DataFrames, Distributions
-import Pathogen: DiseaseGraph, simulate!
+import Pathogen: simulate!
 import MCMCDiagnosticTools as Diagnostics
 
 # Each source shares a fraction of its contacts among three housemates.
@@ -24,15 +24,13 @@ function panel(; seed=815301, n=24, course=:SIS, days=18, every=3,
     0 <= home <= 1 && 0 <= assumed_home <= 1 || throw(ArgumentError("Invalid contact fraction"))
     course in (:SIS,:SEIRS) || throw(ArgumentError("Use :SIS or :SEIRS for this exercise"))
     every in (3,9) && days >= every || throw(ArgumentError("Use visits every 3 or 9 days"))
-    g = DiseaseGraph(course)
     pop = Population(DataFrame(id=1:n))
     initial = fill(:S,n)
     initial[high_entry ? (2:2:n) : (1:16:n)] .= :I
     function model(home_fraction)
         risk = SourceRates(RateFormula(:outside), RateFormula(:beta)*contacts(n,home_fraction))
-        rates = course === :SIS ? (acquire=risk, recover=0.25) :
-                (acquire=risk, progress=0.5, recover=0.25, wane=1/35)
-        EpidemicModel(ILM, g, pop, initial, (0.0,Float64(days)), rates)
+        disease = course === :SIS ? SIS(risk, 0.25) : SEIRS(risk, 0.5, 0.25, 1/35)
+        return ILM(pop, disease; initial, window=(0, days))
     end
 
     # Use the same outbreak and keep the same result for each visit

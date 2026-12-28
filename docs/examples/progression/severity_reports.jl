@@ -1,29 +1,32 @@
 # julia --project=. "docs/examples/progression/severity_reports.jl"
 using Pathogen, Random
 using DataFrames, Distributions, Statistics
-import Pathogen: DiseaseGraph, Transition, simulate!
+import Pathogen: simulate!
 
 function severity_reports(rng=MersenneTwister(204);
                           ascertainment=(mild=0.25, severe=0.9, mean_delay=1.5), sweeps=500)
-    graph = DiseaseGraph([:susceptible, :mild_illness, :severe_illness, :recovered], [
-        Transition(:mild_onset, :susceptible, :mild_illness; acquisition=true),
-        Transition(:severe_onset, :susceptible, :severe_illness; acquisition=true),
-        Transition(:mild_recovery, :mild_illness, :recovered),
-        Transition(:severe_recovery, :severe_illness, :recovered),
-    ]; infectious=[:mild_illness, :severe_illness])
+    disease = DiseaseProcess(:susceptible, :mild_illness, :severe_illness, :recovered;
+                             infectious=[:mild_illness, :severe_illness])
+    disease[:susceptible, :mild_illness] = Acquisition(0.25)
+    disease[:susceptible, :severe_illness] = Acquisition(0.15)
+    disease[:mild_illness, :recovered] = 0.30
+    disease[:severe_illness, :recovered] = 0.10
     n = 20
     population = Population(DataFrame(id=1:n))
-    rates = (mild_onset=0.25, severe_onset=0.15, mild_recovery=0.30, severe_recovery=0.10)
-    model = EpidemicModel(ILM, graph, population, fill(:susceptible, n), (0, 8), rates)
+    model = ILM(population, disease; initial=fill(:susceptible, n), window=(0, 8))
     simulation = Simulation(model)
     simulate!(rng, simulation)
 
     # People 9–16 enter surveillance late and have a gap. People 17–20 have no coverage.
     coverage = Dict(i => (i <= 8 ? [(0.0, 8.0)] : [(1.0, 3.0), (5.0, 8.0)]) for i in 1:16)
-    law = DelayedReports([:mild_onset, :severe_onset], coverage;
-        delay=(history, onset, p) -> Exponential(p.mean_delay),
-        detection=(history, onset, p) -> onset.transition == :severe_onset ? p.severe : p.mild,
-        suppress_on=[:mild_recovery, :severe_recovery])
+    function detection(history, onset, parameters)
+        illness = transition(history.graph, onset.transition).to
+        return illness == :severe_illness ? parameters.severe : parameters.mild
+    end
+    onsets = [:susceptible => :mild_illness, :susceptible => :severe_illness]
+    recoveries = [:mild_illness => :recovered, :severe_illness => :recovered]
+    law = DelayedReports(onsets, coverage; detection, suppress_on=recoveries,
+                         delay=(history, onset, p) -> Exponential(p.mean_delay))
     reports = observe(rng, simulation.history, law, ascertainment)
     score = observation_loglikelihood(simulation.history, law, reports, ascertainment)
     @assert isfinite(score)

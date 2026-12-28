@@ -2,7 +2,6 @@ module DatesAndParents
 
 using Pathogen, CSV, StableRNGs, Statistics
 using DataFrames, Distributions, PhyloModels
-import Pathogen: DiseaseGraph
 
 # All columns in the simulated alignment use the same substitution law.
 # Their order has no effect on the likelihood. Repeated columns retain
@@ -25,7 +24,6 @@ function build(; seed=484, chains=4, root=-14.0, outside=0.01, clock_mean=1e-4,
   rng = StableRNG(seed)
   samples = observed()
   n = length(samples)
-  g = DiseaseGraph(SI)
   pop = Population(DataFrame(id=1:n))
   # Only the sequence evidence changes. Collection dates still constrain
   # all 30 infections, including people who may link two sequenced cases.
@@ -40,19 +38,18 @@ function build(; seed=484, chains=4, root=-14.0, outside=0.01, clock_mean=1e-4,
   # A common ancestor before follow-up allows related introductions.
   data = GeneticData(clock, retained; root)
   pressure = SourceRates(outside, fill(1/(n-1), n, n))
-  m = EpidemicModel(PhyloILM, g, pop, fill(:S,n), (-1, 14),
-                    (infection=pressure,); genetics=data)
+  m = PhyloILM(pop, SI(pressure); initial=fill(:S, n), window=(-1, 14), genetics=data)
   # Each integer delay of 1, 2 or 3 days represents a one-day interval.
-  bounds = [EventWindow(s.individual, :infection, s.time-3.5, s.time-0.5)
+  bounds = [EventWindow(s.individual, :S => :I, s.time-3.5, s.time-0.5)
             for s in samples]
   prior = Gamma(2, clock_mean/2)
   fit = MCMC(m; constraints=bounds, parameters=(clock=clock_mean,),
              priors=(clock=prior,), substitution_parameters=(:clock,))
   # Initialization uses only the three-day windows and prior.
   for chain in 1:chains
-    events = [Event(w.individual, w.individual, :infection,
+    events = [Event(w.individual, w.individual, :S => :I,
                     w.lower + rand(rng)*(w.upper-w.lower)) for w in bounds]
-    start!(rng, fit; history=History(g, m.initial, m.window, events),
+    start!(rng, fit; history=History(m, events),
            parameters=(clock=rand(rng,prior),))
   end
   return fit
@@ -87,7 +84,7 @@ function records(fit)
       event = only(acquisitions(d.history, i))
       parent = edge.source === nothing ? 0 : edge.source.individual
       push!(rows, (c, mc.saved_sweeps[k], i, event.time, parent,
-                   d.parameters.clock, d.score.genetic))
+                   d.parameters.clock, d.components.genetic))
     end
   end
   return rows

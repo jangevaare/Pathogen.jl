@@ -2,7 +2,6 @@ module ContactSequences
 
 using Pathogen, StableRNGs, LinearAlgebra
 using DataFrames, PhyloModels
-import Pathogen: DiseaseGraph
 
 # A has two negative tests and missed a visit. B acquired at u.
 # C was infectious at entry and remains so. C can infect A directly
@@ -17,17 +16,17 @@ function example(evidence=:match; sensitivity=0.8)
     people = Population(DataFrame(name=["A","B","C"]))
     initial = [:S,:S,:I]
     pair = [0. 1. 0.; 1. 0. 0.; ca 0.25 0.]
-    rates = (acquire=SourceRates([0.5-ca,0.25,0.],pair), recover=[0.5,0.5,0.])
+    disease = SIS(SourceRates([0.5-ca, 0.25, 0.], pair), [0.5, 0.5, 0.])
     samples = [SequenceSample(2,2,stop,DNASeq("A"))]
     if evidence !== :one
         push!(samples,SequenceSample(3,3,stop,DNASeq(evidence === :match ? "A" : "G")))
     end
-    model = EpidemicModel(PhyloILM,DiseaseGraph(:SIS),people,initial,(0.,stop),rates;
+    model = PhyloILM(people, disease; initial, window=(0., stop),
                           genetics=GeneticData(JC69(clock),samples))
     visits = VisitSchedule([(1,stop/3),(1,2stop/3),(1,stop)];
                            missed=[false,true,false],sensitivity,specificity=0.9)
     fit = MCMC(model,visits,[false,missing,false];hidden=[1])
-    observed = History(model.graph,initial,model.window,[Event(20,2,:acquire,u)])
+    observed = History(model, [Event(20, 2, :S => :I, u)])
     questions = (EverInfected(1),InfectiousAt(1),
                  InfectedBy(2,1),InfectedBy(2,3))
     plan = sampling_plan(fit,(ConditionalPath(1),ResampleSources()),questions...)

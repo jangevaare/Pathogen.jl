@@ -61,18 +61,15 @@ The records are available as `fit.evidence.samples` and
 Pathogen.SequenceSample
 Pathogen.GeneticData
 Pathogen.genealogy
-Pathogen.generate
 ```
 
 ## One-pass courses and bounds
 
 ```@docs
-Pathogen.Events
-Pathogen.EventObservations
-Pathogen.EventExtents
-Pathogen.RiskFunctions
-Pathogen.RiskParameters
-Pathogen.RiskPriors
+Pathogen.CaseReports
+Pathogen.DurationConstraint
+Pathogen.EventOccurrence
+Pathogen.AllCauses
 ```
 
 ## Network views and prior weights

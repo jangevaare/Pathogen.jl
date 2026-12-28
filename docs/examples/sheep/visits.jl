@@ -2,24 +2,20 @@ module SheepVisits
 
 using Pathogen, CSV, StableRNGs, Statistics
 using DataFrames
-import Pathogen: DiseaseGraph, Transition
 
 intervals() = CSV.read(joinpath(@__DIR__, "intervals.csv"), DataFrame)
 
 # These states describe a detectable marker. There is no pair transmission term.
-const marker = DiseaseGraph([:negative, :positive], [
-  Transition(:appear, :negative, :positive; acquisition=true),
-  Transition(:clear, :positive, :negative)
-])
-
 function follow(initial, years, rates; negatives=Float64[])
-  m = EpidemicModel(ILM, marker, Population(DataFrame(id=[1])),
-                    [initial], (0, years), rates)
+  marker = DiseaseProcess(:negative, :positive)
+  marker[:negative, :positive] = Acquisition(rates.appear)
+  marker[:positive, :negative] = rates.clear
+  m = ILM(Population(DataFrame(id=[1])), marker; initial=[initial], window=(0, years))
   tests = VisitSchedule([(1, t) for t in negatives]; positive_states=[:positive])
   fit = MCMC(m, tests, falses(length(negatives)))
   # A single supported starting record supplies the fixed rates. The filter
   # integrates over the animal's entire path, including its number of episodes.
-  start!(StableRNG(8), fit; history=History(marker, m.initial, m.window))
+  start!(StableRNG(8), fit; history=History(m))
   return conditional_status(fit, 1; burnin=0)
 end
 

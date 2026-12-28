@@ -271,7 +271,8 @@ equally. Change the number infectious outside the household and see how
 a group can have high support while each individual source has little.
 
 ```@example contacts
-using Pathogen
+using Pathogen, DataFrames
+import Pathogen: DiseaseGraph
 states = fill(:S,24)
 states[[2,5,6]] .= :I
 g = DiseaseGraph(:SIS)

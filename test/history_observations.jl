@@ -279,3 +279,28 @@ end
   law = DelayedReports([:infection], Dict(1=>[(t,t+8)]); delay=Uniform(1.0,1.5), detection=1.0)
   @test_throws ArgumentError observe(StableRNG(72), h, law)
 end
+
+@testset "A report on the last day of surveillance counts, one at suppression does not" begin
+  people = Population(DataFrame(id=[1]))
+  model = ILM(people, SIR(1., 0.4); initial=[:S], window=(0.,6.))
+  history = History(model, [Event(1, :S => :I, 1.), Event(1, :I => :R, 4.)])
+  report_law(force) = DelayedReports(:S => :I, Dict(1 => [(2.,3.)]); delay=DiscreteUniform(0,4),
+                                    suppress_on=:I => :R, force)
+  for (force, denominator) in ((false, 5.), (true, 3.))
+    law = report_law(force)
+    silence = exp(observation_loglikelihood(history, law, Report[]))
+    @test silence ≈ 1 - 2/denominator
+    for date in 2:3
+      @test exp(observation_loglikelihood(history, law, [Report(1, date)])) ≈ 1/denominator
+    end
+    @test observation_loglikelihood(history, law, [Report(1, 4.)]) == -Inf
+  end
+  fractional = History(model, [Event(1, :S => :I, 0.1)])
+  exact = DelayedReports(:S => :I, Dict(1 => [(0.,4.1)]); delay=DiscreteUniform(4,4))
+  @test only(observe(MersenneTwister(2), fractional, exact)).time == 4.1
+  @test observation_loglikelihood(fractional, exact, [Report(1,4.1)]) == 0.
+  @test observation_loglikelihood(fractional, exact, [Report(1,prevfloat(4.1))]) == -Inf
+  @test observation_loglikelihood(fractional, exact, Report[]) == -Inf
+  @test Pathogen._report_interval_logmass(Poisson(0.5), 100., 180.) ≈
+    log(sum(pdf(Poisson(0.5), k) for k in 100:179))
+end

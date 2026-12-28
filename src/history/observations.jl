@@ -273,10 +273,19 @@ function _report_interval_logmass(delay::DiscreteUnivariateDistribution, lo, hi)
   hi == Inf && return first_day == 0 ? 0.0 : logccdf(delay, first_day - 1)
   last_day = ceil(Int, hi) - 1
   last_day < first_day && return -Inf
-  upper = logcdf(delay, last_day)
-  lower = first_day == 0 ? -Inf : logcdf(delay, first_day - 1)
-  if upper > lower
-    return _report_logdifference(upper, lower)
+  # For short windows it is cheaper and more accurate to add masses
+  # directly. Some distributions also fail to evaluate the log CDF
+  # deep in the left tail even when every log mass is representable.
+  if last_day - first_day > 32
+    upper = cdf(delay, last_day)
+    if upper > 0.5
+      left_tail = first_day == 0 ? 0.0 : logccdf(delay, first_day - 1)
+      right_tail = logccdf(delay, last_day)
+      left_tail > right_tail && return _report_logdifference(left_tail, right_tail)
+    elseif upper >= floatmin(Float64)
+      lower = first_day == 0 ? 0.0 : cdf(delay, first_day - 1)
+      upper > lower && return log(upper - lower)
+    end
   end
   total = -Inf
   for day in first_day:last_day
@@ -311,14 +320,24 @@ function _report_time_supported(time, onset, stop, windows)
   return onset <= time < stop && any(a <= time <= b for (a, b) in windows)
 end
 
+# A delay of four days from 0.1 is recorded as 4.1, although subtracting
+# those two dates in floating point can yield 3.9999999999999996. Recover
+# an integer only if adding it to the onset gives the exact recorded date.
+_delay_coordinate(delay, onset, date) = date - onset
+function _delay_coordinate(delay::DiscreteUnivariateDistribution, onset, date)
+  difference = date - onset
+  days = round(difference)
+  return onset + days == date ? days : difference
+end
+
 function _unobserved_delay_logmass(delay, windows, onset, stop, domain_end)
   logmass = -Inf
   cursor = 0.0
   for (a, b) in windows
-    lower = max(0.0, a - onset)
+    lower = max(0.0, _delay_coordinate(delay, onset, a))
     # Surveillance includes its last day, but suppression excludes its own.
-    right = delay isa DiscreteUnivariateDistribution ? floor(b - onset) + 1 : b - onset
-    upper = min(stop - onset, right)
+    right = delay isa DiscreteUnivariateDistribution ? floor(_delay_coordinate(delay, onset, b)) + 1 : b - onset
+    upper = min(_delay_coordinate(delay, onset, stop), right)
     lower < upper || continue
     logmass = _report_logadd(logmass, _report_interval_logmass(delay, cursor, lower))
     cursor = max(cursor, upper)
@@ -349,7 +368,7 @@ end
 function _forced_report_time(rng, delay::DiscreteUnivariateDistribution, onset, stop, logmass)
   target = logmass - randexp(rng)
   cumulative = -Inf
-  for day in 0:(ceil(Int, stop - onset) - 1)
+  for day in 0:(ceil(Int, _delay_coordinate(delay, onset, stop)) - 1)
     cumulative = _report_logadd(cumulative, logpdf(delay, day))
     cumulative >= target && return onset + day
   end
@@ -384,13 +403,13 @@ function observe(rng::AbstractRNG, h::History, law::DelayedReports, parameters=N
     detection == 0 && continue
     delay = _report_distribution(h, law, onset, parameters)
     forced = law.force && isfinite(stop)
-    logmass = forced ? _report_interval_logmass(delay, 0.0, stop - onset.time) : 0.0
+    logmass = forced ? _report_interval_logmass(delay, 0.0, _delay_coordinate(delay, onset.time, stop)) : 0.0
     isfinite(logmass) || throw(ArgumentError("forced report has no delay mass before suppression"))
     _observation_draw(rng, detection) || continue
     time = forced ? _forced_report_time(rng, delay, onset.time, stop, logmass) :
                     onset.time + rand(rng, delay)
     if _report_time_supported(time, onset.time, stop, law.coverage[onset.individual])
-      isfinite(logpdf(delay, time - onset.time)) ||
+      isfinite(logpdf(delay, _delay_coordinate(delay, onset.time, time))) ||
         throw(ArgumentError("The delay cannot be represented at this time scale. Recenter the dates."))
       push!(reports, Report(onset.individual, time, law.recurrent ? order : 0))
     end
@@ -407,7 +426,7 @@ function _report_term(h, law, onset, stop, time, p)
   detection = _observation_probability(_observation_value(law.detection, h, onset, p))
   iszero(detection) && return time === nothing ? 0.0 : -Inf
   delay = _report_distribution(h, law, onset, p)
-  domain_end = law.force ? stop - u : Inf
+  domain_end = law.force ? _delay_coordinate(delay, u, stop) : Inf
   normalizer = _report_interval_logmass(delay, 0.0, domain_end)
   normalizer == -Inf && return -Inf
   if time === nothing
@@ -415,7 +434,7 @@ function _report_term(h, law, onset, stop, time, p)
     return min(0.0, _report_logadd(log1p(-detection), log(detection) + mass - normalizer))
   end
   _report_time_supported(time, u, stop, windows) || return -Inf
-  return log(detection) + logpdf(delay, time - u) - normalizer
+  return log(detection) + logpdf(delay, _delay_coordinate(delay, u, time)) - normalizer
 end
 
 function _report_score(h, law, onsets, reports, p, score)

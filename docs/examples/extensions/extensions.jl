@@ -2,7 +2,7 @@ module ExtensionLesson
 
 using Pathogen, Random, StableRNGs
 using DataFrames
-import Pathogen: replay, simulate!
+import Pathogen: simulate!
 
 function pooled_screen(days)
     # A false signal can occur with no infection. Each infectious resident
@@ -41,8 +41,8 @@ function cedar_court()
     days = (2.0, 4.0, 6.0)
     law = pooled_screen(days)
     residents = Population(DataFrame(id=1:4))
-    rates = (infection=SourceRates(0.06, fill(0.24, 4, 4)), removal=0.35)
-    model = ILM(residents, SIR, rates;
+    disease = SIR(SourceRates(0.06, fill(0.24, 4, 4)), 0.35)
+    model = ILM(residents, disease;
         initial=[:I, :S, :S, :S], window=(0.0, 6.0), observations=law)
 
     data_rng = StableRNG(416)
@@ -51,7 +51,7 @@ function cedar_court()
     @assert isfinite(observation_loglikelihood(simulation.history, law, records.data))
 
     # Check the law on a history with one infectious resident throughout.
-    empty = History(model.graph, model.initial, model.window)
+    empty = History(model)
     outcomes = Iterators.product(((false, true) for _ in days)...)
     @assert sum(data -> exp(observation_loglikelihood(empty, law, data)), outcomes) ≈ 1
     @assert observation_loglikelihood(empty, law, (false, false, false)) ≈ 3 * log(0.97 * 0.30)
@@ -59,8 +59,8 @@ function cedar_court()
 
     # The question includes day 2 and excludes day 4.
     for (day, expected) in ((2.0, true), (3.0, true), (4.0, false))
-        one_acquisition = History(model.graph, model.initial, model.window,
-            [Event(1, 2, :infection, day)])
+        one_acquisition = History(model,
+            [Event(1, 2, :S => :I, day)])
         @assert infectious_overlap(one_acquisition, 2.0, 4.0) == expected
     end
     question = CustomQuestion("At least two infectious residents between checks",
@@ -76,7 +76,7 @@ function cedar_court()
     @assert length(draws) == 48
     moves = move_diagnostics(fit)
     @assert only(moves.attempts[moves.kind .== :callback]) == 56
-    @assert all(draw -> draw.score ≈ replay(fit, draw), draws)
+    @assert all(draw -> sum(draw.components) ≈ logtarget(fit, draw.state), draws)
 
     estimate = posterior_estimates(fit)
     @assert only(estimate.occurrence) == 1.0

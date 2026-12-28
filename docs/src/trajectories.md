@@ -12,7 +12,8 @@ matching this specific pattern is ``(3/8)^8 (5/8)^{12}``. Even 1,000 attempts
 have only about a 0.14% chance of success.
 
 ```@example guided
-using Pathogen, StableRNGs
+using Pathogen, StableRNGs, DataFrames
+import Pathogen: DiseaseGraph
 
 rng = StableRNG(52)
 graph = DiseaseGraph(:SIS)

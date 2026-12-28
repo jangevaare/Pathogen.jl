@@ -1,33 +1,37 @@
 # julia --project=. "docs/examples/attribution/attribution.jl"
 using Pathogen, Random
 using DataFrames, Statistics
-import Pathogen: DiseaseGraph, replay
 
 function attribution(rng=MersenneTwister(671); sweeps=5000)
     # C starts infectious. The two subsequent cases are exchangeable.
-    graph = DiseaseGraph(SI)
     pop = Population(DataFrame(name=["A", "B", "C"]))
     initial = [:S, :S, :I]
     window = (0.0, 3.0)
     weights = [0.0 99.0 0.0; 99.0 0.0 0.0; 1.0 1.0 0.0] # source rows
-    rates = (infection=SourceRates(0.0, weights),)
-    marginal = EpidemicModel(ILM, graph, pop, initial, window, rates)
-    joint = EpidemicModel(TNILM, graph, pop, initial, window, rates)
+    disease = SI(SourceRates(0.0, weights))
+    marginal = ILM(pop, disease; initial, window)
+    joint = TNILM(pop, disease; initial, window)
+    without_links = InferenceProblem(marginal)
+    with_links = InferenceProblem(joint)
 
     # Condition on the two dates without specifying their order. An edge
     # from an initial episode uses ID zero. Keep order and source separate.
+    function dated_history(model, earlier, later)
+        events = [Event(1, earlier, :S => :I, 1.0), Event(2, later, :S => :I, 2.0)]
+        return History(model, events)
+    end
     c = EpisodeID(3, 0)
     scores = Float64[]
     for (earlier, later) in ((1, 2), (2, 1))
-        h = History(graph, initial, window, [Event(1, earlier, :infection, 1.0),
-                                             Event(2, later, :infection, 2.0)])
+        h = dated_history(marginal, earlier, later)
         first_case, second_case = EpisodeID(earlier, 1), EpisodeID(later, 2)
-        ll = sum(replay(marginal, h))
+        ll = logtarget(without_links, EpidemicState(h))
         conditional = source_probabilities(marginal, h)
         @assert conditional[second_case][first_case] ≈ 0.99
         for parent in (first_case, c)
             links = [Transmission(first_case, c), Transmission(second_case, parent)]
-            push!(scores, sum(replay(joint, h; sources=links)))
+            state = EpidemicState(h; transmissions=links)
+            push!(scores, logtarget(with_links, state))
         end
         @assert sum(exp.(scores[end-1:end] .- ll)) ≈ 1
     end
@@ -42,8 +46,7 @@ function attribution(rng=MersenneTwister(671); sweeps=5000)
     function fit_orders(model)
         fit = MCMC(model; hidden=[1, 2])
         for (earlier, later) in ((1, 2), (2, 1), (1, 2), (2, 1))
-            h = History(graph, initial, window, [Event(1, earlier, :infection, 1.0),
-                                                Event(2, later, :infection, 2.0)])
+            h = dated_history(model, earlier, later)
             start!(rng, fit; history=h)
         end
         iterate!(fit, sweeps; moves=(SwapPaths(),))

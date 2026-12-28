@@ -18,6 +18,9 @@ precision of the questions you intend to report. A result from
 `infer` keeps the plan so `posterior_estimates(fit)` uses its questions.
 
 ```@docs
+Pathogen.StartExhausted
+Pathogen.SamplingPlan
+Pathogen.InferenceProblem
 Pathogen.recommend
 Pathogen.infer
 Pathogen.model_capabilities

@@ -20,7 +20,7 @@ include("../docs/examples/sis/first_study.jl")
   draw = first(fit.markov_chains).current
   audit = logtarget(study.problem, draw.state; components=true)
   @test audit.value ≈ logtarget(GeneticTarget(), draw.components)
-  @test audit.value ≈ loglikelihood(study.problem, draw.state) + logprior(study.problem, draw.parameters)
+  @test audit.value ≈ Pathogen.loglikelihood(study.problem, draw.state) + logprior(study.problem, draw.parameters)
   failed = logtarget(study.problem, EpidemicState(History(study.model)); components=true)
   @test failed.value == -Inf
   @test failed.components.failed_check === :path_constraints

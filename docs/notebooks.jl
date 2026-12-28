@@ -15,7 +15,8 @@ function notebook_text(text, slug)
     text = replace(text, "](../../src/" => "](",
                     "](../../../test/interaction_oracle.jl)" => "](download/interaction_oracle.jl)")
     for other in slugs
-        text = replace(text, "](../$other/$other.ipynb)" => "]($other.md)")
+        text = replace(text, "](../$other/$other.ipynb)" => "]($other.md)",
+                       "](../$other/" => "](download/$other/")
     end
     text = replace(text, r"\]\([A-Za-z_]+\.jl\)" => m -> "](download/$slug/" * m[3:end])
     replace(text, r"\$[^\$\n]+\$" => m -> "``" * chop(m; head=1, tail=1) * "``")
@@ -116,7 +117,6 @@ function manual_links(text)
     end
     replace(text,
         "](../examples/" => "](download/",
-        "](../figures.jl)" => "](download/figures.jl)",
         "](../../test/interaction_oracle.jl)" => "](download/interaction_oracle.jl)",
         "](../presentation.html)" => "](atlas.html)")
 end
@@ -135,7 +135,6 @@ function build(directory)
             cp(joinpath(root,file), joinpath(dir,file))
         end
     end
-    cp(joinpath(@__DIR__,"figures.jl"), joinpath(dest,"figures.jl"))
     cp(joinpath(@__DIR__,"..","test","interaction_oracle.jl"),joinpath(dest,"interaction_oracle.jl"))
     mkpath(joinpath(directory,"figures"))
     for slug in slugs

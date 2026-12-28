@@ -21,7 +21,8 @@ corresponding position across all samples. Collection and report dates can diffe
 episodes from the table, even when their onsets were reported.
 
 ```@example sequences
-using Pathogen, StableRNGs
+using Pathogen, StableRNGs, DataFrames, PhyloModels
+import Pathogen: DiseaseGraph, Transition
 
 graph = DiseaseGraph([:clear, :latent, :infectious], [
     Transition(:acquire, :clear, :latent; acquisition=true),
@@ -89,8 +90,7 @@ B has no sample but connects both episodes of A. The tree keeps this
 ancestry and prunes branches with no sampled descendants. In each
 component `part.leaves` maps sample IDs to nodes. Sampling and transmission
 may share a date. A zero-length branch has the identity substitution
-matrix, so contradictory bases there have zero support. With Plots installed,
-`plot(part.tree)` shows branch lengths on the collection time scale.
+matrix, so contradictory bases there have zero support.
 
 ### Check the same tree in R
 
@@ -184,7 +184,7 @@ falling back to the earliest finite sample and then zero. An entry
 sample marked `-Inf` is placed at that origin. A report without a sequence
 adds no leaf. This convention permits a dated report after removal for
 the same one-pass episode. A finite sample before the origin is invalid.
-Selecting `root=:legacy` opts into both the report-date and clock
+Selecting `root=:first_jump_reports` opts into both the report-date and clock
 conventions. It is available only for SI, SIR, SEI and SEIR. On a
 recurrent course a sample in a gap between episodes has zero support.
 Use an independent or explicitly dated shared root.
@@ -306,7 +306,7 @@ trees help test the calculations. We exclude them when summarizing a
 posterior.
 
 ```julia
-using Pathogen, CSV
+using Pathogen, CSV, DataFrames
 include("docs/examples/dates-and-parents/reconstruct.jl")
 fit = DatesAndParents.run_fit(; warmup=2, sweeps=4, every=2)
 include("docs/examples/dates-and-parents/trees.jl")

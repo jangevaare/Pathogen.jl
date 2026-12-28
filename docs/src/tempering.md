@@ -43,7 +43,7 @@ starts four chains, two at each shared source. Infection dates are known.
 We can compute the answer independently for all four networks.
 
 ```@example hot
-using Pathogen, StableRNGs, Statistics
+using Pathogen, StableRNGs, Statistics, DataFrames
 include("docs/examples/dates-and-parents/competing_sources.jl")
 ex = CompetingSources.example(:local)
 probabilities = CompetingSources.check(ex)

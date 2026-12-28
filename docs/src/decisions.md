@@ -15,8 +15,8 @@ and history.
 | Symptom reports or admission dates | `DelayedReports` names the transition that starts the delay, such as symptom onset. Specify detection, delay and coverage. | The transition date can differ from the report date. Use `recurrent=true` if each eligible onset can generate a report. |
 | Both visits and reports | `IndependentObservations` if they are conditionally independent, or `CallbackObservation` | Paths given the combined evidence |
 | Reliable event times or intervals | `EventWindow` for the corresponding transition and occurrence | A window requires that event to occur inside it. Exact times stay fixed. Other events can change. |
-| A complete history for one person | Supply it in the starting history and omit this person from `hidden` | Everyone else's unknown paths can change |
-| A fixed set of cases, with bounds on delays | The one-pass `EventObservations` and `EventExtents` interface | The recorded case set stays fixed. Dates and sources can change. |
+| A complete history for one person | Supply the complete event list in `fixed_paths` | Everyone else's unknown paths can change |
+| A fixed set of cases, with bounds on delays | `CaseReports` with dates and delay bounds | The recorded case set stays fixed. Dates and sources can change. |
 | Counts of new cases by day | [`estimate_Rt`](reproduction.md) with separate local and imported counts, or explicit assumptions about introductions | A reproduction number for each window, given a distribution for the time from one infection to the next |
 
 A **calendar date** rarely gives an exact time. If Tuesday runs from

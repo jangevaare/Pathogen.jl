@@ -166,17 +166,8 @@ for the distinction. The **basic reproduction number** ``R_0`` asks about
 introduction into a fully susceptible population under specified baseline
 conditions. Neither chart directly estimates that quantity.
 
-To draw both series in Julia, use the [example plotting functions](../examples/reproduction/curves.jl).
-They leave a gap when a window has no estimate. The [worked figure](plotting.md)
-shows how to interpret the markers.
-
-```julia
-using Plots
-include("docs/examples/reproduction/curves.jl")
-a = ReproductionFigures.instantaneous(instant; xlabel="Window end (day)")
-b = ReproductionFigures.cohorts(cohorts; xlabel="Cohort end (day)")
-plot(a, b; layout=(2,1), size=(740,540))
-```
+Leave a gap where the estimate is undefined. A cohort without any
+infections cannot tell you whether transmission has fallen to zero.
 
 [Download the Julia example](../examples/reproduction/change.jl)
 
@@ -187,7 +178,7 @@ this example, 60%, 30% and 10% of transmission pressure fall one, two and
 three days after acquisition. No earlier days were recorded.
 
 ```@example counts
-using Pathogen
+using Pathogen, Distributions
 cases = [0,18,25,22,21,15,12,9,7,5]
 imports = [10,1,2,0,1,0,0,0,0,0]
 rt = estimate_Rt(cases, [0.6,0.3,0.1]; imported=imports,
@@ -417,7 +408,7 @@ distribution. It excludes many of the possibilities supported by each
 history.
 
 ```@example mixture
-using Pathogen
+using Pathogen, Distributions
 a, b = Gamma(1.0,1.0), Gamma(10.0,1.0)
 average_limit(p) = (quantile(a,p) + quantile(b,p))/2
 probability_below(x) = (cdf(a,x) + cdf(b,x))/2

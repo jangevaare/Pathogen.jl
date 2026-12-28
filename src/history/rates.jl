@@ -29,6 +29,19 @@ struct SourceRates{E,P,C}
 end
 SourceRates(external, pair; candidates=nothing) = SourceRates(external, pair, candidates)
 
+# A source-aware acquisition can contain several nested rate arrays.
+# Validate supplied numbers once when compiling the process. A callback
+# can only be checked later, when its inputs are available.
+function _check_inputs(rates::SourceRates)
+  _check_inputs(rates.external)
+  _check_inputs(rates.pair)
+end
+
+function _check_inputs(rates::FactorizedRates)
+  _check_inputs(rates.recipient)
+  _check_inputs(rates.source)
+end
+
 _sparse_pairs(x) = nothing
 _sparse_pairs(x::SparseMatrixCSC) = x
 

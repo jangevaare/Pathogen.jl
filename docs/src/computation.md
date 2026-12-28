@@ -47,7 +47,8 @@ person-time and pair-time from a single history. If the dates stay
 fixed, we can use them for many choices of the parameters.
 
 ```@example speed
-using Pathogen, LinearAlgebra
+using Pathogen, LinearAlgebra, DataFrames
+import Pathogen: DiseaseGraph, replay
 people = Population(DataFrame(id=1:4))
 g = DiseaseGraph(SIR)
 W = ones(4, 4) - I
@@ -168,7 +169,7 @@ the union of their event times. A change in one person's infectious period
 affects everyone exposed to them, even if that person caused no recorded
 infection. Between edits, a jump shared by both paths updates the difference
 in pair contributions. Changes of rate period refresh the affected hazards.
-For legacy conditioning, interior edits can reuse the initial total rate
+For first-event conditioning, interior edits can reuse the initial total rate
 when the first and last times stay fixed. Changing either endpoint or
 editing a history with column-ordered ties triggers a fresh calculation.
 Source probabilities and genealogies are checked separately. A long edit

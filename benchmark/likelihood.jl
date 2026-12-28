@@ -1,36 +1,47 @@
-# Run with a Julia environment containing this checkout of Pathogen.
-# Measurements exclude compilation and population/cache/workspace construction.
-using Pathogen, Printf
+# Run from the package directory with
+# julia --project=. benchmark/likelihood.jl 40 80 160
+#
+# Both calculations condition on the same fixed follow-up and use the
+# same recorded events. The full calculation is the independent check.
+using Pathogen, DataFrames, Printf, Statistics
 
-constant_risk(p, pop, i) = p[1]
-pair_risk(p, pop, i, j) = p[1]
-
-function likelihood_fixture(n)
-  pop = Population(DataFrame(x=zeros(n)))
-  rf = RiskFunctions{SIR}(constant_risk, constant_risk, pair_risk, constant_risk, constant_risk)
-  rp = RiskParameters{SIR}([0.01], [1.0], [1.0/n], [1.0], [0.5])
-  k = n ÷ 2
-  infection = [collect(0:k-1) .* 0.01; fill(NaN, n-k)]
-  events = Events{SIR}(infection, infection .+ 0.05)
-  return (rp, rf, events, pop, fill(State_S, n))
-end
-
-function measure_likelihood(n; reuse=true, cached=true)
-  args = likelihood_fixture(n)
-  cache = cached ? Pathogen.TransmissionRateCache(n) : nothing
-  workspace = reuse ? Pathogen.LikelihoodWorkspace(SIR, n) : nothing
-  evaluate() = Pathogen.loglikelihood(args...; transmission_rates_output=false,
-    transmissions_output=false, transmission_rate_cache=cache, workspace=workspace)[1]
-  evaluate()
-  samples = [@timed evaluate() for _ in 1:5]
-  @assert all(x -> isfinite(x[1]), samples)
-  @printf("n=%d reuse=%s cached=%s ms=%.3f MiB=%.3f ll=%.12f\n", n, reuse, cached,
-    1000minimum(x[2] for x in samples), minimum(x[3] for x in samples)/2.0^20, samples[1][1])
-end
-
-for n in (isempty(ARGS) ? [200, 400, 800, 1600] : parse.(Int, ARGS))
-  for cached in (false, true)
-    measure_likelihood(n; reuse=false, cached=cached)
-    measure_likelihood(n; cached=cached)
+function likelihood_fixture(population_size)
+  population_size >= 2 || throw(ArgumentError("Use at least two people"))
+  people = Population(DataFrame(id=1:population_size))
+  disease = SIR(SourceRates(0.01, fill(1/population_size,population_size,population_size)),0.5)
+  cases = div(population_size,2)
+  model = ILM(people, disease; initial=fill(:S,population_size), window=(0.,0.01 * cases+0.10))
+  events = Event[]
+  for person in 1:cases
+    date = 0.01 * person
+    push!(events,Event(person,:S => :I,date))
+    # Separate removals from acquisitions so no event ordering is assumed.
+    push!(events,Event(person,:I => :R,date + 0.055))
   end
+  return model, EpidemicState(History(model,events))
+end
+
+function measure_likelihood(population_size)
+  model, state = likelihood_fixture(population_size)
+  problem = InferenceProblem(model)
+  expected = loglikelihood(problem,state)
+  @assert isfinite(expected)
+  for incremental in (false,true), reuse in (false,true)
+    workspace = reuse ? Pathogen.LikelihoodWorkspace(model) : nothing
+    evaluate() = sum(Pathogen.replay(model,state; workspace,incremental))
+    @assert evaluate() ≈ expected
+    samples = [@timed evaluate() for _ in 1:5]
+    @assert all(sample -> sample.value ≈ expected,samples)
+    milliseconds = 1000 * median(sample.time for sample in samples)
+    bytes = median(sample.bytes for sample in samples)
+    @printf("| %d | %s | %s | %.4f | %.0f | %.9f |\n",population_size,
+            incremental ? "incremental" : "full",reuse ? "reused" : "fresh",
+            milliseconds,bytes,expected)
+  end
+end
+
+println("| People | Hazard calculation | Workspace | Milliseconds | Allocated bytes | Log likelihood |")
+println("|---:|---|---|---:|---:|---:|")
+for population_size in (isempty(ARGS) ? [40,80,160] : parse.(Int,ARGS))
+  measure_likelihood(population_size)
 end

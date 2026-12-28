@@ -2,28 +2,32 @@ module HouseholdPCR
 
 using Pathogen, CSV, LinearAlgebra, SparseArrays, StableRNGs, Statistics
 using DataFrames, Distributions
-import Pathogen: DiseaseGraph, Transition
 
 pairs_table() = CSV.read(joinpath(@__DIR__, "uk_pcr_pairs.csv"), DataFrame)
 
 # For two people we can integrate over both paths in four states.
 # Bits in this label denote a positive PCR result, index case first.
-const joint = DiseaseGraph([:NN, :PN, :NP, :PP], [
-  Transition(:index_alone, :NN, :PN), Transition(:contact_alone, :NN, :NP),
-  Transition(:index_second, :NP, :PP), Transition(:contact_second, :PN, :PP),
-  Transition(:index_clears, :PN, :NN), Transition(:contact_clears, :NP, :NN),
-  Transition(:index_first, :PP, :NP), Transition(:contact_first, :PP, :PN)
-])
+function joint(beta)
+  disease = DiseaseProcess(:NN, :PN, :NP, :PP)
+  # With neither person positive, either can acquire the marker.
+  disease[:NN, :PN] = 0.005
+  disease[:NN, :NP] = 0.005
+  # A positive partner adds beta to the other person's rate.
+  disease[:NP, :PP] = 0.005 + beta
+  disease[:PN, :PP] = 0.005 + beta
+  # Each person clears the marker at the same rate.
+  disease[:PN, :NN] = 0.20
+  disease[:NP, :NN] = 0.20
+  disease[:PP, :NP] = 0.20
+  disease[:PP, :PN] = 0.20
+  return disease
+end
 
 function probabilities(initial, days, beta)
-  rates = (index_alone=0.005, contact_alone=0.005,
-           index_second=0.005+beta, contact_second=0.005+beta,
-           index_clears=0.20, contact_clears=0.20,
-           index_first=0.20, contact_first=0.20)
   pop = Population(DataFrame(household=[1]))
-  m = EpidemicModel(ILM, joint, pop, [initial], (0, days), rates)
+  m = ILM(pop, joint(beta); initial=[initial], window=(0, days))
   fit = MCMC(m)
-  start!(StableRNG(8), fit; history=History(joint, m.initial, m.window))
+  start!(StableRNG(8), fit; history=History(m))
   return conditional_status(fit, 1; burnin=0).states
 end
 
@@ -79,13 +83,11 @@ function individual_fit(results=swabs(); scale=0.02, seed=8, chains=4)
   pop = Population(DataFrame(household=repeat(1:(n÷2), inner=2)))
   partner = [isodd(i) ? i+1 : i-1 for i in 1:n]
   weights = sparse(partner, 1:n, ones(n))
-  g = DiseaseGraph([:negative, :positive], [
-    Transition(:appear, :negative, :positive; acquisition=true),
-    Transition(:clear, :positive, :negative)
-  ]; infectious=[:positive])
-  rates = (appear=SourceRates(0.005, RateFormula(:beta) * weights), clear=0.20)
+  disease = DiseaseProcess(:negative, :positive; infectious=[:positive])
+  disease[:negative, :positive] = Acquisition(SourceRates(0.005, RateFormula(:beta) * weights))
+  disease[:positive, :negative] = 0.20
   initial = ifelse.(first_swab, :positive, :negative)
-  m = EpidemicModel(TNILM, g, pop, initial, (0, maximum(days)), rates)
+  m = TNILM(pop, disease; initial, window=(0, maximum(days)))
   tests = VisitSchedule(collect(enumerate(days)); positive_states=[:positive])
   fit = MCMC(m, tests, second_swab; parameters=(beta=scale,),
              priors=(beta=Gamma(1, scale),))
@@ -94,9 +96,10 @@ function individual_fit(results=swabs(); scale=0.02, seed=8, chains=4)
   # chains. The start uses only the paired observations.
   rng = StableRNG(seed)
   for chain in 1:chains
-    events = [Event(i, i, first_swab[i] ? :clear : :appear, days[i]*rand(rng))
-              for i in 1:n if first_swab[i] != second_swab[i]]
-    history = History(g, initial, m.window, events)
+    final = ifelse.(second_swab, :positive, :negative)
+    events = [Event(i, i, initial[i] => final[i], days[i]*rand(rng))
+              for i in 1:n if initial[i] != final[i]]
+    history = History(m, events)
     start!(rng, fit; history, parameters=(beta=rand(rng, Exponential(scale)),))
   end
   return fit

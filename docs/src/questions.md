@@ -150,105 +150,11 @@ Use independent runs to assess Monte Carlo error.
 
 ### Diagnose the questions you plan to report
 
-The [example helper](../examples/plans/question_diagnostics.jl) uses the
-[documentation environment](examples.md). In this small example person 1
-tested negative at the end of follow-up, and person 2 was infectious at
-entry. Person 1's acquisition date has a defined answer only in histories
-with an acquisition. These short runs illustrate the plots.
-
-```@example questionplots
-using Pathogen, StableRNGs
-include("docs/examples/plans/question_diagnostics.jl")
-import .QuestionDiagnostics as QD
-
-t = log(4.0)
-model = EpidemicModel(PhyloILM, DiseaseGraph(:SIS), Population(DataFrame(id=1:2)),
-    [:S, :I], (0.0, t), (acquire=SourceRates(0.5, zeros(2, 2)), recover=[0.5, 0.0]);
-    genetics=GeneticData(JC69(0.1)))
-visits = VisitSchedule([(1, t)]; sensitivity=0.8, specificity=0.9)
-samples = [SequenceSample(1, 2, t, DNASeq("A"))]
-demo = MCMC(model, visits, [false]; samples)
-demo_questions = (EverInfected(1; estimator=:draw), InfectionDate(1))
-demo_plan = sampling_plan(demo, demo_questions...)
-rng = StableRNG(541)
-start!(rng, demo, 2)
-iterate!(rng, demo, 12, demo_plan; save_every=0)
-iterate!(rng, demo, 40, demo_plan; save_every=2)
-rows = question_draws(demo, demo_plan)
-QD.question_trace(rows, 2)
-```
-
-Each point marks a defined date, even when the dates on either side are
-missing. The line breaks at each gap. In the lower panel, each chain has
-its own row within the **Defined** and **Undefined** categories. Read the
-two panels at the same saved sweep to see which dates were sampled.
-
-`chain_precision` reports
-rank-normalized split R̂, bulk ESS, tail ESS for fully defined nonbinary
-quantities, and MCSE where these are defined. For a conditional mean, its
-diagnostics use the ratio's influence series. The occurrence indicator has
-its own diagnostics and `by_chain` counts changes in presence and changes
-between adjacent defined answers.
-
-The helper withholds ESS and MCSE when any chain has fewer than ten
-defined draws, or when either outcome of a binary quantity occurs fewer
-than ten times in any chain. R̂ can still reveal disagreement. Chains
-that each stay fixed at different values are marked `:stalled`. Compare
-the chains and judge the MCSE in the units you plan to report.
-
-`chain_precision` needs the same regularly spaced saved sweeps in every
-chain. Check the actual sweep numbers after an interruption or a change to
-`save_every`. You can select a regular range that every chain saved,
-including undefined rows. In the example, the default `burnin=1` skips
-initialization and the warmup saved no draws. If you saved initialization
-and all 100 warmup sweeps in another fit, use `burnin=101`.
-
-```@example questionplots
-report = QD.chain_precision(rows; sweeps=20:2:52)
-report.by_chain
-```
-
-To compare efficiency, pass the measured sampling time plus the time to
-extract the answers as `seconds`. Time initialization and warmup separately.
-Use elapsed time for the portion being compared when selecting a sweep range.
-
-For a particle fit, plot the cumulative distribution of the defined answers
-using their normalized posterior weights. The plot labels the mass excluded
-because the question is undefined. Each step adds the conditional weight
-of the particles with that answer.
-
-```@example questionplots
-particles = annealed_smc(StableRNG(542), demo, demo_plan;
-    particles=48, sweeps=0, resample_threshold=0.0)
-particle_rows = question_draws(particles, demo_questions)
-QD.particle_distribution(particle_rows, 2)
-```
-
-For particles, use independently seeded fits to the same problem with
-comparable budgets. Compare the between-fit spread with the within-fit
-weight and ancestry diagnostics.
-
-```julia
-comparison = QD.particle_precision(independent_fits, questions; seconds=production_times)
-display(comparison.by_fit)
-display(comparison.summary)
-```
-
-`by_fit` shows how much mass each fit assigns to the conditioning event,
-including `log_occurrence` for very rare events. The pooled estimate gives
-each fit equal total weight before conditioning, so its conditional
-estimate contributes in proportion to that fit's occurrence. A fit with
-zero occurrence contributes zero to both the numerator and denominator.
-`pooled_mcse` uses the independent fits' influence on this ratio and is
-unavailable with fewer than two contributing fits. Compare it with the
-per-fit results. `log_mean_occurrence` and `relative_occurrence_mcse`
-keep their scale even when the pooled occurrence rounds to zero.
-
-Run the helper's checks from the repository root.
-
-```sh
-GKSwstype=100 julia --project=docs docs/examples/plans/check_question_diagnostics.jl
-```
+Start with [the result for each question](posterior.md). A date can be
+missing because the person never acquired infection. Compare the proportion
+of histories that contain the episode across chains before comparing dates.
+Check simulation error for both the conditional estimate and its denominator.
+For weighted particles, inspect the effective number of lineages too.
 
 ### How many people did surveillance miss?
 
@@ -259,29 +165,24 @@ two episodes only once. Compute the total **within each draw** to preserve
 dependence between people.
 
 For each count, turn the answer into a zero or one. Its mean estimates
-the probability of that count. Use the [diagnostics helper](../examples/plans/question_diagnostics.jl)
-on each indicator to check agreement across chains and estimate the
-Monte Carlo standard error (MCSE) in probability units.
+the probability of that count. Calculate the indicator on each complete
+history. This preserves the correlation between the two people.
 
 ```@example missed
-using Pathogen, StableRNGs
+using Pathogen, StableRNGs, DataFrames
 include("docs/examples/plans/questions.jl")
-include("docs/examples/plans/question_diagnostics.jl")
-import .QuestionDiagnostics as QD
-
 study = Plans.fit(:network, :visits)
-fit = infer(StableRNG(543), study; chains=4, warmup=200, sweeps=10_000)
-no_positive = (1, 4)
-missed = CustomQuestion("People missed", d ->
-    length(Set(e.individual for e in acquisitions(d.history)
-               if e.individual in no_positive)))
-rows = question_draws(fit, missed)
-@assert all(x -> x in 0:2, rows.value) # hide
+fit = infer(StableRNG(543), study; chains=4, warmup=200, sweeps=1_000)
+function missed_count(draw)
+    tested = (1, 4)
+    cases = Set(event.individual for event in acquisitions(draw.state.history)
+                if event.individual in tested)
+    return length(cases)
+end
 probabilities = map(0:2) do n
-    indicator = copy(rows)
-    indicator.value .= rows.value .== n
-    s = QD.chain_precision(indicator).summary[1, :]
-    (people=n, probability=s.estimate, mcse=s.mcse, rhat=s.rhat)
+    indicator = CustomQuestion("Exactly $n people", draw -> missed_count(draw) == n; outcome=:binary)
+    answer = summary(posterior(fit, indicator))
+    (people=n, probability=answer.estimate, mcse=answer.mcse, rhat=answer.rhat)
 end
 DataFrame(probabilities)
 ```

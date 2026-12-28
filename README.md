@@ -42,7 +42,7 @@ draw, or `PhyloILM` to include dated genetic samples.
 At a Julia prompt, press `]` to enter package mode. Use `add Pathogen`
 for the registered release or `add Pathogen#master` for the default
 branch. For the **unreleased 0.6 interface** below, use this checkout.
-The core supports Julia 1.1 and later 1.x releases. From the repository
+The core supports Julia 1.10 and later 1.x releases. From the repository
 root, run these commands in a terminal.
 
 ```sh
@@ -57,12 +57,12 @@ Both transitions have rate 0.5 per day. The test at the end of follow-up
 has 80% sensitivity and 90% specificity.
 
 ```julia
-using Pathogen, Random
+using Pathogen, Random, DataFrames
 
 T = log(4.0)
 people = Population(DataFrame(id=[1]))
 visit = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
-model = ILM(people, :SIS, (acquire=0.5, recover=0.5);
+model = ILM(people, SIS(0.5, 0.5);
             initial=[:S], window=(0.0, T), observations=visit)
 records = HistoryObservations(model, [false])
 plan = recommend(records, EverInfected(1), InfectiousAt(1, T))

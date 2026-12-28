@@ -2,7 +2,6 @@ module CompetingSources
 
 using Pathogen, StableRNGs, SparseArrays
 using DataFrames, PhyloModels
-import Pathogen: replay
 
 # C and D are sampled 1.5 and 2 days after their lineages split if they
 # share a parent. Otherwise their ancestral bases are independent.
@@ -31,20 +30,21 @@ function example(scenario=:local; sites=8, clock=0.02, chains=4, seed=861)
         spark = 1.
         parent_a = EpisodeID(1,1)
         alternative = nothing
-        events = [Event(1,1,:infection,0.5)]
+        events = [Event(1,1,:S => :I,0.5)]
         probability = 1/(2 + 2/sqrt(factor))
     else
         throw(ArgumentError("Choose :local or :outside"))
     end
 
     c, d = length(initial)-1, length(initial)
-    push!(events, Event(c,c,:infection,1.5), Event(d,d,:infection,2.5))
+    push!(events, Event(c,c,:S => :I,1.5), Event(d,d,:S => :I,2.5))
     bases = DNASeq(repeat("A",sites))
     samples = [SequenceSample(11,c,3.,bases), SequenceSample(22,d,3.5,bases)]
-    model = EpidemicModel(PhyloILM,SI,Population(DataFrame(name=people)),initial,(0.,4.),
-                          (infection=SourceRates(spark,pair),);
-                          genetics=GeneticData(JC69(clock),samples))
-    history = History(model.graph,initial,model.window,events)
+    population = Population(DataFrame(name=people))
+    disease = SI(SourceRates(spark, pair))
+    model = PhyloILM(population, disease; initial, window=(0., 4.),
+                     genetics=GeneticData(JC69(clock), samples))
+    history = History(model, events)
     fit = MCMC(model;hidden=Int[])
     rng = StableRNG(seed)
     for i in 1:chains
@@ -80,15 +80,14 @@ function contact(; rate=0.2, contacts::Int=0)
         pair[3+j,2] = share
         pair[3+contacts+j,3] = share
     end
-    rates = (infection=SourceRates([rate; share; share; zeros(2contacts)],pair),)
+    disease = SI(SourceRates([rate; share; share; zeros(2contacts)], pair))
     bases = DNASeq(repeat("A",8))
     samples = [SequenceSample(11,2,3.,bases),SequenceSample(22,3,3.5,bases)]
     initial = [fill(:S,3); fill(:I,2contacts)]
-    model = EpidemicModel(PhyloILM,SI,pop,initial,(0.,4.),rates;
-                          genetics=GeneticData(JC69(0.02),samples))
-    fit = MCMC(model;hidden=[1])
-    history = History(model.graph,model.initial,model.window,
-                      [Event(2,2,:infection,1.5),Event(3,3,:infection,2.5)])
+    model = PhyloILM(pop, disease; initial, window=(0., 4.),
+                     genetics=GeneticData(JC69(0.02), samples))
+    fit = MCMC(model; hidden=[1])
+    history = History(model, [Event(2, 2, :S => :I, 1.5), Event(3, 3, :S => :I, 2.5)])
     plan = sampling_plan(fit,(ConditionalPath(1),ResampleSources()),EverInfected(1))
     return (;fit,history,plan)
 end
@@ -117,7 +116,7 @@ function contact_exact(; rate=0.2)
             log_normalizer=log(total)-u-v-8log(16))
 end
 
-# A separate check using full replay on all four assignments. All dates
+# Check the evidence for each of the four assignments. All dates
 # and risks are fixed here, so those terms are common to all four trees.
 function check(ex)
     scores = Float64[]
@@ -125,7 +124,7 @@ function check(ex)
         links = [Transmission(EpisodeID(e.individual,e.id),
                               e.individual == ex.c ? a : e.individual == ex.d ? b : nothing)
                  for e in ex.history]
-        push!(scores, sum(replay(ex.fit.problem.model, ex.history; sources=links)))
+        push!(scores, logtarget(ex.fit, EpidemicState(ex.history; transmissions=links)))
     end
     weights = exp.(scores .- maximum(scores))
     @assert isapprox(weights[1]/sum(weights),ex.probability)

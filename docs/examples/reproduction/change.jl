@@ -2,7 +2,7 @@ module ChangingContacts
 
 using Pathogen, StableRNGs
 using DataFrames, Distributions
-import Pathogen: DiseaseGraph, simulate!
+import Pathogen: simulate!
 
 const contacts = (0.42, 0.16)
 const recovery = 0.2
@@ -15,8 +15,7 @@ function outbreak(; seed=55117, n=480, seeds=8)
   # one infectious person contributes a total of 0.42 per day to start.
   recipient(p, pop, i, states, k) = contacts[k] / (n-1)
   pressure = SourceRates(0.0002, FactorizedRates(recipient, 1.0))
-  model = EpidemicModel(TNILM, DiseaseGraph(SIR), people, initial,
-                        (0, 45), (infection=pressure, removal=recovery); changes=[change_day])
+  model = TNILM(people, SIR(pressure, recovery); initial, window=(0, 45), changes=[change_day])
   simulation = simulate!(StableRNG(seed), Simulation(model))
   # In this teaching example all entry infections occurred at day zero.
   return simulation, zeros(seeds)

@@ -4,7 +4,6 @@ module Plans
 
 using Pathogen
 using DataFrames, Distributions, PhyloModels
-import Pathogen: DiseaseGraph
 
 function fit(family, evidence)
     people = Population(DataFrame(id=1:4))
@@ -24,25 +23,25 @@ function fit(family, evidence)
         GeneticData(JC69(0.08), samples; root=0.0)
     end
     kind = family === :phylo ? PhyloILM : family === :network ? TNILM : ILM
-    model = EpidemicModel(kind, DiseaseGraph(:SIS), people, fill(:S,4), (0,12),
-                         (acquire=acquire, recover=0.24); genetics)
+    model = kind(people, SIS(acquire, 0.24); initial=fill(:S, 4), window=(0, 12), genetics)
     prior = (outside=Gamma(2,0.03), contact=Gamma(2,0.06))
     options = (priors=prior, parameters=(outside=0.06, contact=0.12))
     evidence === :complete && return MCMC(model; hidden=Int[], options...)
     evidence === :none && return MCMC(model; options...)
     schedule = VisitSchedule([(1,5.5),(4,2.0),(4,11.0)]; sensitivity=0.9, specificity=0.95)
-    inputs = evidence === :pin ? [EventWindow(2,:acquire,2.0,2.0)] : EventWindow[]
+    inputs = evidence === :pin ? [EventWindow(2,:S => :I,2.0,2.0)] : EventWindow[]
     MCMC(model, schedule, fill(false,3); constraints=inputs, options...)
 end
 
 # One fully recorded outbreak. A has two episodes, each containing
 # one of the sequence samples in the phylodynamic version.
 function recorded()
-    History(DiseaseGraph(:SIS), fill(:S,4), (0,12), [
-        Event(1,1,:acquire,1.0),   Event(2,2,:acquire,2.0),
-        Event(3,3,:acquire,3.25),  Event(4,1,:recover,4.0),
-        Event(5,1,:acquire,6.25),  Event(6,3,:recover,8.5),
-        Event(7,2,:recover,10.25),
+    model = fit(:marginal, :complete).problem.model
+    History(model, [
+        Event(1,1,:S => :I,1.0),   Event(2,2,:S => :I,2.0),
+        Event(3,3,:S => :I,3.25),  Event(4,1,:I => :S,4.0),
+        Event(5,1,:S => :I,6.25),  Event(6,3,:I => :S,8.5),
+        Event(7,2,:I => :S,10.25),
     ])
 end
 

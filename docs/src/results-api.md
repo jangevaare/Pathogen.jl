@@ -17,6 +17,18 @@ the chosen cutoff. For a renewal estimate from incidence, see
 `estimate_Rt`.
 
 ```@docs
+Pathogen.transmission_probabilities
+Pathogen.target_draws
+Pathogen.selected_histories
+Pathogen.realizations
+Pathogen.posterior_predictive
+Pathogen.posterior
+Pathogen.outbreak_measures
+Pathogen.epidemic_trajectory
+Pathogen.RealizationSet
+Pathogen.PosteriorResult
+Pathogen.OutbreakRealization
+Pathogen.CustomQuestion
 Pathogen.InferenceQuestion
 Pathogen.EverInfected
 Pathogen.InfectiousAt
