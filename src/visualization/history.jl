@@ -102,4 +102,3 @@ function _epidemic_curve_distribution(
   end
   return band
 end
-
