@@ -24,6 +24,7 @@
 - Keep the requested episode, estimator and selected histories when ranking sources or making a transmission matrix. Distinguish susceptibility after recovery from susceptibility before a first infection.
 - Use `posterior` for an individual question. Report how often an episode occurred alongside the estimate given that episode. Check simulation error separately.
 - Inspect cold draws or weighted particles using the same questions. Keep related events, origins and specimen ancestry together with `realizations`.
+- Request `epidemic_trajectory(fit; distribution=true)` for the probability of each infectious count at each time or each new episode count per interval.
 - Use `posterior_predictive` to repeat measurements or simulate a fresh outbreak. Compare the simulated records with observed records on the same scale.
 
 ### Moving from an earlier release
