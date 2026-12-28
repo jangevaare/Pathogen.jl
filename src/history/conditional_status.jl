@@ -13,8 +13,7 @@ function _conditional_status_issue(problem, i)
   return nothing
 end
 
-_conditional_status_support(fit::MCMC, i::Integer) = false
-_conditional_status_support(fit::MCMC{DiseaseGraph}, i::Integer) =
+_conditional_status_support(fit::MCMC, i::Integer) =
   _conditional_status_issue(fit.problem, i) === nothing
 
 # Column generators act on forward messages. Until the query time, the
@@ -340,10 +339,10 @@ and the estimated parameters must have prior support in this fit.
 Omit `draw` to average these probabilities over the retained draws of all
 chains. Use `burnin` and `thin` as in [`history_draws`](@ref).
 """
-function conditional_status(fit::MCMC{DiseaseGraph}, draw::HistoryDraw, i::Integer,
+function conditional_status(fit::MCMC, draw::HistoryDraw, i::Integer,
                             time::Real=last(fit.problem.model.window))
   _check_conditional_status(fit, i, time)
-  _allowed_path(fit.problem,draw.history) && _same_fixed_paths(fit,draw.history) ||
+  _allowed_path(fit.problem,draw.history) ||
     throw(ArgumentError("The supplied history conflicts with the fit's constraints or fixed paths"))
   # The conditional filter omits weights constant in the selected
   # path. A draw supplied from a different analysis could make one
@@ -364,7 +363,7 @@ function conditional_status(fit::MCMC{DiseaseGraph}, draw::HistoryDraw, i::Integ
   return _conditional_status(problem, draw, i, time)
 end
 
-function conditional_status(fit::MCMC{DiseaseGraph}, i::Integer, time::Real=last(fit.problem.model.window);
+function conditional_status(fit::MCMC, i::Integer, time::Real=last(fit.problem.model.window);
                             burnin::Integer=1, thin::Integer=1)
   _check_conditional_status(fit, i, time)
   states = Dict(s => 0.0 for s in fit.problem.model.graph.states)

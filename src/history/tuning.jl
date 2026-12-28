@@ -61,43 +61,8 @@ function _pilot_sweep!(rng,mc,model,n,plan,moves,adapt,monitor; horizon=n)
   interval = adapt ? max(1,div(horizon,3)) : 0
   schedule = _schedule(plan.problem,moves,plan.options,plan.path_attempts,
                        plan.schedule.automatic_rates,!adapt)
-  return _run_block!(rng,mc,model,schedule,GeneticTarget(),n,0;
+  return _run_block!(rng,mc,model,schedule,model.target,n,0;
                      adapt_cov=interval,adapt_until=adapt ? horizon : 0,monitor=monitor)
-end
-
-function _benchmark_plan(fit,plan,seeds,warmup,sweeps)
-  problem = _model_only(fit)
-  initial = _pilot_steps(problem,plan)
-  pilots = _pilot_copy.(fit.markov_chains)
-  streams = MersenneTwister.(seeds)
-  warm_seconds = @elapsed begin
-    for (rng,mc) in zip(streams,pilots)
-      _pilot_sweep!(rng,mc,problem,warmup,plan,initial,true,nothing)
-      empty!(mc.stats)
-    end
-  end
-  moves = _freeze_steps(problem,plan,initial,pilots)
-  traces = [_pilot_trace(fit,plan,plan.estimators,sweeps)]
-  sampled = _plan_estimates(fit,plan.questions,String[];prefer_draw=true)
-  if sampled != plan.estimators
-    push!(traces,_pilot_trace(fit,plan,sampled,sweeps))
-  end
-  # Compile the recording path on a disposable copy. Do not advance a
-  # measured stream or mix this sweep into the batch means.
-  prep_seconds = @elapsed _pilot_sweep!(deepcopy(first(streams)),_checkpoint(first(pilots)),
-                                      problem,1,plan,moves,false,_pilot_monitor(traces,1))
-  for trace in traces
-    fill!(trace.cost,zero(UInt64))
-  end
-  elapsed = @elapsed begin
-    for c in eachindex(pilots)
-      _pilot_sweep!(streams[c],pilots[c],problem,sweeps,plan,moves,false,_pilot_monitor(traces,c))
-    end
-  end
-  seconds = max(eps(Float64), elapsed-sum(t -> sum(t.cost)/1.e9,traces))
-  stats = move_diagnostics((markov_chains=pilots,))
-  return (moves=moves,stats=stats,seconds=seconds,warmup=warm_seconds,
-          preparation=prep_seconds,traces=traces)
 end
 
 # Use non-overlapping batch means on the original clock. For a date or
@@ -177,7 +142,7 @@ function _batch_errors(x,batches)
           occurrence_mcse=hit_error,flat=flat,sparse=sparse)
 end
 
-function _question_scale(fit::MCMC{DiseaseGraph},q)
+function _question_scale(fit::MCMC,q)
   problem = fit.problem
   q isa InfectionDate && return problem.model.window[2]-problem.model.window[1]
   if q isa ParameterValue
@@ -198,7 +163,7 @@ function _acquisition_bounds(p::InferenceProblem,i,ordinal)
   # A transition ordinal only identifies an acquisition ordinal when
   # that transition is the unique way an episode can begin.
   count(t -> t.acquisition,g.transitions) == 1 || return nothing
-  for w in p.constraints
+  for w in p.constraints.windows
     w.individual == i && w.occurrence == ordinal && _is_acquisition(g,w.transition) &&
       return (w.lower,w.upper)
   end
@@ -222,7 +187,7 @@ function _acquisition_required(problem, i, episode, time=nothing)
   g = m.graph
   any(w -> w.individual == i && w.occurrence >= episode &&
            (time === nothing || w.upper <= time) &&
-           _is_acquisition(g,w.transition),problem.constraints) && return true
+           _is_acquisition(g,w.transition),problem.constraints.windows) && return true
   episode == 1 && !(m.initial[i] in g.episode_states) || return false
   for (law, data) in _observations(problem.law, problem.data)
     law isa VisitSchedule && law.specificity isa Real && law.specificity == 1 &&
@@ -247,7 +212,7 @@ end
 
 _pilot_reference(fit) = isempty(fit.markov_chains) ? nothing : first(fit.markov_chains).current.history
 
-function _pilot_episode_present(fit::MCMC{DiseaseGraph},reference,i,episode)
+function _pilot_episode_present(fit::MCMC,reference,i,episode)
   p = fit.problem
   episode == 0 && return p.model.initial[i] in p.model.graph.episode_states
   if reference !== nothing && (p.model.conditioning === :first_event || !(i in p.hidden))
@@ -256,7 +221,7 @@ function _pilot_episode_present(fit::MCMC{DiseaseGraph},reference,i,episode)
   return _acquisition_required(p,i,episode)
 end
 
-function _pilot_cohort_present(fit::MCMC{DiseaseGraph},q)
+function _pilot_cohort_present(fit::MCMC,q)
   p = fit.problem
   from,to,_ = _cohort_question_limits(fit,q)
   from_entry = from === nothing || from <= p.model.window[1]
@@ -270,7 +235,7 @@ function _pilot_cohort_present(fit::MCMC{DiseaseGraph},q)
       end
     end
   end
-  for w in p.constraints
+  for w in p.constraints.windows
     _is_acquisition(p.model.graph,w.transition) &&
       (from === nothing || from < w.lower) && w.upper <= to && return true
   end
@@ -306,7 +271,7 @@ function _known_constant(problem::InferenceProblem,q,method)
   return !(q.person in problem.hidden) && (!(q isa Before) || !(q.other in problem.hidden))
 end
 
-function _known_constant(fit::MCMC{DiseaseGraph,M},q,method) where M
+function _known_constant(fit::MCMC{M},q,method) where M
   # With just one uncertain link, summing over that link removes the last
   # source of randomness. More than one link can couple the answer to
   # other parents through the genealogy, even on entirely fixed paths.
@@ -321,12 +286,13 @@ function _known_constant(fit::MCMC{DiseaseGraph,M},q,method) where M
   return _known_constant(fit.problem,q,method)
 end
 
-function _pilot_strategies(fit::MCMC{DiseaseGraph},qs,risk_update)
+function _pilot_strategies(fit::MCMC,qs,risk_update)
   problem = fit.problem
   isempty(problem.hidden) && return [:fixed]
+  _unordered_dates(problem) === nothing || return [:exchange]
   choices = Symbol[:auto]
   if problem.model.conditioning === :first_event || _has_case_roster(problem)
-    push!(choices,:dates)
+    append!(choices,(:dates,:date_batch,:date_pass))
     _has_case_roster(problem) && _can_use_sir(problem) &&
       _sir_table_bytes(problem) <= 64 * 1024^2 && push!(choices,:sir)
     any(rule -> rule.lower == rule.upper, _durations(problem.constraints)) && return choices
@@ -502,7 +468,7 @@ function _pilot_agreement!(notes,results,selected,nquestions)
   end
 end
 
-function _pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update,batches,attempts,proposals)
+function _pilot_candidate(fit::MCMC,qs,s,max_grid,risk_update,batches,attempts,proposals)
   batches === nothing || throw(ArgumentError("event_batches applies to one-pass date proposals"))
   return sampling_plan(fit,qs...;strategy=s,max_grid=max_grid,risk_update=risk_update,
                        path_attempts=attempts,source_proposals=proposals)
@@ -574,28 +540,17 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
                       strategies=nothing,max_grid::Integer=100000,risk_update=nothing,
                       event_batches=nothing,path_attempts=nothing,source_proposals=nothing)
   isempty(qs) && throw(ArgumentError("Select quantities to monitor"))
-  chains = length(fit.markov_chains)
-  chains > 0 || throw(ArgumentError("Start the fit before comparing samplers"))
-  warmup >= 0 && 2 <= batches <= div(sweeps,2) ||
-    throw(ArgumentError("Use nonnegative warmup and at least two batches of at least two sweeps"))
-  plans, skipped = _sampler_candidates(fit,qs;strategies=strategies,max_grid=max_grid,
-    risk_update=risk_update,event_batches=event_batches,path_attempts=path_attempts,
-    source_proposals=source_proposals)
-  seeds = [rand(rng, UInt64) for _ in 1:chains]
-  measured = []
-  for plan in plans
-    trial = try
-      _benchmark_plan(fit,plan,seeds,warmup,sweeps)
-    catch err
-      unsupported_table = plan.strategy in (:sir,:sir_dates) &&
-                          err isa ArgumentError && err.msg == _SIR_RATE_ERROR
-      _grid_capacity_error(err) || unsupported_table || rethrow()
-      push!(skipped,(plan.strategy,plan.path_attempts,err.msg))
-      continue
-    end
-    push!(measured,(plan,trial))
-  end
-  return _rank_pilots(fit,qs,measured,skipped,batches,sweeps)
+  isempty(fit.markov_chains) && throw(ArgumentError("Start the fit before comparing samplers"))
+  _check_count(:sweeps,sweeps,4)
+  event_batches === nothing || throw(ArgumentError("Use :dates, :date_batch or :date_pass"))
+  settings = (;strategies)
+  path_attempts === nothing || (settings = merge(settings,(;path_attempts)))
+  plan = recommend(rng,fit,qs...;max_grid=max_grid,risk_update=risk_update,
+                   source_proposals=source_proposals,
+                   pilot=(;warmup,sweeps,batches,refine=0,sampler=settings))
+  result = plan.assessment.sampler
+  result === nothing && throw(ArgumentError("No unknown paths, sources or parameters"))
+  return merge(result,(;plan))
 end
 
 function _sampler_candidates(fit,qs;strategies=nothing,max_grid=100000,risk_update=nothing,
@@ -613,12 +568,28 @@ function _sampler_candidates(fit,qs;strategies=nothing,max_grid=100000,risk_upda
       push!(skipped,(name,_path_attempts(fit.problem,attempts),err.msg))
       continue
     end
-    any(p -> p.strategy === plan.strategy && p.path_attempts == plan.path_attempts,plans) ||
-      push!(plans,plan)
+    any(p -> isequal(p.schedule,plan.schedule),plans) || push!(plans,plan)
   end
   isempty(plans) && throw(ArgumentError("Choose a compatible pilot strategy or increase max_grid"))
   isempty(first(plans).moves) && throw(ArgumentError("No unknown paths, sources or parameters"))
   return plans, skipped
+end
+
+# Only a schedule that actually changes dates can claim date coverage.
+# For k distinct choices per sweep, each date is missed with probability
+# 1 - k/n. Multiply over independent shuffles to get the expected fraction.
+function _date_coverage(fit,plan,trial,sweeps)
+  shifts = filter(m -> m isa ShiftEventTime,plan.moves)
+  known = _has_case_roster(fit.problem) || fit.model.conditioning === :first_event
+  if isempty(shifts) || !known
+    return (missing,missing,missing,missing,missing,missing)
+  end
+  n = length(_date_groups(fit.problem,first(fit.markov_chains).current.history))
+  k = [_date_attempts(m.scan,n) for m in shifts]
+  untouched = n == 0 ? missing : prod(1 .- k ./ n)^sweeps
+  rows = filter(row -> occursin("ShiftEventTime(",row.move),trial.stats)
+  observed = n == 0 ? missing : 1 - mean(trial.touched)/n
+  return (n,sum(k),sum(rows.attempts),sum(rows.changed),untouched,observed)
 end
 
 function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
@@ -633,7 +604,15 @@ function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
                           changed=Int[],infeasible=Int[],seconds=Float64[])
   timing = DataFrame(strategy=Symbol[],path_attempts=Int[],warmup_and_setup=Float64[],
                      preparation=Float64[],sampling=Float64[],hidden_attempts_per_person=Float64[],
-                     expected_unattempted_fraction=Union{Missing,Float64}[])
+                     expected_unattempted_fraction=Union{Missing,Float64}[],
+                     date_groups=Union{Missing,Int}[], dates_per_sweep=Union{Missing,Int}[],
+                     date_attempts=Union{Missing,Int}[], date_changes=Union{Missing,Int}[],
+                     expected_untouched_dates=Union{Missing,Float64}[],
+                     untouched_dates=Union{Missing,Float64}[], trace_bytes=Int[])
+  supported = 0
+  # Count complete strategies separately from combinations of estimators.
+  estimator_comparisons = 0
+  applied = nothing
   best, best_loss, best_cost, index, selected = nothing, Inf, Inf, 0, 0
   for (plan,trial) in measured
     for row in eachrow(trial.stats)
@@ -643,11 +622,17 @@ function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
     attempts = plan.path_attempts * Float64(sweeps)
     coverage = attempts > 0 ? attempts/length(fit.problem.hidden) : 0.0
     untouched = attempts > 0 ? _untouched(length(fit.problem.hidden),attempts) : missing
+    date_work = _date_coverage(fit,plan,trial,sweeps)
+    bytes = sum(t -> Base.summarysize(t.values),trial.traces)
     push!(timing,(plan.strategy,plan.path_attempts,trial.warmup,trial.preparation,
-                  trial.seconds,coverage,untouched))
-    for bundle in _estimator_choices(fit,plan,trial,batches,scales)
+                  trial.seconds,coverage,untouched,date_work...,bytes))
+    choices = _estimator_choices(fit,plan,trial,batches,scales)
+    estimator_comparisons += binomial(length(choices),2)
+    comparable = false
+    for bundle in choices
       index += 1
       loss,cost = _compare_pilot!(results,plan,bundle,index)
+      comparable |= isfinite(loss)
       if best === nothing || loss < best_loss || (isfinite(loss) && loss == best_loss && cost < best_cost)
         selected,best_loss,best_cost = index,loss,cost
         notes = copy(plan.notes)
@@ -656,12 +641,20 @@ function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
                      plan.questions[j] isa Union{EverInfected,InfectiousAt},eachindex(methods))
           filter!(s -> !startswith(s,"Status probabilities"),notes)
         end
-        best = SamplingPlan(plan.problem,plan.strategy,plan.path_attempts,trial.moves,plan.options,
-                            plan.questions,methods,notes,true)
+        best = SamplingPlan(plan.problem,plan.strategy,plan.schedule,plan.questions,methods,notes,nothing)
+        applied = trial.moves
       end
     end
+    supported += comparable
   end
   best === nothing && throw(ArgumentError("No pilot could be run. Check the rate table or increase max_grid."))
+  ranked = supported >= 2
+  assessed = supported == 1 && length(measured) == 1
+  if ranked
+    schedule = _schedule(best.problem,applied,best.options,best.path_attempts,
+                         best.schedule.automatic_rates,true)
+    best = SamplingPlan(best.problem,best.strategy,schedule,best.questions,best.estimators,best.notes,nothing)
+  end
   if !isfinite(best_loss)
     push!(best.notes,"Pilot inconclusive. Check for flat chains, unresolved occurrence or identical batch means.")
   else
@@ -674,7 +667,9 @@ function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
     end
   end
   chains == 1 && push!(best.notes,"A single pilot chain cannot diagnose disagreement between starts.")
-  return (plan=best,selected=selected,ranked=isfinite(best_loss),comparisons=results,
+  return (plan=best,selected=ranked || assessed ? selected : nothing,ranked=ranked,
+          assessed=assessed,comparable=supported,schedule_comparisons=binomial(supported,2),
+          estimator_comparisons=estimator_comparisons,comparisons=results,
           moves=diagnostics,timing=timing,skipped=skipped)
 end
 

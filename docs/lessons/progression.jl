@@ -10,7 +10,7 @@ full = get(ENV, "PATHOGEN_FULL_RUN", "false") == "true"
 sweeps = full ? 10_000 : 100
 # The short run checks that the analysis works. Inspect precision before reporting an estimate.
 include("severity_reports.jl")
-analysis = severity_reports(; sweeps)
+analysis = severity_reports(; full, sweeps)
 fit = analysis.uncertain
 length(analysis.reports)
 

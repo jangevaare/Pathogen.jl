@@ -28,7 +28,7 @@ function clock_shift_fixture(; extra=EventWindow[], estimated=true, timed=false,
     (h, data, p) -> -12 * (first(events_for(h, 1)).time - 1) - 0.25 * p.mutation)
   windows = [EventWindow(1, :acquire, lower, 2.), EventWindow(2, :progress, 1.75, 3.5)]
   priors = estimated ? (mutation=prior,) : NamedTuple()
-  fit = MCMC(model, law; hidden=[1, 2], constraints=vcat(windows, extra),
+  fit = MCMC(model, law; fixed_paths=Dict(i=>events_for(h,i) for i in 3:4), constraints=vcat(windows, extra),
              parameters=(mutation=1.,), priors=priors)
   a, b, c, d = EpisodeID(1, 11), EpisodeID(2, 21), EpisodeID(3, 0), EpisodeID(4, 41)
   links = [Transmission(a, c), Transmission(b, a), Transmission(d, b)]

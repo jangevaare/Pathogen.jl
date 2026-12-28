@@ -20,16 +20,17 @@ T = log(4.0)
 model = ILM(population, SIS(0.5, 0.5); initial=fill(:S, 20), window=(0.0, T))
 visits = VisitSchedule([(i, T) for i in 1:20])
 results = [i <= 8 for i in 1:20]
-fit = MCMC(model, visits, results)
-start!(rng, fit, 4; initializer=GuidedStart())
-[length(mc.current.history) for mc in fit.markov_chains]
+problem = InferenceProblem(HistoryObservations(model, visits, results))
+plan = recommend(rng, problem, EpisodeCount(1); chains=4, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+display(plan)
+[length(state.history) for state in plan.starts]
 ```
 
-The numbers are jumps in four starting histories. The same final tests can be consistent with different numbers of intermediate recoveries. Validate the starts, then run the sampler.
+The numbers are jumps in four starting histories. The same final tests can be consistent with different numbers of intermediate recoveries.
 
 ```@example guided
-iterate!(fit, 200; moves=(ConditionalPath(),))
-rows = history_draws(fit, 1; burnin=51)
+fit = infer(StableRNG(53), problem, plan; warmup=50, sweeps=150)
+rows = history_draws(fit, 1)
 @assert all(rows.infectious)
 first(rows, 3)
 ```

@@ -110,7 +110,7 @@ Random.rand(::EditTestRNG) = 0.8
 @testset "Small log ratios survive a large constant hazard" begin
   m = EpidemicModel(ILM, DiseaseGraph(SI), Population(DataFrame(id=1:2)), [:S,:S],
                     (0,1), (infection=[1.0,1e20],))
-  fit = MCMC(m; hidden=[1])
+  fit = MCMC(m; fixed_paths=Dict(2=>Event[]))
   h = History(m.graph, m.initial, m.window)
   proposed = History(m.graph, m.initial, m.window, [Event(1,1,:infection,0.25)])
   start!(StableRNG(18), fit; history=h)
@@ -132,11 +132,13 @@ end
   for T in (1.0,24.0)
     m = EpidemicModel(ILM, DiseaseGraph(SI), Population(DataFrame(id=[1])), [:S],
                       (0,T), (infection=1/T,); conditioning=:first_event)
-    fit = MCMC(m)
+    @test_throws ArgumentError MCMC(m)
     empty = History(m.graph, m.initial, m.window)
     known = History(m.graph, m.initial, m.window, [Event(1,1,:infection,T/2)])
     @test sum(replay(m, empty)) == sum(replay(m, known)) == 0.0
-    @test_throws ArgumentError start!(fit)
+    fit = MCMC(m; event_roster=known)
+    @test logtarget(fit.problem, EpidemicState(empty)) == -Inf
+    @test isfinite(logtarget(fit.problem, EpidemicState(retime(known,1,T/3))))
     start!(StableRNG(98), fit; history=known)
     @test_throws ArgumentError start!(fit; history=empty)
     @test_throws ArgumentError iterate!(fit, 1; moves=(ConditionalPath(),))
@@ -204,7 +206,7 @@ end
     old = History(g,m.initial,m.window)
     new = History(g,m.initial,m.window,[Event(1,1,:acquire,.5)])
     work = LikelihoodWorkspace(m)
-    problem = MCMC(m;hidden=[1]).problem
+    problem = MCMC(m;fixed_paths=Dict(i=>Event[] for i in 2:n)).problem
     for (a,b,sign) in ((old,new,1),(new,old,-1))
       d = HistoryDraw(a,NamedTuple(),nothing,replay(m,a))
       delta = Pathogen._propose_edit(work,problem,d,b).epidemic

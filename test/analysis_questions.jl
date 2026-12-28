@@ -86,7 +86,7 @@ end
                         (infection=SourceRates(1.,ones(2,2)),);conditioning=:first_event)
   h = History(g,initial,window,[Event(2,2,:infection,1.),Event(1,1,:infection,1.)];ties=:course)
   links = [Transmission(EpisodeID(1,1),nothing),Transmission(EpisodeID(2,2),EpisodeID(1,1))]
-  fit = MCMC(model;hidden=Int[])
+  fit = MCMC(model;fixed_paths=h)
   questions = (Before(1,2),Before(2,1),TransmissionRoute(1,2),
                ReproductionNumber(from=0.,to=1.),ReproductionNumber(from=1.))
   plan = sampling_plan(fit,(ResampleSources(),),questions...)
@@ -104,7 +104,7 @@ end
   h = History(g,initial,window,[Event(1,2,:acquire,1.),Event(2,3,:acquire,2.)])
   links = [Transmission(EpisodeID(2,1),EpisodeID(1,0)),Transmission(EpisodeID(3,2),EpisodeID(2,1))]
   rng = StableRNG(906)
-  fixed = MCMC(model;hidden=Int[])
+  fixed = MCMC(model;fixed_paths=h)
   uncertain = MCMC(model)
   for fit in (fixed,uncertain)
     start!(rng,fit;history=h,sources=links)
@@ -130,8 +130,8 @@ end
   genetic = GeneticData(p -> JC69(p.clock),[SequenceSample(1,1,2.,DNASeq("A"))])
   model = EpidemicModel(PhyloILM,g,Population(DataFrame(id=1:2)),[:I,:S],(0.,4.),
                         (infection=SourceRates(1.,ones(2,2)),);genetics=genetic)
-  fit = MCMC(model;parameters=(clock=0.25,),priors=(clock=Gamma(2,0.2),),hidden=Int[])
   h = History(g,[:I,:S],(0.,4.),[Event(42,2,:infection,1.)])
+  fit = MCMC(model;parameters=(clock=0.25,),priors=(clock=Gamma(2,0.2),),fixed_paths=h)
   links = [Transmission(EpisodeID(2,42),EpisodeID(1,0))]
   start!(rng,fit;history=h,sources=links)
   questions = (ClockRate(),TransmissionRoute((1,0),2))

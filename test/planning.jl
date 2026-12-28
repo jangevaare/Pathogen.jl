@@ -71,7 +71,7 @@ end
     Transition(:die,:B,:D)];infectious=[:I])
   m = EpidemicModel(ILM,g,Population(DataFrame(id=1:2)),[:S,:B],(0.,1.),
                     (acquire=1.,die=(p,pop,i,s,k) -> s[1] === :I ? 1.e200 : 2.e200))
-  fit = MCMC(m;hidden=[1])
+  fit = MCMC(m;fixed_paths=Dict(2=>Event[]))
   start!(StableRNG(151),fit;history=History(g,m.initial,m.window))
   plan = sampling_plan(fit,EverInfected(1;estimator=:conditional);strategy=:forward)
   mc = first(fit.markov_chains)
@@ -111,7 +111,7 @@ end
   end
   for family in (ILM,TNILM)
     m = EpidemicModel(family,g,pop,states,t,rates)
-    fit = MCMC(m;hidden=[2,3],priors=priors,parameters=p)
+    fit = MCMC(m;fixed_paths=Dict(1=>Event[]),priors=priors,parameters=p)
     plan = sampling_plan(fit,order,source,parameter)
     @test plan.strategy === :linked
     localplan = sampling_plan(fit,order,source;strategy=:focused)
@@ -153,7 +153,7 @@ end
   @test all(m -> m isa PairTimeMove && !m.linked && m.pair == (2,3),extras)
   @test_throws ArgumentError sampling_plan(MCMC(total),order,Before(1,3);
                                            strategy=:focused)
-  @test_throws ArgumentError sampling_plan(MCMC(total;hidden=[1,2]),order;strategy=:focused)
+  @test_throws ArgumentError sampling_plan(MCMC(total;fixed_paths=Dict(3=>Event[])),order;strategy=:focused)
   # No acquisition can have a local parent. Planning never evaluates the callback.
   self_only = SourceRates(.5,(args...) -> error("Unexpected pair lookup");candidates=[[1],[2],[3]])
   for pressure in (SourceRates(.5,zeros(3,3)),SourceRates(.5,spzeros(3,3)),self_only,
@@ -164,8 +164,8 @@ end
     @test plan.strategy === :paired
   end
   @test_throws ArgumentError sampling_plan(MCMC(total),order;strategy=:linked)
-  @test isempty(sampling_plan(MCMC(total;hidden=Int[]),order).moves)
-  @test sampling_plan(MCMC(total;hidden=Int[]),order).strategy === :fixed
+  @test isempty(sampling_plan(MCMC(total;fixed_paths=h),order).moves)
+  @test sampling_plan(MCMC(total;fixed_paths=h),order).strategy === :fixed
 
   m = EpidemicModel(TNILM,g,pop,states,t,rates)
   uncertain = VisitSchedule([(2,2.)];sensitivity=(i,t,p)->1-exp(-p.beta))
@@ -173,8 +173,8 @@ end
   @test any(x -> x isa UpdateParameters,sampling_plan(fit).moves)
   @test !any(x -> x isa RateGibbs,sampling_plan(fit).moves)
   legacy = EpidemicModel(TNILM,g,pop,states,t,rates;conditioning=:first_event)
-  @test sampling_plan(MCMC(legacy)).strategy === :dates
-  @test_throws ArgumentError sampling_plan(MCMC(legacy);strategy=:forward)
+  @test sampling_plan(MCMC(legacy;event_roster=h,parameters=p)).strategy === :dates
+  @test_throws ArgumentError sampling_plan(MCMC(legacy;event_roster=h,parameters=p);strategy=:forward)
 end
 
 @testset "Only reuse status answers across draws with fixed inputs" begin
@@ -238,7 +238,7 @@ end
   m = EpidemicModel(ILM,g,pop,initial,t,
         (acquire=RateFormula(:outside),recover=RateFormula(:gamma)))
   for x in (0.,1.e-80)
-    fit = MCMC(m;parameters=(outside=x,gamma=1.),priors=(gamma=Gamma(1.,1.),),hidden=Int[])
+    fit = MCMC(m;parameters=(outside=x,gamma=1.),priors=(gamma=Gamma(1.,1.),),fixed_paths=h)
     p = sampling_plan(fit,ParameterValue(:gamma))
     # A fixed zero removes one risk. A very small but positive rate
     # still makes the ordinary replay the safer parameter update.
@@ -250,7 +250,7 @@ end
   rates = (acquire=RateFormula(:a)+RateFormula(:b)+RateFormula(:c),recover=1.)
   prior = Gamma(2.,1.)
   m = EpidemicModel(ILM,g,pop,initial,t,rates;changes=[.2,.4,.5])
-  fit = MCMC(m;parameters=(a=.2,b=.3,c=.4),priors=(a=prior,b=prior,c=prior),hidden=Int[])
+  fit = MCMC(m;parameters=(a=.2,b=.3,c=.4),priors=(a=prior,b=prior,c=prior),fixed_paths=h)
   plan = sampling_plan(fit)
   @test first(plan.moves) isa RateScale
   @test last(plan.moves) isa UpdateParameters
@@ -297,7 +297,7 @@ end
   pin = MCMC(m,visits,data;constraints=[EventWindow(1,:infection,.9)])
   @test_throws ArgumentError sampling_plan(pin,q;max_grid=3)
   # Visits of fixed people do not split a hidden person's trajectory.
-  known = MCMC(m,VisitSchedule([(2,.2),(2,.4)]),falses(2);hidden=[1])
+  known = MCMC(m,VisitSchedule([(2,.2),(2,.4)]),falses(2);fixed_paths=Dict(2=>Event[]))
   @test sampling_plan(known,q;max_grid=2).strategy === :conditional
 end
 
@@ -310,19 +310,19 @@ end
   m = EpidemicModel(PhyloILM,g,pop,initial,t,rates;genetics=GeneticData(JC69(.15),samples))
   h = History(g,initial,t,[Event(1,2,:infection,.5),Event(2,3,:infection,1.25)])
   priors = (outside=Gamma(2.,.1),beta=Gamma(2.,.2))
-  fit = MCMC(m;hidden=[2,3],parameters=(outside=.15,beta=.5),priors=priors)
+  fit = MCMC(m;fixed_paths=Dict(1=>Event[]),parameters=(outside=.15,beta=.5),priors=priors)
   plan = sampling_plan(fit,InfectedBy(3,2),InfectiousAt(3))
   @test plan.strategy === :linked
   @test plan.estimators == [:conditional,:draw]
   @test any(m -> m isa RateGibbs && m.condition_on_network,plan.moves)
   dated = GeneticData(JC69(.15),[SequenceSample(1,2,2.,RNASeq("AC"))])
   early = EpidemicModel(PhyloILM,g,pop,initial,t,rates;genetics=dated)
-  sampled = MCMC(early;hidden=[2,3],parameters=(outside=.15,beta=.5))
+  sampled = MCMC(early;fixed_paths=Dict(1=>Event[]),parameters=(outside=.15,beta=.5))
   @test sampling_plan(sampled;max_grid=1).strategy === :forward
   @test sampling_plan(sampled;max_grid=2).strategy === :conditional
   uncertain_clock = EpidemicModel(PhyloILM,g,pop,initial,t,rates;
                                   genetics=GeneticData(q -> JC69(q.beta),samples))
-  coupled = MCMC(uncertain_clock;hidden=[2,3],parameters=(outside=.15,beta=.5),priors=priors)
+  coupled = MCMC(uncertain_clock;fixed_paths=Dict(1=>Event[]),parameters=(outside=.15,beta=.5),priors=priors)
   @test !any(move -> move isa RateGibbs,sampling_plan(coupled).moves)
   @test last(plan.moves) isa ResampleSources
   start!(rng,fit;history=h)

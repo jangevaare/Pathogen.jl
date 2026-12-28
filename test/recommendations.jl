@@ -55,7 +55,7 @@ end
   start!(rng,base,2;history=h)
   q = (EverInfected(1;estimator=:conditional),InfectiousAt(1,log(4.);estimator=:conditional))
   plan = recommend(rng,base,q;pilot=(sampler=(warmup=1,sweeps=4,batches=2,strategies=[:conditional]),))
-  @test plan.frozen && plan.assessment.sampler !== nothing
+  @test !plan.frozen && plan.assessment.status === :assessed
   trial = infer(rng,base,plan;sweeps=3,warmup=1)
   ref = interaction_oracle(first(h).time,.8)
   @test posterior_estimates(trial).estimate ≈ [ref.acquired,ref.infectious]
@@ -82,7 +82,7 @@ end
                tempering=(powers=(1.,0.),warmup=0,sweeps=2,swap_every=1)))
   @test plan.assessment.tempering.powers == (1.,0.)
   @test plan.assessment.transmission !== nothing
-  @test plan.frozen && first(plan.moves).proposals == 2
+  @test !plan.frozen && first(plan.moves).proposals == 2
   draws = infer(rng,fit,plan;warmup=0,sweeps=4)
   run = infer(rng,fit,plan;algorithm=:tempering,warmup=1,sweeps=4)
   weighted = infer(rng,fit,plan;algorithm=:smc,sweeps=1,options=(particles=4,powers=(0.,1.)))

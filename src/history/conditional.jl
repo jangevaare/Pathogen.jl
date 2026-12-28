@@ -54,7 +54,7 @@ function _path_requirements(problem, i)
   windows = Dict{Tuple,Dict{Int,Tuple{Float64,Float64}}}()
   forbidden = Dict{Tuple,Int}()
   marks(rule) = Tuple(graph.index[name] for name in _edge_names(graph, rule.transition))
-  for rule in problem.constraints
+  for rule in problem.constraints.windows
     rule.individual == i || continue
     dates = get!(Dict{Int,Tuple{Float64,Float64}}, windows, marks(rule))
     dates[rule.occurrence] = (rule.lower, rule.upper)

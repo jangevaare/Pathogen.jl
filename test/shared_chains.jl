@@ -16,9 +16,9 @@ end
     model = EpidemicModel(family, SIR, population, [:I, :S], (0, 4),
                            (infection=SourceRates(0.2, ones(2, 2)), removal=0.25))
     sim = simulate!(StableRNG(313), Simulation(model))
-    @test sim isa Simulation{DiseaseGraph,family}
+    @test sim isa Simulation{family}
     fit = MCMC(model)
-    @test fit isa MCMC{DiseaseGraph,family}
+    @test fit isa MCMC{family}
     start!(StableRNG(345), fit, 2)
     whole = deepcopy(fit)
     iterate!(fit, 4; save_every=0)
@@ -26,7 +26,7 @@ end
     iterate!(fit, 6; save_every=3, distributed=true)
     iterate!(whole, 10)
     for (mc, other) in zip(fit.markov_chains, whole.markov_chains)
-      @test mc isa MarkovChain{DiseaseGraph,family}
+      @test mc isa MarkovChain{family}
       @test mc.saved_sweeps == [0, 6, 9]
       @test mc.log_posterior == other.log_posterior[[1, 7, 10]]
       @test mc.current.history.events == other.current.history.events

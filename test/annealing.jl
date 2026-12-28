@@ -128,7 +128,7 @@ end
   @test last_day.log_normalizer ≈ log(0.5)-2-log(4)
   @test all(d -> first(d.history).time == 4.,last_day.draws)
 
-  fit,h,outside,from_a = powered_fixture(hidden=[2],estimate=true,constrained=true)
+  fit,h,outside,from_a = powered_fixture(free_date=true,estimate=true,constrained=true)
   start!(rng,fit; history=h,sources=from_a)
   before = deepcopy(first(fit.markov_chains).current)
   plan = sampling_plan(fit,(EventTimeGibbs(),ResampleSources(),UpdateParameters()),
@@ -176,7 +176,7 @@ end
                    (powers=(0.,0.2,1.),max_stages=1))
     @test_throws ArgumentError annealed_smc(rng,fit;history=h,settings...)
   end
-  @test_throws ArgumentError annealed_smc(rng,fit)
+  @test only(annealed_smc(rng,fit; particles=1,sweeps=0).draws).history.events == h.events
   other = MCMC(EpidemicModel(ILM,SI,Population(DataFrame(id=[1])),[:S],(0,1),(infection=1.,)))
   @test_throws ArgumentError annealed_smc(rng,other;particles=1)
   @test_throws ArgumentError annealed_smc(rng,fit;history=h,
@@ -190,7 +190,7 @@ end
                     (infection=SourceRates(2.0^60,zeros(2,2)),); genetics=g)
   law = CallbackObservation((rng,h,p) -> rand(rng) < p.detection,
                             (h,y,p) -> log(y ? p.detection : 1-p.detection))
-  fit = MCMC(m,law,true; parameters=(detection=0.5,),priors=(detection=Uniform(),),hidden=Int[])
+  fit = MCMC(m,law,true; parameters=(detection=0.5,),priors=(detection=Uniform(),),fixed_paths=History(m))
   run = annealed_smc(ParticleTape([0.25,0.75]),fit;history=History(m.graph,m.initial,m.window),
                      particles=2,sweeps=0,resample_threshold=0.)
   @test run.weights ≈ [0.25,0.75]
@@ -203,7 +203,7 @@ end
   external(p,pop,i,s,period) = 2.0^60 + 512 * p.extra
   m = EpidemicModel(PhyloILM,SI,pop,[:I,:S],(0,1.5),
                     (infection=SourceRates(external,zeros(2,2)),); genetics=g)
-  fit = MCMC(m; hidden=[2], parameters=(extra=0.5,), priors=(extra=Uniform(),))
+  fit = MCMC(m; fixed_paths=Dict(1=>Event[]), parameters=(extra=0.5,), priors=(extra=Uniform(),))
   h = History(m.graph,m.initial,m.window)
   # Force an empty path under both rates. The second survival cost is
   # 1.5 * (2^60 + 256), which rounds upward by 128 in Float64.
@@ -221,7 +221,7 @@ end
   pair[1,3] = 1.
   m3 = EpidemicModel(PhyloILM,SI,pop3,[:I,:S,:S],(0,1.5),
                      (infection=SourceRates(hazard,pair),); changes=[0.5], genetics=g)
-  fit3 = MCMC(m3; hidden=[3])
+  fit3 = MCMC(m3; fixed_paths=Dict(1=>Event[],2=>Event[]))
   ref = History(m3.graph,m3.initial,m3.window)
   rng = ParticleTape(Float64[],fill(2.0^62,2))
   _,w = Pathogen._initial_particle(rng,fit3,ref,nothing,0.,LikelihoodWorkspace(m3))

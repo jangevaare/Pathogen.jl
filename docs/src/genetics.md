@@ -190,9 +190,11 @@ sample identifier and a dated collection during its host's episode.
 
 ```@example sequences
 rng = StableRNG(61)
-fit = MCMC(model; parameters=p, priors=(λ=Gamma(2, 0.1),))
-start!(rng, fit; history=h)
-iterate!(rng, fit, 30; moves=(ResamplePath(), ResampleSources(), UpdateParameters()))
+problem = InferenceProblem(model; parameters=p, priors=(λ=Gamma(2, 0.1),))
+plan = recommend(rng, problem, ParameterValue(:λ), InfectionDate(1);
+                 history=h, chains=2, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+display(plan)
+fit = infer(StableRNG(62), problem, plan; warmup=8, sweeps=30)
 draw = last(first(fit.markov_chains).draws)
 forest = genealogy(model, draw)
 rows = history_draws(fit, 1)

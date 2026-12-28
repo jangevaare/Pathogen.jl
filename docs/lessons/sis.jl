@@ -11,7 +11,7 @@ full = get(ENV, "PATHOGEN_FULL_RUN", "false") == "true"
 sweeps = full ? 10_000 : 100
 # The short run checks that the analysis works. Inspect precision before reporting an estimate.
 include("first_study.jl")
-study = TwoPersonStudy.analyse(; sweeps, warmup=sweeps ÷ 4)
+study = TwoPersonStudy.analyse(; full, sweeps)
 fit = study.fit
 posterior_estimates(fit)
 

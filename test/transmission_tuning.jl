@@ -39,7 +39,7 @@ end
 end
 
 @testset "Transmission pilots are private and their schedules freeze" begin
-  fit, h, external, internal = powered_fixture(hidden=[2],estimate=true,constrained=true)
+  fit, h, external, internal = powered_fixture(free_date=true,estimate=true,constrained=true)
   rng = StableRNG(5051)
   @test_throws ArgumentError tune_transmission(rng,fit)
   for links in (internal, external)

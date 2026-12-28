@@ -20,17 +20,17 @@ function _check_history(m, h; prefix=false)
                         "History and model need the same initial states and follow-up"))
   g, other = m.graph, h.graph
   g === other && return
-  # Only simultaneous events in a one-pass course give the transition
-  # order scientific meaning. A different order can change eligibility.
   (issetequal(g.states, other.states) && g.infectious == other.infectious &&
     g.episode_states == other.episode_states &&
     length(g.transitions) == length(other.transitions) &&
     all(t -> haskey(other.index, t.name) && transition(other, t.name) == t, g.transitions)) ||
       throw(ArgumentError("History and model use different disease graphs"))
   if h.ties === :course
+    # Score the same eligibility order used when constructing the history.
+    positions = _course_positions(g)
     for k in 2:length(h)
       a,b = h.events[k-1],h.events[k]
-      if a.time == b.time && g.index[a.transition] > g.index[b.transition]
+      if a.time == b.time && positions[a.transition] > positions[b.transition]
         throw(ArgumentError("Use the fitted course's transition order for simultaneous events"))
       end
     end

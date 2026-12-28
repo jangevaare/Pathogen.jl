@@ -67,29 +67,42 @@ function _population_labels(population)
   return allunique(labels) ? labels : ["$label (row $i)" for (i,label) in enumerate(labels)]
 end
 
-function _posterior_rows(source::Union{MCMC,TemperedMCMC},q,burnin,thin)
+# Keep one copy of the selection for a batch. Every answer uses the same
+# keys and weights, even when the set of histories with an answer differs.
+function _posterior_sample(source::Union{MCMC,TemperedMCMC},questions,methods,burnin,thin)
   fit = _analysis_fit(source)
-  any(chain -> length(chain.draws) <= burnin,fit.markov_chains) && throw(ArgumentError(
-    "No retained histories in at least one chain. Use save_every=1 during inference or lower burnin."))
-  rows = question_draws(fit,q;burnin,thin)
+  retained = _retained(fit,burnin,thin)
+  reader = _answer_reader(fit,questions,methods)
+  values = [Union{Missing,Float64}[] for _ in questions]
+  chain, sweep = Int[], Int[]
   clock = _answer_clock(fit,burnin,thin)
-  stats = _answer_accumulator(clock)
-  for (chain,value) in zip(rows.chain,rows.value)
-    _accumulate_answer!(stats,clock,chain,value)
+  stats = [_answer_accumulator(clock) for _ in questions]
+  for (c,s,draw) in retained
+    push!(chain,c)
+    push!(sweep,s)
+    for (j,value) in enumerate(reader(draw))
+      push!(values[j],value)
+      _accumulate_answer!(stats[j],clock,c,value)
+    end
   end
-  answer = _chain_summary(fit,q,first(rows.estimator),stats,clock)
-  rows.weight = fill(inv(nrow(rows)),nrow(rows))
-  rows.logweight = fill(-log(nrow(rows)),nrow(rows))
+  n = length(chain)
+  keys = (; chain, sweep, weight=fill(inv(n),n), logweight=fill(-log(n),n))
   method = source isa TemperedMCMC ? :cold : :chains
-  return rows, answer, (; method,burnin,thin)
+  selection = (; method,burnin,thin,analysis_id=fit.problem.analysis_id,
+               iterations=[mc.iterations for mc in fit.markov_chains])
+  summaries = [_chain_summary(fit,q,m,a,clock) for (q,m,a) in zip(questions,methods,stats)]
+  return (; keys,selection,values,summaries)
 end
 
-function _posterior_rows(source::ParticleFit,q,burnin,thin)
+function _posterior_sample(source::ParticleFit,questions,methods,burnin,thin)
   burnin == 0 && thin == 1 ||
     throw(ArgumentError("Particles have weights and ancestry. Use all particles without burnin or thinning."))
-  rows = question_draws(source,q)
-  answer = _particle_summary(source,q,rows.value,rows.logweight)
-  return rows, answer, (; method=:particles,burnin,thin)
+  weight, logweight = _particle_weights(source)
+  keys = (; particle=collect(eachindex(weight)),ancestor=copy(source.ancestors),weight,logweight)
+  selection = (; method=:particles,burnin,thin,analysis_id=source.fit.problem.analysis_id)
+  values = eachrow(_particle_question_values(source,questions,methods))
+  summaries = [_particle_summary(source,q,v,logweight) for (q,v) in zip(questions,values)]
+  return (; keys,selection,values,summaries)
 end
 
 function _draw_at(fit::MCMC,row)
@@ -114,24 +127,22 @@ function _resolution(kind,values=Float64[],probabilities=Float64[])
   return (; kind, values, probabilities, cdf)
 end
 
-# Conditional on a non-genetic history the origins are independent across
-# acquisitions. Convolve the Bernoulli laws before mixing across histories.
-# The coefficient at position k+1 is the probability of k introductions.
-function _introduction_mass(fit,draw)
+# With independent origins, each child increases the count by zero or
+# one. After each update, position k+1 holds the probability of k children.
+# Work backwards to avoid counting one child twice. Sequence evidence
+# can couple parents, in which case we use their retained joint assignment.
+function _count_mass(fit,draw,q)
+  definition = _count_definition(fit,draw.history,q)
   mass = [1.]
-  model = _draw_model(fit,draw.history)
-  supported = _each_source(model,draw.history,draw.parameters) do _,logs
-    external = findfirst(pair -> isnothing(first(pair)),logs)
-    probability = isnothing(external) ? 0. : exp(last(logs[external]))
+  _each_child_probability(fit,draw,definition) do probability
+    iszero(probability) && return
     push!(mass,0.)
     for j in length(mass):-1:2
       mass[j] = mass[j]*(1-probability) + mass[j-1]*probability
     end
     mass[1] *= 1-probability
-    return true
   end
-  supported || throw(ArgumentError("An acquisition does not have a supported source."))
-  return mass
+  return mass,definition.denominator
 end
 
 function _outcome_distribution(source,q,rows,answer,outcome,distribution)
@@ -142,16 +153,17 @@ function _outcome_distribution(source,q,rows,answer,outcome,distribution)
     return _resolution(:binary,[0.,1.],[1-probability,probability])
   end
   integrated = first(rows.estimator) === :conditional
-  integrated && q isa ReproductionNumber && return _resolution(:mean_only)
   masses = Dict{Float64,Float64}()
   for row in eachrow(rows)
     row.defined || continue
-    weight = exp(row.logweight-answer.log_occurrence)
+    weight = row.conditional_weight
     weight > 0 || continue
-    if integrated && q isa IntroductionCount
-      mass = _introduction_mass(_analysis_fit(source),_draw_at(source,row))
+    if integrated && q isa Union{IntroductionCount,ReproductionNumber}
+      mass,size = _count_mass(_analysis_fit(source),_draw_at(source,row),q)
       for (j,probability) in enumerate(mass)
-        masses[j-1] = get(masses,j-1,0.) + weight*probability
+        iszero(probability) && continue
+        value = (j-1)/size
+        masses[value] = get(masses,value,0.) + weight*probability
       end
     else
       masses[row.value] = get(masses,row.value,0.) + weight
@@ -176,8 +188,7 @@ end
 function _estimator_reason(fit,q,method)
   _requested_estimator(q) === :auto && method === :draw || return nothing
   if q isa _StatusQuestion
-    return fit isa MCMC{DiseaseGraph} ? _conditional_status_issue(fit.problem,q.person) :
-           "Conditional status requires fixed follow-up."
+    return _conditional_status_issue(fit.problem,q.person)
   end
   if q isa _MultipleSources
     return fit.model isa EpidemicModel{PhyloILM} ?
@@ -199,34 +210,59 @@ _outcome_type(fit,q) = _question_outcome(q)
 
 """
     posterior(fit, question; burnin=1, thin=1, level=0.95, distribution=true)
+    posterior(fit, questions; ...)
 
-Answer one question from saved states. Use the cold chains for a tempered
+Answer one question from saved states or supply a collection or sampling
+plan to get a vector of results in order. Requests from a saved plan keep
+the selected estimator. Supply an explicit estimator for a comparison.
+Use [`posterior_estimates`](@ref) to stream chain summaries without storing
+per-question tables. Use the cold chains for a tempered
 fit and all weighted particles for a particle fit. Chain selection counts
-saved rows, with initialization normally dropped. The returned table keeps
-the original sweep identifiers and any gaps in the answer.
+saved rows, with initialization normally dropped. Each result keeps
+the original sweep identifiers and any gaps in the answer. Its `weight`
+column covers the whole sample. The `conditional_weight` column sums to
+one over histories where the answer is defined, or zero if none qualify.
+Recalculate after continuing a fit before requesting linked views.
 
 For a binary outcome, `joint_probability` is the probability that the
 question was defined **and** its answer was yes. For other outcomes,
 intervals have equal tails conditional on a defined answer. Set
 `distribution=false` for a mean alone, for example to skip the cost of
-mixing introduction-count distributions. A conditional reproduction
-estimate also has mean-only resolution. Use retained transmissions with
-`ReproductionNumber(estimator=:draw)` for the spread of realized values.
+mixing introduction-count distributions. For realized reproduction, count
+children through the cutoff and divide by cohort size within each history.
+Conditional estimates combine independent source probabilities before
+averaging these distributions. Genetic fits use the retained joint links.
 
 Batch means estimate simulation error separately from outbreak uncertainty.
 See [Flegal and Jones (2010)](https://doi.org/10.1214/09-AOS735).
 """
-function posterior(source::Union{MCMC,TemperedMCMC,ParticleFit},q::InferenceQuestion;
+function posterior(source::Union{MCMC,TemperedMCMC,ParticleFit},request;
                    burnin::Integer=source isa ParticleFit ? 0 : 1, thin::Integer=1,
                    level::Real=0.95, distribution::Bool=true)
   tail = _credible_tail(level)
-  rows, stats, selection = _posterior_rows(source,q,burnin,thin)
-  rows.defined = .!ismissing.(rows.value)
+  questions,methods = _question_spec(source,request)
+  sample = _posterior_sample(source,questions,methods,burnin,thin)
+  results = map(eachindex(questions)) do j
+    q, method, stats = questions[j], methods[j], sample.summaries[j]
+    value = collect(sample.values[j])
+    n = length(value)
+    rows = DataFrame((; sample.keys...,index=fill(j,n),question=fill(_question_label(q),n),
+                       estimator=fill(method,n),value);copycols=false)
+    rows.defined = .!ismissing.(value)
+    rows.conditional_logweight = [defined ? logw-stats.log_occurrence : -Inf
+                                  for (defined,logw) in zip(rows.defined,rows.logweight)]
+    rows.conditional_weight = exp.(rows.conditional_logweight)
+    _posterior_result(source,q,method,sample.selection,rows,stats,distribution,level,tail)
+  end
+  return request isa InferenceQuestion ? only(results) : results
+end
+
+function _posterior_result(source,q,method,selection,rows,stats,distribution,level,tail)
   fit = _analysis_fit(source)
   labels = _population_labels(fit.model.population)
   label, condition = _question_label(q,labels), _conditioning(q,labels)
   outcome, units = _outcome_type(fit,q), _question_units(q)
-  requested, method = _requested_estimator(q), first(rows.estimator)
+  requested = _requested_estimator(q)
   fallback = _estimator_reason(fit,q,method)
   resolution = _outcome_distribution(source,q,rows,stats,outcome,distribution)
   answer = (; question=label, conditioning=condition, units, estimator=method,

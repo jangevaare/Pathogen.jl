@@ -10,7 +10,7 @@ Random.rand(rng::ParticleTape,d::Uniform) = minimum(d) + rand(rng)*(maximum(d)-m
 @testset "Weight the actual parent proposal before adding sequences" begin
   fit, h, outside, from_a = powered_fixture()
   work = LikelihoodWorkspace(fit.problem.model)
-  @test_throws ArgumentError Pathogen._particle_template(fit,nothing)
+  @test Pathogen._particle_template(fit,nothing).events == h.events
   for (mix,q) in ((0.,1/3),(0.5,5/12),(1.,1/2)), (u,z,prob) in
       ((0.1,outside,1/3),(0.9,from_a,2/3))
     draw,w = Pathogen._initial_particle(ParticleTape([u]),fit,h,nothing,mix,work)
@@ -32,7 +32,7 @@ end
   m = EpidemicModel(PhyloILM,SI,pop,[:I,:S,:S],(0,4),
                     (infection=SourceRates(0.5,pair),); genetics=g)
   reference = History(m.graph,m.initial,m.window,[Event(1,3,:infection,2.5)])
-  fit = MCMC(m;hidden=[2],constraints=[EventWindow(2,:infection,0.5,2.)])
+  fit = MCMC(m;fixed_paths=Dict(1=>Event[],3=>reference.events),constraints=[EventWindow(2,:infection,0.5,2.)])
   work = LikelihoodWorkspace(m)
   d,w = Pathogen._initial_particle(ParticleTape([0.25,0.1,0.1]),fit,reference,nothing,0.,work)
   t = 0.5 + 0.25*1.5
@@ -46,14 +46,14 @@ end
   @test_throws ArgumentError Pathogen._initial_particle(StableRNG(1),fit,reference,other,0.,work)
 end
 
-function particle_sis(windows; conditioning=:fixed)
+function particle_sis(windows; conditioning=:fixed, event_roster=nothing)
   pop = Population(DataFrame(id=[1]))
   g = GeneticData(JC69(0.1),[SequenceSample(1,1,3.5,DNASeq("A"))])
   external = (p,pop,i,s,period) -> period == 1 ? 0.5 : 1.5
   m = EpidemicModel(PhyloILM,DiseaseGraph(:SIS),pop,[:S],(0,4),
                     (acquire=SourceRates(external,zeros(1,1)),recover=1.);
                     changes=[2.],genetics=g,conditioning=conditioning)
-  return MCMC(m;constraints=windows)
+  return MCMC(m;constraints=windows,event_roster)
 end
 
 @testset "A continuous return to susceptibility between pinned acquisitions" begin
@@ -86,7 +86,7 @@ end
   @test d2.score.epidemic-weight2 ≈ log(0.5)-1.75
 
   # With membership fixed, change the dates while preserving the order of events.
-  conditioned = particle_sis(w;conditioning=:first_event)
+  conditioned = particle_sis(w;conditioning=:first_event,event_roster=d.history)
   r = Pathogen._fixed_membership_dates(ParticleTape([0.5]),conditioned.problem,d.history)
   @test [e.time for e in r.history] == [1.,2.,3.]
   @test r.logdensity ≈ -log(4)
@@ -98,9 +98,9 @@ end
   g = GeneticData(JC69(0.1),[SequenceSample(1,1,3.,DNASeq("A"))])
   m = EpidemicModel(PhyloILM,SI,pop,fill(:S,3),(0,4),
                     (infection=SourceRates(1.,zeros(3,3)),); conditioning=:first_event, genetics=g)
-  fit = MCMC(m;hidden=[3],constraints=[EventWindow(3,:infection,1.5,2.5)])
   h = History(m.graph,m.initial,m.window,[Event(i,i,:infection,t)
               for (i,t) in ((2,1.),(1,1.),(3,2.))]; ties=:course)
+  fit = MCMC(m;fixed_paths=Dict(i=>events_for(h,i) for i in 1:2),event_roster=h,constraints=[EventWindow(3,:infection,1.5,2.5)])
   @test Pathogen._particle_template(fit,h) === h
   d,w = Pathogen._initial_particle(ParticleTape([0.25,0.2,0.2,0.2]),fit,h,
                                     nothing,0.,LikelihoodWorkspace(m))
@@ -114,8 +114,8 @@ end
   genetics = GeneticData(JC69(.2),[SequenceSample(1,1,1.,DNASeq("A"))])
   m = PhyloILM(pop,SI,(infection=SourceRates(RateFormula(:beta),zeros(1,1)),);
                initial=[:I],window=(0.,1.),genetics=genetics)
-  fit = MCMC(m;parameters=(beta=.5,),priors=(beta=Uniform(-1.,1.),),hidden=Int[])
   h = History(m.graph,m.initial,m.window)
+  fit = MCMC(m;parameters=(beta=.5,),priors=(beta=Uniform(-1.,1.),),fixed_paths=h)
   run = annealed_smc(ParticleTape([.25,.75]),fit;history=h,particles=2,sweeps=0,
                      powers=(0.,1.),resample_threshold=0.)
   @test run.ancestors == [2]

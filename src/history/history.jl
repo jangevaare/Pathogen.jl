@@ -12,6 +12,18 @@ function _initial(g, initial)
   return collect(Symbol, initial)
 end
 
+# Order same-day reports by disease stage. The transition table is an
+# index for rates and can be populated in any order. For other processes
+# there is no single progression, so retain the declared tie convention.
+function _course_positions(graph)
+  roles = _one_pass_edges(graph)
+  roles === nothing && return graph.index
+  order = Dict(roles.acquisition.name => 1)
+  roles.onset != roles.acquisition && (order[roles.onset.name] = 2)
+  roles.removal !== nothing && (order[roles.removal.name] = 3)
+  return order
+end
+
 """
     History(model, events=Event[])
 
@@ -22,7 +34,9 @@ sorts a copy, assigns missing event IDs and checks for illegal changes,
 duplicate IDs and ties. Keep the resulting event list read-only.
 
 When conditioning on the first event, `ties=:course` can process
-simultaneous changes in transition order and then roster order.
+simultaneous changes in order of exposure, onset and removal for
+one-pass courses. Within a stage, process people in roster order.
+For other processes, use declared transition order then roster order.
 Use [`retime`](@ref) to move a jump and check its new position.
 """
 struct History
@@ -60,7 +74,8 @@ struct History
       end
     end
     if ties === :course
-      sort!(ordered, by=e -> (e.time, get(graph.index, e.transition, 0), e.individual))
+      positions = _course_positions(graph)
+      sort!(ordered, by=e -> (e.time, get(positions, e.transition, 0), e.individual))
     else
       sort!(ordered, by=e -> e.time)
     end

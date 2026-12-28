@@ -93,6 +93,11 @@ jump, for example `disease[:S, :I, :household]`. Give every parallel
 cause a label. Declare `episode_states` to include additional stages,
 such as convalescence, during which specimens can still be collected.
 
+Assigning a new rate to an existing acquisition keeps its role. For
+example, `d = SIS(0.5, 0.5)` followed by `d[:S,:I] = 0.6` still counts
+infections. Use `Acquisition(rate)` to mark an existing jump as an
+acquisition. To remove this role, declare a new process.
+
 An epidemic model takes its own copy of the process. Callbacks must treat
 their arguments and any captured data as read-only during an analysis.
 """
@@ -140,8 +145,6 @@ function Base.setindex!(d::DiseaseProcess, value, from::Symbol, to::Symbol,
   acquisition = value isa Acquisition
   rate = acquisition ? value.rate : value
   rate isa Real && _checked_rate(rate)
-  rate isa SourceRates && !acquisition &&
-    throw(ArgumentError("Wrap SourceRates in Acquisition to identify the start of an episode."))
   if cause === nothing && !isempty(positions)
     # A pair may also update the only labelled cause. Keep its identity.
     cause = d.transitions[_unique_position(d.transitions, positions, from, to)].cause
@@ -149,13 +152,20 @@ function Base.setindex!(d::DiseaseProcess, value, from::Symbol, to::Symbol,
     throw(ArgumentError("Name every cause of $from to $to when defining parallel transitions."))
   end
   name = cause === nothing ? Symbol(from, "→", to) : Symbol(from, "→", to, " (", cause, ")")
+  existing = findfirst(k -> d.transitions[k].cause === cause, positions)
+  # Editing the hazard must not turn an exposure into a progression.
+  if existing !== nothing && d.transitions[positions[existing]].acquisition && !acquisition
+    value = Acquisition(rate)
+    acquisition = true
+  end
+  rate isa SourceRates && !acquisition &&
+    throw(ArgumentError("Wrap SourceRates in Acquisition to identify the start of an episode."))
   edge = Transition(name, from, to, acquisition, cause)
-  for k in positions
-    if d.transitions[k].cause === cause
-      d.transitions[k] = edge
-      d.rates[k] = value
-      return d
-    end
+  if existing !== nothing
+    k = positions[existing]
+    d.transitions[k] = edge
+    d.rates[k] = value
+    return d
   end
   push!(d.transitions, edge)
   push!(d.rates, value)

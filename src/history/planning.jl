@@ -15,15 +15,35 @@ Base.propertynames(plan::SamplingPlan,private::Bool=false) =
 
 function Base.show(io::IO, plan::SamplingPlan)
   print(io, "Sampling plan (",plan.strategy,plan.frozen ? ", frozen)" : ")")
-  if plan.assessment !== nothing && haskey(plan.assessment, :status)
-    print(io, "\n  Recommendation: ", plan.assessment.status)
-    plan.starts === nothing || print(io, " with ", length(plan.starts), " checked starting states")
+  report = plan.assessment
+  if report !== nothing && haskey(report,:status)
+    print(io,"\n  Recommendation: ",report.status)
+    if plan.starts !== nothing
+      print(io," with ", length(plan.starts), " checked starting states, ",
+            report.rounds, " complete rounds in ", round(report.elapsed;digits=3), " s")
+      report.overrun > 0 && print(io, " (", round(report.overrun;digits=3), " s past the limit)")
+    end
+    sampler = report.sampler
+    if sampler !== nothing
+      print(io,"\n  Schedules: ",join(sampler.strategies,", "),
+            ". Comparisons: ",sampler.schedule_comparisons," between schedules, ",
+            sampler.estimator_comparisons," between estimator sets.")
+      if !isempty(sampler.traces)
+        print(io,"\n  Estimators tried: ",join(unique(sampler.traces.estimator),", "))
+      end
+      for row in eachrow(sampler.skipped)
+        print(io,"\n  Excluded ",row.strategy,": ",row.reason)
+      end
+    end
   end
   _show_schedule(io,plan.schedule)
   for (q,estimator) in zip(plan.questions,plan.estimators)
     print(io, "\n  ",_question_label(q),"  ",estimator)
   end
+  # Keep all question-specific reasons in the report. A full study can
+  # have dozens of them, obscuring which schedule will actually run.
   for note in plan.notes
+    startswith(note,"Candidate ") && continue
     print(io,"\n  ",note)
   end
 end
@@ -261,7 +281,7 @@ function _fixed_grid_exceeds(problem, limit)
   laws = _observations(problem.law,problem.data)
   g = m.genetics
   use_samples = g !== nothing && g.root !== :first_jump_reports
-  possible = 2 * length(problem.constraints) + (use_samples ? length(g.samples) : 0)
+  possible = 2 * length(problem.constraints.windows) + (use_samples ? length(g.samples) : 0)
   for (law, _) in laws
     law isa VisitSchedule && (possible += length(law.visits))
   end
@@ -283,7 +303,7 @@ function _fixed_grid_exceeds(problem, limit)
     law isa VisitSchedule || continue
     any(v -> over(v[1],v[2]),law.visits) && return true
   end
-  for w in problem.constraints
+  for w in problem.constraints.windows
     (over(w.individual,w.lower) || over(w.individual,w.upper)) && return true
   end
   return use_samples && any(s -> over(s.individual,s.time),g.samples)
@@ -298,6 +318,12 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
   paired = n >= 2 && any(t -> t.acquisition,m.graph.transitions)
   max_grid > 0 || throw(ArgumentError("Use a positive max_grid"))
   crowded = fixed && n > 0 && strategy !== :forward && _fixed_grid_exceeds(problem,max_grid)
+  if _unordered_dates(problem) !== nothing
+    strategy in (:auto,:exchange) ||
+      throw(ArgumentError("Choose :exchange for a known set of unassigned dates"))
+    push!(notes,"Exchange two case histories while keeping the reported dates. Redraw parents given the new order.")
+    return :exchange,(SwapPaths(),)
+  end
   if strategy === :auto
     if n == 0
       strategy = :fixed
@@ -333,11 +359,11 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
     push!(notes, "The case roster is known. Draw each SIR date given the current parents, then refresh the parents.")
     return :sir, (m isa EpidemicModel{ILM} ? WithSources(step) : step,)
   end
-  strategy in (:dates,:conditional,:forward,:paired,:linked,:focused) ||
+  strategy in (:dates,:date_batch,:date_pass,:conditional,:forward,:paired,:linked,:focused) ||
     throw(ArgumentError("Unknown strategy for hidden histories"))
   steps = ()
   if fixed
-    strategy === :dates && throw(ArgumentError("Include a path move for unknown episode counts"))
+    strategy in (:dates,:date_batch,:date_pass) && throw(ArgumentError("Include a path move for unknown episode counts"))
     if strategy === :forward
       pin && throw(ArgumentError("An exact date requires a conditional path construction"))
       steps = (ResamplePath(),)
@@ -352,10 +378,11 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
              "Select uniformly from $n hidden people with replacement."
     push!(notes,"Each sweep makes $count. $roster")
   else
-    strategy in (:paired,:linked,:focused,:dates) ||
+    strategy in (:paired,:linked,:focused,:dates,:date_batch,:date_pass) ||
       throw(ArgumentError("Choose a date update for a known case series"))
     width = max((m.window[2]-m.window[1])/20,nextfloat(0.0))
-    steps = (ShiftEventTime(width),)
+    scan = strategy === :date_pass ? :pass : strategy === :date_batch ? :batch : :single
+    steps = (ShiftEventTime(width;scan=scan),)
     push!(notes,"The records fix which events occurred. Move their dates while preserving exact durations.")
   end
   if strategy in (:paired,:linked,:focused)
@@ -427,7 +454,8 @@ plan to `iterate!`. Its `moves` tuple lists the path move just once.
 to pick groups and attempt reversals. Linked ILM moves temporarily draw
 sources and require a decomposition. All automatic schedules for hidden paths
 with unknown counts include an event-count update. `:dates` applies when
-the set of events is known. With an empty hidden roster use `:fixed`. The safety limit
+the set of events is known. Compare one date per sweep with a random
+batch (`:date_batch`) or a shuffled pass (`:date_pass`). With an empty hidden roster use `:fixed`. The safety limit
 `max_grid` counts fixed boundaries, path events and auxiliary points. The
 planner checks rate changes, the end of follow-up, visits, sample dates and
 event windows. Current paths and random opportunities can still exceed the
@@ -448,14 +476,13 @@ Both people need movable paths. For recurrent disease, the extra moves
 choose an acquisition per person uniformly across follow-up episodes.
 [`tune_sampler`](@ref) compares schedules on private pilots before sampling.
 """
-function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
+function sampling_plan(problem::InferenceProblem{<:EpidemicModel{M}}, qs::InferenceQuestion...;
                        strategy::Symbol=:auto, risk_update=nothing, max_grid::Integer=100000,
                        path_attempts=nothing, source_proposals=nothing) where M
-  problem = fit.problem
   attempts = _path_attempts(problem,path_attempts)
   notes = String[]
   questions = InferenceQuestion[qs...]
-  estimators = _plan_estimates(fit,questions,notes)
+  estimators = _plan_estimates(problem,questions,notes)
   choice, paths = _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
   parameters = _plan_parameters(problem,notes,risk_update)
   steps = (paths...,parameters...)
@@ -477,17 +504,19 @@ function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
   return SamplingPlan(problem,choice,attempts,steps,NamedTuple(),questions,estimators,notes,false)
 end
 
-function sampling_plan(fit::MCMC, schedule::Schedule, qs::InferenceQuestion...)
-  sweep = _for_fit(fit,schedule)
+sampling_plan(fit::MCMC, args...; kwargs...) = sampling_plan(fit.problem,args...;kwargs...)
+
+function sampling_plan(problem::InferenceProblem, schedule::Schedule, qs::InferenceQuestion...)
+  sweep = _for_fit(problem,schedule)
   notes = ["Manual schedule. Check coverage of dates, links, parameters and episode counts."]
   questions = InferenceQuestion[qs...]
-  estimators = _plan_estimates(fit,questions,notes)
-  return SamplingPlan(fit.problem,:manual,sweep,questions,estimators,notes,nothing)
+  estimators = _plan_estimates(problem,questions,notes)
+  return SamplingPlan(problem,:manual,sweep,questions,estimators,notes,nothing)
 end
 
-function sampling_plan(fit::MCMC{DiseaseGraph}, moves::Tuple, qs::InferenceQuestion...)
+function sampling_plan(problem::InferenceProblem, moves::Tuple, qs::InferenceQuestion...)
   isempty(moves) && throw(ArgumentError("Supply a nonempty schedule of complete moves"))
-  return sampling_plan(fit,Schedule(moves...),qs...)
+  return sampling_plan(problem,Schedule(moves...),qs...)
 end
 
 function _plan_options(fit,plan,kwargs)
@@ -512,5 +541,5 @@ iterate!(rng::Union{Nothing,AbstractRNG},fit::MCMC,n::Integer,plan::SamplingPlan
   _run_plan!(rng,fit,n,plan,kwargs)
 iterate!(rng::Union{Nothing,AbstractRNG},fit::MCMC,n::Integer,s::Schedule;kwargs...) =
   _run_plan!(rng,fit,n,sampling_plan(fit,s),kwargs)
-iterate!(fit::MCMC{DiseaseGraph},n::Integer,p::Union{Schedule,SamplingPlan};kwargs...) =
+iterate!(fit::MCMC,n::Integer,p::Union{Schedule,SamplingPlan};kwargs...) =
   iterate!(nothing,fit,n,p;kwargs...)

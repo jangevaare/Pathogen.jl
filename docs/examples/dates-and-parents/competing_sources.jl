@@ -1,5 +1,9 @@
 module CompetingSources
 
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
 using Pathogen, StableRNGs, SparseArrays
 using DataFrames, PhyloModels
 
@@ -45,7 +49,7 @@ function example(scenario=:local; sites=8, clock=0.02, chains=4, seed=861)
     model = PhyloILM(population, disease; initial, window=(0., 4.),
                      genetics=GeneticData(JC69(clock), samples))
     history = History(model, events)
-    fit = MCMC(model;hidden=Int[])
+    fit = MCMC(model; fixed_paths=history)
     rng = StableRNG(seed)
     for i in 1:chains
         source = isodd(i) ? parent_a : alternative
@@ -86,9 +90,10 @@ function contact(; rate=0.2, contacts::Int=0)
     initial = [fill(:S,3); fill(:I,2contacts)]
     model = PhyloILM(pop, disease; initial, window=(0., 4.),
                      genetics=GeneticData(JC69(0.02), samples))
-    fit = MCMC(model; hidden=[1])
     history = History(model, [Event(2, 2, :S => :I, 1.5), Event(3, 3, :S => :I, 2.5)])
-    plan = sampling_plan(fit,(ConditionalPath(1),ResampleSources()),EverInfected(1))
+    fixed_paths = Dict(i => collect(events_for(history, i)) for i in 2:n)
+    fit = MCMC(model; fixed_paths)
+    plan = recommend(StableRNG(440), fit, EverInfected(1); chains=2, pilot=StudyTools.pilot_budget())
     return (;fit,history,plan)
 end
 

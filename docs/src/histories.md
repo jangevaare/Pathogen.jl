@@ -44,6 +44,13 @@ this is the change from S to E. The person can be a source only after
 entering one of the graph's `infectious` states. The episode can include
 other stages, for example a latent period while in E.
 
+Changing the rate keeps the role of the transition. For instance,
+after `d = SIS(0.5, 0.5)` and `d[:S, :I] = 0.6`, every S to I change
+still starts an episode. For a person who enters susceptible, the chance
+of having acquired infection by day one is `1 - exp(-0.6)`, about 45%.
+The chance of being infectious on day one is lower, about 36%, because
+some people recover before then.
+
 By default `episode_states` includes acquisition destinations, infectious
 states and their precursors reached by tracing backwards without crossing
 an acquisition. Under the standard SEIR graph an initially exposed person
@@ -76,8 +83,14 @@ The initial states apply at time zero and the window includes its right
 endpoint. Use distinct event times across the roster. For uncertain
 order on a rounded date, use [an interval](surveillance.md) for the
 unobserved event. When conditioning on a first event with known
-event order, `History(model, events; ties=:course)` processes ties
-in transition order and then roster order.
+event order, `History(model, events; ties=:course)` processes exposure,
+onset and removal in that order for a one-pass disease course. With
+zero latency, exposure and onset share one date. Swapping the order
+in which you declare the rates leaves this progression unchanged. Within
+a stage we use roster order. An earlier person in that order can therefore
+be a source for a later person if they are already infectious when the
+later acquisition is processed. For courses without this single progression,
+the convention is declared transition order, then roster order.
 
 ```@example room
 @assert state_at(h, 1, 1.5; side=:left) == :I

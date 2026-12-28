@@ -1,4 +1,8 @@
 # julia --project=. "docs/examples/sis/sis_visits.jl"
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
 using Pathogen, Random, Statistics
 using DataFrames
 import Pathogen: simulate!
@@ -18,30 +22,16 @@ function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
     @assert infectious ≈ 3/8
     @assert never ≈ 1/2
 
-    # Disperse the four starts across zero, one and two acquisitions.
-    # IDs of known events remain unchanged throughout the fit.
-    function start_paths!(fit, model, known=Event[])
-        for times in ((), (0.7T,), (0.1T, 0.4T), (0.2T, 0.3T, 0.8T))
-            events = copy(known)
-            offset = isempty(known) ? 0 : maximum(e.id for e in known)
-            for (k, t) in enumerate(times)
-                change = isodd(k) ? (:S => :I) : (:I => :S)
-                push!(events, Event(offset + k, 1, change, t))
-            end
-            start!(rng, fit; history=History(model, events))
-        end
-    end
-
     population = Population(DataFrame(id=[1]))
     one = ILM(population, SIS(0.5, 0.5); initial=[:S], window=(0, T))
     law = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
-    fit = MCMC(one, law, [false])
-    start_paths!(fit, one)
-    iterate!(fit, warmup; moves=(ResamplePath(),))
-    iterate!(fit, sweeps; moves=(ResamplePath(),))
+    questions = (EverInfected(1), InfectiousAt(1, T))
+    single = InferenceProblem(HistoryObservations(one, law, [false]))
+    fit = StudyTools.analyse(single, questions; production=rng, planning=MersenneTwister(600),
+                             chains=4, sweeps, warmup)
     println("One negative test. Exact probabilities for ever and currently infected are ",
             5/17, " and ", 2/17)
-    display(summary(fit; burnin=warmup+1))
+    display(summary(fit))
 
     # At this point either person can affect the other's risk. Simulate a
     # separate population. The data stream is independent of the fit, so
@@ -60,28 +50,25 @@ function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
     # Person 2's path is known from another record. Withhold person 1's
     # complete path, including whether any acquisition occurred.
     known = collect(events_for(sim.history, 2))
-    function fit_interaction(observations)
-        chain = MCMC(observations; hidden=[1])
-        start_paths!(chain, two, known)
-        # Person 2's known jumps and time at risk inform person 1's path.
-        moves = (ConditionalPath(1),)
-        iterate!(chain, warmup; moves=moves)
-        iterate!(chain, sweeps; moves=moves)
-        return chain
+    function fit_interaction(observations, seed)
+        problem = InferenceProblem(observations; fixed_paths=Dict(2 => known))
+        return StudyTools.analyse(problem, (questions..., InfectedBy(1, 2));
+            planning=MersenneTwister(seed), production=MersenneTwister(seed + 1),
+            chains=4, sweeps, warmup)
     end
-    interaction = fit_interaction(obs)
+    interaction = fit_interaction(obs, 602)
     println("Interacting SIS fit. Person 1 has unknown status.")
-    display(summary(interaction; burnin=warmup+1))
-    draws = history_draws(interaction, 1; burnin=warmup+1)
+    display(summary(interaction))
+    draws = history_draws(interaction, 1)
     println("Probability of recovery after an episode by the final visit = ",
             mean(draws.acquired .& .!draws.infectious))
     println("First acquisition and conditional sources for person 1")
-    display(source_probabilities(interaction, 1; burnin=warmup+1))
+    display(source_probabilities(interaction, 1))
 
     # Hold the realized observations fixed and change only the assumed sensitivity.
-    alternative = fit_interaction(HistoryObservations(two, schedule(0.6), obs.data))
+    alternative = fit_interaction(HistoryObservations(two, schedule(0.6), obs.data), 604)
     println("Sensitivity 0.6 on the same visits")
-    display(summary(alternative; burnin=warmup+1))
+    display(summary(alternative))
     println("Withheld simulation truth for comparison")
     display(collect(events_for(sim.history, 1)))
     return (one=fit, interaction=interaction, alternative=alternative, observations=obs)

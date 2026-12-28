@@ -7,7 +7,7 @@ for generating observations.
 """
 function Simulation(m::EpidemicModel{M}, p=NamedTuple()) where M
   links = M === ILM ? nothing : Transmission[]
-  return Simulation{DiseaseGraph,M,typeof(m),typeof(p),Union{Nothing,History},typeof(links)}(
+  return Simulation{M,typeof(m),typeof(p),Union{Nothing,History},typeof(links)}(
     m, EpidemicState{Union{Nothing,History},typeof(links),typeof(p)}(nothing, links, p))
 end
 
@@ -130,7 +130,7 @@ end
 
 function _prefix!(work, m::EpidemicModel{M}, p, from, nmax) where M
   from === nothing && return nothing
-  from isa Simulation{DiseaseGraph,M} && from.history !== nothing ||
+  from isa Simulation{M} && from.history !== nothing ||
     throw(ArgumentError("Supply a completed simulation of the same model family"))
   h = from.history
   _check_history(m, h; prefix=true)
@@ -162,7 +162,7 @@ and a later endpoint, then supply the previous simulation as `from`.
 The earlier history and sources stay fixed. Only the continuation is
 drawn, conditional on that prefix, and `nmax` counts all events.
 """
-function simulate!(rng::AbstractRNG, sim::Simulation{DiseaseGraph}; nmax::Integer=100000,
+function simulate!(rng::AbstractRNG, sim::Simulation; nmax::Integer=100000,
                    attempts::Integer=1000, from=nothing)
   nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
   attempts > 0 || throw(ArgumentError("attempts must be positive"))
@@ -212,17 +212,17 @@ The returned [`HistoryObservations`](@ref) keeps the records and the
 law used to generate them. For sequence data, provide a sample table
 and a sequence length.
 """
-function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph}, law)
+function observe(rng::AbstractRNG, sim::Simulation, law)
   sim.history === nothing && throw(ArgumentError("Call simulate! before observe"))
   return HistoryObservations(sim.model, law, observe(rng, sim.history, law, sim.parameters))
 end
 
-function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph})
+function observe(rng::AbstractRNG, sim::Simulation)
   law = sim.model.observations
   law === nothing && throw(ArgumentError("Supply an observation law to the model or to observe"))
   return observe(rng, sim, law)
 end
-observe(sim::Simulation{DiseaseGraph}, args...) = observe(_default_rng(), sim, args...)
+observe(sim::Simulation, args...) = observe(_default_rng(), sim, args...)
 observe(h::History, law, p=NamedTuple()) = observe(_default_rng(), h, law, p)
 
 simulate!(sim::Simulation; kwargs...) = simulate!(_default_rng(), sim; kwargs...)
@@ -233,10 +233,18 @@ simulate!(sim::Simulation; kwargs...) = simulate!(_default_rng(), sim; kwargs...
 Bind the evidence and parameters of one study before starting any chains.
 Use `fixed_paths=Dict(2 => [Event(2, :S => :I, 1.5)])` to specify the
 complete history of person 2. An empty list means the person had no jumps.
-For partial information use [`EventWindow`](@ref), [`EventOccurrence`](@ref)
-or [`DurationConstraint`](@ref). People omitted from the dictionary can
-have unobserved episodes. Fixed parameters have no entry in `priors`.
+Use `fixed_paths=history` when all paths are known. People omitted from
+the dictionary can have unobserved episodes. For partial information use
+[`EventWindow`](@ref), [`EventOccurrence`](@ref), [`DurationConstraint`](@ref)
+or [`UnorderedCaseDates`](@ref). Fixed parameters have no entry in `priors`.
+
+With `conditioning=:first_event` the set of events must be known before
+fitting. Bind [`CaseReports`](@ref) with a complete roster or supply
+`event_roster=history`. The latter specifies each person's transitions
+in order. Dates on uncertain paths remain free within the stated bounds.
 """
-InferenceProblem(records::HistoryObservations; kwargs...) = MCMC(records; kwargs...).problem
-InferenceProblem(model::EpidemicModel; kwargs...) = MCMC(model; kwargs...).problem
+InferenceProblem(records::HistoryObservations; kwargs...) =
+  InferenceProblem(records.model, records.law, records.data; kwargs...)
+InferenceProblem(model::EpidemicModel, law=model.observations; data=nothing, kwargs...) =
+  InferenceProblem(model, law, data; kwargs...)
 MCMC(problem::InferenceProblem) = _graph_fit(problem)

@@ -38,13 +38,14 @@ function _fresh_starts(rng,base,chains,history,initialization,distributed,progre
   return start!(rng,fit,n; history=history,distributed=distributed,options...)
 end
 
-function _check_coverage(fit,plan)
-  p = fit.problem
-  (fit.model.conditioning !== :fixed || _has_case_roster(p) || isempty(p.hidden)) && return
+_check_coverage(fit::MCMC,plan) = _check_coverage(fit.problem,plan)
+
+function _check_coverage(p::InferenceProblem,plan)
+  (p.model.conditioning !== :fixed || _has_case_roster(p) || isempty(p.hidden)) && return
   p.nmax > 0 || return
-  pinned = Set(w.individual for w in p.constraints if w.lower == w.upper)
+  pinned = Set(w.individual for w in p.constraints.windows if w.lower == w.upper)
   for i in p.hidden
-    isempty(fit.model.graph.outgoing[fit.model.initial[i]]) && continue
+    isempty(p.model.graph.outgoing[p.model.initial[i]]) && continue
     covered = any(move -> updates_path(move,i,i in pinned),plan.schedule.moves)
     covered || throw(ArgumentError("Include a path update for hidden person $i. Use ConditionalPath for exact event dates."))
   end
@@ -108,7 +109,8 @@ function infer(rng::AbstractRNG,input::_Study,plan::Union{Nothing,SamplingPlan}=
                options::NamedTuple=NamedTuple(),distributed::Bool=false,progress::Bool=false,kwargs...)
   algorithm in (:mcmc,:tempering,:smc) || throw(ArgumentError("Choose :mcmc, :tempering or :smc"))
   if plan === nothing
-    base,settings = _setup(input;kwargs...)
+    study,settings = _setup(input;kwargs...)
+    base = study isa MCMC ? study : MCMC(study)
   else
     questions === nothing && isempty(kwargs) ||
       throw(ArgumentError("The plan already specifies the model inputs, questions and schedule"))

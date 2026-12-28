@@ -73,9 +73,35 @@ struct DurationConstraint
   end
 end
 
-# Existing date proposals need only the projected windows. Every complete
-# path also passes the forbidden-event and elapsed-time checks below.
-struct _BoundConstraints{R} <: AbstractVector{EventWindow}
+"""
+    UnorderedCaseDates(people, dates)
+
+Record the complete list of people who acquired infection during follow-up
+and their exact dates when the assignment is unknown. For example,
+`UnorderedCaseDates([1, 2], [1.0, 2.0])` allows either person to be first.
+Any other date or any additional case contradicts the records.
+
+Use this as `constraints` for an SI process with distinct dates. Entry
+infections are specified by the model's initial states. The data do not
+state who infected whom.
+"""
+struct UnorderedCaseDates
+  people::Vector{Int}
+  dates::Vector{Float64}
+  function UnorderedCaseDates(people, dates)
+    ids, times = collect(Int,people), collect(Float64,dates)
+    length(ids) == length(times) || throw(DimensionMismatch("Give one date per case"))
+    length(ids) >= 2 && allunique(ids) && all(>(0),ids) ||
+      throw(ArgumentError("Give at least two distinct case indices"))
+    all(isfinite,times) && allunique(times) ||
+      throw(ArgumentError("Give distinct finite acquisition dates"))
+    return new(sort!(ids),sort!(times))
+  end
+end
+
+# Projected windows guide date proposals. Retain every restriction when
+# passing the evidence to a new problem, including absence of an event.
+struct _BoundConstraints{R}
   windows::Vector{EventWindow}
   forbidden::Vector{EventOccurrence}
   durations::Vector{DurationConstraint}
@@ -83,15 +109,26 @@ struct _BoundConstraints{R} <: AbstractVector{EventWindow}
   # Keep the dates that were reported as well as the possible event
   # dates implied by them. Only the constraints enter the likelihood.
   reports::R
+  unordered::Union{Nothing,UnorderedCaseDates}
 end
-Base.size(c::_BoundConstraints) = size(c.windows)
-Base.getindex(c::_BoundConstraints, i::Int) = c.windows[i]
+
+Base.isempty(c::_BoundConstraints) = isempty(c.windows) && isempty(c.forbidden) &&
+  isempty(c.durations) && !c.case_roster && c.reports === nothing && c.unordered === nothing
+
+# Rebind the original report or date set, not just the intervals it implies.
+function Base.collect(c::_BoundConstraints)
+  c.reports === nothing || return [deepcopy(c.reports)]
+  c.unordered === nothing || return [deepcopy(c.unordered)]
+  return [c.windows; c.forbidden; c.durations]
+end
+
+_unordered_dates(problem) = problem.constraints.unordered
 _forbidden(c::_BoundConstraints) = c.forbidden
 _forbidden(c) = ()
 _durations(c::_BoundConstraints) = c.durations
 _durations(c) = ()
 _has_case_roster(problem) = problem.constraints isa _BoundConstraints && problem.constraints.case_roster
-_has_constraint(c, i) = any(w -> w.individual == i, c) || any(w -> w.individual == i, _forbidden(c))
+_has_constraint(c, i) = any(w -> w.individual == i, c.windows) || any(w -> w.individual == i, _forbidden(c))
 _is_acquisition(g, selector) = all(name -> transition(g, name).acquisition, _edge_names(g, selector))
 
 function _bound_selector(g, selector)
@@ -99,14 +136,13 @@ function _bound_selector(g, selector)
   return length(names) == 1 ? only(names) : selector
 end
 
-# Rebinding an analysis must preserve every restriction. Iterating over
-# the bound object alone would recover only its projected date windows.
-function _constraints(model, bound::_BoundConstraints)
-  bound.reports === nothing || return _constraints(model, bound.reports)
-  return _constraints(model, [bound.windows; bound.durations; bound.forbidden])
-end
+_constraints(model, bound::_BoundConstraints) = _constraints(model, collect(bound))
 
-function _constraints(model, constraints; case_roster=false, reports=nothing)
+function _constraints(model, constraints; case_roster=false, reports=nothing, unordered=nothing)
+  if constraints isa Union{Tuple,AbstractVector} && length(constraints) == 1 &&
+     first(constraints) isa Union{CaseReports,UnorderedCaseDates}
+    return _constraints(model, only(constraints))
+  end
   graph = model.graph
   windows = Dict{Tuple{Int,_EdgeSelector,Int},Tuple{Float64,Float64}}()
   durations = DurationConstraint[]
@@ -179,7 +215,7 @@ function _constraints(model, constraints; case_roster=false, reports=nothing)
     earliest = max(earliest, w.lower)
     if w.lower == w.upper
       t = _time_key(w.lower)
-      if haskey(pinned, t) && !(case_roster && model.conditioning === :first_event)
+      if haskey(pinned, t) && model.conditioning !== :first_event
         throw(ArgumentError("Tied exact events at $t including individual $i"))
       end
       pinned[t] = w
@@ -192,11 +228,11 @@ function _constraints(model, constraints; case_roster=false, reports=nothing)
         "An exact duration with a free date needs known event membership. Supply CaseReports or pin both dates."))
     end
   end
-  return _BoundConstraints(result, forbidden, durations, case_roster, reports)
+  return _BoundConstraints(result, forbidden, durations, case_roster, reports, unordered)
 end
 
 _hidden_pins(problem) = any(w -> w.lower == w.upper && w.individual in problem.hidden,
-                            problem.constraints)
+                            problem.constraints.windows)
 
 _matches_edge(graph, event, name::Symbol) = event.transition === name
 _matches_edge(graph, event, selector) = event.transition in _edge_names(graph, selector)
@@ -219,7 +255,14 @@ function _duration_events(h, rule)
 end
 
 function _satisfies(h, constraints, person=0)
-  for w in constraints
+  if person == 0 && constraints.unordered !== nothing
+    # The SI windows below establish case identities. The chronological
+    # list must also match the dates exactly, each used once.
+    dates = constraints.unordered.dates
+    length(h) == length(dates) || return false
+    all(k -> h.events[k].time == dates[k], eachindex(dates)) || return false
+  end
+  for w in constraints.windows
     person == 0 || w.individual == person || continue
     event = _occurrence_event(h, w)
     event !== nothing && w.lower <= event.time <= w.upper || return false
@@ -243,7 +286,7 @@ end
 
 function _event_time_bounds(problem, h, event)
   lower, upper = h.window
-  for w in problem.constraints
+  for w in problem.constraints.windows
     w.individual == event.individual && _matches_edge(h.graph, event, w.transition) || continue
     match = _occurrence_event(h, w)
     match !== nothing && match.id == event.id || continue

@@ -1,5 +1,9 @@
 module SyntheticContacts
 
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
 using Pathogen, StableRNGs, Statistics, Random
 using DataFrames, Distributions
 
@@ -39,7 +43,8 @@ function build(data; chains=4, seed=742)
   model = ILM(roster, reporting; initial=fill(:eligible, nrow(data)), window=(0, 1))
   visits = VisitSchedule([(i, 1.0) for i in 1:nrow(data)]; positive_states=[:recorded])
   cases = findall(data.recorded)
-  fit = MCMC(model, visits, data.recorded; hidden=cases, parameters=(a=0.1, b=0.1),
+  fixed_paths = Dict(i => Event[] for i in findall(.!data.recorded))
+  fit = MCMC(model, visits, data.recorded; fixed_paths, parameters=(a=0.1, b=0.1),
              priors=(a=Gamma(1,1), b=Gamma(1,1)))
   rng = StableRNG(seed)
   for c in 1:chains
@@ -55,10 +60,10 @@ end
 moves() = (ShiftEventTime(0.4), RateGibbs(:a, :b))
 
 function sample(data; warmup=250, draws=1000, kwargs...)
-  fit = build(data; kwargs...)
-  schedule = moves()
-  iterate!(fit, warmup; moves=schedule, save_every=0)
-  iterate!(fit, draws; moves=schedule)
+  starts = build(data; kwargs...)
+  fit = StudyTools.analyse(starts, (ParameterValue(:a), ParameterValue(:b));
+      planning=StableRNG(743), production=StableRNG(744), chains=length(starts.markov_chains),
+      warmup, sweeps=draws)
   rates = history_draws(fit, 1)
   return DataFrame(chain=rates.chain, sweep=rates.sweep,
                    a=-expm1.(-rates.a), b=-expm1.(-rates.b))

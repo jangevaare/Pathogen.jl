@@ -101,7 +101,8 @@ end
   events = [Event(3,1,:removal,1.),Event(2,2,:infection,1.)]
   path = graph -> History(graph,m.initial,m.window,events;ties=:course)
   @test replay(m,path(g)).epidemic ≈ log(5/6)
-  @test_throws ArgumentError replay(m,path(other))
+  @test replay(m,path(g)) ≈ replay(m,path(other))
+  @test source_probabilities(m,path(other))[EpisodeID(2,2)][EpisodeID(1,0)] ≈ 4/5
   events[1] = Event(3,1,:removal,1.5)
   @test replay(m,path(g)) ≈ replay(m,path(other))
 end

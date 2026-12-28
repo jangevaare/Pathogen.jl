@@ -231,7 +231,7 @@ prior remains in the Gaussian move's acceptance ratio. A custom
 `UpdateParameters(update; block=...)` receives
 `update(rng, logdensity, current)` with the parameter vector in block order.
 The callback owns a complete invariant transition, and the returned point is
-scored independently. If `hidden=Int[]`, the default
+scored independently. If `fixed_paths` covers the roster, the default
 schedule skips path proposals. A TNILM with both paths and parameters
 fixed still samples sources. Use explicit parameter moves when giving a
 `moves` tuple. With the default schedule, `risk_update=update` replaces

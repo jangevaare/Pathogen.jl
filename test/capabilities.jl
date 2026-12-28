@@ -11,7 +11,7 @@
   reports = DelayedReports([:acquire],Dict(2=>[(0.,.5),(1.,2.)],3=>[(0.,2.)]);
                            delay=Uniform(0.,1.),detection=.7,recurrent=true)
   data = ([true,false,missing,false],[Report(3,1.25)])
-  fit = MCMC(m,IndependentObservations(visits,reports),data;hidden=[2,3,4])
+  fit = MCMC(m,IndependentObservations(visits,reports),data;fixed_paths=Dict(1=>Event[]))
   capabilities = Pathogen.model_capabilities(fit)
   @test capabilities.recurrence
   @test capabilities.episode_counts === :potentially_variable
@@ -20,12 +20,12 @@
   @test capabilities.exact_status_people == 0
   @test capabilities.conditional_path
   @test Pathogen.model_capabilities(fit;max_grid=1).fixed_boundaries_exceed_grid
-  @test Pathogen.model_capabilities(MCMC(m;hidden=Int[])).episode_counts === :fixed
+  @test Pathogen.model_capabilities(MCMC(m;fixed_paths=History(m))).episode_counts === :fixed
   @test capabilities.potentially_movable_dates
   capped = model_capabilities(MCMC(m;nmax=0))
   @test capped.episode_counts === :fixed && !capped.potentially_movable_dates
   absorbing = ILM(pop,SI,(infection=.5,);initial=initial,window=(0.,2.))
-  @test !model_capabilities(MCMC(absorbing;hidden=[1])).potentially_movable_dates
+  @test !model_capabilities(MCMC(absorbing;fixed_paths=Dict(i=>Event[] for i in 2:4))).potentially_movable_dates
 
   profile = Pathogen.outbreak_profile(fit;household=:household)
   @test ismissing(profile.pilot) && isempty(fit.markov_chains)
@@ -52,7 +52,7 @@
 
   total = EpidemicModel(ILM,graph,pop,initial,(0.,2.),
                         (acquire=.5,recover=RateFormula(:gamma)))
-  marginal = MCMC(total,visits,first(data);hidden=[2,3],parameters=(gamma=.5,),
+  marginal = MCMC(total,visits,first(data);fixed_paths=Dict(1=>Event[],4=>Event[]),parameters=(gamma=.5,),
                   priors=(gamma=Gamma(2.,1.),))
   cap = Pathogen.model_capabilities(marginal)
   @test cap.source_integration === :unavailable

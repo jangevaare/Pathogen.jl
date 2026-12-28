@@ -1,5 +1,9 @@
 module HouseholdPCR
 
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
 using Pathogen, CSV, LinearAlgebra, SparseArrays, StableRNGs, Statistics
 using DataFrames, Distributions
 
@@ -112,10 +116,10 @@ moves() = (fill(ConditionalPath(), 8)..., RateGibbs(:beta; condition_on_network=
 function sample_paths(; person=2, warmup=250, draws=1000, kwargs...)
   results = swabs()
   stop = results.days[person]
-  fit = individual_fit(results; kwargs...)
-  schedule = moves()
-  iterate!(fit, warmup; moves=schedule, save_every=0)
-  iterate!(fit, draws; moves=schedule)
+  starts = individual_fit(results; kwargs...)
+  questions = (ParameterValue(:beta), InfectiousAt(person, stop))
+  fit = StudyTools.analyse(starts, questions; planning=StableRNG(9), production=StableRNG(10),
+                           chains=length(starts.markov_chains), warmup, sweeps=draws)
   # The common process window extends one day beyond the second
   # swab for some pairs. Summarize this person at their own swab.
   return history_draws(fit, person; time=stop)

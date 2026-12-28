@@ -172,15 +172,19 @@ history. This preserves the correlation between the two people.
 using Pathogen, StableRNGs, DataFrames
 include("docs/examples/plans/questions.jl")
 study = Plans.fit(:network, :visits)
-fit = infer(StableRNG(543), study; chains=4, warmup=200, sweeps=1_000)
 function missed_count(draw)
     tested = (1, 4)
     cases = Set(event.individual for event in acquisitions(draw.state.history)
                 if event.individual in tested)
     return length(cases)
 end
-probabilities = map(0:2) do n
-    indicator = CustomQuestion("Exactly $n people", draw -> missed_count(draw) == n; outcome=:binary)
+indicators = map(0:2) do n
+    CustomQuestion("Exactly $n people", draw -> missed_count(draw) == n; outcome=:binary)
+end
+plan = recommend(StableRNG(542), study, indicators...; chains=4, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+display(plan)
+fit = infer(StableRNG(543), study, plan; warmup=200, sweeps=1_000)
+probabilities = map(0:2, indicators) do n, indicator
     answer = summary(posterior(fit, indicator))
     (people=n, probability=answer.estimate, mcse=answer.mcse, rhat=answer.rhat)
 end

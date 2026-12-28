@@ -51,15 +51,28 @@ infection. Keep the simulated observations separate from these study records.
 ## Estimate the answers
 
 ```@example study
-plan = recommend(problem, questions...; chains=4)
+pilot = (refine=4, warmup=64, sweeps=128, batches=8)
+plan = recommend(MersenneTwister(52), problem, questions...; chains=4, pilot)
+display(plan)
+plan.assessment.sampler.timing
+```
+
+Check which updates were compared and read the stated reason if the pilot
+kept the original schedule. Each candidate started with the same set of
+possible histories. Only complete rounds count towards the comparison.
+
+```@example study
 fit = infer(MersenneTwister(53), problem, plan; warmup=250, sweeps=1_000)
 answers = posterior_estimates(fit)
-@assert isapprox(answers.estimate[1:2], [0.523070369, 0.279601324]; atol=1e-8)
+for (row, exact) in zip(eachrow(answers), (0.523070369, 0.279601324))
+    if row.estimator === :conditional
+        @assert isapprox(row.estimate, exact; atol=1e-8)
+    end
+end
 select(answers, :question, :estimate, :occurrence, :mcse)
 ```
 
-The two status calculations integrate over A's possible paths. The other
-estimates vary between runs. Check the Monte Carlo standard error (MCSE)
+For a status question, the conditional calculation integrates over A's possible paths. A calculation that counts sampled states varies between runs. Check the Monte Carlo standard error (MCSE)
 before using a small difference to support a decision.
 
 ## Who could have infected whom?
@@ -90,7 +103,7 @@ be usable even when there was too little information to rank candidates.
 
 ```julia
 plan = recommend(MersenneTwister(52), problem, questions...;
-    chains=4, pilot=(seconds=30, refine=4, warmup=32, sweeps=128))
+    chains=4, pilot=(seconds=30, refine=4, warmup=64, sweeps=128, batches=8))
 display(plan)
 ```
 
@@ -100,6 +113,7 @@ Read `plan.assessment.status` before deciding what to run.
 | --- | --- |
 | `:static` | The planner inspected the model and records without using any random numbers. |
 | `:starts_only` | Each chain has a valid starting history. Use `pilot=(refine=4, sweeps=0)` to request this step alone. |
+| `:assessed` | One schedule could be assessed. There was no comparison between schedules. |
 | `:ranked` | The pilot could compare strategies. Inspect `plan.assessment.sampler.comparisons` to see the uncertainty and cost for each question. |
 | `:inconclusive` | The original strategy remains in place. Read `plan.notes` to see whether a rare episode, an unchanging answer or disagreement between chains prevented a choice. |
 
@@ -109,13 +123,27 @@ allowing more time. A calculation already in progress can finish after
 the deadline. Only complete comparison rounds count toward the ranking.
 Omit `seconds` to request the same amount of work on different computers.
 
-Pilot draws do not enter the estimate. With a plan in hand, use the same
-`infer` call as above. For a shorter script, supply the records and inputs once.
+## Repeat the decision
+
+A timing comparison can change even when the random seeds stay fixed.
+Save the chosen plan with the prepared states, measured work, planning
+seed and production settings. Restore it in the same trusted environment,
+with the same definitions for any callbacks. Use the bound problem in
+the saved plan to preserve the identity of the analysis.
 
 ```julia
-fit = infer(MersenneTwister(53), records; questions, fixed_paths,
-            chains=4, warmup=250, sweeps=1_000)
+using Serialization, Pkg
+decision = (; plan, planning_seed=52, production_seed=53, warmup=250, sweeps=1_000,
+             julia_version=VERSION, packages=Pkg.dependencies(), threads=Threads.nthreads())
+serialize("study-decision.jls", decision)
+saved = deserialize("study-decision.jls")
+repeat_fit = infer(MersenneTwister(saved.production_seed), saved.plan.problem, saved.plan;
+                   warmup=saved.warmup, sweeps=saved.sweeps)
 ```
+
+Pilot and warmup states stay out of the estimates. To resume the actual
+production streams, save the fitted chains as well. Never deserialize an
+untrusted file.
 
 [Run this study](../examples/sis/first_study.jl) or
 [check the one-person calculation by hand](start.md).

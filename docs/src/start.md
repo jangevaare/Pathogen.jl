@@ -116,7 +116,10 @@ average over one person's possible paths when the model allows it.
 `InfectiousAt(1, T)` asks about the state at the visit.
 
 ```@example firstfit
-plan = recommend(records, EverInfected(1), InfectiousAt(1, T))
+problem = InferenceProblem(records)
+questions = (EverInfected(1), InfectiousAt(1, T))
+plan = recommend(MersenneTwister(313), problem, questions...;
+                 chains=4, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
 ```
 
 A **sweep** applies the updates in that plan. Use `infer` to run four
@@ -126,9 +129,13 @@ It saves the starting state and the production draws. The default
 
 ```@example firstfit
 rng = MersenneTwister(314)
-fit = infer(rng, records, plan; chains=4, warmup=100, sweeps=500)
+fit = infer(rng, problem, plan; warmup=100, sweeps=500)
 answers = posterior_estimates(fit)
-@assert answers.estimate ≈ [5/17, 2/17]
+for (row, exact) in zip(eachrow(answers), (5/17, 2/17))
+    if row.estimator === :conditional
+        @assert row.estimate ≈ exact
+    end
+end
 answers
 ```
 

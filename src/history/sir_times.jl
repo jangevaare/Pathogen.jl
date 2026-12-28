@@ -117,7 +117,7 @@ function _sir_exclusion(problem)
   isempty(m.changes) && _has_local_rates(m) || return "SIR date updates need local, time-independent rates."
   problem.law === nothing || return "SIR date updates support hard bounds alone."
   isempty(_durations(problem.constraints)) || return "The dates have an additional elapsed-time constraint."
-  pinned = [w.lower for w in problem.constraints if w.lower == w.upper]
+  pinned = [w.lower for w in problem.constraints.windows if w.lower == w.upper]
   allunique(pinned) || return "The recorded events include simultaneous dates."
   return nothing
 end

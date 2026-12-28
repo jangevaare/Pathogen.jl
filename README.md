@@ -65,9 +65,12 @@ visit = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
 model = ILM(people, SIS(0.5, 0.5);
             initial=[:S], window=(0.0, T), observations=visit)
 records = HistoryObservations(model, [false])
-plan = recommend(records, EverInfected(1), InfectiousAt(1, T))
+problem = InferenceProblem(records)
+questions = (EverInfected(1), InfectiousAt(1, T))
+plan = recommend(MersenneTwister(600), problem, questions...;
+                 chains=4, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
 display(plan)
-fit = infer(MersenneTwister(601), records, plan; chains=4, warmup=100, sweeps=500)
+fit = infer(MersenneTwister(601), problem, plan; warmup=100, sweeps=500)
 posterior_estimates(fit)
 ```
 

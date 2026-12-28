@@ -40,7 +40,7 @@ end
   model = EpidemicModel(TNILM, graph, population, [:I, :S, :S, :S], (0.0, 2.0),
                         (acquire=SourceRates(0.0, pair), recover=0.0))
   fixed = History(graph, model.initial, model.window)
-  fit = MCMC(model; hidden=[2, 3, 4], constraints=[EventWindow(4, :acquire, 1.3)])
+  fit = MCMC(model; fixed_paths=Dict(1=>Event[]), constraints=[EventWindow(4, :acquire, 1.3)])
   start!(rng, fit; history=fixed, initializer=GuidedStart(), attempts=4)
   d = first(first(fit.markov_chains).draws)
   @test isempty(events_for(d.history, 1))
@@ -59,7 +59,7 @@ end
                         (infection=SourceRates(0.0, pair),); tnprior=prior)
   child = Event(31, 3, :infection, 1.0)
   fixed = History(model.graph, model.initial, model.window, [child])
-  fit = MCMC(model; hidden=[2])
+  fit = MCMC(model; fixed_paths=Dict(1=>Event[],3=>[child]))
   init(n) = GuidedStart(backtracks=n, refinement=0)
   @test_throws Pathogen.StartExhausted start!(StableRNG(931), fit; history=fixed,
                                                initializer=init(0), attempts=1)

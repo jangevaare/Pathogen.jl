@@ -1,4 +1,4 @@
-mutable struct Simulation{S,M<:AbstractILM,E,P,H,Z}
+mutable struct Simulation{M<:AbstractILM,E,P,H,Z}
   model::E
   state::EpidemicState{H,Z,P}
 end

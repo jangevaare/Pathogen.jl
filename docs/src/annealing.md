@@ -56,8 +56,11 @@ updates to transmission sources.
 using Pathogen, StableRNGs, Statistics
 include("docs/examples/sis/sequence_visits.jl")
 ex = ContactSequences.example(:match)
-result = annealed_smc(StableRNG(524), ex.fit, ex.plan;
-                      history=ex.observed, particles=256, sweeps=2)
+plan = recommend(StableRNG(525), ex.problem, ex.questions...; chains=2,
+                 pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+display(plan)
+result = infer(StableRNG(524), ex.problem, plan; algorithm=:smc,
+               history=ex.observed, options=(particles=256,), sweeps=2)
 posterior_estimates(result)
 ```
 
@@ -107,8 +110,8 @@ of these runs. It cannot detect a route missed in every run.
 
 ```@example particles
 function one_estimate(seed, ex)
-    r = annealed_smc(StableRNG(seed), ex.fit, ex.plan;
-                     history=ex.observed, particles=256, sweeps=2)
+    r = infer(StableRNG(seed), ex.problem, plan; algorithm=:smc,
+              history=ex.observed, options=(particles=256,), sweeps=2)
     particle_estimate(ContactSequences.intermediary, r).estimate
 end
 p = [one_estimate(i, ex) for i in 524:531]

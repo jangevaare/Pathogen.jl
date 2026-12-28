@@ -9,7 +9,7 @@ function history_fixture(M=ILM)
   law = VisitSchedule([(1, T/3), (1, 2T/3), (1, T), (2, T/3), (2, T)];
                       missed=[false, true, false, false, false], sensitivity=0.8, specificity=0.9)
   data = [false, missing, false, false, true]
-  return MCMC(model, law, data; hidden=[1]), known
+  return MCMC(model, law, data; fixed_paths=Dict(2=>known.events)), known
 end
 
 @testset "No source decomposition or dense workspace required" begin
@@ -63,7 +63,7 @@ end
     work = LikelihoodWorkspace(model)
     h = History(g, model.initial, model.window)
     @test sum(replay(model, h; workspace=work)) ≈ -0.5 * n * T
-    f = MCMC(model; hidden=[1])
+    f = MCMC(model; fixed_paths=Dict(i=>Event[] for i in 2:n))
     start!(MersenneTwister(14), f; history=h)
     iterate!(f, 1)
     @test !any(k -> getfield(work, k) isa AbstractMatrix, fieldnames(typeof(work)))
@@ -87,7 +87,7 @@ end
 @testset "An uncertain path changes a known person's hazard" begin
   rng = MersenneTwister(1555)
   fit, known = history_fixture()
-  @test_throws ArgumentError start!(rng, fit)
+  @test_throws ArgumentError start!(rng, fit; initializer=:simulation)
   start!(rng, fit; history=known)
   h = History(known.graph, known.initial, known.window, [Event(2, 1, :acquire, 0.2); known.events])
   work = LikelihoodWorkspace(fit.problem.model)
@@ -128,7 +128,7 @@ end
   @test expected.return_chain ≈ 0.008517150828926313
   @test source_probabilities(fit, 2; episode=2).probabilities === missing
   @test_throws ArgumentError source_probabilities(fit, 2; episode=0)
-  fixed = MCMC(fit.problem.model, fit.problem.law, fit.problem.data; hidden=Int[])
+  fixed = MCMC(fit.problem.model, fit.problem.law, fit.problem.data; fixed_paths=known)
   start!(rng, fixed; history=known)
   iterate!(fixed, 10)
   @test summary(fixed).p_acquired == [0, 1]

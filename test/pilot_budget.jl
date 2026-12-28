@@ -201,6 +201,147 @@ end
   @test checked.assessment.starts.duplicates == [(2,1)]
   @test checked.assessment.starts.alternatives == [0,0]
   @test last(checked.starts).history.events == second_history.events
-  fixed = InferenceProblem(model;hidden=Int[])
+  fixed = InferenceProblem(model;fixed_paths=first_history)
   @test_throws ArgumentError recommend(MersenneTwister(15),fixed;starts=supplied,pilot=(sweeps=0,))
+end
+@testset "Assessing one schedule cannot establish a winner" begin
+  model = ILM(Population(DataFrame(id=[1])), SI(0.4); initial=[:S], window=(0.,1.))
+  problem = InferenceProblem(model; priors=(rate=Beta(2,3),), fixed_paths=Dict(1=>Event[]))
+  q = ParameterValue(:rate)
+  pilot = (refine=0,warmup=4,sweeps=32,batches=4)
+  fit = MCMC(problem)
+  result = recommend(MersenneTwister(44),problem,q; chains=1,pilot=pilot)
+  @test result.assessment.status === :assessed
+  @test !result.frozen
+  @test !result.assessment.sampler.ranked
+  for options in ((attempts=0,), (intializer=:auto,))
+    @test_throws ArgumentError recommend(problem,q; initialization=options,pilot=(sweeps=0,))
+    @test_throws ArgumentError infer(problem; initialization=options,sweeps=1)
+    @test_throws ArgumentError start!(fit; options...)
+  end
+  @test recommend(problem,q; initialization=(initializer=:auto,),pilot=(sweeps=0,)).starts !== nothing
+  @test infer(problem; initialization=(initializer=:auto,),sweeps=1) isa MCMC
+  @test start!(fit; initializer=:auto) isa MCMC
+end
+
+@testset "Distinct date schedules on a known roster" begin
+  for (i,course) in enumerate((SI(0.4), SEIR(0.4,0.8,0.5)))
+    model = ILM(Population(DataFrame(id=1:5)), course; initial=fill(:S,5), window=(0.,15.))
+    records = i == 1 ? CaseReports(4.:8.;delay=(0.,2.)) :
+      CaseReports(4.:8.;delay=(0.,2.),latency=(1.,1.),removals=9.:13.)
+    problem = InferenceProblem(model;constraints=records)
+    plan = recommend(MersenneTwister(185),problem,InfectionDate(1);chains=2,
+                     pilot=(refine=0,warmup=1,sweeps=8,batches=2))
+    report = plan.assessment.sampler
+    @test report.timing.strategy == [:dates, :date_batch, :date_pass]
+    @test report.timing.date_groups == [5,5,5]
+    @test report.timing.dates_per_sweep == [1,3,5]
+    @test report.timing.date_attempts == [16,48,80]
+    @test report.timing.expected_untouched_dates ≈ [0.8^8,0.4^8,0.]
+    @test report.timing.untouched_dates[end] == 0
+    @test all(x -> 0 <= x <= 1,report.timing.untouched_dates)
+    @test all(report.timing.date_changes .<= report.timing.date_attempts)
+    @test all(>(0),report.timing.trace_bytes)
+    @test length(unique(collect(Iterators.flatten(report.seeds)))) == 6
+    @test report.ranked == (report.schedule_comparisons > 0)
+    # Production keeps the plan and respects the original evidence.
+    fit = infer(MersenneTwister(186),problem,plan;warmup=2,sweeps=4)
+    @test fit.plan === plan
+    @test all(c -> all(d -> isfinite(logtarget(problem,d.state)), c.draws),fit.markov_chains)
+    if i == 2
+      for chain in fit.markov_chains, draw in chain.draws, person in 1:5
+        exposure,onset,removal = events_for(draw.history,person)
+        @test removal.time == person+8
+        @test onset.time ≈ exposure.time+1
+      end
+    end
+  end
+end
+
+@testset "Drop incomplete date passes from the comparison" begin
+  model = ILM(Population(DataFrame(id=1:3)), SI(0.3); initial=fill(:S,3),window=(0.,8.))
+  p = InferenceProblem(model;constraints=CaseReports([2.,4.,6.];delay=(0.,1.)))
+  clock = Ref(0.)
+  calls = Ref(0)
+  function interrupt(strategy,chain,steps,warmup)
+    calls[] += 1
+    # Four complete rounds of three schedules and two chains, then
+    # interrupt the first chain's fifth sweep after it finishes.
+    calls[] == 25 && (clock[] = 2.)
+    return 0.1
+  end
+  a = recommend(MersenneTwister(91),p,InfectionDate(1);chains=2,
+                pilot=(seconds=1.,refine=0,warmup=0,sweeps=8,batches=2),
+                _clock=() -> clock[],_cost=interrupt)
+  report = a.assessment.sampler
+  @test report.rounds == 4
+  @test sum(report.effort.measured) == 25
+  @test sum(report.effort.included) == 24
+  @test report.timing.date_attempts == [8,16,24]
+  @test all(x -> size(x) == (4,2), report.traces.values)
+  @test a.assessment.overrun == 1.
+end
+
+@testset "Both planning entry points run the same trials" begin
+  people = Population(DataFrame(id=1:3))
+  model = ILM(people,SI(0.25);initial=fill(:S,3),window=(0.,9.))
+  problem = InferenceProblem(model;constraints=CaseReports([3.,5.,7.];delay=(0.,2.)))
+  fit = start!(MersenneTwister(81),MCMC(problem),2)
+  q = InfectionDate(1)
+  limits = (warmup=3,sweeps=8,batches=2)
+  a = tune_sampler(MersenneTwister(82),fit,q;limits...)
+  b = recommend(MersenneTwister(82),fit,q;pilot=limits).assessment.sampler
+  @test a.seeds == b.seeds
+  @test a.effort == b.effort
+  @test isequal(a.traces.values,b.traces.values)
+  @test a.timing.date_changes == b.timing.date_changes
+  @test a.timing.untouched_dates == b.timing.untouched_dates
+  @test all(c -> isempty(c.stats) && iszero(c.iterations),fit.markov_chains)
+
+  # A whole pass visits each group once. Restoring between passes must
+  # leave both the sequence of changes and the next shuffle unchanged.
+  sweep = Schedule(ShiftEventTime(0.45;scan=:pass))
+  whole = deepcopy(fit)
+  iterate!(whole,9,sweep)
+  iterate!(fit,4,sweep)
+  continued = mktemp() do _, file
+    serialize(file,fit)
+    seekstart(file)
+    deserialize(file)
+  end
+  iterate!(continued,5,sweep)
+  for (left,right) in zip(continued.markov_chains,whole.markov_chains)
+    @test [d.history.events for d in left.draws] == [d.history.events for d in right.draws]
+    @test only(values(left.stats)).attempts == 27
+    @test length(only(values(left.stats)).attempted_dates) == 3
+    @test rand(copy(left.chain_rng)) == rand(copy(right.chain_rng))
+  end
+  @test_throws ArgumentError ShiftEventTime(0.5;scan=:typo)
+end
+
+@testset "A plan can exchange unassigned dates from either starting order" begin
+  people = Population(DataFrame(id=1:3))
+  rates = SourceRates(0.,[0. 99. 0.; 99. 0. 0.; 1. 1. 0.])
+  for family in (ILM,TNILM)
+    model = family(people,SI(rates);initial=[:S,:S,:I],window=(0.,3.))
+    p = InferenceProblem(model;constraints=Pathogen.UnorderedCaseDates([1,2],[1.,2.]),
+                         fixed_paths=Dict(3=>Event[]))
+    initial = MCMC(p)
+    for (i,j) in ((1,2),(2,1))
+      h = History(model,[Event(i,:S=>:I,1.),Event(j,:S=>:I,2.)])
+      start!(MersenneTwister(i),initial;history=h)
+    end
+    plan = recommend(MersenneTwister(25),initial,Before(1,2),InfectedBy(1,2);
+                     pilot=(warmup=1,sweeps=8,batches=2))
+    @test plan.strategy === :exchange
+    @test first(plan.moves) isa SwapPaths
+    @test !plan.assessment.sampler.ranked
+    @test !plan.frozen
+    result = infer(MersenneTwister(26),p,plan;warmup=0,sweeps=24)
+    for chain in result.markov_chains
+      @test Set(first(d.history).individual for d in chain.draws) == Set([1,2])
+      @test all(d -> [e.time for e in d.history] == [1.,2.],chain.draws)
+      @test all(d -> isfinite(logtarget(p,d.state)),chain.draws)
+    end
+  end
 end

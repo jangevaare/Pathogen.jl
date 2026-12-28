@@ -128,7 +128,7 @@ end
     @test replay(fit,mc.current) ≈ mc.current.score
     @test all(d -> d.score ≈ replay(fit,d), mc.draws)
   end
-  fit,h,outside,_ = powered_fixture(hidden=[2],estimate=true,constrained=true)
+  fit,h,outside,_ = powered_fixture(free_date=true,estimate=true,constrained=true)
   start!(StableRNG(77),fit;history=h,sources=outside)
   plan = sampling_plan(fit,(ConditionalPath(),EventTimeGibbs(),UpdateParameters(),ResampleSources()))
   run = TemperedMCMC(StableRNG(55),fit,plan;powers=(1.,0.),swap_every=2)

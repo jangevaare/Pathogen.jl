@@ -2,7 +2,11 @@
 using Pathogen, Random
 using DataFrames, Statistics
 
-function attribution(rng=MersenneTwister(671); sweeps=5000)
+if !isdefined(@__MODULE__, :StudyTools)
+    include("../study_tools.jl")
+end
+
+function attribution(; full=false, sweeps=full ? 10_000 : 100)
     # C starts infectious. The two subsequent cases are exchangeable.
     pop = Population(DataFrame(name=["A", "B", "C"]))
     initial = [:S, :S, :I]
@@ -11,8 +15,12 @@ function attribution(rng=MersenneTwister(671); sweeps=5000)
     disease = SI(SourceRates(0.0, weights))
     marginal = ILM(pop, disease; initial, window)
     joint = TNILM(pop, disease; initial, window)
-    without_links = InferenceProblem(marginal)
-    with_links = InferenceProblem(joint)
+    # The record identifies both cases and the two dates. It does not tell
+    # us which date belongs to A. The entry case remains infectious.
+    dates = UnorderedCaseDates([1, 2], [1.0, 2.0])
+    known = Dict(3 => Event[])
+    without_links = InferenceProblem(marginal; constraints=dates, fixed_paths=known)
+    with_links = InferenceProblem(joint; constraints=dates, fixed_paths=known)
 
     # Condition on the two dates without specifying their order. An edge
     # from an initial episode uses ID zero. Keep order and source separate.
@@ -41,30 +49,21 @@ function attribution(rng=MersenneTwister(671); sweeps=5000)
     display(DataFrame(earlier=["A", "A", "B", "B"], later_source=["A", "C", "B", "C"],
                       probability=probabilities))
 
-    # An exchange preserves the two unordered dates. Start the chains
-    # in opposite orders and retain sources only in the TN fit.
-    function fit_orders(model)
-        fit = MCMC(model; hidden=[1, 2])
-        for (earlier, later) in ((1, 2), (2, 1), (1, 2), (2, 1))
-            h = dated_history(model, earlier, later)
-            start!(rng, fit; history=h)
-        end
-        iterate!(fit, sweeps; moves=(SwapPaths(),))
-        return fit
-    end
-    fit, tn = fit_orders(marginal), fit_orders(joint)
+    questions = (Before(1, 2), InfectedBy(2, 1), InfectedBy(1, 2))
+    fit = StudyTools.analyse(without_links, questions; full, sweeps,
+        planning=MersenneTwister(670), production=MersenneTwister(671))
+    tn = StudyTools.analyse(with_links, questions; full, sweeps,
+        planning=MersenneTwister(672), production=MersenneTwister(673))
     for analysis in (fit, tn)
-        rows = history_draws(analysis, 1)
-        println("P(A first) = ", mean(rows.first_time .== 1.0))
-        display(source_probabilities(analysis, 1))
+        display(posterior_estimates(analysis))
     end
     draw = last(first(fit.markov_chains).draws)
     @assert draw.sources === nothing
-    links = sample_sources(rng, fit, draw)
+    links = sample_sources(MersenneTwister(674), fit, draw)
     display(links)
     # This view is available because SI permits at most one episode.
     display(TransmissionNetwork(draw.history, links))
-    return (marginal=fit, joint=tn)
+    return (marginal=fit, joint=tn, probabilities=probabilities)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__

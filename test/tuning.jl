@@ -48,7 +48,7 @@ end
     @test a.flag === :insufficient && isinf(a.error)
     @test a.v.occurrence == 1 && ismissing(a.v.occurrence_mcse)
   end
-  fixed = MCMC(m;hidden=[2])
+  fixed = MCMC(m;fixed_paths=Dict(1=>[Event(1,:acquire,.5)]))
   @test score(fixed,day).flag === :varying
   @test score(fixed,order).flag === :insufficient
   second = EventWindow(1,:acquire,0.2,0.9;occurrence=2)
@@ -121,20 +121,21 @@ end
   end
 end
 
-@testset "Pilot covariance freezes across continuation" begin
+@testset "A lone schedule keeps its initial covariance across continuation" begin
   m = EpidemicModel(ILM,DiseaseGraph(SI),Population(DataFrame(id=1:2)),[:S,:S],(0.,3.),
                     (infection=(p,pop,i,s,k)->p.rate,))
-  fit = MCMC(m;parameters=(rate=0.4,),priors=(rate=Gamma(2.,0.2),),hidden=Int[])
   rng = StableRNG(271)
   h = History(m.graph,m.initial,m.window,[Event(1,1,:infection,2.)])
+  fit = MCMC(m;parameters=(rate=0.4,),priors=(rate=Gamma(2.,0.2),),fixed_paths=h)
   start!(rng,fit,2;history=h)
   q = ParameterValue(:rate)
   pilot = tune_sampler(rng,fit,q;warmup=12,sweeps=16,batches=4)
   plan = pilot.plan
   @test plan.path_attempts == 0
   @test_throws ArgumentError sampling_plan(fit,q;path_attempts=2)
-  @test first(plan.moves).covariance isa Matrix
-  @test isposdef(first(plan.moves).covariance)
+  @test !pilot.ranked && pilot.assessed
+  @test first(plan.moves).covariance === :prior
+  @test !plan.frozen
   @test isempty(first(fit.markov_chains).tuning)
   @test_throws ArgumentError tune_sampler(rng,fit,q;sweeps=3,batches=3)
   @test_throws ArgumentError tune_sampler(rng,fit;warmup=8,sweeps=8,batches=4)
@@ -148,7 +149,7 @@ end
   iterate!(rng,fit,6,plan)
   for (a,b) in zip(fit.markov_chains,continuous.markov_chains)
     @test a.current.parameters == b.current.parameters
-    @test a.tuning[1].covariance == first(plan.moves).covariance
+    @test a.tuning[1].covariance == b.tuning[1].covariance == a.tuning[1].initial
     @test a.tuning[1].covariance !== b.tuning[1].covariance
     @test a.saved_sweeps == 0:9
   end
@@ -211,7 +212,7 @@ end
   start!(rng,fit;history=h)
   date, rate = InfectionDate(1), ParameterValue(:gamma)
   trial = tune_sampler(rng,fit,date,rate;warmup=3,sweeps=10,batches=2)
-  @test trial.ranked
+  @test trial.assessed && !trial.ranked
   @test trial.comparisons.trace == [:fixed,:varying]
   @test trial.comparisons.estimate[1] == 0.5
 
@@ -235,7 +236,7 @@ end
   start!(rng,fit;history=History(g,states,window))
   q = EpisodeCount(1)
   @test sampling_plan(fit,q).strategy === :forward
-  result = tune_sampler(rng,fit,q;strategies=[:forward],warmup=0,sweeps=4,batches=2)
+  result = tune_sampler(rng,fit,q;strategies=[:forward],path_attempts=1,warmup=0,sweeps=4,batches=2)
   @test result.timing.hidden_attempts_per_person == [4/5]
   @test result.timing.expected_unattempted_fraction[1] ≈ (1-1/5)^4
   @test any(s -> occursin("41%",s),result.plan.notes)
@@ -249,12 +250,15 @@ end
   @test compare.timing.expected_unattempted_fraction ≈ [(4/5)^4,(4/5)^12]
   @test compare.comparisons.path_attempts == compare.moves.path_attempts == [1,3]
   @test compare.moves.attempts == [4,12]
-  @test compare.plan.path_attempts == compare.comparisons.path_attempts[compare.selected]
+  @test compare.plan.path_attempts == (compare.ranked ?
+    compare.comparisons.path_attempts[compare.selected] : recommend(fit,q).path_attempts)
   @test_throws MethodError EpisodeCount(1,2)
 
   # The first-jump convention conditions on the set of events.
-  legacy = MCMC(EpidemicModel(ILM,g,pop,states,window,rates;conditioning=:first_event))
-  start!(rng,legacy;history=History(g,states,window,[Event(1,1,:acquire,1.)]))
+  roster = History(g,states,window,[Event(1,1,:acquire,1.)])
+  legacy = MCMC(EpidemicModel(ILM,g,pop,states,window,rates;conditioning=:first_event);
+                event_roster=roster)
+  start!(rng,legacy;history=roster)
   dates = tune_sampler(rng,legacy,InfectionDate(1);warmup=0,sweeps=4,batches=2)
   @test_throws ArgumentError sampling_plan(legacy,q;path_attempts=2)
   @test dates.timing.strategy == [:dates]

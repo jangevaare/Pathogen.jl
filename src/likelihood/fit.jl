@@ -12,24 +12,25 @@ function _fit_parameters(prob::InferenceProblem, d::Union{HistoryDraw,EpidemicSt
 end
 
 
-function _fit_support(fit, history)
+function _fit_support(problem, history)
   history isa History || throw(ArgumentError("Supply a completed history"))
-  _check_history(fit.problem.model, history)
-  if !_allowed_path(fit.problem, history) || !_same_fixed_paths(fit, history)
+  _check_history(problem.model, history)
+  if !_allowed_path(problem, history)
     return HistoryScore(0, 0, -Inf, 0, 0)
   end
   return nothing
 end
 
-function replay(fit::MCMC, state::EpidemicState; workspace=nothing, incremental=false,
-                priors=fit.problem.priors)
-  problem, history = fit.problem, state.history
-  unsupported = _fit_support(fit, history)
+function replay(problem::InferenceProblem, state::EpidemicState; workspace=nothing, incremental=false,
+                priors=problem.priors)
+  history = state.history
+  unsupported = _fit_support(problem, history)
   unsupported === nothing || return unsupported
   return replay(problem.model, history, _fit_parameters(problem, state);
                 law=problem.law, data=problem.data, priors=priors,
                 sources=state.transmissions, workspace=workspace, incremental=incremental)
 end
+replay(fit::MCMC, state::EpidemicState; kwargs...) = replay(fit.problem, state; kwargs...)
 replay(fit::MCMC, draw::HistoryDraw; kwargs...) = replay(fit, draw.state; kwargs...)
 replay(fit::MCMC, chain::MarkovChain, row::Integer=length(chain.draws); kwargs...) =
   replay(fit, chain.draws[row]; kwargs...)
@@ -60,8 +61,8 @@ An observed-data likelihood would integrate over those unknowns. This
 calculation omits priors, so a change of prior alone leaves it unchanged.
 """
 loglikelihood(problem::InferenceProblem, state::EpidemicState) =
-  sum(replay(_graph_fit(problem), state; priors=NamedTuple()))
-loglikelihood(fit::MCMC, state::EpidemicState) = sum(replay(fit, state; priors=NamedTuple()))
+  sum(replay(problem, state; priors=NamedTuple()))
+loglikelihood(fit::MCMC, state::EpidemicState) = loglikelihood(fit.problem, state)
 
 # A skipped calculation has no numerical value. In particular, a sequence
 # likelihood we could not evaluate should never look like a perfect match.
@@ -83,8 +84,8 @@ function _audit_score(value, score, model)
 end
 
 """
-    logtarget(problem, state; components=false, target=GeneticTarget())
-    logtarget(fit, state; components=false, target=GeneticTarget())
+    logtarget(problem, state; components=false, target=problem.target)
+    logtarget(fit, state; components=false, target=fit.problem.target)
     logtarget(target, draw.components)
 
 Reconstruct the outbreak in time order and return the log posterior up
@@ -96,7 +97,9 @@ and marks skipped calculations as `missing`.
 
 An acquisition at total rate 5 with assigned contribution 2 adds
 `log(5)` to the epidemic term and `log(2/5)` to the source term.
-Only the sequence term is multiplied by the genetic power. Reading
+Only the sequence term is multiplied by the genetic power. The default
+is the power bound to this problem, usually one. Supply `target` to
+evaluate the same state at another power. Reading
 `draw.components` reuses the saved calculation. Pass `draw.state` to
 evaluate the evidence again.
 
@@ -105,13 +108,13 @@ to sum over possible parents, keeping other assignments fixed. Exact
 enumeration for a PhyloILM stops at `max_assignments`. A sum over
 different genealogies has no single set of raw components.
 """
-function logtarget(fit::MCMC, state::EpidemicState; components::Bool=false,
+function logtarget(problem::InferenceProblem, state::EpidemicState; components::Bool=false,
                    integrate_sources=nothing, max_assignments::Int=64,
-                   target::GeneticTarget=GeneticTarget())
-  problem, history = fit.problem, state.history
+                   target::GeneticTarget=problem.target)
+  history = state.history
   components && integrate_sources !== nothing &&
     throw(ArgumentError("Request components for a specific assignment of parents"))
-  if _fit_support(fit, history) !== nothing
+  if _fit_support(problem, history) !== nothing
     return components ? _audit_failure(:path_constraints; observation=-Inf) : -Inf
   end
   model, parameters = problem.model, _fit_parameters(problem, state)
@@ -128,7 +131,7 @@ function logtarget(fit::MCMC, state::EpidemicState; components::Bool=false,
   return base + _parent_sum(model, history, parameters, state.transmissions, integrate_sources,
                             max_assignments, target)
 end
-logtarget(problem::InferenceProblem, state::EpidemicState; kwargs...) =
-  logtarget(_graph_fit(problem), state; kwargs...)
+logtarget(fit::MCMC, state::EpidemicState; kwargs...) = logtarget(fit.problem, state; kwargs...)
 logtarget(input::Union{InferenceProblem,MCMC}, draw::HistoryDraw; kwargs...) =
   logtarget(input, draw.state; kwargs...)
+logtarget(fit::MCMC, score::HistoryScore; kwargs...) = logtarget(fit.problem, score; kwargs...)

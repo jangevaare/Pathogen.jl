@@ -9,9 +9,24 @@ include("../docs/examples/sis/first_study.jl")
   @test reference.from_other * reference.acquired ≈ 0.196409657 atol=1e-9
   @test ismissing(study.synthetic.data[2])
   @test study.problem.hidden == [1]
-  fit = infer(MersenneTwister(53), study.records; study.questions, study.fixed_paths,
-              warmup=4, sweeps=16, chains=2)
-  @test posterior_estimates(fit).estimate[1:2] ≈ [reference.acquired, reference.infectious]
+  run = TwoPersonStudy.analyse(; warmup=4, sweeps=16, chains=2)
+  fit = run.fit
+  @test fit.plan === run.plan
+  @test run.plan.assessment.rounds == 8
+  @test length(run.plan.starts) == 2
+  @test all(chain -> chain.saved_sweeps == [0; 5:20], fit.markov_chains)
+  answers = posterior_estimates(fit)
+  for (question, row) in zip(study.questions, eachrow(answers))
+    answer = summary(posterior(fit, question))
+    @test answer.estimator === row.estimator
+    @test isequal(answer.estimate, row.estimate)
+    @test answer.draws == row.draws == 32
+  end
+  for (row, exact) in zip(eachrow(answers), (reference.acquired, reference.infectious))
+    if row.estimator === :conditional
+      @test row.estimate ≈ exact
+    end
+  end
   result = posterior(fit, InfectedBy(1,2))
   examples = realizations(MersenneTwister(54), fit, result; n=6)
   @test length(examples) == 6

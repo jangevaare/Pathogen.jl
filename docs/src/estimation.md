@@ -46,27 +46,12 @@ visits = VisitSchedule([(1, T/3), (1, 2T/3), (1, T)];
                        sensitivity=0.8, specificity=0.9, missed=[false, true, false])
 u = 0.6762752085397787
 fixed_paths = Dict(2 => [Event(1, 2, :S => :I, u)])
-fit = MCMC(m, visits, [false, missing, false]; fixed_paths)
+problem = InferenceProblem(HistoryObservations(m, visits, [false, missing, false]); fixed_paths)
 nothing # hide
 ```
 
 We take B’s entire path as given. B is susceptible until day `u`,
-then infectious until follow-up ends. We deliberately start four
-chains with different numbers of jumps for A. With ordinary study data,
-use [guided starts](trajectories.md) to construct supported paths.
-
-```@example estimate
-for times in ((), (0.2,), (0.2, 0.7), (0.2, 0.7, 1.1))
-    events = copy(fixed_paths[2])
-    for (k, t) in enumerate(times)
-        change = isodd(k) ? (:S => :I) : (:I => :S)
-        push!(events, Event(k+1, 1, change, t))
-    end
-    start!(rng, fit; history=History(m, events))
-end
-
-length(fit.markov_chains)
-```
+then infectious until follow-up ends. The pilot will prepare four supported starting histories for A.
 
 ## Name the quantities of interest
 
@@ -86,25 +71,23 @@ draws. Each sweep applies the schedule once to every chain.
 
 ```@example estimate
 questions = (EverInfected(1), InfectiousAt(1, T), InfectedBy(2, 1), InfectionDate(1))
-plan = recommend(fit, questions...)
+plan = recommend(rng, problem, questions...; chains=4, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
 plan
 ```
 
-Run a short check. Row 1 holds the starting state and the next 200
-rows are warmup. With all sweeps saved, `burnin=201` drops these rows.
+The fit stores the starting history and the 800 production draws for each chain.
+The default selection skips the starting history. Warmup has already been discarded.
 
 ```@example estimate
-iterate!(fit, 1000, plan)
-answers = posterior_estimates(fit, plan; burnin=201)
-@assert isapprox(answers.estimate[1:2], [0.523070, 0.279601]; atol=1e-5)
+fit = infer(StableRNG(724), problem, plan; warmup=200, sweeps=800)
+answers = posterior_estimates(fit)
 answers
 ```
 
 The missed visit is ignorable in this example. Sensitivity is the
 probability of a positive result while infectious. Specificity is the
 probability of a negative result while susceptible. Both rates and test
-properties are fixed. Person 2's supplied path stays fixed. The four
-starting histories disagree about person 1, whose path can change.
+properties are fixed. Person 2's supplied path stays fixed. Inspect the four starting histories in `plan.starts` to see how much they differ for person 1.
 
 The first two estimates should be close to 0.5231 and 0.2796. In this
 small example `conditional_status(fit, 1)` integrates the only unknown

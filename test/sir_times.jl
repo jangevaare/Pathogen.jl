@@ -13,7 +13,7 @@
   schedule = SIRTimeGibbs(link_rate=0.5, reversals=4)
   for family in (TNILM, ILM), mode in (:fixed, :first_event)
     m = EpidemicModel(family, g, pop, initial, h.window, rates; conditioning=mode)
-    fit = MCMC(m; hidden=[2,3], constraints=[EventWindow(2, :clear, 4.0),
+    fit = MCMC(m; fixed_paths=Dict(1=>events_for(h,1)), event_roster=mode === :first_event ? h : nothing, constraints=[EventWindow(2, :clear, 4.0),
                                              EventWindow(2, :acquire, 0.25, 2.75)])
     start!(StableRNG(185), fit; history=h)
     step = family === ILM ? WithSources(schedule) : schedule
@@ -37,7 +37,7 @@
   for mode in (:fixed, :first_event)
     m = EpidemicModel(TNILM, g, pop1, lone.initial, lone.window, simple; conditioning=mode)
     edges = Pathogen._sir_edges(g)
-    dates, limits = Pathogen._sir_dates(MCMC(m).problem, lone, first(edges))
+    dates, limits = Pathogen._sir_dates(InferenceProblem(m; event_roster=mode === :first_event ? lone : nothing), lone, first(edges))
     table = Pathogen._sir_rates(m, dates, NamedTuple(), edges...)
     line = Pathogen._SIRLine(1)
     Pathogen._sir_line!(line, table, dates, limits, nothing, net, Pathogen._children(net), [1])
@@ -74,7 +74,7 @@ end
   rates = (infection=SourceRates(0.1, [0.0 0.0; 2e20 0.0]), removal=[1e20,0.0])
   m = EpidemicModel(TNILM, SIR, Population(DataFrame(id=[1,2])), [:S,:S], (0,2), rates)
   h = History(m.graph, m.initial, m.window, [Event(1,1,:infection,0.5), Event(2,2,:infection,1.0)])
-  fit = MCMC(m; hidden=[1])
+  fit = MCMC(m; fixed_paths=Dict(2=>events_for(h,2)))
   start!(rng, fit; history=h)
   iterate!(rng, fit, 1; moves=(SIRTimeGibbs(),))
   d = first(fit.markov_chains).current
