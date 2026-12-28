@@ -25,7 +25,7 @@ explicit convention.
 
 Pfeilsticker's [1863 dissertation](https://archive.org/details/beitrgezurpatho00pfeigoog)
 describes the 1861 outbreak. Oesterle reanalysed it in 1992. The
-[surveillance data dictionary](https://surveillance.r-forge.r-project.org/pkgdown/reference/hagelloch.html)
+[Hagelloch data dictionary](https://surveillance.r-forge.r-project.org/pkgdown/reference/hagelloch.html)
 describes the records for 188 children. The notebook contains the data
 used in the fit. The 69 family identifiers refer to 56 locations.
 The household indicator means a shared recorded location. Class zero
@@ -42,10 +42,10 @@ links from the dates and covariates.
 ### Greenhouse inspections
 
 Hughes, McRoberts, Madden and Nelson (1997), *Validating mathematical models
-of plant-disease progress in space and time*, describe this study. The
-bundled observations and coordinates come from the R package
-[EpiILM](https://CRAN.R-project.org/package=EpiILM), version 1.4.2
-(Warriyar and Deardon, 2018). The 520 plants were inspected two weeks
+of plant-disease progress in space and time*, describe this study.
+Warriyar and Deardon (2018) distributed the [observations and
+coordinates](https://CRAN.R-project.org/package=EpiILM) in version 1.4.2
+of EpiILM. The 520 plants were inspected two weeks
 apart. Of these, 13 were detected by day 42, 314 during subsequent
 inspections, and 193 remained undetected. The model starts on day 42.
 It assumes that an undetected plant remained susceptible through day 98
@@ -62,6 +62,11 @@ The preparation notes below describe the changes from each source. The
 examples include only what each calculation requires.
 Credit the original authors if you reuse their data. The software licence
 does not replace any dataset's own terms.
+
+For a new study, distinguish a recorded negative, a missed visit and
+a person outside surveillance. Keep any simulation truth in a separate
+file. Document the denominator, the unit of time, permission to reuse
+the data and every exclusion before choosing a sampler.
 
 ### Bighorn sheep
 
@@ -227,41 +232,3 @@ Keep the overseas and interstate categories separate in the file. All
 has at least one notification. The publisher suppressed earlier dates.
 These totals describe confirmed cases by usual residence. An assignment
 of likely source can change as investigations proceed.
-
-## Promising sources that require a further check
-
-Dryad assigns [CC0 to its data files](https://datadryad.org/help/guides/best_practices).
-At the time of writing, it [requires sign-in to download files](https://blog.datadryad.org/2026/12/18/bots-force-dryad-to-require-log-in-to-download-open-data/).
-The following three Dryad entries are leads for a new analysis. We
-checked the descriptions but could not inspect the data files.
-
-- In a [study of plant disease on 31 Swedish islands](https://doi.org/10.1111/1365-2745.12720),
-  [annual surveys](https://doi.org/10.5061/dryad.s5700) span 28 years.
-  Treat an island as the observational unit. Compare the chance of
-  disease appearing after an absence with the chance of disappearance
-  after detection. Keep the proportion of plants affected separate
-  from the fraction of islands affected. Annual visits can miss both
-  changes in the same year.
-- In a [Swedish red fox study](https://doi.org/10.1002/wlb3.01014),
-  [mark and recovery histories](https://doi.org/10.5061/dryad.jdfn2z3cb)
-  could support a comparison of survival by age before and during a
-  mange outbreak. A marked animal can die without being found. The
-  separate prevalence series describes harvested animals.
-- The [Hong Kong influenza household study](https://doi.org/10.1371/journal.pone.0154418)
-  includes symptom histories and repeat testing. The [Dryad record](https://doi.org/10.5061/dryad.1p3kn)
-  lists CC0. Verify the member keys and follow-up fields before
-  linking records.
-
-Other restrictions need a separate check.
-
-- The [PHIRST cohort data statement](https://www.nature.com/articles/s41467-026-76037-x)
-  describes a proposal and ethics review for participant-level records.
-  Journal access alone does not grant access to those data.
-- The [Derbyshire school series](https://cran.r-project.org/web/packages/outbreaks/refman/outbreaks.html#norovirus_derbyshire_2001_school)
-  is documented in the R package `outbreaks`. Confirm the original
-  data permissions before redistributing records.
-
-For a new study, start by distinguishing a recorded negative, a missed
-visit and a person outside surveillance. Keep any simulation truth in a
-separate file. Document the denominator, the unit of time, the right to
-reuse the data and every exclusion before choosing a sampler.
