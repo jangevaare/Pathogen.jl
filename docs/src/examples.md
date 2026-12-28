@@ -53,8 +53,12 @@ name of another notebook, omitting the `.ipynb` extension.
 
 ```sh
 julia --project=docs test/notebooks.jl sis
-PATHOGEN_FULL_RUN=true julia --project=docs test/notebooks.jl sis
+PATHOGEN_FULL_RUN=true julia --project=docs test/notebooks.jl hagelloch figures
 ```
+
+The optional final argument names a directory for the Makie figures. The
+second command writes PNG files to `figures/` using the same fit as the
+printed estimates. Each filename matches a notebook cell identifier.
 
 ## Read the estimates
 

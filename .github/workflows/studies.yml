@@ -30,12 +30,13 @@ jobs:
         shell: bash
         run: |
           julia --project=docs -e 'using Pkg; Pkg.instantiate()'
-          julia --project=docs test/notebooks.jl "$STUDY" 2>&1 | tee "$STUDY.log"
+          julia --project=docs test/notebooks.jl "$STUDY" figures 2>&1 | tee "$STUDY.log"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: study-${{ matrix.study }}
           path: |
             *.log
+            figures/
             docs/Manifest.toml
           retention-days: 14

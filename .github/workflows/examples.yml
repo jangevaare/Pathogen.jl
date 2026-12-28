@@ -52,7 +52,8 @@ jobs:
           for notebook in docs/examples/*/*.ipynb; do
             folder="$(mktemp -d)"
             cp "$notebook" "$folder/"
-            jupyter execute --timeout=1800 "$folder"/*.ipynb
+            jupyter execute --inplace --timeout=1800 "$folder"/*.ipynb
+            julia --project=docs test/notebooks.jl --check "$folder"/*.ipynb
           done
       - name: Check the numerical studies
         run: julia --project=docs test/examples.jl

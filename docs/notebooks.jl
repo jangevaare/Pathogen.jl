@@ -14,7 +14,7 @@ lines(xs) = join(xs)
 
 # A Julia process can replay the same cells as IJulia. The manual's
 # illustrations select only the independent calculation they need.
-function run!(target::Module, slug, select=Returns(true); progress=false)
+function run!(target::Module, slug, select=Returns(true); progress=false, record=nothing)
     for (i, cell) in enumerate(cells(slug))
         cell["cell_type"] == "code" && select(cell) || continue
         source = lines(cell["source"])
@@ -23,7 +23,9 @@ function run!(target::Module, slug, select=Returns(true); progress=false)
             println(label, "  ", first(split(source, '\n'; limit=2)))
             flush(stdout)
         end
-        Base.include_string(REPL.softscope, target, source, label)
+        value = Base.include_string(REPL.softscope, target, source, label)
+        # A preceding cell may have just loaded the plotting backend.
+        isnothing(record) || Base.invokelatest(record, cell, value)
     end
     return target
 end
@@ -40,14 +42,10 @@ function manual_links(text)
 end
 
 function notebook_text(text)
-    text = replace(text,
-        "](../../src/" => "](",
-        "](../../../test/interaction_oracle.jl)" => "](download/interaction_oracle.jl)")
-    for slug in slugs
-        text = replace(text, "](../$slug/$slug.ipynb)" => "]($slug.md)")
-    end
     replace(text, r"\$[^\$\n]+\$" => m -> "``" * chop(m; head=1, tail=1) * "``")
 end
+
+figure_path(cell) = "assets/$(cell["id"]).png"
 
 function code(io, directory, cell)
     source = rstrip(lines(cell["source"]))
@@ -65,7 +63,7 @@ function code(io, directory, cell)
 
     # Only explicitly published full-run figures belong in the manual.
     # Local kernel output can include diagnostic runs on subsets.
-    figure = "assets/$(cell["id"]).png"
+    figure = figure_path(cell)
     if isfile(joinpath(directory, figure))
         alt = metadata["pathogen_alt"]
         println(io, "![$alt]($figure)\n")
@@ -74,12 +72,15 @@ end
 
 function render(directory, slug)
     file = "download/$slug/$slug.ipynb"
+    content = cells(slug)
+    illustrated = any(cell -> isfile(joinpath(directory, figure_path(cell))), content)
     open(joinpath(directory, "$slug.md"), "w") do io
-        for (i, cell) in enumerate(cells(slug))
+        for (i, cell) in enumerate(content)
             if cell["cell_type"] == "markdown"
                 println(io, notebook_text(lines(cell["source"])), "\n")
                 if i == 1
                     println(io, "[Download the notebook]($file) · [Run it locally](examples.md)\n")
+                    illustrated && println(io, "The figures on this page come from a full run with `PATHOGEN_FULL_RUN=true`.\n")
                     println(io, "```@contents\nPages = [\"$slug.md\"]\nDepth = 2\n```\n")
                 end
             elseif cell["cell_type"] == "code"
