@@ -22,8 +22,8 @@
     <g font-size="22" font-weight="bold"><text x="29" y="122">A</text><text x="29" y="208">B</text></g>
     <g stroke="#172f43" stroke-width="2.5" fill="none">
       <path d="M236 131v50m-7-9 7 9 7-9M540 185v-50m-7 9 7-9 7 9"/>
-      <circle cx="84" cy="115" r="9" fill="#fff"/><path d="M79 115h10"/>
-      <circle cx="464" cy="115" r="9" fill="#fff"/><path d="M459 115h10"/>
+      <circle cx="84" cy="115" r="9" fill="#fff"/>
+      <circle cx="464" cy="115" r="9" fill="#fff"/>
     </g>
     <g font-size="16" font-weight="600">
       <text x="252" y="164">A infects B</text><text x="556" y="164">B infects A</text>

@@ -45,6 +45,8 @@
     `<rect x="${x}" y="${y}" width="${Math.max(0,w)}" height="${Math.max(0,h)}" fill="var(--${colour})" ${attr}/>`
   const dot = (x,y,r=4,colour="blue",attr="") =>
     `<circle cx="${x}" cy="${y}" r="${r}" fill="var(--${colour})" ${attr}/>`
+  const ring = (x,y,r,colour) =>
+    dot(x,y,r,"panel",`stroke="var(--${colour})" stroke-width="2.2"`)
   const curve = (points,colour="blue",width=2.5,attr="") =>
     `<polyline points="${points.map(p=>p.join(",")).join(" ")}" fill="none" stroke="var(--${colour})" stroke-linejoin="round" stroke-width="${width}" ${attr}/>`
   const wChart = root => Math.max(264, Math.floor(el(root,"plot").clientWidth || 630))
@@ -132,7 +134,7 @@
     root.innerHTML = title("One person · SIS", "What does a final test tell us about earlier infection?") +
       `<div class="pg-form">${select("Last visit","test",[["neg","Negative"],["pos","Positive"],["none","Missed, ignorable"]])}
       ${slider("Sensitivity","sens",0,100,80)}${slider("Specificity","spec",0,100,90)}</div>` +
-      wrap("plot","pg-figure") + legend([["●","blue","Never infected"],["■","teal","Infected earlier, susceptible now"],["▲","rust","Infectious now"]]) +
+      wrap("plot","pg-figure") + legend([["●","blue","Never infected"],["○","teal","Infected earlier, susceptible now"],["●","rust","Infectious now"]]) +
       scrub(root,0,100,100,"Time within follow-up") + wrap("status","pg-stats") +
       `<div class="pg-stage" data-part="explain" aria-live="polite"></div>
       <div class="pg-actions">${button("original","Reset to the negative test")}</div>` +
@@ -180,8 +182,7 @@
       const x=X(pos)
       ink+=line(x,11,x,208,"ink",1.25)
       const a=Y(v[0]), b=Y(v[1]), c=Y(v[2])
-      ink+=dot(x,a,5,"blue") + rect(x-5,b-5,10,10,"teal") +
-        `<polygon points="${x},${c-6} ${x-6},${c+5} ${x+6},${c+5}" fill="var(--rust)"/>`
+      ink+=dot(x,a,6,"blue")+ring(x,b,5,"teal")+dot(x,c,3.5,"rust")
       set(root,"plot",svg(W,H,"Probabilities through follow-up, conditional on the final visit",ink))
       set(root,"status",stats([
         ["Ever by this time",frac(v[1]+v[2]),"Includes recovery"],
@@ -234,7 +235,7 @@
         if(a>0) ink+=line(X(0),y(i),X(a),y(i),"axis",2.2,'stroke-dasharray="5 4"')
         if(a<6) ink+=line(X(a),y(i),X(b),y(i),"blue",7)+dot(X(a),y(i),5,"blue")
         if(b<6) ink+=line(X(b),y(i),X(6),y(i),"teal",3,'stroke-dasharray="2 4"')
-        if(end<=6) ink+=rect(X(end)-4,y(i)-4,8,8,"teal")
+        if(end<=6) ink+=ring(X(end),y(i),4,"teal")
       })
       const t=(edges[k]+edges[k+1])/2, x=X(t)
       const susceptible=[], infectious=[]
@@ -275,7 +276,7 @@
       const series=data.windows[width+"-"+mean].filter(row=>row.endday<=end)
       const cohorts=data.cohorts[end]
       const compare=val(root,"reference")==="on"
-      const key=[["■","muted","Local"],["━","blue","Instantaneous estimate"],["▰","blue","95% interval"],["■","rust","Imported"],["◆","teal","Realized cohort mean"]]
+      const key=[["●","muted","Local"],["━","blue","Instantaneous estimate"],["▰","blue","95% interval"],["●","rust","Imported"],["●","teal","Realized cohort mean"]]
       if(compare)key.push(["┄","purple","Transmission potential under simulated conditions"])
       set(root,"key",legend(key))
       const input=el(root,"cursor")
@@ -324,7 +325,7 @@
         // Show both sides of the programmed change at the same date.
         profile.splice(15,0,[X(15),Y(data.potential[0]*data.susceptible[15]/data.susceptible[0])])
         ink+=curve(profile,"purple",2.3,'stroke-dasharray="8 4"')
-        ink+=rect(X(day)-3,Y(data.potential[day])-3,6,6,"purple")
+        ink+=ring(X(day),Y(data.potential[day]),4,"purple")
       }
       ink+=line(X(day),34,X(day),105,"ink",1.5)+line(X(day),150,X(day),294,"ink",1.5)+
         line(X(day),Y(current.lower),X(day),Y(current.upper),"blue",1.6)+dot(X(day),Y(current.rt),5)
@@ -335,7 +336,7 @@
         }
         const cx=X((v.left+v.right)/2), cy=C(v.r)
         ink+=line(X(v.left)+2,cy,X(v.right)-2,cy,"teal",2.2)
-        ink+=rect(cx-4,cy-4,8,8,"teal",`transform="rotate(45 ${cx} ${cy})"`)
+        ink+=dot(cx,cy,4.5,"teal")
         if(v.active>0) ink+=dot(cx,cy,8,"panel",'stroke="var(--teal)" stroke-width="1.5" fill-opacity="0"')
       }
       for(const i of range(0,45,W<450? 15:5)) ink+=text(X(i),455,i,"middle","note")
@@ -355,7 +356,7 @@
         `On day ${end}, ${cohort.active} of the ${cohort.cases} episodes in this cohort ${cohort.active===1?"is":"are"} still active. Later transmissions are unknown.`)
       const reference=compare ? " The dashed curve uses the contact rate and susceptible count at each date, with five days of infectiousness on average." : ""
       set(root,"notes",span+reference+" "+late+(cohorts.some(r=>r.active>0) ?
-        " A ring around a diamond marks unfinished follow-up." : ""))
+        " A ring around the cohort mean marks unfinished follow-up." : ""))
       set(root,"table",table("Instantaneous estimates by window end",["End day","Mean R","Lower","Upper"],
         series.map(r=>[r.endday,show(r.rt),show(r.lower),show(r.upper)]),day-width)+
         (compare ? table("Simulated conditions at each date",["Day","Susceptible","Transmission potential"],
@@ -497,7 +498,7 @@
       if(linked) for(const r of rows) {
         const x=X(r.start), y=Y(r.person)
         if(!r.parent) {
-          ink+=`<path d="M ${x-6} ${y} l 6 -7 6 7 -6 7 Z" fill="var(--panel)" stroke="var(--rust)" stroke-width="2.5"/>`
+          ink+=ring(x,y,6,"rust")
           continue
         }
         const parent=rows.find(s=>s.id===r.parent)
@@ -510,19 +511,20 @@
         ink+=`<path d="M ${x} ${from} Q ${x+shift} ${mid}, ${x} ${y-dir*9}" stroke="var(--panel)" stroke-width="4.8" fill="none"/>`
         ink+=`<path d="M ${x} ${from} Q ${x+shift} ${mid}, ${x} ${y-dir*9}" stroke="var(--${colour})" stroke-width="2" fill="none" ${fresh&&valid?'class="pg-draw"':""} ${valid?"":'stroke-dasharray="3 3"'}/>`+
           dot(x,from,3.5,colour)+`<path d="M ${x} ${y-dir*5} l -5 ${-dir*9} h 10 Z" fill="var(--${colour})"/>`
-        if(!valid) ink+=text(x+8,mid+5,"×","start","label")
+        if(!valid) ink+=ring(x+shift/2,mid,4,"rust")
       }
       for(const [person,t] of data.tests) {
         const x=X(t), y=Y(person)-13
-        ink+=dot(x,y,6.4,"panel",'stroke="var(--purple)" stroke-width="1.8"')+line(x-3.5,y,x+3.5,y,"purple",2)
+        ink+=ring(x,y,6,"purple")
       }
-      if(genetic) for(const [person,t] of data.samples) ink+=rect(X(t)-4,Y(person)-4,8,8,"panel",'stroke="var(--ink)" stroke-width="1.5"')
+      if(genetic) for(const [person,t] of data.samples) ink+=dot(X(t),Y(person),4.5,"ink",'stroke="var(--panel)" stroke-width="1.5"')
       const when=rejected?"Accepted state restored":changed?(invalid?"Invalid proposal":"New state"):"Starting state"
       ink+=text((X(0)+X(12))/2,254,when+" · Days since entry","middle","note")
       set(root,"plot",svg(W,260,when+". Each thick segment is one infectious episode. Full dates in the table.",ink))
-      set(root,"key",legend([["━","blue","Infectious"],["┅","axis","Susceptible"],["⊖","purple","Negative test"],
-        ...(linked?[["↓","ink","Parent to child"],["◇","rust","Outside"]]:[]),
-        ...(genetic?[["□","ink","Sample"]]:[]),
+      set(root,"key",legend([["━","blue","Infectious"],["┅","axis","Susceptible"],["○","purple","Negative test"],
+        ...(linked?[["↓","ink","Parent to child"],["○","rust","Outside"]]:[]),
+        ...(invalid&&changed?[["┅","rust","Impossible link"]]:[]),
+        ...(genetic?[["●","ink","Sample"]]:[]),
         ...(focus?[["▭","rust","Selected"]]:[]),
         ...(changed?[["▭","teal","Changed episode"]]:[]),
         ...(changed&&previous.length?[["┅","axis","Previous episode below"]]:[])]))
@@ -607,13 +609,13 @@
         const x=X(proposed), y=Y(conditional(proposed))
         ink+=line(x,190,x,y,accepted?"teal":"rust",1.5)
         if(accepted) ink+=dot(x,y,5.5,"teal",'class="pg-appear"')
-        else ink+=line(x-5,y-5,x+5,y+5,"rust",3)+line(x-5,y+5,x+5,y-5,"rust",3)
+        else ink+=ring(x,y,6,"rust")
       }
       set(root,"plot",svg(W,241,"Conditional density of the recovery rate, current value 0.18 per infectious day",ink))
       set(root,"key",legend([["━","blue","Conditional density"],["○","ink","Current rate"],
         ...(walkMode?[["┅","purple","Proposal shape"]]:[]),
         ...(slice?[["▬","teal","Eligible rates"]]:[]),
-        ...(k>=2?[[accepted?"●":"×",accepted?"teal":"rust",accepted?"New draw":"Rejected"]]:[])]))
+        ...(k>=2?[[accepted?"●":"○",accepted?"teal":"rust",accepted?"New draw":"Rejected"]]:[])]))
       const sequence = [
         ["Start at 0.18","Three recoveries and ten infectious days give this blue curve with a Gamma prior of shape 2 and scale 0.5. The rate is positive."],
         ...(gamma?[
@@ -705,18 +707,17 @@
         text(5,87,"Chance that A is infectious","start","label")
       for(const t of [visit,2*visit,end]){
         const missing=t===2*visit, active=k&&!missing
-        ink+=dot(X(t),52,7,"panel",`stroke="var(--${active?"purple":"axis"})" stroke-width="1.8"`)
-        ink+=line(X(t)-4,52,X(t)+4,52,active?"purple":"axis",1.9,missing?'transform="rotate(-50 '+X(t)+' 52)"':"")
+        ink+=missing?dot(X(t),52,4,"axis"):ring(X(t),52,6,active?"purple":"axis")
       }
       for(const y of [0,.25,.5,.75,1]) ink+=line(X(0),Y(y),X(end),Y(y))+text(39,Y(y)+4,frac(y,0),"end","note")
       for(const f of [0,1,2,3]) ink+=text(X(f*visit),261,["0","T / 3","2T / 3","T"][f],"middle","note")
       const times=range(0,180).map(i=>i/180*end).concat(u).sort((a,b)=>a-b)
       if(k) ink+=curve(times.map(t=>[X(t),Y(all[k-1].at(t))]),"axis",2.2,'stroke-dasharray="4 5"')
       ink+=curve(times.map(t=>[X(t),Y(at(t))]),"blue",3)+dot(X(u),Y(before),5,"rust")+
-        text(X(u)+8,Y(before)-9,frac(before,2),"start","label")
+        text(X(u)-9,Y(before)-10,frac(before,2),"end","label value")
       set(root,"plot",svg(W,275,"B acquires infection at day 0.676. A's probability of being infectious just before then is "+frac(before,2),ink))
       set(root,"key",legend([["━","blue","B infectious above, probability for A below"],
-        ["⊖","purple","Negative"],["⊘","axis","Missed"],["┊","rust","B's acquisition"],
+        ["○",k?"purple":"axis","Negative"],["●","axis","Missed"],["┊","rust","B's acquisition"],
         ...(k?[["┅","axis","Previous calculation"]]:[])]))
       const material=[
         ["Start with A's incoming risk","Initially both people are susceptible. Once B acquires infection on day 0.676, A is exposed to an additional source. For now ignore A's tests and the likelihood of B's history."],
@@ -789,7 +790,7 @@
         ink+=curve(range(0,200).map(i=>[X(i),Y(value(i))]),col,2.7,style)
       }
       ink+=line(X(n),32,X(n),174,"ink",1.2)+dot(X(n),Y(local(n)),5,"blue")+
-        rect(X(n)-4,Y(joint(n))-4,8,8,"teal")
+        ring(X(n),Y(joint(n)),4,"teal")
       set(root,"plot",svg(W,217,"Chance of A preceding B after repeated sweeps that start with A first.",ink))
       set(root,"values",stats([
         ["One part at a time",frac(local(n),2),frac(q,2)+" switch each sweep"],
@@ -1116,7 +1117,7 @@ display(posterior_estimates(result))`
         line(x(gap),y(1),x(gap),y(0),"axis",1.6)+
         curve(intervals.map(d=>[x(d),y(survival(d))]),"purple",3,'stroke-dasharray="7 4"')+
         curve(intervals.map(d=>[x(d),y(detect(d))]),"blue",3)+
-        rect(x(gap)-6,y(survival(gap))-6,12,12,"purple")+
+        ring(x(gap),y(survival(gap)),7,"purple")+
         dot(x(gap),y(detect(gap)),5,"blue",'stroke="var(--panel)" stroke-width="1"')
       set(root,"plot",svg(w,229,`With ${gap} ${gap===1?"day":"days"} between visits, ${frac(survival(gap))} of episodes reach a scheduled visit and ${frac(detect(gap))} are detected. ${q?"Both chances fall as visits spread out.":"Detection remains at zero."}`,art))
       set(root,"readout",gap+(gap===1?" day":" days"))
@@ -1194,7 +1195,7 @@ display(posterior_estimates(result))`
       slider("A’s share of risk at B’s infection","share",5,95,50)+
       select("Clock parameter λ per day","clock",[[0.00002,"0.00002"],[0.0001,"0.00010",true],[0.0002,"0.00020"]])+
       '</div>'+wrap("plot","pg-figure")+
-      legend([["◆","rust","Transmission to B"],["●","blue","Collected sample"],["┃","teal","Lineages separate"]])+
+      legend([["○","rust","Transmission to B"],["●","blue","Collected sample"],["┃","teal","Lineages separate"]])+
       scrub(root,70,95,80,"When B acquires infection, in tenths of a day")+
       wrap("numbers","pg-stats")+'<div data-part="explain" aria-live="polite" class="pg-stage"></div>'+
       '<div class="pg-actions">'+button("reset","Restore the two matching samples")+'</div>'+
@@ -1231,7 +1232,7 @@ display(posterior_estimates(result))`
         art+=line(a,y,x(9),y,"blue",3)
         art+=line(a,y+38,x(10),y+38,"blue",3)
         art+=dot(x(9),y,5,"blue")+dot(x(10),y+38,5,"blue")
-        art+=`<path d="M ${x(t)} ${y+31} l 7 7 -7 7 -7 -7 Z" stroke="var(--panel)" fill="var(--rust)" stroke-width="1.3" />`
+        art+=ring(x(t),y+38,6,"rust")
       }
       set(root,"plot",svg(w,265,`Two dated trees, with A sampled on day 9 and B on day 10. For direct transmission the lineages separate on day ${show(direct,1)}. For a shared source they separate on day 6.5.`,art))
       set(root,"numbers",stats([
@@ -1264,7 +1265,7 @@ display(posterior_estimates(result))`
       select("Mean attempts while infectious","attempts",[[0.85,"0.85"],[2.4,"2.40",true],[5,"5.00"]])+
       select("Introduction rate per day","intro",[[0.008,"0.008"],[0.04,"0.04"]])+'</div>'+
       wrap("plot","pg-figure")+
-      legend([["●","blue","Same home"],["■","purple","Other homes"],["◆","rust","Outside roster"]])+
+      legend([["●","blue","Same home"],["○","purple","Other homes"],["●","rust","Outside roster"]])+
       scrub(root,0,20,2,"Number infectious in other homes")+
       wrap("values","pg-stats")+'<div data-part="explain" aria-live="polite" class="pg-stage"></div>'+
       '<div class="pg-actions">'+button("reset","Restore 24 people")+'</div>'+
@@ -1298,8 +1299,7 @@ display(posterior_estimates(result))`
         plot+=curve(range(0,outside).map(i=>[x(i),y(split(i)[j])]),c,2.7,lineType)
       }
       plot+=dot(x(k),y(p[0]),5.5,"blue")+
-        rect(x(k)-5,y(p[1])-5,10,10,"purple")+
-        `<path d="M ${x(k)} ${y(p[2])-6} l 6 6 -6 6 -6 -6 Z" fill="var(--rust)"/>`
+        ring(x(k),y(p[1]),5,"purple")+dot(x(k),y(p[2]),3.5,"rust")
       set(root,"plot",svg(w,227,`${local} infectious at home and ${k} infectious in other homes. The chance of a source at home is ${frac(p[0])}, in other homes ${frac(p[1])}, and outside the roster ${frac(p[2])}.`,plot))
       set(root,"readout",k+" of "+outside+" in other homes")
       set(root,"localValue",local+" of 3")
@@ -1352,7 +1352,7 @@ display(posterior_estimates(result))`
     root.innerHTML=title("New South Wales · 2020","Same week, different assumptions")+
       `<div class="pg-small">These are notification dates. The lags are invented for this exercise. Interpret the differences between the curves with care.</div>`+
       wrap("plot","pg-figure")+
-      legend([["■","muted","Local"],["▰","rust","Imported"],["━","blue","Separate"],["┅","rust","All local"],["···","teal","Exclude"]])+
+      legend([["●","muted","Local"],["●","rust","Imported"],["━","blue","Separate"],["┅","rust","All local"],["···","teal","Exclude"]])+
       scrub(root,start,last,start+1,"Last day of the seven-day window")+
       wrap("values","pg-stats")+wrap("note","pg-stage")+
       details("table","Inspect counts, pressure and intervals")+
@@ -1405,7 +1405,7 @@ display(posterior_estimates(result))`
     root.innerHTML=title("Measured proximity · Fictional infections","Which source looks more likely?")+
       '<div class="pg-small">Each point is a pair from one household. A spent more time with F, but met E more often.</div>'+
       wrap("plot","pg-figure")+
-      legend([["●","blue","A and E"],["◆","rust","A and F"],["■","muted","Other pairs"]])+
+      legend([["●","blue","A and E"],["○","rust","A and F"],["●","muted","Other pairs"]])+
       '<div class="pg-small pg-line">Weight on encounter count. The rest goes to duration.</div>'+
       scrub(root,0,100,0,"Percentage weight on encounter count")+
       '<div class="pg-actions">'+button("time","Duration only")+button("equal","Equal weights")+button("number","Count only")+'</div>'+
@@ -1434,8 +1434,8 @@ display(posterior_estimates(result))`
       for(const r of records){
         const x=X(r.count), y=Y(r.seconds/60)
         if(r===e)ink+=dot(x,y,5.5,"blue")+text(x+6,y+17,"A–E","start","label")
-        else if(r===f)ink+=rect(x-5,y-5,10,10,"rust",'transform="rotate(45 '+x+' '+y+')"')+text(x-7,y-9,"A–F","end","label")
-        else ink+=rect(x-2.5,y-2.5,5,5,"muted")
+        else if(r===f)ink+=ring(x,y,5.5,"rust")+text(x-7,y-9,"A–F","end","label")
+        else ink+=dot(x,y,2.5,"muted")
       }
       ink+=text(4,307,"Who was the source for A?","start","label")
       const span=w-15, start=7, divider=start+span*p
@@ -1497,7 +1497,7 @@ display(posterior_estimates(result))`
     ]
     const symbols={
       b:["B","teal","Both"],f:["F","blue","Forward only"],
-      c:["C","purple","Conditional only"],"-":["×","rust","Neither"]
+      c:["C","purple","Conditional only"],"-":["N","rust","Neither"]
     }
     const badge=code=>{
       if(!code)return '<span role="img" aria-label="No run" title="No run">·</span>'
@@ -1511,7 +1511,7 @@ display(posterior_estimates(result))`
       wrap("scenario","pg-small")+legend(Object.values(symbols))+
       '<div class="pg-comparisons" data-part="rows"></div>'+
       '<div class="pg-stage" data-part="counts" role="status"></div>'+
-      '<p class="pg-small">Each column is a simulation seed. A dot means no run. Run lengths varied. Counts exclude infections present at entry. Crosses mark comparisons where both schedules need further checks. Clearing a check cannot establish that the model fits the observations.</p>'
+      '<p class="pg-small">Each column is a simulation seed. A dot means no run. Run lengths varied. Counts exclude infections present at entry. N means both schedules need further checks. Clearing a check cannot establish that the model fits the observations.</p>'
     function draw(){
       const group=+val(root,"group"),q=+val(root,"question")
       const [,cases,hint]=groups[group]
@@ -1822,7 +1822,7 @@ display(posterior_estimates(result))`
     root.innerHTML=title("Same contacts and sequences throughout a fit","Where can histories cross?")+
       '<div class="pg-form">'+select("Matching sites","sites",[["80","80 matching sites"],["40","40 matching sites"],["8","8 matching sites"]])+
       select("Number of chains in one group","levels",[["6","Six weights"],["4","Four weights"],["10","Ten weights"]])+'</div>'+
-      legend([["■","rust","Least likely exchange"],["●","blue","Other exchanges"]])+
+      legend([["○","rust","Least likely exchange"],["●","blue","Other exchanges"]])+
       wrap("plot","pg-figure")+wrap("numbers","pg-stats")+steps()+
       details("table","See the transmission and exchange probabilities")
     const format=x=>x>=.99995?">99.99%":x<.00005?"&lt;0.01%":frac(x,2)
@@ -1855,7 +1855,7 @@ display(posterior_estimates(result))`
         const y=42+i*dy, x=start+p*(end-start), color=i===slow?"rust":"blue"
         art+=text(2,y+4,pairs[i],"start",wide?"label":"note")+
           line(start,y,end,y,"rule",2)+line(start,y,x,y,color,5)+
-          (i===slow?rect(x-5,y-5,10,10,color):dot(x,y,5,color))+
+          (i===slow?ring(x,y,6,color):dot(x,y,5,color))+
           text(w-2,y+4,p>=.99995?"over 99%":format(p),"end",wide?"label":"note")
       })
       const desc=chance.map((p,i)=>pairs[i]+" "+format(p)).join(". ")
@@ -2042,7 +2042,7 @@ display(posterior_estimates(result))`
       rows.forEach((r,i)=>{
         const y=base+47+41*i, color=r.same?"rust":"blue"
         const x=left+r.j*unit+6, v=top+r.i*unit+6
-        art+=r.same?rect(x-5,v-5,10,10,color):dot(x,v,5,color)
+        art+=r.same?ring(x,v,5,color):dot(x,v,4,color)
         const a=offset+79, len=w-a-62
         art+=text(offset,y+4,r.name,"start",r.same?"label":"")+line(a,y,a+len,y,"rule",2)
         art+=rect(a,y-7,len*r.weight/total,14,color)+text(w-1,y+4,fmt(r.weight/total),"end","label")
@@ -2051,10 +2051,10 @@ display(posterior_estimates(result))`
       set(root,"plot",svg(w,base+251,"A and outside are labelled A and O. Source of C, source of D and weight in each slot. "+desc,art))
       set(root,"numbers",stats([["Sequence weight",show(power,2),"Zero to full evidence"],
         [correct?"Choose A for both":"Incorrect result",fmt(result),"Given these five slots","rust"],
-        ["Reference",fmt(exact),"All 256 pairs","green"]]))
+        ["Reference",fmt(exact),"All 256 pairs","teal"]]))
       const message=!common.length?"None of the five slots contains A for both recipients. More weight on the samples cannot recover that option in this list." :
         !correct?"The proposal tries a shared source more often than its exposure rate suggests. Leaving out the correction lets that preference distort the answer." :
-        !step?"The square at A / A represents "+common.length+" slots. Each counts separately. With the sequences set aside, the exposure model gives A very little support." :
+        !step?"The open circle at A / A represents "+common.length+" slots. Each counts separately. With the sequences set aside, the exposure model gives A very little support." :
         power===1?"A match at eight sites now carries its full weight. This is one choice among five slots. The exact reference averages over every possible pair at these dates." :
         "The matches increase the weight on A for both recipients. Keep the same five slots as the evidence changes. O and Out mean separate introductions from outside."
       stage(root,step,levels.length,"Weight "+show(power,2),message)
@@ -2190,7 +2190,7 @@ display(posterior_estimates(result))`
       '<div class="pg-form">'+select("Sequence information","evidence",[
         ["one","Only B sampled"],["match","C and B match at one site",true],
         ["different","C and B differ at one site"]])+'</div>'+
-      legend([["○","blue","B and C"],["◌","teal","A, no sequence"],["□","rust","X, outside exposure"]])+
+      legend([["○","blue","B and C"],["◌","teal","A, no sequence"],["○","rust","X, outside exposure"]])+
       wrap("plot","pg-figure")+
       '<div class="pg-legend">Test sensitivity when A is infectious</div>'+
       scrub(root,40,100,80,"Sensitivity in percent")+wrap("numbers","pg-stats")+
@@ -2217,8 +2217,7 @@ display(posterior_estimates(result))`
               curve([[tip-5,y-4],[tip,y],[tip-5,y+4]],"ink",1.5)
           }
           const outline='stroke="var(--'+edge+')" stroke-width="2.3"'
-          art+=(name==="X"?rect(at-13,y-13,26,26,"paper",outline):
-            dot(at,y,13,"paper",outline+(name==="A"?' stroke-dasharray="4 2"':"")))+
+          art+=dot(at,y,13,"paper",outline+(name==="A"?' stroke-dasharray="4 2"':""))+
             text(at,y+5,name,"middle","label")
         })
         art+=line(x,y,x+bar,y,"rule",2)+rect(x,y-6,bar*probs[k],12,ink)+
@@ -2248,7 +2247,7 @@ display(posterior_estimates(result))`
 
   function overlap(root){
     root.innerHTML=title("Eight example histories per chain","Do the chains agree on introductions?")+
-      legend([["●","blue","A infected this person"],["□","rust","Infection from outside"]])+
+      legend([["●","blue","A infected this person"],["○","rust","Infection from outside"]])+
       wrap("plot","pg-figure")+
       '<div class="pg-legend">Draws where B and C have the same origin in chain 2</div>'+
       scrub(root,0,4,0,"Number of pairs of draws with matching origins")+
@@ -2262,7 +2261,7 @@ display(posterior_estimates(result))`
       const w=wChart(root), step=(w-76)/8
       const xpos=j=>68+(j+.5)*step
       const mark=(x,y,external)=>external ?
-        rect(x-5,y-5,10,10,"paper",'style="fill:none;stroke:var(--rust);stroke-width:2.7"') :
+        ring(x,y,5,"rust") :
         dot(x,y,6,"blue")
       let art="", rows=[], counts=[]
       for(let c=0;c<2;c++){
@@ -2358,7 +2357,7 @@ display(posterior_estimates(result))`
       img+=curve(xs.map(t=>[X(t),Y(outside(t))]),"blue",2.6)
       img+=curve(xs.map(t=>[X(t),Y(linked(t))]),"rust",2.6,'stroke-dasharray="6 4"')
       img+=line(X(m),25,X(m),base,"axis",1.5)+dot(X(m),Y(outside(m)),5)
-      img+=rect(X(m)-4,Y(linked(m))-4,8,8,"rust",'stroke="var(--panel)"')
+      img+=ring(X(m),Y(linked(m)),5,"rust")
       set(root,"plot",svg(w,244,"The two curves are on the same clock scale. At the marked clock, acceptance is "+
           frac(forward)+" towards the shared source and "+frac(reverse)+" going back. The shaded overlap gives "+
           frac(overlap)+" of all attempts in each direction.",img))
