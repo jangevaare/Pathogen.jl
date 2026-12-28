@@ -81,7 +81,30 @@ function _precision_subtitle(result)
   return isnothing(answer.diagnostic) ? text : text * "\n" * answer.diagnostic
 end
 
-function _particle_marks!(ax,rows)
+# Rank the two sets independently. A resampled particle can have the
+# same weight as every other particle and still share its ancestor.
+function _concentration_marks!(ax,rows,legend)
+  weights = rows.conditional_weight
+  n = length(weights)
+  grouped = combine(groupby(rows,:ancestor),:conditional_weight => sum => :weight).weight
+  append!(grouped,zeros(n-length(grouped)))
+  cumulative(w) = [0.; cumsum(sort(w;rev=true))]
+  ax.xlabel[] = "Number included, largest weights first"
+  ax.ylabel[] = "Cumulative share of weight"
+  marks = lines!(ax,0:n,cumulative(weights);color=colour(1),linewidth=2.5,label="Particles")
+  lineages = lines!(ax,0:n,cumulative(grouped);color=colour(2),linewidth=2.5,
+                    linestyle=:dash,label="Initial lineages")
+  ax.yticks[] = PROBABILITY_TICKS
+  xlims!(ax,0,n)
+  ylims!(ax,0,1.03)
+  legend && axislegend(ax;position=:rb,framevisible=false,labelsize=12)
+  return (;marks,lineages)
+end
+
+function _particle_marks!(ax,rows,legend)
+  if nrow(rows) > 32 && any(>(0),rows.conditional_weight)
+    return _concentration_marks!(ax,rows,legend)
+  end
   ax.xlabel[] = "Particle and initial ancestor"
   ax.ylabel[] = "Weight given a defined answer"
   # Show ancestry explicitly, since unrelated lineages can share a colour.
@@ -110,7 +133,7 @@ function Pathogen.precisionplot!(axis::Axis,result::PosteriorResult;
   rows = result.draws
   question_heading!(axis,title,_precision_subtitle(result),wrap)
   layers = if result.selection.method === :particles
-    _particle_marks!(axis,rows)
+    _particle_marks!(axis,rows,legend)
   else
     axis.xlabel[] = "Completed sweep"
     axis.ylabel[] = running ? "Running mean" : _trace_label(result)
@@ -285,6 +308,34 @@ function _pilot_points(plan)
   return rows,reasons
 end
 
+# Candidate rows follow the original question order. Two entries for
+# the same strategy can use the same draws with different estimators.
+function _pilot_labels(plan)
+  trials = groupby(plan.assessment.sampler.comparisons,:candidate)
+  varying = [j for j in eachindex(plan.questions)
+             if !allequal(t.estimator[j] for t in trials)]
+  paths = !allequal(first(t.path_attempts) for t in trials)
+  labels = Dict{Int,String}()
+  for t in trials
+    id = first(t.candidate)
+    parts = ["$id",string(first(t.strategy))]
+    if paths
+      n = first(t.path_attempts)
+      push!(parts,n == 1 ? "1 path attempt" : "$n path attempts")
+    end
+    if length(varying) == 1
+      j = only(varying)
+      what = plan.questions[j] isa InfectedBy ? "link" : "answer"
+      push!(parts,t.estimator[j] === :conditional ? "averaged $what" : "sampled $what")
+    elseif !isempty(varying)
+      averaged = filter(j -> t.estimator[j] === :conditional,varying)
+      push!(parts,isempty(averaged) ? "sampled answers" : "averaged Q" * join(averaged,", Q"))
+    end
+    labels[id] = join(parts," · ")
+  end
+  return labels
+end
+
 function Pathogen.pilotplot!(panel,plan::SamplingPlan;axis=(;))
   points,reasons = _pilot_points(plan)
   title = if isempty(points)
@@ -301,7 +352,10 @@ function Pathogen.pilotplot!(panel,plan::SamplingPlan;axis=(;))
   length(unique(reasons)) > 3 && (subtitle *= "\nSee the pilot tables for further exclusions.")
   options = (;title,subtitle,titlealign=:left,subtitlesize=12,
                    xlabel="Measured seconds across all chains",ylabel="Largest scaled Monte Carlo error")
-  ax = _plot_axis(panel,options;axis)
+  # Give the key its own row so close timings cannot put data underneath
+  # the labels. A caller supplying an existing axis owns its layout.
+  layout = panel isa Axis || isempty(points) ? nothing : GridLayout(panel)
+  ax = _plot_axis(isnothing(layout) ? panel : layout[1,1],options;axis)
   if isempty(points)
     hidedecorations!(ax)
     hidespines!(ax)
@@ -309,13 +363,19 @@ function Pathogen.pilotplot!(panel,plan::SamplingPlan;axis=(;))
           text="Retained schedule   ·   $(plan.strategy)")
     return ax
   end
+  labels = _pilot_labels(plan)
   for point in eachrow(points)
     marker = point.selected ? :star5 : :circle
-    label = "$(point.candidate) · $(point.strategy)" * (point.selected ? "  (selected)" : "")
+    label = labels[point.candidate] * (point.selected ? "  (selected)" : "")
     scatter!(ax,[point.seconds],[point.error];color=colour(point.candidate),marker,
              markersize=point.selected ? 20 : 12,label)
   end
-  axislegend(ax;framevisible=false,position=:rt)
+  if isnothing(layout)
+    axislegend(ax;framevisible=false,position=:rt,labelsize=12)
+  else
+    Legend(layout[2,1],ax;framevisible=false,orientation=:horizontal,
+           nbanks=cld(nrow(points),2),labelsize=12,tellwidth=false)
+  end
   return ax
 end
 

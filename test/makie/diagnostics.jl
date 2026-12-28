@@ -23,6 +23,12 @@ using Test, Random, DataFrames, Pathogen, CairoMakie
   @test all(!ismissing,answer.draws.value)
   candidates,reasons = graphics._pilot_points(plan)
   @test any(candidates.selected)
+  labels = graphics._pilot_labels(plan)
+  @test any(s -> occursin("sampled link",s),values(labels))
+  @test any(s -> occursin("averaged link",s),values(labels))
+  existing = Axis(Figure()[1,1];title="Pilot comparison")
+  @test pilotplot!(existing,plan) === existing
+  @test existing.title[] == "Pilot comparison"
   @test any(iszero,candidates.error)
   for row in eachrow(candidates)
     group = filter(r -> r.candidate == row.candidate,plan.assessment.sampler.comparisons)

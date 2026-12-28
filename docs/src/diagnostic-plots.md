@@ -32,9 +32,13 @@ pilotplot(plan)
 
 The pilot only compares schedules that complete the same rounds. A star
 marks the choice within a measured comparison. If only one schedule was
-assessed, any choice is between estimators for that schedule. Check the
-status before interpreting the plot. The vertical axis shows the largest
-scaled Monte Carlo error among the questions. A zero error is possible
+assessed, any choice is between estimators for that schedule. In the
+legend, a **sampled link** counts the assigned source, while an **averaged
+link** uses its conditional probability in each history. When several
+estimators vary, Q1, Q2 and so on refer to the order of the questions
+passed to `recommend`. Check the status before interpreting the plot.
+The vertical axis shows the largest scaled Monte Carlo error among
+the questions. A zero error is possible
 because these dates and rates determine the entire source probability.
 
 ```@example diagnostic_plots
@@ -167,8 +171,10 @@ weighted analysis. Particle order has no sweep interpretation. For a particle fi
 0.2, 0.4 and 0.4. Only the first and third contain the episode. They
 contribute one third and two thirds of the conditional result. If both
 descend from ancestor 1, only **one lineage** informs this estimate.
-Read `particle` and `ancestor` together. A large number of particles can
-still represent very few independent lineages. Repeat the analysis
+For more than 32 particles, follow the cumulative weight of the largest
+contributors. The second curve groups weights by initial ancestor before
+sorting. If a few ancestors account for most of the weight, the lineage
+curve approaches 100% sooner than the particle curve. Repeat the analysis
 independently to assess simulation error.
 
 ## Repeat the tests

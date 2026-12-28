@@ -56,7 +56,7 @@ function question_subtitle(result)
   if result.conditioning != "all histories"
     mass = _history_probability(answer.log_occurrence)
     condition = "Given $(result.conditioning) ($mass)"
-    if result.question isa Union{InfectionDate,InfectedBy}
+    if result.question isa Union{InfectionDate,InfectedBy} && answer.used < answer.draws
       condition *= "  ·  No such episode $(percentage(1-answer.occurrence))"
     elseif result.question isa ReproductionNumber
       condition *= "  ·  Empty cohort $(percentage(1-answer.occurrence))"
@@ -116,7 +116,8 @@ function source_panel!(axis,result,color)
   positions = both ? [collect(1:n);collect(n+2:2n+2)] : collect(1:n)
   axis.yticks[] = (positions,ticks)
   axis.ygridvisible[] = false
-  axis.xlabel[] = length(order) > n ? "Probability  ·  $n of $(length(order)) sources shown" : "Probability"
+  label = length(order) > n ? "Probability  ·  $n of $(length(order)) sources shown" : "Probability"
+  _plot_axis(axis,(;xlabel=label))
   colors = [i == requested ? color : colour(7) for i in shown]
   values = both ? [conditional;unconditional] : conditional
   marks = barplot!(axis,positions,values;direction=:x,width=0.65,
@@ -148,7 +149,7 @@ function binary_panel!(axis,result,color)
   yes = _history_probability(answer.log_joint_probability - answer.log_occurrence)
   axis.yticks[] = ([1,2], ["$(categories[1])   $(percentage(probabilities[1]))",
                            "$(categories[2])   $yes"])
-  axis.xlabel[] = "Posterior probability"
+  _plot_axis(axis,(;xlabel="Posterior probability"))
   axis.ygridvisible[] = false
   marks = barplot!(axis,[1,2],probabilities; direction=:x,width=0.56,color=[colour(7),color])
   ylims!(axis,0.35,2.65)
@@ -172,8 +173,8 @@ end
 function mass_panel!(axis,result,color,prior)
   values = result.distribution.values
   probabilities = result.distribution.probabilities
-  axis.xlabel[] = isempty(result.units) ? "Outcome" : uppercasefirst(result.units)
-  axis.ylabel[] = "Posterior probability"
+  xlabel = isempty(result.units) ? "Outcome" : uppercasefirst(result.units)
+  _plot_axis(axis,(;xlabel,ylabel="Posterior probability"))
   axis.xgridvisible[] = false
   width = length(values) > 1 ? 0.7*minimum(diff(values)) : 0.7
   result.outcome === :count && (width = 0.7)
@@ -210,8 +211,8 @@ end
 function cumulative_panel!(axis,result,color,prior,logscale)
   answer, distribution = summary(result),result.distribution
   values = distribution.values
-  axis.ylabel[] = "Probability at or below"
-  axis.xlabel[] = isempty(result.units) ? "Value" : uppercasefirst(result.units)
+  xlabel = isempty(result.units) ? "Value" : uppercasefirst(result.units)
+  _plot_axis(axis,(;xlabel,ylabel="Probability at or below"))
   if logscale
     minimum(values) > 0 || throw(ArgumentError("A logarithmic axis requires positive outcomes"))
     # A fresh linear axis starts at zero. Give it a positive interval
@@ -405,15 +406,14 @@ function Pathogen.posteriorplot!(axis::Axis,results::QuestionCollection;
   question_heading!(axis,something(title,table.title),subtitle,wrap)
   observations = isnothing(visits) ? nothing : visit_marks!(axis,visits,first(results).window)
   if table.kind === :time
-    axis.xlabel[] = "Time"
-    axis.ylabel[] = "Probability infectious"
+    _plot_axis(axis,(;xlabel="Time",ylabel="Probability infectious"))
     marks = scatter!(axis,table.x,table.probabilities;color,markersize=10)
     probability_scale!(axis)
   else
     positions = collect(eachindex(table.labels))
     ticks = ["$(table.labels[i])   $(percentage(table.probabilities[i]))" for i in positions]
     axis.yticks[] = (positions,ticks)
-    axis.xlabel[] = "Posterior probability"
+    _plot_axis(axis,(;xlabel="Posterior probability"))
     axis.ygridvisible[] = false
     marks = scatter!(axis,table.probabilities,positions;color,markersize=14)
     ylims!(axis,0.35,last(positions)+0.65)

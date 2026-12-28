@@ -85,14 +85,20 @@ end
   examples = realizations(MersenneTwister(54),fit,date;n=2,given=:defined)
   clock = posterior(fit,ClockRate();burnin=0)
   fig = Figure(size=(1450,870))
-  panel = posteriorplot!(fig[1,1],date;examples,report_window=(3.8,4.8))
+  panel = posteriorplot!(fig[1,1],date;examples,report_window=(3.8,4.8),axis=(xlabel="Day",))
+  @test panel.axis.xlabel[] == "Day"
+  certain = posterior(fit,InfectionDate(1);burnin=0)
+  @test !occursin("No such episode",posteriorplot!(Figure()[1,1],certain).axis.subtitle[])
   @test panel.series.cdf ≈ [0.5,1.]
   @test panel.series.probabilities ≈ [0.5,0.5]
   @test panel.layers.marks isa Makie.BarPlot
   peak = outbreak_distribution(date,:peak)
   @test posteriorplot!(Figure()[1,1],peak).layers.marks isa Makie.Text
   @test occursin("No such episode 33.3%",replace(panel.axis.subtitle[], "\n"=>" "))
-  parameter = posteriorplot!(fig[1,2],clock;prior=Gamma(2.,0.15),logscale=true)
+  parameter = posteriorplot!(fig[1,2],clock;prior=Gamma(2.,0.15),logscale=true,
+                             axis=(xlabel="Clock rate",ylabel="Cumulative probability"))
+  @test parameter.axis.xlabel[] == "Clock rate"
+  @test parameter.axis.ylabel[] == "Cumulative probability"
   @test parameter.axis.xscale[] === log10
   precision = precisionplot!(fig[2,1],date)
   @test precision.series === date.draws
@@ -115,6 +121,19 @@ end
   @test last.(concentration.layers.marks[1][]) ≈ [1/3,0,2/3]
   @test occursin("lineages",concentration.axis.subtitle[])
   @test !occursin("R-hat",concentration.axis.subtitle[])
+  # Repeated particles share one lineage for the two defined histories.
+  pool = repeat(weights,20) ./ 20
+  batch = ParticleFit(fit,sampling_plan(fit,date.question),60,
+                      repeat(particles.draws,20),pool,log.(pool),repeat([1,2,1],20),DataFrame(),0.)
+  result = posterior(batch,date.question)
+  before = copy(result.draws)
+  curves = precisionplot!(Figure()[1,1],result;legend=false)
+  particle = last.(curves.layers.marks[1][])
+  lineage = last.(curves.layers.lineages[1][])
+  @test particle[[1,21,41,61]] ≈ [0.,2/3,1.,1.]
+  @test lineage[1:3] ≈ [0.,1.,1.]
+  @test curves.answer.effective_lineages ≈ 1
+  @test isequal(result.draws,before)
   @test !isempty(Makie.colorbuffer(fig))
 end
 

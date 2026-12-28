@@ -29,9 +29,11 @@ export posteriorplot, posteriorplot!
 Check how well the simulation estimates the answer. For chains, compare
 estimates and the frequency of an episode. Use `running=true` to plot
 each chain's mean of the defined answers so far. Missing episodes leave
-gaps. The diagnostics still use the original draws. For particles, inspect weights
-and shared ancestry. An interval for the date of an infection measures
-something different from the simulation error of its estimated mean.
+gaps. The diagnostics still use the original draws. For small particle
+samples, inspect individual weights and shared ancestry. With more than
+32 particles, compare the cumulative weights of the largest contributors
+before and after grouping by initial ancestor. An interval for an infection
+date measures something different from the simulation error of its mean.
 
 Load a Makie backend such as CairoMakie. Return a new figure.
 """
