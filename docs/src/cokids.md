@@ -158,8 +158,7 @@ round.(p; digits=4)
 
 In a larger household, each extra susceptible doubles the number of
 candidate sets. Grouping people with identical risks can reduce the
-work. The authors' [R and Stan analysis](https://github.com/mvboven/sars2-households/tree/v1.0/scripts)
-uses age groups and includes the risk of introduction. The
+work. The
 [Julia example](../examples/cokids/households.jl) lets you change the
 disease stages or give two people in the same age group different
 contact rates. It holds the introduction fixed.

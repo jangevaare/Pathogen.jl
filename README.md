@@ -80,8 +80,8 @@ visit** is 2/17. In this one-person example the plan can average over
 all possible paths exactly. With several people the answers can depend
 on when other people became ill.
 
-Try `julia --project=. docs/examples/sis/sis_visits.jl` for an interacting
-example. See [how to choose updates](docs/src/choosing.md) and
+Try the [repeated infections notebook](docs/examples/sis/sis.ipynb)
+for an interacting example. See [how to choose updates](docs/src/choosing.md) and
 [check their results](docs/src/diagnostics.md). For comparisons across
 Julia versions use fixed inputs and stable random streams. Dependency
 versions can affect individual draws.
@@ -99,7 +99,7 @@ julia --project=docs docs/make.jl
 Open `docs/build/index.html`. For the standalone interactive presentation,
 open `docs/build/atlas.html`. The manual includes
 [the history of the sampling methods](docs/src/sampler-history.md),
-[comparisons with R packages](docs/src/software.md) and
+[a worked likelihood calculation](docs/src/likelihood.md) and
 [data sources and licences](docs/src/datasets.md).
 
 ## Citation

@@ -96,7 +96,7 @@ component `part.leaves` maps sample IDs to nodes. Sampling and transmission
 may share a date. A zero-length branch has the identity substitution
 matrix, so contradictory bases there have zero support.
 
-### Check the same tree in R
+### Check the genetic likelihood by hand
 
 All three samples came from A. Sample 11 represents the first
 episode. Samples 80 and 81 represent the second. Label the tips by
@@ -132,38 +132,26 @@ calculating the sequence likelihood. Transmission still has a direction.
 | 80 | 4.5 | 0 days | ACCG |
 | 81 | 6.0 | 1.5 days | ACCU |
 
-[phangorn](https://cran.r-project.org/web/packages/phangorn/refman/phangorn.html#pml)
-uses branch lengths in expected substitutions per site. Multiply each
-duration by ``3λ/4``. In the R example replace the RNA symbol U with its
-DNA counterpart T. `pml` evaluates these fixed lengths. Optimizing them
-would answer a different question.
-
-```r
-library(phangorn)
-tree <- ape::read.tree(text="(s11:3.5,s80:0,s81:1.5);")
-dna <- rbind(s11=c("A","A","C","G"),
-             s80=c("A","C","C","G"),
-             s81=c("A","C","C","T"))
-data <- phyDat(dna, type="DNA")
-fixed <- function(lambda) {
-    scaled <- tree
-    scaled$edge.length <- tree$edge.length * (3 * lambda / 4)
-    as.numeric(logLik(pml(scaled, data, model="JC")))
-}
-sapply(c(0.03, 0.1, 0.3, 1), fixed)
-```
+At each site the observed base in sample 80 has probability 1/4.
+Each of the two other samples matches it at three sites and differs
+at one. Multiply the four probabilities of 1/4 by the eight branch
+probabilities from the [two-source calculation](reconstruction.md).
+For `λ=0.3`, the log likelihood is about **−12.721**.
 
 ```@example sequences
-[contributions(rate).genetic for rate in (0.03, 0.1, 0.3, 1.0)]
+function by_hand(λ)
+    function branch(days)
+        change = -expm1(-λ * days) / 4
+        return 3 * log1p(-3 * change) + log(change)
+    end
+    return 4 * log(0.25) + branch(3.5) + branch(1.5)
+end
+rates = (0.03, 0.1, 0.3, 1.0)
+for rate in rates
+    @assert isapprox(contributions(rate).genetic, by_hand(rate); atol=1e-10)
+end
+by_hand.(rates)
 ```
-
-For `λ=0.3`, the log likelihood of the sequences is about **−12.721**.
-At each site the base at sample 80 has probability 1/4. Each of the
-two other samples matches it at three sites and differs at one.
-Multiply the four probabilities of 1/4 by the eight branch probabilities
-from the [two-source calculation](reconstruction.md). We checked all
-four rates with this calculation, Julia and phangorn 2.8.1. The log
-likelihoods agreed to within ``10^{-10}``.
 
 This checks the genetic part of the score, conditional on this tree,
 the alignment and the clock. Epidemic rates, parent probabilities and
@@ -289,14 +277,13 @@ as `genetics` to another model. When collection itself reveals event
 dates, encode those date constraints separately in a fit. The sequence
 likelihood does not model how sampling times were chosen.
 
-## Check a 30-case genealogy in R
+## Inspect a 30-case genealogy
 
-The [comparison with outbreaker2](reconstruction.md) changes several assumptions at once.
-For a check with the **same** model and data in Julia and R, fix a
-collection of trees and ask only how well each tree and its clock
-explain the sequences. In R we calculate the probability directly
-and also ask [phangorn](https://cran.r-project.org/web/packages/phangorn/refman/phangorn.html#pml)
-to calculate it.
+For the [simulated reconstruction](reconstruction.md), recompute the
+genetic log likelihood of the first and last saved trees in each chain
+and check it against the stored value. This checks the score for a
+given tree. It says little about how well the sampler explores
+different trees.
 
 Run this short check from the repository root in the documentation
 environment. It saves two trees from each of four chains. The starting
@@ -304,15 +291,13 @@ trees help test the calculations. We exclude them when summarizing a
 posterior.
 
 ```julia
-using Pathogen, CSV, DataFrames
+using Pathogen, DataFrames
 include("docs/examples/dates-and-parents/reconstruct.jl")
 fit = DatesAndParents.run_fit(; warmup=2, sweeps=4, every=2)
 include("docs/examples/dates-and-parents/trees.jl")
 tables = FixedTrees.table(fit)
-folder = "docs/examples/dates-and-parents/output"
 @assert nrow(tables) == 8
-mkpath(folder)
-CSV.write(joinpath(folder, "trees.csv"), tables)
+first(tables.tree)
 ```
 
 The [Julia helper](../examples/dates-and-parents/trees.jl) writes the
@@ -324,21 +309,6 @@ stem shared by all samples can be left out under this equilibrium JC69
 model. For a model where the state at the root matters, check that
 assumption before adapting the helper.
 
-With R packages `ape` and `phangorn` installed, run the
-[R script](../examples/dates-and-parents/trees.R) from the repository
-root.
-
-```sh
-cd docs/examples/dates-and-parents
-Rscript --vanilla trees.R
-```
-
-The script restores the 10,000 alignment columns. It keeps the sites at
-which all samples agree. Omitting them would change the clock estimate.
-The two columns of differences compare Julia and phangorn with the
-direct R calculation. Values close to zero mean that the programs give
-the same log likelihood at that tree.
-
 ### Why does a branch of zero days matter?
 
 Suppose a person gives a sample at the moment of transmission.
@@ -347,25 +317,7 @@ chance of a change on that branch**. Even a tiny numerical probability
 of a change can matter when all the other ways to explain a sequence
 pattern are very unlikely.
 
-In the direct calculation, the probability of a change from one base to
-a *specified* other base over `d` days is `(1 - exp(-clock*d))/4`.
-We use `-expm1(-clock*d)/4`. This gives exactly zero at zero days and
-avoids subtracting nearly equal numbers for short branches. The script
-starts at the tips. At each split it multiplies the contributions from
-the branches, one possible ancestral base at a time. At the root it
-averages over the four bases.
-
-On the eight trees above, the largest absolute difference in log
-likelihood between Julia and direct R was below ``8 \times 10^{-10}``.
-With phangorn 2.8.1 it was about 0.00011. We reproduced the difference
-using the [matrix calculation in that version](https://github.com/cran/phangorn/blob/2.8.1/src/ml.c#L204-L226).
-At zero days, rounding left some probabilities of change as large
-as ``3.9 \times 10^{-16}``. Using the exact no-change matrix there
-reduced the largest difference to about ``1.1 \times 10^{-8}``. Results
-can vary with the software version and the trees.
-
-In a second check, we rebuilt 44 trees from the [longer fit](reconstruction.md)
-using the saved dates and parents. All three calculations agreed within
-``5 \times 10^{-10}`` on those trees. These checks test how the programs
-**score a given tree**. They say little about how efficiently a sampler
-explores different trees.
+In the calculation above, the probability of a change from one base
+to a *specified* other base over `d` days is `(1 - exp(-λ*d))/4`.
+Using `-expm1(-λ*d)/4` gives exactly zero at zero days and avoids
+subtracting nearly equal numbers for short branches.

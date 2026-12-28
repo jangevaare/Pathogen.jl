@@ -32,7 +32,7 @@ recorded.
 | How does the duration of infectiousness affect household outbreaks? | [Final counts from Dutch households](cokids.md) |
 | Could a reporting threshold change which group looks more affected? | [Compare two groups travelling together](voyages.md) |
 | Did the model miss an early concentration of deaths? | [Check the outcomes in an admission register](endpoints.md) |
-| Which infection dates and links can matching sequences resolve? | [Compare two reconstructions of 30 cases](reconstruction.md) |
+| Which infection dates and links can matching sequences resolve? | [Reconstruct a simulated outbreak of 30 cases](reconstruction.md) |
 | Has transmission fallen below replacement? | [Instantaneous and cohort reproduction](reproduction.md) |
 | Which sampler is appropriate for my study? | [Choose updates](choosing.md) and [check the answers](diagnostics.md) |
 
@@ -58,14 +58,13 @@ histories contribute to each answer.
 
 To understand a proposal, [step through a reversal](sampling.md), then
 [follow the change through the code](sampling.md#Follow-one-reversal-through-the-code).
-The [history of the samplers](sampler-history.md) compares the epidemic
-and phylogenetic literature with implementations in other software.
+The [history of the samplers](sampler-history.md) traces these methods
+through the epidemic and phylogenetic literature.
 
 For a classroom demonstration, open the [interactive presentation](../presentation.html).
-For a reproducible analysis, use the [notebooks and scripts](examples.md).
-For a comparison with other software, try the
-[matched Julia and R calculations](software.md) and review the
-[dataset licences](datasets.md).
+Try the [worked notebooks](examples.md), check a
+[four-person likelihood by hand](likelihood.md) or review the
+[data sources and licences](datasets.md).
 
 ## About Pathogen.jl
 

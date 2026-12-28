@@ -38,7 +38,7 @@ what happens when an important route disappears early.
 ## Fit the two local sources
 
 Run this from the repository root in the [documentation environment](examples.md).
-The [companion script](../examples/dates-and-parents/competing_sources.jl)
+The [two-source example](../examples/dates-and-parents/competing_sources.jl)
 starts four chains, two at each shared source. Infection dates are known.
 We can compute the answer independently for all four networks.
 
@@ -53,7 +53,7 @@ DataFrame(C=["A","A","B","B"], D=["A","B","A","B"], probability=probabilities)
 First try the ordinary updates. Here we show short runs to illustrate
 what to measure. Counts in a single run depend on the random draws.
 
-```@example hot
+```julia
 function compare_sources(fit)
     found = [CompetingSources.both_from_a.(c.draws[2:end]) for c in fit.markov_chains]
     DataFrame(chain=eachindex(found), both_from_A=mean.(found),
@@ -69,7 +69,7 @@ To see where the disagreement lies, ask the
 [transmission pilot](transmission-pilots.md) to look for two cases
 who share different parents in different chains.
 
-```@example hot
+```julia
 joint = deepcopy(ex.fit)
 pilot = tune_transmission(StableRNG(861), joint; warmup=16, sweeps=32)
 pilot.diagnostics.shared_parents
@@ -79,11 +79,11 @@ For this pair, only four combinations need checking. The pilot can
 include a joint parent draw. Check its plan and run it from the same
 four starting points.
 
-```@example hot
+```julia
 pilot.plan
 ```
 
-```@example hot
+```julia
 iterate!(joint, 200, pilot.plan)
 compare_sources(joint)
 ```
@@ -93,7 +93,7 @@ one common source at a time. This choice needs both recipients to
 share a local parent in the current history. Keep the ordinary
 update so the two can also have different parents.
 
-```@example hot
+```julia
 pair = deepcopy(ex.fit)
 iterate!(pair, 200; moves=(ResampleSources(), ChangeSharedSource((ex.c,ex.d))))
 compare_sources(pair)
@@ -104,7 +104,7 @@ replicas. A **replica** has a complete state and an independent random
 stream. Here we try exchanges every second sweep. The initial state
 is row one. Skip it when reading the saved draws.
 
-```@example hot
+```julia
 run = TemperedMCMC(StableRNG(862), ex.fit; powers=(1,0.5,0.2,0), swap_every=2)
 iterate!(run, 50; save_every=0)
 iterate!(run, 200)
@@ -120,7 +120,7 @@ the number of powers. Saved histories grow only with the cold chains.
 
 ## Did the exchanges help?
 
-```@example hot
+```julia
 diagnostics = tempering_diagnostics(run)
 diagnostics.exchanges
 ```
@@ -131,7 +131,7 @@ rarely succeed. A **round trip** follows a label from full weight to the
 lowest weight and back. The label travels with a state across swaps.
 It stays with the evolving replica between swaps.
 
-```@example hot
+```julia
 combine(groupby(diagnostics.visits, :chain), :round_trips => sum => :trips)
 ```
 
@@ -147,7 +147,7 @@ puts them on days 18 and 19. Both give a gap of one day. The calendar
 dates would lead to different weeks of contact tracing.
 
 We tried tempering with a [transmission pilot](transmission-pilots.md)
-on the simulated [outbreak of 100 people](../examples/phylo/phylo.ipynb).
+on a [simulated outbreak of 100 people](diagnostics.md).
 Cases 35 and 82 were close together and had reports less than two days
 apart. Across four groups, 97 round trips finished during recording.
 Did the four cold chains agree?
@@ -168,7 +168,7 @@ and 0.52. These results describe one simulation.
 
 ### Ask a pilot to choose the intermediate weights
 
-```@example hot
+```julia
 trial = tune_tempering(StableRNG(681), ex.fit; swap_every=2,
                        warmup=20, sweeps=80, passes=2)
 trial.exchanges
@@ -179,7 +179,7 @@ moves intermediate weights towards gaps with rare exchanges, then checks
 them on the last pass. It keeps the number of levels and both endpoints
 fixed. Start fresh with the resulting settings.
 
-```@example hot
+```julia
 fresh = TemperedMCMC(StableRNG(682), ex.fit, trial.plan;
                      powers=trial.powers, swap_every=trial.swap_every)
 @assert all(c -> length(c.draws) == 1, fresh.cold.markov_chains)

@@ -57,7 +57,7 @@ end
 function compare()
   data = intervals()
   fixed = (appear=0.5, clear=1.0)
-  # Fitted by msm in compare.R, in rates per year.
+  # Approximate maximum likelihood estimates in transitions per year.
   fitted = (appear=0.417623466, clear=1.195666437)
   before = log_likelihood(data, fixed)
   after = log_likelihood(data, fitted)

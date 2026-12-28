@@ -57,7 +57,7 @@
   <div class="pg-lab" data-activity="exposure"></div>
   <details><summary>Why record a person who was never infected?</summary>
     <p>Person 4 contributed six susceptible days and ten of the fourteen pair-days. At an infection rate of 0.2 per pair-day and an external rate of 0.1 per susceptible day, the chance of avoiding infection under that exposure schedule is exp(−2.6), about 7.4%. Omitting this person would remove strong evidence about the rates.</p>
-    <p>Pathogen's <code>replay</code> uses all four people. The software guide shows how to match this calculation in R with EpiILMCT.</p>
+    <p>Pathogen's <code>replay</code> uses all four people. The manual shows how to check the likelihood using person-days and pair-days.</p>
   </details>
 </section>
 
@@ -86,7 +86,7 @@
     <p>These illustrations select outcomes of Pathogen moves and verify them by full likelihood calculation. The impossible proposal is a constructed example. The log target adds the epidemic log density, the log probabilities of any retained sources, the observation term, any prior and any genetic evidence. The proposal mechanism also matters for deciding whether to keep a change. Scores for different models or different numbers of continuous dates cannot by themselves tell us which history is more probable.</p>
   </details>
   <details><summary>Which parts of a tree can move?</summary>
-    <p>On a dated genealogy, <a href="https://doi.org/10.1093/genetics/150.1.499">Wilson and Balding (1998)</a> described detaching and reattaching one branch. Try the <a href="https://www.beast2.org/xml/beast.base.evolution.operator.WilsonBalding.html">related operator in BEAST 2</a>. For a transmission tree, <a href="https://doi.org/10.1515/sagmb-2019-0026">Montazeri and colleagues (2020)</a> described a move that changes a group’s source. Pathogen’s <code>SubtreeMove</code> works on infection episodes. A group of infections can occupy several branches of the genealogy.</p>
+    <p>On a dated genealogy, <a href="https://doi.org/10.1093/genetics/150.1.499">Wilson and Balding (1998)</a> described detaching and reattaching one branch. For a transmission tree, <a href="https://doi.org/10.1515/sagmb-2019-0026">Montazeri and colleagues (2020)</a> described a move that changes a group’s source. Pathogen’s <code>SubtreeMove</code> works on infection episodes. A group of infections can occupy several branches of the genealogy.</p>
   </details>
 </section>
 
@@ -112,8 +112,8 @@
     <p>A random walk proposes a change around the current value. The <strong>Metropolis–Hastings</strong> rule accounts for both the target and the relative chances of the proposal in either direction. Here the proposal is symmetric. <strong>Slice sampling</strong> uses an extra random height to pick an interval. A direct <strong>Gibbs update</strong> samples a parameter from its exact distribution given everything else.</p>
     <p>The curves use the same example density. The fixed random numbers illustrate each calculation. In Pathogen, a <code>RateFormula</code> can let the planner detect a direct update. More complicated rates can use <code>UpdateParameters</code> or a separate sampling callback.</p>
   </details>
-  <details><summary>Can other software draw a rate directly?</summary>
-    <p><a href="https://doi.org/10.1111/1467-985X.00125">O’Neill and Roberts (1999)</a> derived direct draws for rates in epidemic models. In phylogenetics, <a href="https://doi.org/10.1089/cmb.2006.13.1701">Lartillot (2006)</a> used sampled histories of sequence changes to make direct draws possible. <a href="https://r-nimble.org/manual/cha-mcmc.html">NIMBLE</a> can recognize several cases where the prior and likelihood give a familiar conditional distribution. Pathogen checks the declared rate expression, prior and evidence.</p>
+  <details><summary>When can I draw a rate directly?</summary>
+    <p><a href="https://doi.org/10.1111/1467-985X.00125">O’Neill and Roberts (1999)</a> derived direct draws for rates in epidemic models. In phylogenetics, <a href="https://doi.org/10.1089/cmb.2006.13.1701">Lartillot (2006)</a> used sampled histories of sequence changes to make direct draws possible. Pathogen checks the declared rate expression, prior and evidence.</p>
   </details>
 </section>
 
@@ -158,7 +158,7 @@
     <p>This example shows probabilities <strong>conditional on these three opportunities</strong>. Another update keeps the real changes and generates new opportunities. Pathogen’s <code>ConditionalPath</code> uses a forward filter and backward draw instead of listing every possible path. A random uniform percentile gives a draw in this illustration.</p>
   </details>
   <details><summary>Where did the extra dates come from?</summary>
-    <p><a href="https://doi.org/10.1080/03461238.1953.10419459">Jensen (1953)</a> described adding candidate times at which the state can stay the same. <a href="https://doi.org/10.1093/biostatistics/kxr019">Choi and Rempala (2012)</a> used this device for epidemics described by counts. <a href="https://doi.org/10.1089/cmb.2014.0062">Irvahn and Minin (2014)</a> used it to sample changes along branches of a genealogy in <a href="https://github.com/vnminin/phylomap">phylomap</a>. <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC6275108/">Fintzi and colleagues (2017)</a> explored a different way to replace one person’s history between observations in <a href="https://github.com/fintzij/BDAepimodel">BDAepimodel</a>.</p>
+    <p><a href="https://doi.org/10.1080/03461238.1953.10419459">Jensen (1953)</a> described adding candidate times at which the state can stay the same. <a href="https://doi.org/10.1093/biostatistics/kxr019">Choi and Rempala (2012)</a> used this device for epidemics described by counts. <a href="https://doi.org/10.1089/cmb.2014.0062">Irvahn and Minin (2014)</a> used it to sample changes along branches of a genealogy. <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC6275108/">Fintzi and colleagues (2017)</a> explored a different way to replace one person’s history between observations.</p>
   </details>
 </section>
 <section data-lesson="plans" id="plans" data-topic="Choosing updates">
@@ -170,8 +170,8 @@
     <p>The guide calls Pathogen’s <code>recommend</code> when it builds these examples. Each schedule includes the steps required for the specified study and assumptions. Compare their efficiency by running a pilot with several independent chains. The guide has no timing information about your own study.</p>
     <p>The tests belong to A on day 5.5 and D on days 2 and 11. Sensitivity is 90% and specificity is 95%. Choosing dated sequences adds four artificial samples, even if there are no tests. If all histories are known, supply those histories when you start the chains. Review the schedule first. The second code block runs the fit and reports the estimates.</p>
   </details>
-  <details><summary>How do other programs choose moves?</summary>
-    <p><a href="https://wrap.warwick.ac.uk/id/eprint/16601/1/WRAP_Jewell_Bayesian_analysis_emerging.pdf#page=18">Jewell and colleagues (2009)</a> adjusted epidemic parameter proposals using earlier draws. <a href="https://doi.org/10.1093/bioinformatics/btx088">Baele and colleagues (2017)</a> implemented a related strategy for phylogenetic parameters. <a href="https://www.beast2.org/xml/beast.base.evolution.operator.AdaptableOperatorSampler.html">BEAST 2</a> can choose among several updates. <a href="https://r-nimble.org/manual/cha-mcmc.html">NIMBLE</a> can try groups of parameters to change together. Pathogen compares schedules using your chosen questions, then keeps the chosen settings for production.</p>
+  <details><summary>How do earlier draws inform later proposals?</summary>
+    <p><a href="https://wrap.warwick.ac.uk/id/eprint/16601/1/WRAP_Jewell_Bayesian_analysis_emerging.pdf#page=18">Jewell and colleagues (2009)</a> adjusted epidemic parameter proposals using earlier draws. <a href="https://doi.org/10.1093/bioinformatics/btx088">Baele and colleagues (2017)</a> implemented a related strategy for phylogenetic parameters. Pathogen compares schedules using your chosen questions, then keeps the chosen settings for production.</p>
   </details>
 </section>
 <section data-lesson="duration" id="duration" data-topic="Observation timing">
@@ -203,8 +203,8 @@
     <p>The two scenarios use the same infection dates. The risks at B’s acquisition give the initial odds of A versus G. Given the sampled bases, multiply those odds by the ratio of the two sequence likelihoods. The larger of the two likelihoods is shown as 1 in the table. Dates, the clock and risk contributions are fixed in this example.</p>
     <p>The clock relates genetic change to time. Under the symmetric JC69 model here, each base changes to each alternative at rate λ/4. The sites are independent and the common ancestor has equally likely bases. Given a branch distance d, the probability of a match at one site is ¼ + ¾ exp(−λd). A specific mismatch has probability (1 − exp(−λd))/4. The model allows no further sources, sequencing errors or separate within-host lineages.</p>
   </details>
-  <details><summary>Does every program need a tree as input?</summary>
-    <p><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC3813836/">Ypma and colleagues (2013)</a> sampled transmission histories with compatible genealogies. <a href="https://github.com/xavierdidelot/TransPhylo">TransPhylo</a> instead starts from a dated genealogy. <a href="https://cran.r-project.org/web/packages/outbreaker2/refman/outbreaker2.html">outbreaker2</a> can allow unsampled generations between recorded cases. In a Pathogen genetic fit you specify the study roster, sample records and a model for sequence changes. Changing a source can change the genealogy as well.</p>
+  <details><summary>How does a transmission history determine a tree?</summary>
+    <p><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC3813836/">Ypma and colleagues (2013)</a> sampled transmission histories with compatible genealogies. In a Pathogen genetic fit you specify the study roster, sample records and a model for sequence changes. Changing a source can change the genealogy as well.</p>
   </details>
 </section>
 <section data-lesson="sources" id="sources" data-topic="Attribution">
@@ -217,7 +217,7 @@
     <p>When several sources could explain the same infection, try averaging their probabilities over the possible dates. When a chain of cases has only one plausible way in, try a move that can change several dates and links together. Check how often chains change the actual link you care about.</p>
   </details>
   <details><summary>When can the rates answer this question?</summary>
-    <p><a href="https://arxiv.org/html/0706.2024#S5.SS1">Kenah, Lipsitch and Robins (2008)</a> showed how to compare source contributions including infection from outside. <a href="https://doi.org/10.1093/aje/kwh255">Wallinga and Teunis (2004)</a> used the time between symptom onsets to weight possible infectors, an approach available in <a href="https://cran.r-project.org/web/packages/EpiEstim/refman/EpiEstim.html#wallinga_teunis">EpiEstim</a>. A short time between reports and a high rate of contact can point to different people.</p>
+    <p><a href="https://arxiv.org/html/0706.2024#S5.SS1">Kenah, Lipsitch and Robins (2008)</a> showed how to compare source contributions including infection from outside. <a href="https://doi.org/10.1093/aje/kwh255">Wallinga and Teunis (2004)</a> used the time between symptom onsets to weight possible infectors. A short time between reports and a high rate of contact can point to different people.</p>
   </details>
 </section>
 <section data-lesson="notifications" id="notifications" data-topic="Introductions">
@@ -407,15 +407,15 @@
     <p>On the epidemic side, the risk of A acquiring infection is 1.2 per day before reinfection. After that, the rate of leaving the latent stage is 1 per day. Latent means infected but not yet infectious. A becomes infectious on day 5 in all these histories. B’s recovery rate stays the same. Each extra day A spends waiting for reinfection multiplies the relative support by exp(−0.2), about 0.82.</p>
     <p>We compare the probability densities of histories with the same sources, clock and other dates. The percentage is relative to day 2.5. A continuous time has zero probability of landing exactly on any one date.</p>
   </details>
-  <details><summary>How can I check the clock in other software?</summary>
-    <p>The four bases have equal frequencies in the JC69 model. Each of three possible changes from a given base has rate λ/4. Multiply branch times by 3λ/4 to convert days into expected substitutions per site for <a href="https://cran.r-project.org/web/packages/phangorn/refman/phangorn.html#pml">phangorn in R</a>. The full guide works through the calculation with both programs.</p>
+  <details><summary>How do I convert days to expected substitutions?</summary>
+    <p>The four bases have equal frequencies in the JC69 model. Each of three possible changes from a given base has rate λ/4. Multiply branch times by 3λ/4 to convert days into expected substitutions per site.</p>
   </details>
 </section>
 <footer>
   <p>Use the lesson menu or left and right arrow keys to navigate. Animations start on request. Press Escape to pause.</p>
-  <p>Several lessons link to early uses of the methods and related software. These examples trace how the ideas developed. They seldom establish who used an exact update first.</p>
+  <p>Several lessons link to early uses of the methods. These examples trace how the ideas developed. They seldom establish who used an exact update first.</p>
   <details><summary>Reproduce these figures and read further</summary>
-    <p>All calculations run locally or were generated at documentation build time. To rebuild this presentation from the Pathogen repository, instantiate the documentation environment and run <code>julia --project=docs docs/make.jl</code>. The Julia illustrations, fixed seeds and browser calculations are in <code>docs/illustrations.jl</code> and <code>docs/src/assets/activities.js</code>. The full manual includes working scripts, software comparisons and sampler history.</p>
+    <p>All calculations run locally or were generated at documentation build time. To rebuild this presentation from the Pathogen repository, instantiate the documentation environment and run <code>julia --project=docs docs/make.jl</code>. The Julia illustrations, fixed seeds and browser calculations are in <code>docs/illustrations.jl</code> and <code>docs/src/assets/activities.js</code>. The full manual includes worked notebooks, likelihood checks and sampler history.</p>
     <p><a href="https://github.com/jangevaare/Pathogen.jl">Pathogen.jl</a> · <a href="https://doi.org/10.18637/jss.v104.i04">Statistical background</a> · <a href="https://www.jmlr.org/papers/v14/rao13a.html">Continuous-time path sampling</a> · <a href="https://doi.org/10.1093/aje/kwt133">Reproduction through time</a></p>
   </details>
 </footer>

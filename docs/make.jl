@@ -34,8 +34,8 @@ const pages = [
         "Greenhouse inspections" => "tomato.md",
         "Reproduction over time" => "reproduction.md",
     ],
-    "Data and software" => [
-        "Compare with R" => "software.md",
+    "Working with data" => [
+        "Check an SIR likelihood" => "likelihood.md",
         "Tests at visits" => "panels.md",
         "Household outbreak size" => "cokids.md",
         "Contact measurements" => "contacts.md",

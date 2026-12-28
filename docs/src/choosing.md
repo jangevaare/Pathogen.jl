@@ -70,10 +70,10 @@ work or add one soft limit in seconds. The following optional call
 includes the search for valid starts, preparation, compilation inside
 the planner, warmup, measured sweeps and any optional stages.
 
+Run the [two-person notebook](../examples/sis/sis.ipynb) through the
+definition of `problem` and `questions`, then try this planning call.
+
 ```julia
-using Pathogen, Random
-include("docs/examples/sis/first_study.jl")
-(; problem, questions) = TwoPersonStudy.study()
 plan = recommend(MersenneTwister(52), problem, questions...;
                  chains=4, pilot=(seconds=30, refine=4, warmup=64, sweeps=128, batches=8))
 display(plan)

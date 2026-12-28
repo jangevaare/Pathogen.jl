@@ -182,7 +182,12 @@ indicators = map(0:2) do n
     CustomQuestion("Exactly $n people", draw -> missed_count(draw) == n; outcome=:binary)
 end
 plan = recommend(StableRNG(542), study, indicators...; chains=4, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
-display(plan)
+plan
+```
+
+Run the fit and summarize each indicator across chains.
+
+```julia
 fit = infer(StableRNG(543), study, plan; warmup=200, sweeps=1_000)
 probabilities = map(0:2, indicators) do n, indicator
     answer = summary(posterior(fit, indicator))

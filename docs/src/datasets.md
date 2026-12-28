@@ -16,7 +16,7 @@ explicit convention.
 | How does a threshold change the comparison of two groups? | Reports and denominators by voyage | [Passengers and crew](voyages.md) |
 | Do different outcomes occur at different times? | Days since a recorded admission | [Danish registers](endpoints.md) |
 | What can a published total tell us about individual covariates? | Two fictional contact lists with the same totals | [Flu Watch exercise](endpoints.md) |
-| Can we recover who infected whom? | Simulated sample dates and sequences, with hidden validation labels | [A reconstruction with outbreaker2](reconstruction.md) |
+| Can we recover who infected whom? | Simulated sample dates and sequences, with hidden validation labels | [Reconstruct a 30-case outbreak](reconstruction.md) |
 | Can the treatment of introductions change the conclusion? | Daily COVID-19 notifications by likely source | [New South Wales](reproduction.md) |
 | What changes with school, household or distance? | Recorded measles cases | [Hagelloch](../examples/hagelloch/hagelloch.ipynb) |
 | What can inspections tell us about infection times? | Plant locations and reports | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) |
@@ -26,8 +26,8 @@ explicit convention.
 Pfeilsticker's [1863 dissertation](https://archive.org/details/beitrgezurpatho00pfeigoog)
 describes the 1861 outbreak. Oesterle reanalysed it in 1992. The
 [surveillance data dictionary](https://surveillance.r-forge.r-project.org/pkgdown/reference/hagelloch.html)
-describes the records for 188 children. The notebook uses the CSV files
-distributed with Pathogen. The 69 family identifiers refer to 56 locations.
+describes the records for 188 children. The notebook contains the data
+used in the fit. The 69 family identifiers refer to 56 locations.
 The household indicator means a shared recorded location. Class zero
 contributes no classroom contact. The removal report is the earlier of
 death, when recorded, and four days after the rash. These are modelling
@@ -46,10 +46,10 @@ It assumes that an undetected plant remained susceptible through day 98
 and that a later detection puts acquisition in the preceding 14 days.
 An analysis allowing missed infections would need a detection model.
 
-## Sources for the new examples
+## Sources for the worked analyses
 
 The preparation notes below describe the changes from each source. The
-new examples include only what the worked calculation requires.
+examples include only what each calculation requires.
 Credit the original authors if you reuse their data. The software licence
 does not replace any dataset's own terms.
 
@@ -161,9 +161,8 @@ for locating the records. [Preparation](https://github.com/matthew-phelps/Choler
 The source CSV has 254 rows. Follow the package's exclusion of the
 Frederikshavn row dated 4 September 1853. Use 8 July as calendar day zero.
 Retain town, admission day, days until exit and outcome, with blank entries
-where unknown. The R comparison checks the extracted rows against
-`case_records` and counts all 118 town-days on a common calendar. There
-are 36 town-days with no recorded admissions. The Julia duration example
+where unknown. The 118 town-days on a common calendar include 36 with
+no recorded admissions. The [duration example](endpoints.md)
 resets time zero at each admission.
 
 ### Flu Watch
@@ -192,15 +191,15 @@ in [outbreaker2 1.1.4](https://cran.r-project.org/package=outbreaker2).
 The [MIT notice](../examples/dates-and-parents/NOTICE.txt) applies to the
 three derived CSVs. Keep it with any copies.
 
-The [export script](../examples/dates-and-parents/export.R) separates sample
-dates from the simulated infection dates and parents. The original row
-order gives away the order of infection. The [input script](../examples/dates-and-parents/inputs.R)
-changes the labels with a fixed random permutation, moving each sequence
-with its host and remapping the validation links. The export groups identical
-alignment columns and keeps their counts, including constant columns.
+The original row order reveals infection order. We permuted the labels
+once (seed 805828), moved each sequence with its host and remapped the
+parent identifiers. The [sample dates](../examples/dates-and-parents/sample.csv)
+are separate from the [validation labels](../examples/dates-and-parents/validation.csv).
+The [alignment](../examples/dates-and-parents/patterns.csv) groups
+identical columns and keeps their counts, including constant columns.
 This preserves the sequence likelihood for the independent, identically
 distributed sites used here. The site order cannot be recovered. The
-package also contains contact information, omitted in this comparison.
+original data include contact information omitted from the [reconstruction](reconstruction.md).
 
 ### New South Wales notifications
 

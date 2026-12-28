@@ -17,7 +17,7 @@ Depth = 2
 ## Two possible outcomes after admission
 
 In 1853, Danish records captured admissions during outbreaks in
-Frederikshavn and Nykøbing. The R package
+Frederikshavn and Nykøbing.
 [CholeraDataDK](https://github.com/matthew-phelps/CholeraDataDK) supplies
 dates and outcomes. Its preparation script excludes one disputed admission.
 We use the resulting 253 records. Two lack an outcome date and cause.
@@ -214,7 +214,7 @@ exploratory check. Compare towns, admission practices and the precision
 of the dates before interpreting a change as a biological effect.
 
 [Julia script](../examples/admissions/outcomes.jl) · [Admissions](../examples/admissions/admissions.csv) · [Source notice](../examples/admissions/NOTICE.txt) ·
-[R import and count check](../examples/admissions/compare.R) · [Attribution](datasets.md)
+[Attribution](datasets.md)
 
 ## Two line lists with the same published totals
 

@@ -192,14 +192,9 @@ The first estimate with complete data covers days 4 through 6, written
 posterior assigns 2.5% probability below and 2.5% above these limits.
 Adjacent windows share two days of data, so their estimates are dependent.
 
-In [EpiEstim](https://mrc-ide.github.io/EpiEstim/reference/estimate_R.html),
-set `si_distr=c(0,0.6,0.3,0.1)`. Its first entry corresponds to lag zero.
-In Pathogen the first entry of the lag vector corresponds to **lag one**.
-EpiEstim specifies the prior mean and standard deviation. For mean 2
-and standard deviation 1, use `Gamma(4.0,0.5)` in Julia, where the
-second argument is the scale. All five complete windows match EpiEstim
-2.2-5 for the posterior mean, standard deviation and interval limits to
-within ``10^{-9}``. [Run the R comparison](../examples/reproduction/compare.R).
+The first entry of the lag vector corresponds to **lag one**.
+In `Gamma(4.0,0.5)`, the second argument is the scale. This prior has
+mean 2 and standard deviation 1.
 
 ### What changes with exact dates?
 
@@ -294,7 +289,6 @@ able to expose the local population. Use [individual histories](histories.md)
 when those times matter and records can inform them.
 
 [Julia example](../examples/notifications/counts.jl) ·
-[Run in EpiEstim](../examples/notifications/compare.R) ·
 [Counts and credit](datasets.md) · [Source notice](../examples/notifications/NOTICE.txt)
 
 ## If dates and parents are uncertain
@@ -319,17 +313,22 @@ one half.
 ```@example uncertain
 using Pathogen
 include("docs/examples/reproduction/uncertain.jl")
+UncertainDates.exact_mean()
+```
+
+Use the exact mean as a reference when fitting the uncertain dates.
+
+```julia
 fit = UncertainDates.fit_dates()
 rt, cohorts = UncertainDates.summaries(fit)
 cohorts[:, [:left, :right, :nonempty, :realized_R]]
 ```
 
 The [script](../examples/reproduction/uncertain.jl) starts four chains
-with different dates. A's path stays fixed. `EventTimeGibbs()` draws B's
-date and `ResampleSources()` draws the parent. We can use these two
-moves alone because the test and the disease course fix the number of
-events. With an imperfect test we would need an update that can also
-change the event count.
+with different dates. A's path stays fixed. Inspect `fit.plan` to see
+which updates the pilot selected. The perfect test and disease course
+fix the number of acquisitions for B. With an imperfect test we would
+also need to explore histories with no infection.
 
 - A is always in the first cohort and has one direct recipient in
   about half of the draws. Expect `realized_R` near 0.5.
@@ -338,7 +337,7 @@ change the event count.
   The mean number of direct recipients is exactly zero whenever B's
   cohort is present.
 
-```@example uncertain
+```julia
 rt[2:2, [:left, :right, :local_cases, :imported, :Rt, :lower, :upper]]
 ```
 

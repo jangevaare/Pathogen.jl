@@ -29,7 +29,7 @@ display(plan)
 The numbers are jumps in four starting histories. The same final tests can be consistent with different numbers of intermediate recoveries.
 
 ```@example guided
-fit = infer(StableRNG(53), problem, plan; warmup=50, sweeps=150)
+fit = infer(StableRNG(53), problem, plan; warmup=8, sweeps=32)
 rows = history_draws(fit, 1)
 @assert all(rows.infectious)
 first(rows, 3)
