@@ -90,8 +90,8 @@ in the simulation, so we can hide the answers and assess the fit.
 3. Only then compare with the simulated dates and parents.
 
 We relabelled the cases with a random permutation because their original
-IDs reveal infection order. The export applies that permutation to dates,
-sequences and the hidden links. It stores 55 distinct patterns across
+IDs reveal infection order. The supplied tables use the same permutation
+for dates, sequences and hidden links. They store 55 distinct patterns across
 10,000 alignment columns, preserving their frequencies. Of the 10,000
 sites, 9,921 are constant across all samples. They help estimate the clock.
 

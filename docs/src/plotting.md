@@ -107,7 +107,7 @@ curve peaks need not be the most common peak day.
 ## Browse the same draw across panels
 
 ```@example linked
-CairoMakie.activate!(type="png")
+CairoMakie.activate!(type="image/png")
 explore(result; draw=1, time=4.2)
 ```
 

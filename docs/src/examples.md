@@ -63,6 +63,14 @@ The optional final argument names a directory for the Makie figures. The
 second command writes PNG files to `figures/` using the same fit as the
 printed estimates. Each filename matches a notebook cell identifier.
 
+For the two real studies, the runner also checks every saved date against
+its bounds and every sampled parent against its infectious period. It
+recomputes the log score at the first, middle and last retained draw of
+each chain. In full mode it reports effective sample sizes and agreement
+between chains for all free dates, midpoint infectious states and common
+sampled links. See [date and rate updates](operators.md) for how a pass
+through the cases works.
+
 ## Read the estimates
 
 Follow the [first study](first-study.md) to see how `recommend` compares
