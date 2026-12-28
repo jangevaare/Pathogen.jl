@@ -65,6 +65,20 @@ end
   @test !isempty(Makie.colorbuffer(figures))
 end
 
+@testset "A dispersed count leaves room for the prior" begin
+  ext = Base.get_extension(Pathogen,:PathogenMakieExt)
+  dist = (values=0.:9., probabilities=fill(0.1,10))
+  data = (distribution=dist, units="people", outcome=:count)
+  f = Figure()
+  plain, overlaid = Axis(f[1,1]), Axis(f[1,2])
+  ext.mass_panel!(plain,data,:blue,nothing)
+  ext.mass_panel!(overlaid,data,:blue,Binomial(9,0.5))
+  @test !isempty(Makie.colorbuffer(f))
+  @test 0.1 < last(plain.finallimits[].widths) < 0.2
+  @test maximum(pdf.(Binomial(9,0.5),dist.values)) < last(overlaid.finallimits[].widths) < 0.4
+  @test plain.ytickformat[]([0.1]) == ["10.0%"]
+end
+
 @testset "Dates, parameter scales and Monte Carlo precision" begin
   fit = QuestionExamples.competing_histories()
   date = posterior(fit,InfectionDate(1;episode=2);burnin=0)

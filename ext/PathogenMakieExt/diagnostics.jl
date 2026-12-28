@@ -71,11 +71,13 @@ function _precision_subtitle(result)
     return "$(answer.draws) illustrative histories at sweep zero. No production sweeps to assess."
   end
   mcse = question_number(answer.mcse)
-  occurrence = question_number(answer.occurrence_mcse)
   ess = question_number(answer.effective_samples)
   rhat = question_number(answer.rhat)
-  text = "Monte Carlo standard error $mcse  ·  For occurrence $occurrence\n" *
-         "Effective samples $ess  ·  Split R-hat $rhat"
+  text = "Monte Carlo standard error $mcse"
+  if !isequal(answer.occurrence_mcse,0.)
+    text *= "  ·  For occurrence $(question_number(answer.occurrence_mcse))"
+  end
+  text *= "\nESS for the mean $ess  ·  Split R-hat $rhat"
   return isnothing(answer.diagnostic) ? text : text * "\n" * answer.diagnostic
 end
 

@@ -40,10 +40,14 @@ function question_subtitle(result)
   start,stop = result.window
   horizon = "Study $(question_number(start)) to $(question_number(stop))"
   method = result.estimator === :draw ? "draw estimator" : "conditional estimator"
-  population = result.selection.method === :particles ?
-    "$(answer.draws) weighted particles" : "$(answer.used) of $(answer.draws) histories"
-  if _illustrative(result)
-    population = answer.draws == 1 ? "1 illustrative history" : "$(answer.draws) illustrative histories"
+  population = if result.selection.method === :particles
+    "$(answer.draws) weighted particles"
+  elseif _illustrative(result)
+    answer.draws == 1 ? "1 illustrative history" : "$(answer.draws) illustrative histories"
+  elseif answer.used == answer.draws
+    answer.draws == 1 ? "1 history" : "$(answer.draws) histories"
+  else
+    "$(answer.used) of $(answer.draws) histories"
   end
   lines = ["$horizon  ·  $population  ·  $method"]
   if result.question isa InfectedBy && result.distribution.kind === :binary
@@ -181,8 +185,11 @@ function mass_panel!(axis,result,color,prior)
   elseif length(values) <= 8
     axis.xticks[] = values
   end
+  peak = maximum(probabilities)
   overlay = if !isnothing(prior)
-    scatter!(axis,values,Distributions.pdf.(Ref(prior),values);
+    masses = Distributions.pdf.(Ref(prior),values)
+    peak = max(peak,maximum(masses))
+    scatter!(axis,values,masses;
              color=colour(2),marker=:diamond,markersize=14,label="Prior mass at shown values")
   end
   if length(values) <= 8
@@ -190,8 +197,13 @@ function mass_panel!(axis,result,color,prior)
       text!(axis,x,p;text=percentage(p),fontsize=12,align=(:center,p > 0.90 ? :top : :bottom),
             offset=(0,p > 0.90 ? -5 : 5))
     end
+    probability_scale!(axis)
+  else
+    # For a count spread across many outcomes, use the height of the
+    # tallest bar or prior marker. Keep zero as the visual baseline.
+    axis.ytickformat[] = ticks -> percentage.(ticks)
+    ylims!(axis,0,clamp(1.15peak,0.1,1.))
   end
-  probability_scale!(axis)
   return (; marks, overlay)
 end
 

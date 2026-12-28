@@ -158,7 +158,7 @@ function Pathogen.stateplot!(panel, source::Ensemble; state=nothing, people=noth
   description = source isa PosteriorResult && _illustrative(source) ?
                 "Illustrative histories" : "Probability from saved histories"
   edges = _state_edges(grid, records.model.window)
-  overview = _history_axis(layout[1,1]; title, subtitle="$description\nNearest query time",
+  overview = _history_axis(layout[1,1]; title, subtitle="$description at the nearest requested time",
                            yticks=(eachindex(roster), question_lines.(names[roster], 14)),
                            yreversed=true, xgridvisible=false, ygridvisible=false, axis)
   heatmap = heatmap!(overview, edges, 0.5:1:length(roster)+0.5, cells;
@@ -200,7 +200,9 @@ function Pathogen.stateplot!(panel, source::Ensemble; state=nothing, people=noth
     xlims!(ax, first(edges)-padding, last(edges)+padding)
     length(grid) <= 8 && (ax.xticks[] = grid)
   end
-  last(panels).xlabel[] = "Study time"
+  # All panels share time. Keep the caller's units on the bottom axis.
+  length(panels) > 1 && (overview.xlabel[] = "")
+  last(panels).xlabel[] = get(axis,:xlabel,"Study time")
   return (; overview, heatmap, visits, probabilities, paths, table)
 end
 

@@ -50,6 +50,8 @@ using Test, Random, DataFrames, Pathogen, CairoMakie
   @test precision.axis.ylabel[] == trace.ylabel[]
   @test first(precision.layers.marks)[1][] == first(trace.scene.plots)[1][]
   @test occursin("Monte Carlo standard error",precision.axis.subtitle[])
+  @test occursin("ESS for the mean",precision.axis.subtitle[])
+  @test !occursin("For occurrence",precision.axis.subtitle[])
   raw = posterior(fit,InfectedBy(2,1;estimator=:draw))
   original = copy(raw.draws.value)
   progress = precisionplot!(Figure()[1,1],raw;running=true)

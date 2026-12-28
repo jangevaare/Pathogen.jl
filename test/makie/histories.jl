@@ -142,7 +142,11 @@ end
   examples = realizations(MersenneTwister(500), result; n=3, strata=(true, false, :undefined))
   times = [0., 1., 3., 4., 4.5, 6.]
   fig = Figure(size=(780, 760))
-  view = stateplot!(fig[1,1], result; person=1, people=[2,1], times, examples, stacked=true)
+  view = stateplot!(fig[1,1], result; person=1, people=[2,1], times, examples, stacked=true,
+                    axis=(xlabel="Day", title="Two residents"))
+  @test view.overview.title[] == "Two residents"
+  @test isempty(view.overview.xlabel[])
+  @test view.paths.xlabel[] == "Day"
   @test view.overview.yticks[][2] == ["B", "A"]
   @test Tuple(view.heatmap.colorrange[]) == (0., 1.)
   @test view.table == state_probabilities(result; people=[2,1], times)
