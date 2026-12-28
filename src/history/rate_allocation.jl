@@ -4,19 +4,20 @@
 Update the parameters of an additive [`RateFormula`](@ref) on a complete
 case roster. Each jump is temporarily assigned to a term with probability
 proportional to its hazard. Given those assignments the linear rates have
-independent Gamma or upper-truncated Gamma conditionals. Repeat the
-allocation and rate draws `passes` times using the same exposure table.
+independent Gamma or upper-truncated Gamma conditionals.
 
-Once per sweep propose a change to one additional declared coefficient
-input, if present (for example a distance exponent). Its Metropolis ratio
-integrates out the linear rates, which are redrawn even on rejection.
+Each of the `passes` allocation steps proposes a change to one additional
+declared coefficient input, if present (for example a distance exponent).
+Its Metropolis ratio integrates out the linear rates. Redraw those rates
+even on rejection, then use the updated parameters in the next pass.
+The same exposure table remains valid until a coefficient input changes.
 The auxiliary term labels are discarded. Retained transmission links are
 drawn from the updated total hazards.
 
 With one additional input the pilot can adjust the width of its
 symmetric random walk after warmup. A ranked plan uses the same fixed
-width in the comparison and production. Set `walk_scale` to a positive multiplier to
-override this adjustment. The starting width is 2.38 times the prior
+width in the comparison and production. Set `walk_scale` to a positive
+multiplier to override this adjustment. The starting width is 2.38 times the prior
 standard deviation divided by the square root of the acquisition count
 (or one for no acquisitions). Independent prior draws keep their original
 distribution.
@@ -245,9 +246,9 @@ function _allocate_rates(rng,move,problem,draw,work,setup,stats=nothing)
   d = _prepare_statistics(setup.models,h,p)
   labels = zeros(Int,length(h))
   counts = zeros(Int,length(spec.powers))
-  for pass in 1:move.passes
+  for _ in 1:move.passes
     _allocate_jumps!(rng,labels,counts,d,spec,p,first_event)
-    if pass == 1 && !isempty(spec.inputs)
+    if !isempty(spec.inputs)
       p,d = _allocation_feature(rng,problem,h,setup,p,d,labels,counts,first_event,move,stats)
     end
     values = map(spec.variables,setup.rows) do k,b
