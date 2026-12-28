@@ -8,8 +8,12 @@ mutable struct _MoveStats
   # Only accumulate IDs for a fixed event roster. In a recurrent study
   # the same person may have different events in the next draw.
   attempted_dates::Union{Nothing,Set{Int}}
+  # For a joint update the linear rates can change even if the
+  # random walk for a separate coefficient input was rejected.
+  walk_attempts::Int
+  walk_accepted::Int
 end
-_MoveStats(kind) = _MoveStats(kind, 0, 0, 0, 0, 0, nothing)
+_MoveStats(kind) = _MoveStats(kind, 0, 0, 0, 0, 0, nothing, 0, 0)
 
 function _count_move!(stats, outcome, changed, start)
   stats.attempts += 1

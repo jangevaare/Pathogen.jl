@@ -164,6 +164,17 @@ the proposal integrates out those rates before drawing them again. The
 component assignments are discarded. They describe terms in a hazard,
 whereas retained transmission links describe which episode supplied a case.
 
+When there is one such input, the pilot uses its Gaussian walk acceptance
+during warmup to choose a width for each candidate. It pools the chains,
+excluding independent prior proposals and the conditional rate draws.
+With at least 32 attempts it uses a scalar normal approximation to aim
+for about 44% acceptance. An observed fraction within `1/sqrt(attempts)`
+of that target leaves the width unchanged. Otherwise the width can shrink
+by at most half or grow by at most a factor of two. The pilot then measures
+each candidate with its width fixed. A ranked plan keeps the winning
+width throughout production. To choose a fixed multiplier yourself,
+use `RateAllocation(walk_scale=...)` in a manual schedule.
+
 Inspect `plan.assessment.sampler.timing` for date attempts, changes and
 the fraction untouched. Compare the precision of dates, parameters and
 source probabilities separately. A high fraction of accepted moves alone
