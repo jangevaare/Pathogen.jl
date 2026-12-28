@@ -147,15 +147,23 @@ end
 end
 
 @testset "One-pass stages preserve the epidemic and sequence targets" begin
-  fit = compact_clock_fixture()
-  fit = MCMC(fit; tnprior=TNPrior([1.,0.,0.],ones(3,3)))
-  for strategy in (:joint,:coupled,:course)
-    plan = sampling_plan(fit,InfectedBy(2,1);strategy=strategy)
-    run = annealed_smc(StableRNG(327),fit,plan;particles=4,powers=(0.,1.),sweeps=2)
-    @test run.fit.problem !== fit.problem && run.plan.problem === run.fit.problem
-    @test all(d -> d.score ≈ replay(fit,d),run.draws)
-    @test all(d -> all(t -> t.source !== nothing,d.sources),run.draws)
-    @test 0 <= first(posterior_estimates(run).estimate) <= 1
+  # The contact evidence rules out an outside source for either new case.
+  prior = TNPrior([1., 0., 0.], ones(3, 3))
+  fit = three_person_clock_study(; network_prior=prior)
+  for strategy in (:dates, :paired, :linked)
+    plan = sampling_plan(fit, InfectedBy(2, 1); strategy=strategy)
+    run = annealed_smc(StableRNG(327), fit, plan; particles=4, powers=(0., 1.), sweeps=2)
+    @test run.fit.markov_chains !== fit.markov_chains
+    @test run.plan.problem === run.fit.problem
+    for draw in run.draws
+      @test draw.components ≈ logtarget(fit, draw.state; components=true).components
+      @test length(draw.sources) == 2
+      @test all(link -> link.source !== nothing, draw.sources)
+      @test 0.75 <= first(events_for(draw.history, 2)).time <= 1.75
+      @test 1.75 <= first(events_for(draw.history, 3)).time <= 2.75
+    end
+    # Person 1 is the only possible source for the first new case.
+    @test first(posterior_estimates(run).estimate) ≈ 1.
   end
 end
 

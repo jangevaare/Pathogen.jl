@@ -56,3 +56,49 @@ using Test, Random, DataFrames, Pathogen, CairoMakie
     end
   end
 end
+
+@testset "An absent episode cannot win a comparison" begin
+  graphics = Base.get_extension(Pathogen,:PathogenMakieExt)
+  people = Population(DataFrame(id=1:2))
+  model = TNILM(people,SIS(SourceRates(0.5,ones(2,2)),0.5);
+                initial=[:I,:S],window=(0.,2.))
+  paths = Dict(1 => Event[], 2 => [Event(2,:S => :I,1.)])
+  problem = InferenceProblem(model; fixed_paths=paths)
+  absent = InfectedBy(2,1; episode=2)
+  plan = recommend(MersenneTwister(52),problem,absent;chains=2,
+                   pilot=(refine=0,warmup=0,sweeps=4,batches=2))
+  @test plan.assessment.status === :inconclusive
+  points,reasons = graphics._pilot_points(plan)
+  @test isempty(points)
+  @test all(reason -> occursin("no supported episode",reason),reasons)
+  panel = pilotplot!(Figure()[1,1],plan)
+  @test panel.title[] == "No ranking available"
+  @test occursin("no supported episode",panel.subtitle[])
+end
+
+@testset "Exchange counts include times between saved cold states" begin
+  people = Population(DataFrame(id=1:2))
+  samples = [SequenceSample(1,1,2.0,Pathogen.DNASeq("A")),
+             SequenceSample(2,2,3.0,Pathogen.DNASeq("C"))]
+  genetics = GeneticData(Pathogen.JC69(0.25),samples)
+  model = PhyloILM(people,SI(SourceRates(0.5,ones(2,2)));
+                   initial=[:I,:S],window=(0.,4.),genetics)
+  paths = Dict(1 => Event[], 2 => [Event(2,:S => :I,1.5)])
+  problem = InferenceProblem(model; fixed_paths=paths)
+  run = infer(MersenneTwister(72),problem;questions=InfectedBy(2,1),chains=1,
+              warmup=0,sweeps=4,save_every=2,algorithm=:tempering,
+              options=(powers=(1.,0.),swap_every=1))
+  diagnostics = tempering_diagnostics(run)
+  @test only(diagnostics.exchanges.attempts) == 4
+  @test target_draws(run).sweep == [2,4]
+  figure = Figure(size=(785,610))
+  exchange = diagnosticplot!(figure[1,1],run)
+  trace = traceplot!(figure[2,1],run;component=:genetic)
+  @test startswith(exchange.subtitle[],string(sum(diagnostics.visits.round_trips)))
+  @test occursin("cold chains",trace.title[])
+  mktempdir() do directory
+    file = joinpath(directory,"temperature.svg")
+    save(file,figure)
+    @test filesize(file) > 1000
+  end
+end

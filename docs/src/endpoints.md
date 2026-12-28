@@ -48,12 +48,11 @@ the death rate, both per day spent in hospital. We assume these rates
 are constant across patients and throughout the stay.
 
 ```julia
-g = DiseaseGraph([:admitted, :discharged, :died], [
-    Transition(:discharge, :admitted, :discharged),
-    Transition(:death, :admitted, :died)
-])
-rates = (discharge=RateFormula(:a), death=RateFormula(:b))
-constraints = [EventWindow(i, Symbol(r.outcome), r.days, r.days+1)
+course = DiseaseProcess(:admitted, :discharged, :died)
+course[:admitted, :discharged] = RateFormula(:a)
+course[:admitted, :died] = RateFormula(:b)
+destination = Dict("discharge" => :discharged, "death" => :died)
+constraints = [EventWindow(i, :admitted => destination[r.outcome], r.days, r.days+1)
                for (i,r) in enumerate(eachrow(data))]
 ```
 

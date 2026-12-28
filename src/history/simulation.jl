@@ -144,7 +144,7 @@ function _prefix!(work, m::EpidemicModel{M}, p, from, nmax) where M
 end
 
 """
-    simulate!([rng,] simulation::Simulation{DiseaseGraph}; nmax=100000, attempts=1000, from=nothing)
+    simulate!([rng,] simulation::Simulation; nmax=100000, attempts=1000, from=nothing)
 
 Generate a new path for the whole window. Exceeding the jump limit raises
 an error and leaves the previous result intact. A stopped simulation with

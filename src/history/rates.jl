@@ -73,19 +73,25 @@ function _validate_rate(r, n)
 end
 
 """
-    EpidemicModel(ILM, graph, population, initial, window, rates; changes=[])
-    EpidemicModel(TNILM, graph, population, initial, window, rates; changes=[], tnprior=nothing)
-    EpidemicModel(PhyloILM, graph, population, initial, window, rates; genetics, kwargs...)
+    ILM(population, disease; initial, window, changes=[])
+    TNILM(population, disease; initial, window, changes=[], tnprior=nothing)
+    PhyloILM(population, disease; initial, window, genetics, kwargs...)
+
+Build an epidemic model from a roster and an editable [`DiseaseProcess`](@ref).
+Supply the state of every person at entry in roster order. The pair
+`window=(start, stop)` sets the period of follow-up. The model takes a
+snapshot of the disease process, so changing its rates later leaves a
+completed study intact.
 
 With `conditioning=:fixed` the process runs over the entire window. To
 condition on a first jump and stop scoring at the last, pass
 `conditioning=:first_event`. This concerns the likelihood, independently of
 surveillance. Sequence fits use [`GeneticData`](@ref).
 
-Define a piecewise-constant process on a finite window. Supply a named tuple
-with one rate per transition. A rate is a number, a vector indexed by person,
-or a function `(parameters, population, i, states, period) -> rate`. Acquisition
-rates can instead use [`SourceRates`](@ref), required for TN-ILM.
+Each rate is a number, a vector indexed by person or a function
+`(parameters, population, person, states, period) -> rate`. For an
+acquisition, [`SourceRates`](@ref) separates outside pressure and
+exposure from each other person. Use this form for TNILM and PhyloILM.
 
 Callbacks must be deterministic and read-only. Rates can change at a jump
 or at one of the strictly increasing `changes` inside the window. Period 1
@@ -123,11 +129,8 @@ function _model_with(m::EpidemicModel{M}; rates=m.rates, window=m.window,
 end
 
 """
-    EpidemicModel(population, disease, rates; initial, window,
+    EpidemicModel(population, disease; initial, window,
                   transmission=:retain, genetics=nothing, observations=nothing, ...)
-    ILM(population, disease, rates; initial, window, ...)
-    TNILM(population, disease, rates; initial, window, ...)
-    PhyloILM(population, disease, rates; initial, window, genetics, ...)
 
 Construct the same continuous-time epidemic model with different treatments
 of transmission. The default retains one source per acquisition. Use
@@ -136,8 +139,9 @@ hazard has no pair decomposition. Genetic evidence requires retained links.
 `observations` specifies the observation law. Supply the actual records to
 [`MCMC`](@ref) or use [`observe`](@ref) to generate them.
 
-`disease` can be a preset such as `SIR`, `:SIS`, `:SIRS` or `:SEIRS`,
-or a [`DiseaseGraph`](@ref).
+For example, `SIS(SourceRates(0.1, contacts), 0.5)` describes acquisition
+from outside or from an infectious contact, followed by recovery at rate
+0.5 and an immediate return to susceptibility.
 Set `initial` explicitly so that reordering state declarations is harmless.
 """
 function EpidemicModel(pop::Population, disease, rates; initial, window,
@@ -380,8 +384,8 @@ declaration the original callback signature and arguments are unchanged.
 A positive `cache` bounds the number of stored values per rate, per chain.
 The key includes the roster indices, declared parameters, endpoint states
 and period. The population and captured data must stay fixed during a run.
-Simulation, incremental replay and each call to `iterate!` start with fresh
-caches. Full `replay` evaluates the unmodified function for comparison.
+Simulation and each call to `iterate!` start with fresh caches.
+[`logtarget`](@ref) evaluates the original function for comparison.
 """
 struct LocalRate{F}
   f::F

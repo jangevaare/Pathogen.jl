@@ -22,6 +22,10 @@ include("../docs/examples/sis/first_study.jl")
   @test audit.value ≈ logtarget(GeneticTarget(), draw.components)
   @test audit.value ≈ Pathogen.loglikelihood(study.problem, draw.state) + logprior(study.problem, draw.parameters)
   failed = logtarget(study.problem, EpidemicState(History(study.model)); components=true)
+  # Cached components from a different history cannot certify that B's
+  # known acquisition is present in the proposed reconstruction.
+  wrong_history = HistoryDraw(EpidemicState(History(study.model)), draw.components)
+  @test_throws ArgumentError sample_sources(MersenneTwister(55), fit, wrong_history)
   @test failed.value == -Inf
   @test failed.components.failed_check === :path_constraints
   @test ismissing(failed.components.genetic)

@@ -59,6 +59,7 @@ exercise and use the same fixed window in every calculation.
 
 ```@example sensors
 using Pathogen, Statistics, LinearAlgebra, StableRNGs
+using Distributions: Gamma
 include("docs/examples/contacts/weights.jl")
 C,D = ContactMeasures.weights()
 mask = triu(trues(6,6),1)

@@ -34,7 +34,7 @@ parents in this starting history, others average over possible sources.
 | Try an impossible link | The source becomes ineligible | Which part of the log score goes to minus infinity? |
 
 The build draws these examples using `apply_move` and checks each
-result against `replay`. We select outcomes that show the intended
+result against `logtarget`. We select outcomes that show the intended
 change, restarting from the same history. The impossible link is a
 deliberate edit to illustrate rejection. These examples do not measure
 long-run acceptance. Do not compare the absolute log scores of
@@ -75,7 +75,7 @@ fraction of proposals accepted over a run.
 Two details matter when extending this code. First, keep scratch data
 in a `LikelihoodWorkspace` private to each evaluation. The [rate
 guide](computation.md) explains when an edit can reuse a calculation.
-Check a saved score independently with `replay(fit, draw.state)`.
+Check a saved score independently with `logtarget(fit, draw.state)`.
 Second, decide which links are being averaged out. With `WithSources`
 a marginal ILM can draw temporary links, move dates and links together,
 then discard the links. Genetic evidence can couple several links.

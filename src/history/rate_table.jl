@@ -34,4 +34,3 @@ function _resize_table!(table, n, edges)
   resize!(table.pool_peak, edges)
   return table
 end
-

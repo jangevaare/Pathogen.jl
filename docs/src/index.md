@@ -38,6 +38,9 @@ recorded.
 
 ## How to read the guide
 
+Start with [two people and three visits](first-study.md). Follow the same
+observations through simulation, fitting and a comparison of possible sources.
+
 The **roster** is the set of people, animals or plants under study. A
 **history** records each change in disease state. An **observation** is
 what a surveillance system actually records. Keep all three separate.

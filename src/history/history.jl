@@ -13,15 +13,16 @@ function _initial(g, initial)
 end
 
 """
-    History(graph, initial, (start, stop), events=Event[])
+    History(model, events=Event[])
 
-A complete path on a fixed roster, conditional on the state at the start.
-Events occur in `(start, stop]`. Construction sorts a copy and rejects ties,
-duplicate IDs and illegal transitions. The one-pass conversion can request
-`ties=:course` to process simultaneous events by transition column and then
-roster order. Tie ordering has no effect on the follow-up window. A one-pass
-conversion with no supplied window stores only the span of the events.
-Treat the stored vectors as read-only.
+One complete history for a fixed roster. Use the entry states and
+`(start, stop]` interval of the study. Each event specifies a change of
+state and a date, for example `Event(2, :S => :I, 3.5)`. Construction
+sorts a copy, assigns missing event IDs and checks for illegal changes,
+duplicate IDs and ties. Keep the resulting event list read-only.
+
+When conditioning on the first event, `ties=:course` can process
+simultaneous changes in transition order and then roster order.
 Use [`retime`](@ref) to move a jump and check its new position.
 """
 struct History

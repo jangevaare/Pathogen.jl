@@ -56,8 +56,10 @@ end
   @test_throws ArgumentError DiseaseGraph([:a, :b], edges)
   @test_throws ArgumentError DiseaseGraph(states, [edges; edges])
   @test_throws ArgumentError DiseaseGraph(states, edges; infectious=[:absent])
-  @test state_counts(h, 0.5)[:mild] == 1
-  @test epidemic_trajectory(h; state=:at_risk).table.count == [2,1,0,1,0,0]
+  curve = epidemic_trajectory(h; state=:at_risk).table
+  # Progression at time 0.5 leaves the number at risk unchanged.
+  @test curve.time == [0.0, 0.2, 0.4, 0.5, 1.0, 1.5, 2.0]
+  @test curve.count == [2,1,0,0,1,0,0]
 end
 
 @testset "Separation of entry episodes, infectiousness and conditioning" begin

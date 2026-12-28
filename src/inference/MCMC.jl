@@ -26,4 +26,3 @@ function Base.getproperty(fit::MCMC, name::Symbol)
   return getfield(fit, name)
 end
 Base.propertynames(::MCMC, private::Bool=false) = (:problem, :markov_chains, :plan, :model, :evidence)
-

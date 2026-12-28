@@ -133,11 +133,13 @@ end
   iterate!(chains,3)
   @test all(a.score ≈ replay(fit,a) for mc in chains.cold.markov_chains for a in mc.draws)
 
-  compact = compact_clock_fixture()
-  group = ResampleSources((2,3);proposals=2)
-  run = annealed_smc(rng,compact;particles=6,powers=(0.,0.2,1.),sweeps=1,source_block=group)
+  study = three_person_clock_study()
+  group = ResampleSources((2, 3); proposals=2)
+  run = annealed_smc(rng, study; particles=6, powers=(0., 0.2, 1.), sweeps=1, source_block=group)
   @test all(run.stages.pooled .> 0)
-  @test all(x -> x.score ≈ replay(compact,x),run.draws)
+  for draw in run.draws
+    @test draw.components ≈ logtarget(study, draw.state; components=true).components
+  end
 
   # A person can recover and be infectious again. Episodes of person 1
   # on either side of the recovery are distinct possible parents.

@@ -187,23 +187,21 @@ rates can use the direct path and time moves.
 ## Run a recurrent TNILM without sequences
 
 ```@example jointfit
-using Pathogen, StableRNGs, DataFrames, Distributions
-import Pathogen: DiseaseGraph
+using Pathogen, StableRNGs, DataFrames
+using Distributions: Gamma
 
 rng = StableRNG(25)
-graph = DiseaseGraph(:SIS)
 pop = Population(DataFrame(id=1:3))
 initial = [:S, :S, :I]
 window = (0.0, 5.0)
 spark(p, pop, i, states, period) = p.spark
 recover(p, pop, i, states, period) = p.recovery
-rates = (acquire=SourceRates(LocalRate(spark), fill(0.6, 3, 3)),
-         recover=LocalRate(recover))
-model = EpidemicModel(TNILM, graph, pop, initial, window, rates)
-h = History(graph, initial, window, [
-    Event(1, 1, :acquire, 0.5), Event(2, 2, :acquire, 1.25),
-    Event(3, 1, :recover, 1.75), Event(4, 1, :acquire, 2.25),
-    Event(5, 2, :recover, 3.5),
+risk = SourceRates(LocalRate(spark), fill(0.6, 3, 3))
+model = TNILM(pop, SIS(risk, LocalRate(recover)); initial, window)
+h = History(model, [
+    Event(1, 1, :S => :I, 0.5), Event(2, 2, :S => :I, 1.25),
+    Event(3, 1, :I => :S, 1.75), Event(4, 1, :S => :I, 2.25),
+    Event(5, 2, :I => :S, 3.5),
 ])
 visits = VisitSchedule([(1, 1.0), (1, 2.0), (2, 2.5)];
                        sensitivity=0.9, specificity=0.95)
@@ -280,9 +278,9 @@ Custom callbacks report attempted and changed states. Pathogen cannot
 infer their internal acceptance decisions. A custom Metropolis–Hastings move needs the target ratio, both selection and
 proposal probabilities and any Jacobian.
 
-Use `replay(fit, draw)` to check a returned or saved state from the model
+Use `logtarget(fit, draw.state)` to check a returned or saved state from the model
 inputs. The built-in moves can update affected rates and local observation
 terms for an edit. General rate and observation callbacks can require a full
-recalculation. Full replay provides an independent reference for the same
-score. See [computing rates](computation.md)
+recalculation. A fresh evaluation gives an independent check on the saved
+log posterior. See [computing rates](computation.md)
 for the callback dependencies that enable incremental updates.

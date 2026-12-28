@@ -36,10 +36,9 @@ time to a transition has an exponential distribution. The mean waiting
 time for appearance is ``1/a`` years while negative.
 
 ```julia
-marker = DiseaseGraph([:negative, :positive], [
-    Transition(:appear, :negative, :positive; acquisition=true),
-    Transition(:clear, :positive, :negative)
-])
+marker = DiseaseProcess(:negative, :positive)
+marker[:negative, :positive] = Acquisition(a)
+marker[:positive, :negative] = b
 ```
 
 We mark the start of each positive period as an acquisition so we can count
@@ -176,7 +175,7 @@ The first method is useful for checking the second. R's
 after time ``t`` when starting in state ``i``.
 
 ```@example household
-using Pathogen
+using Pathogen, DataFrames
 include("docs/examples/households/pairs.jl")
 HouseholdPCR.probabilities(:PN, 7, 0.02)
 ```

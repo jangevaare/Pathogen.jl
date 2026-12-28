@@ -74,9 +74,14 @@ function compare(name, study)
   @assert all(state -> isfinite(logtarget(problem,state)), plan.starts)
   @printf("The repeated pilot took %.4f s. Start search and setup took %.4f s. ",
           measured.time, report.starts.seconds)
-  println("The chains needed ", join(report.starts.attempts, " and "), " attempts.")
+  println("The first valid states took ", join(report.starts.attempts, " and "),
+          " attempts. The planner tried ", sum(report.starts.alternatives),
+          " additional states and replaced ", count(report.starts.replaced), ".")
   println("The planner reported `", report.status, "` after ", report.rounds, " rounds. ",
           "It retained `", plan.strategy, "` with the `", only(plan.estimators), "` estimator.\n")
+  timing = only(eachrow(report.sampler.timing))
+  @printf("Setup and warmup took %.5f s, followed by %.5f s preparing the measured sweeps.\n\n",
+          timing.warmup_and_setup, timing.preparation)
   println("| Pilot estimator | Estimate | Monte Carlo error | Seconds | Trace |")
   println("|---|---:|---:|---:|---|")
   for row in eachrow(report.sampler.comparisons)
@@ -134,7 +139,7 @@ absent = InfectedBy(2,1; episode=2)
 unresolved = recommend(MersenneTwister(52), problem, absent; chains, strategy, pilot)
 @assert unresolved.assessment.status === :inconclusive
 println("\n## A pilot with no answer\n")
-println("B had no second episode in all ",
+println("B had no second episode in any of the ",
         unresolved.assessment.rounds, " comparison rounds. The pilot was ",
         unresolved.assessment.status, " and retained the original `", unresolved.strategy,
         "` schedule. It did not infer zero probability for any source.")

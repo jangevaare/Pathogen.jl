@@ -321,7 +321,8 @@ end
 Build the dated forest for a PhyloILM. Each component has a `tree` for
 plotting, the `root` date and dictionaries `leaves` and `episodes` mapping
 sample IDs to tree nodes and infection episodes. Only ancestors of samples
-are retained. Use `replay` to check hazard support for the links.
+are retained. Check `logtarget(fit, draw.state)` to ensure that the rates
+and observations support the links.
 """
 function genealogy(fit::MCMC{S,PhyloILM}, d::Union{HistoryDraw,EpidemicState}) where S
   state = d isa HistoryDraw ? d.state : d

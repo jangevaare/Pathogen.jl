@@ -200,7 +200,8 @@ of episodes already present at entry. It defaults to active episode states.
 The four one-pass courses retain all initial nonsusceptible cases.
 
 This conversion checks episode identities and infectious states. Use
-`replay` to check rate support under a particular model and parameters.
+`logtarget(problem, state)` to check whether the rates and observations
+support those links.
 """
 function TransmissionNetwork(h::History, links::AbstractVector{Transmission};
                              initial::AbstractVector{Bool}=_initial_sources(h))

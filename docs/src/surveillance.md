@@ -33,12 +33,11 @@ any other state.
 
 ```@example clinic
 using Pathogen, StableRNGs, DataFrames
-import Pathogen: DiseaseGraph
+using Distributions: Uniform, Beta
 rng = StableRNG(104)
 pop = Population(DataFrame(id=1:2))
-graph = DiseaseGraph(:SIS)
-model = EpidemicModel(ILM, graph, pop, [:S, :I], (0.0, 4.0),
-    (acquire=SourceRates(0.2, [0.0 0.4; 0.4 0.0]), recover=0.5))
+disease = SIS(SourceRates(0.2, [0.0 0.4; 0.4 0.0]), 0.5)
+model = ILM(pop, disease; initial=[:S, :I], window=(0.0, 4.0))
 schedule = VisitSchedule([(1, 1.0), (2, 2.0), (2, 4.0)];
     sensitivity=(i, time, p) -> p.sensitivity,
     specificity=0.9, missed=[true, false, false])
@@ -73,7 +72,7 @@ uncertain = MCMC(model, schedule, tests; parameters=p,
 start!(rng, uncertain, 4; initializer=GuidedStart())
 iterate!(uncertain, 20; moves=(ConditionalPath(), UpdateParameters()))
 draw = last(first(uncertain.markov_chains).draws)
-@assert sum(replay(uncertain, draw)) ≈ sum(draw.score)
+@assert logtarget(uncertain, draw.state) ≈ sum(draw.components)
 draw.parameters
 ```
 
@@ -117,16 +116,18 @@ Cover all four days in the example below. The probabilities of silence
 are 40%, 70% and 40% under the three different rules.
 
 ```@example clinic
-known = History(graph, [:S], (0.0, 5.0),
-    [Event(1, 1, :acquire, 1.0), Event(2, 1, :recover, 3.0)])
+person = Population(DataFrame(id=[1]))
+single = ILM(person, SIS(0.2, 0.5); initial=[:S], window=(0.0, 5.0))
+known = History(single,
+    [Event(1, 1, :S => :I, 1.0), Event(2, 1, :I => :S, 3.0)])
 function silence(; coverage=[(1.0, 5.0)], suppress_on=Symbol[], force=false)
-    reports = DelayedReports([:acquire], Dict(1 => coverage);
+    reports = DelayedReports([:S => :I], Dict(1 => coverage);
         delay=Uniform(0, 4), detection=0.6, suppress_on, force)
     exp(observation_loglikelihood(known, reports, Report[]))
 end
 @assert silence() ≈ 0.4
-@assert silence(suppress_on=[:recover]) ≈ 0.7
-@assert silence(suppress_on=[:recover], force=true) ≈ 0.4
+@assert silence(suppress_on=[:I => :S]) ≈ 0.7
+@assert silence(suppress_on=[:I => :S], force=true) ≈ 0.4
 silence(coverage=[(1.0, 2.0), (3.0, 5.0)])
 ```
 
@@ -165,7 +166,7 @@ are known. A test performed because someone reported symptoms may
 need a joint model. Count each measurement once.
 
 ```@example clinic
-reports = DelayedReports([:acquire], Dict(1 => [(0.0, 4.0)]);
+reports = DelayedReports([:S => :I], Dict(1 => [(0.0, 4.0)]);
     delay=Uniform(0.0, 1.0), detection=0.6, recurrent=true)
 law = IndependentObservations(schedule, reports)
 combined = MCMC(model, law, (tests, [Report(1, 2.5)]); parameters=p)
@@ -197,16 +198,16 @@ course is unknown. Pinning a date enforces equality, which ordinary
 continuous simulation would almost surely miss.
 
 ```@example clinic
-given = History(graph, [:S,:I], (0.0, 4.0), [Event(1, 2, :recover, 3.0)])
-pinned = MCMC(model; hidden=[1], constraints=[EventWindow(1, :acquire, 1.25)])
-start!(rng, pinned; history=given, initializer=GuidedStart())
+fixed_paths = Dict(2 => [Event(2, :I => :S, 3.0)])
+pinned = MCMC(model; fixed_paths, constraints=[EventWindow(1, :S => :I, 1.25)])
+start!(rng, pinned; initializer=GuidedStart())
 iterate!(rng, pinned, 20)
 collect(events_for(first(pinned.markov_chains).current.history, 1))
 ```
 
-`EventWindow(1, :recover, 1.5, 2.5; occurrence=2)` requires a second
-recovery in the specified interval. The ordinal counts transitions with
-that name. A window supplies **hard support**, a set of allowed histories.
+`EventWindow(1, :I => :S, 1.5, 2.5; occurrence=2)` requires a second
+recovery in the specified interval. The ordinal counts occurrences of
+that change of state. A window supplies **hard support**, a set of allowed histories.
 A probability law for how delays arise supplies additional information
 within that set. See [constraints and path sampling](trajectories.md)
 and [the earlier delay interface](migration.md).

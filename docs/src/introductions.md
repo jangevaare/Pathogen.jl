@@ -105,7 +105,7 @@ d = only(fit.markov_chains).current
 candidate, logratio = OriginChoices.alternative(move, fit.problem, d)
 back, inverse = OriginChoices.alternative(move, fit.problem, candidate)
 @assert back.sources == d.sources && back.parameters.clock ≈ d.parameters.clock
-@assert candidate.score ≈ replay(fit, candidate)
+@assert sum(candidate.components) ≈ logtarget(fit, candidate.state)
 @assert inverse ≈ -logratio
 (towards_A=min(1, exp(logratio)), towards_outside=min(1, exp(inverse)))
 ```
@@ -143,7 +143,7 @@ that the schedule runs.
 ```@example origin
 schedule = (ResampleSources(), move, UpdateParameters())
 iterate!(fit, 20; moves=schedule)
-@assert all(x -> x.score ≈ replay(fit, x), only(fit.markov_chains).draws)
+@assert all(x -> sum(x.components) ≈ logtarget(fit, x.state), only(fit.markov_chains).draws)
 move_diagnostics(fit)[:, [:move, :attempts, :changed]]
 ```
 

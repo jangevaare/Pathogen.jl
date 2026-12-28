@@ -13,14 +13,11 @@ have only about a 0.14% chance of success.
 
 ```@example guided
 using Pathogen, StableRNGs, DataFrames
-import Pathogen: DiseaseGraph
 
 rng = StableRNG(52)
-graph = DiseaseGraph(:SIS)
 population = Population(DataFrame(id=1:20))
 T = log(4.0)
-model = EpidemicModel(ILM, graph, population, fill(:S, 20), (0.0, T),
-                      (acquire=0.5, recover=0.5))
+model = ILM(population, SIS(0.5, 0.5); initial=fill(:S, 20), window=(0.0, T))
 visits = VisitSchedule([(i, T) for i in 1:20])
 results = [i <= 8 for i in 1:20]
 fit = MCMC(model, visits, results)
@@ -37,7 +34,9 @@ rows = history_draws(fit, 1; burnin=51)
 first(rows, 3)
 ```
 
-`MCMC` treats every person as hidden by default. Pass `hidden` to select which paths can change. With guided initialization, the supplied `history` provides the other people's fixed paths. For individuals with partially known paths, leave them in `hidden` and pass `constraints` to `MCMC`. For example, `EventWindow(3, :acquire, 1.25)` pins person 3's first acquisition at time 1.25. `EventWindow(3, :recover, 1.5, 2.5; occurrence=2)` requires their second recovery in the stated interval.
+By default, each person's path can change. Supply complete known paths
+in `fixed_paths`. For people with some known dates, use `constraints`
+to bound just those changes. For example, `EventWindow(3, :S => :I, 1.25)` pins person 3's first acquisition at time 1.25. `EventWindow(3, :I => :S, 1.5, 2.5; occurrence=2)` requires their second recovery in the stated interval.
 
 ### How a start is built
 

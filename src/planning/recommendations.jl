@@ -207,6 +207,12 @@ are only refined on explicit request.
 Inspect `plan.assessment.status`, `elapsed`, `overrun`, `starts` and
 `sampler.comparisons`. A short pilot cannot establish convergence.
 
+When a comparison runs, `sampler.effort` gives the actual sweeps for each
+chain and the number included in the ranking. In `sampler.traces`, each
+matrix has a row per complete round and a column per chain. A missing
+answer stays on the original sweep clock. The first question that uses
+a shared calculation carries its elapsed time.
+
 Each candidate uses independent streams from the same complete starting
 states. Only complete rounds contribute to the ranking. The loss is
 elapsed time times the largest squared Monte Carlo error scaled by the

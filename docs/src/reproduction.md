@@ -90,7 +90,7 @@ calculation](choosing.md) shows how large this difference can be.
 ### Reproduce the plot
 
 ```@example growth
-using Pathogen
+using Pathogen, Distributions
 include("docs/examples/reproduction/change.jl")
 sim, entry = ChangingContacts.outbreak()
 counts = episode_incidence(sim, 0:45)
@@ -372,7 +372,7 @@ conventional ILM with source-specific rates draws a compatible set of
 links for each retained history when needed.
 
 ```julia
-using StableRNGs
+using StableRNGs, Distributions
 # This example assumes a fit over days 0 to 45 with no entry infections.
 rt = estimate_Rt(StableRNG(37), fit, 0:45, Exponential(5.0);
                  burnin=501, window=7)

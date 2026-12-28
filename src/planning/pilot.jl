@@ -39,7 +39,7 @@ function _pilot_limits(pilot, supplied)
     end
   end
   seconds = get(pilot,:seconds,Inf)
-  seconds isa Real && !(seconds isa Bool) && seconds > 0 &&
+  seconds isa Real && !(seconds isa Bool) && Float64(seconds) > 0 &&
     (!haskey(pilot,:seconds) || isfinite(Float64(seconds))) ||
     throw(ArgumentError("The pilot time in seconds must be finite and positive"))
   settings = merge(pilot,sampler)
@@ -57,7 +57,7 @@ end
 function _comparison_scales(fit, questions, pilot)
   supplied = get(get(pilot,:sampler,NamedTuple()),:scales,get(pilot,:scales,nothing))
   scales = supplied === nothing ? [_question_scale(fit,q) for q in questions] : collect(supplied)
-  length(scales) == length(questions) && all(x -> x isa Real && 0 < Float64(x) < Inf,scales) ||
+  length(scales) == length(questions) && all(x -> x isa Real && !(x isa Bool) && 0 < Float64(x) < Inf,scales) ||
     throw(ArgumentError("Give one finite positive scale for each question in the requested order"))
   return Float64.(scales)
 end
@@ -305,6 +305,34 @@ function _measured_trial(cursor)
           seconds=seconds,warmup=cursor.warmup,preparation=cursor.preparation,traces=traces)
 end
 
+# Keep only numbers from the pilot. The sampler's private histories,
+# random streams, caches and closures must never travel with a plan.
+# Report extra work separately when a deadline interrupts a round.
+function _pilot_records(cursors)
+  effort = DataFrame(strategy=Symbol[],path_attempts=Int[],chain=Int[],
+                     warmup=Int[],measured=Int[],included=Int[])
+  traces = DataFrame(strategy=Symbol[],path_attempts=Int[],index=Int[],
+                     question=String[],estimator=Symbol[],seconds=Float64[],
+                     values=Matrix{Union{Missing,Float64}}[])
+  for cursor in cursors
+    plan = cursor.plan
+    for (index,chain) in enumerate(cursor.chains)
+      warmup = min(chain.iterations,cursor.horizon)
+      push!(effort,(plan.strategy,plan.path_attempts,index,warmup,
+                    chain.iterations-warmup,cursor.measured))
+    end
+    primary = first(cursor.traces)
+    for trace in cursor.traces, index in eachindex(trace.questions)
+      method = trace.methods[index]
+      trace !== primary && method === primary.methods[index] && continue
+      values = trace.values[1:cursor.measured,:,index]
+      push!(traces,(plan.strategy,plan.path_attempts,index,
+                    _question_label(trace.questions[index]),method,trace.cost[index]/1e9,values))
+    end
+  end
+  return (;effort,traces)
+end
+
 function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost)
   model = _model_only(fit)
   cursors = [_pilot_cursor(rng,fit,plan,limits) for plan in plans]
@@ -317,7 +345,8 @@ function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost
     end
     measured = _run_balanced!(cursors,model,budget,limits.sweeps,false,cost)
   end
-  work = (warmup=warmed,rounds=measured,seeds=[c.seeds for c in cursors],scales=scales)
+  work = (;warmup=warmed,rounds=measured,seeds=[c.seeds for c in cursors],scales,
+          _pilot_records(cursors)...)
   if measured < 2 * limits.batches
     return base, merge(work,(ranked=false,selected=nothing,comparisons=DataFrame(),
          timing=DataFrame(),moves=DataFrame(),skipped=skipped))

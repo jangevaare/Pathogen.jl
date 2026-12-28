@@ -68,6 +68,9 @@
   @test short.assessment.status === :inconclusive
   @test short.assessment.rounds == 0
   @test short.assessment.overrun == 1.
+  @test sum(short.assessment.sampler.effort.measured) == 1
+  @test all(iszero,short.assessment.sampler.effort.included)
+  @test all(isempty,short.assessment.sampler.traces.values)
   @test short.assessment.starts.refined == [0,0]
   @test short.strategy === rules.strategy
   @test short.estimators == rules.estimators
@@ -78,6 +81,12 @@
   @test measured.assessment.status === :ranked
   @test measured.assessment.rounds == 6
   @test measured.assessment.sampler.warmup == 3
+  report = measured.assessment.sampler
+  @test all(==(3),report.effort.warmup)
+  @test all(==(6),report.effort.measured)
+  @test report.effort.measured == report.effort.included
+  @test all(trace -> size(trace) == (6,2),report.traces.values)
+  @test all(x -> x ≈ 5/17,first(report.traces.values))
   @test length(measured.assessment.sampler.seeds) == 2
   @test all(==(6),measured.assessment.sampler.moves.attempts)
   @test measured.assessment.sampler.comparisons.estimate[1:2] ≈ [5/17,2/17]
