@@ -84,6 +84,25 @@ function figure_recorder(directory)
     end
 end
 
+# Screen sampled source indicators with enough draws in both categories.
+# Rare or mandatory links still enter the compatibility checks below.
+function check_parents(parents)
+    smallest, largest, tested = Inf, 0.0, 0
+    for child in eachslice(parents; dims=3)
+        for j in unique(child)
+            frequency = count(==(j), child) / length(child)
+            0.05 <= frequency <= 0.95 || continue
+            rank = Diagnostics.ess_rhat(Float64.(child .== j); kind=:bulk)
+            smallest = min(smallest, rank.ess)
+            largest = max(largest, rank.rhat)
+            tested += 1
+        end
+    end
+    println(tested, " links sampled in 5% to 95% of networks, minimum bulk ESS ", smallest,
+            ", maximum bulk R-hat ", largest)
+    @assert tested > 0 && smallest >= 400 && largest < 1.01
+end
+
 # Both real studies have complete case rosters. Check the other dates
 # and disease states as well as the questions selected for the pilot.
 # Keep one trace per free date and case, never a copy of each history.
@@ -96,7 +115,8 @@ function check_roster(fit, checks, warmup, sweeps; full)
     chains = length(fit.markov_chains)
     dates = fill(NaN, sweeps, chains, length(windows))
     status = Array{Float64}(undef, sweeps, chains, length(cases))
-    seen = falses(length(reports.onsets))
+    network = !isnothing(first(fit.markov_chains).current.sources)
+    parents = network ? fill(Int16(-1), sweeps, chains, length(reports.onsets)) : nothing
     for (c, chain) in enumerate(fit.markov_chains)
         @assert chain.saved_sweeps == [0; (warmup + 1):(warmup + sweeps)]
         for i in (2, 1 + cld(sweeps, 2), sweeps + 1)
@@ -112,24 +132,35 @@ function check_roster(fit, checks, warmup, sweeps; full)
             for (j, i) in enumerate(cases)
                 status[s, c, j] = state_at(h, i, midpoint[j]) === :I
             end
-            isnothing(draw.sources) && continue
+            @assert network == !isnothing(draw.sources)
+            network || continue
             @assert length(draw.sources) == length(cases)
-            fill!(seen, false)
             for link in draw.sources
                 i = link.child.individual
-                @assert !seen[i]
-                seen[i] = true
-                isnothing(link.source) && continue
+                @assert parents[s, c, i] == -1
+                j = isnothing(link.source) ? 0 : link.source.individual
+                parents[s, c, i] = j
+                iszero(j) && continue
                 t = only(acquisitions(h, i)).time
-                @assert state_at(h, link.source.individual, t; side=:left) === :I
+                @assert i != j && state_at(h, j, t; side=:left) === :I
             end
+            @assert all(i -> parents[s, c, i] >= 0, cases)
         end
     end
     for (j, w) in enumerate(windows)
         @assert all(x -> w.lower <= x <= w.upper, view(dates, :, :, j))
     end
+    if !isnothing(reports.latency)
+        lo, hi = reports.latency
+        for i in cases
+            infection = view(dates, :, :, slots[(i, Symbol("S→E"))])
+            onset = view(dates, :, :, slots[(i, Symbol("E→I"))])
+            @assert all(x -> lo <= x <= hi, onset .- infection)
+        end
+    end
     println("Verified ", length(dates), " event times in their report windows")
     full || return
+    network && check_parents(parents)
     date_stats = [Diagnostics.ess_rhat(x) for x in eachslice(dates; dims=3)]
     state_stats = [Diagnostics.ess_rhat(x; kind=:bulk) for x in eachslice(status; dims=3)]
     tail = minimum(x -> Diagnostics.ess(x; kind=:tail), eachslice(dates; dims=3))
