@@ -37,7 +37,7 @@ for example `disease[:S, :I, :household]`.
 If several exits are possible they compete.
 A state with no exits is **absorbing**, so a person who enters it stays
 there for the rest of follow-up. See [more presets](decisions.md) and
-[a nine-state illness with two severity branches](../examples/progression/progression.ipynb).
+[a four-state illness with two severity branches](../examples/progression/progression.ipynb).
 
 An **episode** begins on a transition marked with `Acquisition`. In SEIR
 this is the change from S to E. The person can be a source only after

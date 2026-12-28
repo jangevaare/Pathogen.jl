@@ -68,6 +68,7 @@ function check_examples()
     reports = severity_reports(; sweeps=100)
     foreach(check_decision, (reports.fixed, reports.uncertain))
     @assert hasproperty(first(reports.uncertain.markov_chains).current.parameters, :severe)
+    @assert only(reports.fixed.plan.questions) === first(reports.uncertain.plan.questions)
     @assert isempty(reports.fixed.problem.priors)
     @assert haskey(reports.uncertain.problem.priors, :severe)
 

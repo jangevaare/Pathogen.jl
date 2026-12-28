@@ -47,6 +47,12 @@ end
       @test logtarget(input,d; components=true).components == d.components
       @test logtarget(input,d.state; target=GeneticTarget()) ≈ sum(d.components)
     end
+    # The saved score table follows the same power as a fresh evaluation.
+    powered = start!(StableRNG(27),MCMC(problem);history=h,sources=internal)
+    table = target_draws(powered;burnin=0)
+    @test only(table.posterior) ≈ logtarget(problem,d.state)
+    @test only(table.genetic) ≈ d.score.genetic
+    @test only(target_draws(powered;burnin=0,target=GeneticTarget()).posterior) ≈ sum(d.score)
     @test Pathogen._with_rate_cache(problem).target === target
     odds = 2 * (-expm1(-0.5))^beta
     unknown = EpidemicState(h; parameters=p)

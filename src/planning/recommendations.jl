@@ -215,6 +215,10 @@ and checks starting states only. To compare eligible strategies, use
 `pilot=(refine=4, warmup=64, sweeps=128, batches=8)`. Add `seconds=30`
 for one shared soft deadline. These counts are also the defaults for
 a time-only pilot. A callback or compilation can run past the deadline.
+A single eligible schedule can be assessed (`:assessed`) and estimators
+compared without choosing a winning schedule. A ranking (`:ranked`) needs
+usable errors from at least two distinct schedules. Inconclusive trials
+keep the original schedule and estimators.
 
 After all chains have a valid starting state, the planner can try one more
 state for each generated start after the first. It keeps the more distinct

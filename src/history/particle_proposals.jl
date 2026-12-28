@@ -62,13 +62,20 @@ function _fixed_membership_dates(rng, problem, reference)
       previous = proposed.time
     end
   end
-  # Reports can record several events on the same day for different people.
-  if reference.ties !== :course && isempty(implied)
-    sort!(events,by=e -> e.time)
-    any(k -> events[k].time == events[k-1].time, 2:length(events)) && return nothing
+  # Roster dates can be placeholders. If reports put two people on
+  # the same day, use the course and roster order even if no dates
+  # coincided in the supplied history. Retain the faster untied path
+  # when there are no ties to resolve.
+  history = if isempty(implied) && allunique(e.time for e in events)
+    _with_events(reference,events)
+  else
+    try
+      History(problem.model,events; ties=:course)
+    catch error
+      error isa ArgumentError || rethrow()
+      return nothing
+    end
   end
-  history = isempty(implied) ? _with_events(reference,events) :
-            History(problem.model,events; ties=:course)
   return (history=history, logdensity=logq)
 end
 

@@ -305,21 +305,24 @@ function posterior_estimates(result::ParticleFit,request=result.plan)
 end
 
 """
-    target_draws(fit; burnin=1, thin=1)
+    target_draws(fit; burnin=1, thin=1, target=fit.problem.target)
 
-Read the ordinary log posterior (up to an additive constant) and its
-five contributions on the original sweep clock. Use these values to see
+Read the log posterior (up to an additive constant) and its five raw
+contributions on the original sweep clock. The posterior uses the fit's
+sequence weight unless you supply another `target`. The `genetic` column
+always gives the full sequence log likelihood. Use these values to see
 whether a change in fit to the observations accompanies a change in the
 epidemic or transmission history. A tempered run contributes only its
 cold chains. Values come from each saved state's component record.
 To check a proposed history independently, use [`logtarget`](@ref).
 """
-function target_draws(fit::MCMC; burnin::Integer=1, thin::Integer=1)
+function target_draws(fit::MCMC; burnin::Integer=1, thin::Integer=1,
+                      target::GeneticTarget=fit.problem.target)
   rows = DataFrame(chain=Int[], sweep=Int[], posterior=Float64[], epidemic=Float64[],
                    source=Float64[], observation=Float64[], genetic=Float64[], prior=Float64[])
   for (chain,sweep,draw) in _retained(fit,burnin,thin)
     terms = draw.components
-    push!(rows,(chain,sweep,logtarget(terms),terms.epidemic,terms.source,
+    push!(rows,(chain,sweep,logtarget(target,terms),terms.epidemic,terms.source,
                 terms.observation,terms.genetic,terms.prior))
   end
   return rows

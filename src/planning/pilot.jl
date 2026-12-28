@@ -451,9 +451,17 @@ function _comparison_plans(fit,plan,pilot,limits,explicit,max_grid,risk_update)
   end
   attempts = plan.path_attempts == 0 ? nothing : plan.path_attempts
   parents = fit.model isa EpidemicModel{PhyloILM} ? last(plan.moves).proposals : nothing
-  return _sampler_candidates(fit,Tuple(plan.questions);max_grid=max_grid,risk_update=risk_update,
+  candidates,skipped = _sampler_candidates(fit,Tuple(plan.questions);max_grid=max_grid,risk_update=risk_update,
     path_attempts=get(settings,:path_attempts,attempts),source_proposals=parents,
     strategies=get(settings,:strategies,nothing))
+  if get(settings,:strategies,nothing) === nothing && _has_case_roster(fit.problem)
+    reason = _sir_exclusion(fit.problem)
+    if reason === nothing && _sir_table_bytes(fit.problem) > 64 * 1024^2
+      reason = "The SIR rate table would exceed 64 MiB per chain."
+    end
+    reason === nothing || push!(skipped,(:sir,0,reason))
+  end
+  return candidates,skipped
 end
 
 function _pilot_stages(fit,plan,pilot,limits)

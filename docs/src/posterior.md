@@ -195,6 +195,9 @@ occurrence estimate and its own `occurrence_mcse`. `effective_samples` uses
 the variance of that same series. `rhat` compares split chains on its
 original scale. A missing diagnostic can reflect short runs, sparse events
 or a flat trace. Read `diagnostic` and inspect the individual chains.
+An error estimate based on eight batches per chain can itself be noisy,
+even after a long run. For a more dependable check, compare independent
+runs and increase both the size and the number of batches.
 See [Flegal and Jones (2010)](https://doi.org/10.1214/09-AOS735) on
 batch means and [Vehtari et al. (2021)](https://doi.org/10.1214/20-BA1221)
 on the limitations of conventional split-chain diagnostics.

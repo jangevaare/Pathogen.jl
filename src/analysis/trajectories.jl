@@ -100,7 +100,8 @@ weighted frequency of that state in the saved histories after events at
 that time. The estimator is always `:draw`. For each state, `with_episode`
 is the joint probability of this state and infection at entry or by that
 time. It separates susceptible people after recovery from those with no
-episode in the study.
+episode in the study. The remaining probability in that state is
+`without_episode`.
 
 Within each person and time, `infectious` sums over infectious states and
 `acquired` counts at least one follow-up acquisition. `ever_infected` also
@@ -166,7 +167,9 @@ function state_probabilities(source;people=nothing,times=nothing,selection...)
   end
   infectious = [graph.state_index[s] for s in graph.infectious]
   return DataFrame([(; person=i,time=grid[k],state,probability=change[j,k,s],
-                      with_episode=known[j,k,s],acquired=acquired[j,k],
+                      with_episode=known[j,k,s],
+                      without_episode=max(0., change[j,k,s] - known[j,k,s]),
+                      acquired=acquired[j,k],
                       infectious=sum(view(change,j,k,infectious)),
                       ever_infected=h.initial[i] in graph.episode_states ? 1. : acquired[j,k],
                       estimator=:draw)
@@ -206,7 +209,7 @@ function _trajectory_examples(source,examples,rng,rows,counts,quantity,state,gri
     length(supported) == length(rows) && all(a.key == b.key && a.logweight == b.logweight
       for (a,b) in zip(supported,rows)) ||
       throw(ArgumentError("Choose examples from the same posterior sample as the curve."))
-    return [(; key=e.key,counts=_trajectory_values(e.state.history,quantity,state,grid),
+    return [(; key=e.key,history=e.state.history,counts=_trajectory_values(e.state.history,quantity,state,grid),
               e.stratum,e.basis,e.probability,e.log_probability) for e in examples]
   end
   examples isa Integer && examples >= 0 ||
@@ -217,7 +220,7 @@ function _trajectory_examples(source,examples,rng,rows,counts,quantity,state,gri
   choices = _supported_choices([row.weight for row in rows])
   return map(1:examples) do _
     i = _choose_supported(rng,choices)
-    (; key=rows[i].key,counts=counts[i],stratum=:all,basis=:all,probability=1.,log_probability=0.)
+    (; key=rows[i].key,history=rows[i].state.history,counts=counts[i],stratum=:all,basis=:all,probability=1.,log_probability=0.)
   end
 end
 

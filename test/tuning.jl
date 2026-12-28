@@ -175,8 +175,9 @@ end
              [(error=.01, seconds=3.),(error=.01,seconds=.6)]]
   @test Pathogen._best_methods(options) == [1,2]
   shared = fill([(error=.01,seconds=.1),(error=.01,seconds=.3)],2)
-  @test Pathogen._best_methods(shared,[([1,2],.25)]) == [1,1]
-  @test Pathogen._best_methods(shared,[([1,2],.45)]) == [2,2]
+  @test Pathogen._best_methods(shared,[([1,2],.25,0.)]) == [1,1]
+  @test Pathogen._best_methods(shared,[([1,2],.45,0.)]) == [2,2]
+  @test Pathogen._best_methods(shared,[([1,2],.45,.1)]) == [1,1]
 
   m = EpidemicModel(ILM,DiseaseGraph(:SIS),Population(DataFrame(id=1:2)),[:S,:I],(0.,1.),
                     (acquire=0.5,recover=0.5);changes=[0.2,0.8])
@@ -321,4 +322,37 @@ end
   start!(StableRNG(183),other)
   iterate!(other,2,Schedule(WithSources(ResamplePath());path_attempts=3))
   @test move_diagnostics(other).attempts == [6]
+end
+
+@testset "Charge once for each method used to answer questions about one child" begin
+  people = Population(DataFrame(id=1:3))
+  model = TNILM(people, SI(SourceRates(1.,ones(3,3))); initial=[:I,:I,:S], window=(0.,2.))
+  fit = MCMC(model;constraints=CaseReports([nothing,nothing,1.]))
+  start!(MersenneTwister(19),fit)
+  plan = sampling_plan(fit, InfectedBy(3,1), InfectedBy(3,2))
+  a = Pathogen._pilot_trace(fit,plan,plan.estimators,4)
+  b = Pathogen._pilot_trace(fit,plan,[:draw,:draw],4)
+  # The recorded parents vary only for the second question and the
+  # conditional probability varies only for the first. A mixed estimate
+  # needs both computations, whichever question was timed first.
+  a.values[:,1,:] .= [.1 .2; .1 .2; .3 .2; .3 .2]
+  b.values[:,1,:] .= [0. 0.; 0. 0.; 0. 1.; 0. 1.]
+  a.cost[1], b.cost[1] = 200_000_000, 300_000_000
+  trial = (traces=[a,b],seconds=1.)
+  choices = Pathogen._estimator_choices(fit,plan,trial,2)
+  times = Dict(Tuple(x.method for x in bundle) => sum(x.seconds for x in bundle)
+               for bundle in choices)
+  @test times[(:conditional,:conditional)] ≈ 1.2
+  @test times[(:draw,:draw)] ≈ 1.3
+  @test times[(:conditional,:draw)] ≈ 1.5
+
+  # If a request always uses the recorded parent, reading it once
+  # already answers every other sampled question about this child.
+  explicit = sampling_plan(fit,InfectedBy(3,1;estimator=:draw),InfectedBy(3,2))
+  a.methods = explicit.estimators
+  a.values[:,1,1] .= b.values[:,1,1]
+  a.cost .= [300_000_000,200_000_000]
+  b.cost .= [0,300_000_000]
+  paired = Pathogen._estimator_choices(fit,explicit,trial,2)
+  @test [sum(x.seconds for x in bundle) for bundle in paired] ≈ [1.5,1.3]
 end

@@ -221,3 +221,27 @@ end
   start!(rng,fit,2)
   @test all(c -> isfinite(logtarget(q,c.current)),fit.markov_chains)
 end
+
+@testset "A roster gives the events, while the reports can put both on one day" begin
+  people = Population(DataFrame(id=1:2))
+  disease = SI(SourceRates(1.,[0. 2.; 0. 0.]))
+  model = ILM(people,disease; initial=[:S,:S],window=(0.,3.),conditioning=:first_event)
+  # The dates in the roster are placeholders. The two exact reports
+  # put person 1 first in roster order, so they can infect person 2.
+  roster = History(model,[Event(2,:S=>:I,1.),Event(1,:S=>:I,2.)])
+  problem = InferenceProblem(model;event_roster=roster,
+    constraints=[EventWindow(i,:S=>:I,1.) for i in 1:2])
+  rng = MersenneTwister(853)
+  proposal = Pathogen._fixed_membership_dates(rng,problem,roster)
+  @test proposal !== nothing
+  if proposal !== nothing
+    @test proposal.logdensity == 0.
+    h = proposal.history
+    @test [(e.individual,e.time) for e in h] == [(1,1.),(2,1.)]
+    @test isempty(Pathogen._date_groups(problem,h))
+    @test source_probabilities(model,h)[EpisodeID(2,1)][EpisodeID(1,2)] ≈ 2/3
+    @test logtarget(problem,EpidemicState(h)) ≈ log(3/2)
+    fit = start!(rng,MCMC(problem);attempts=1)
+    @test only(fit.markov_chains).current.history.events == h.events
+  end
+end

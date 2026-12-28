@@ -44,6 +44,7 @@ jobs:
             fi
           else
             julia --project=docs -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false)'
+            export PATHOGEN_DECISIONS="$PWD/decisions"
             julia --project=docs benchmark/v06/studies.jl "$LESSON" | tee "$LESSON.log"
           fi
       - uses: actions/upload-artifact@v7
@@ -52,5 +53,6 @@ jobs:
           name: study-${{ matrix.lesson }}
           path: |
             *.log
+            decisions/
             **/Manifest.toml
           retention-days: 14

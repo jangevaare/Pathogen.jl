@@ -16,7 +16,7 @@ These checks compare scientific quantities across that change.
 | Very unlikely route | Log probability −800 | Conditional results remain defined on the log scale. |
 | A infects B and becomes infected again | The two episodes of A have different identifiers | `test/posterior.jl` follows both dates and origins through a saved example. |
 
-The four-chain example used Julia 1.10.14, a static recommendation,
+The earlier four-chain example used Julia 1.10.14, a static recommendation,
 MersenneTwister seed 53, 250 warmup sweeps and 10,000 production sweeps
 per chain. The two conditional source estimates had about 4,083 and
 6,163 effective draws. These are computational checks of a specified
@@ -27,6 +27,35 @@ check. The script sets a five-standard-error limit and checks effective
 sample size and chain agreement. [The measurement protocol](README.md)
 covers first use, timing, allocation, history size, pilot costs and
 precision. The ordinary tests do not depend on hardware speed.
+
+## Independent recovery with measured plans
+
+On Julia 1.10.14, planning seeds 52, 152 and 252 each prepared four
+chains. Each comparison used four refinements, 64 warmup sweeps and
+128 measured sweeps with eight batches. Production used the next seed,
+250 warmup sweeps and 10,000 retained sweeps per chain. All 27 checks
+passed. Each estimate had over 400 effective draws, split R-hat below
+1.05 and an error below five Monte Carlo standard errors. These are
+checks on the example and the simulation, not clinical evidence.
+
+| Production seed | A infected B | B infected A given A's first episode | A acquired at least once |
+|---|---:|---:|---:|
+| Independent calculation | 0.135538 | 0.375494 | 0.523070 |
+| 53 | 0.133183 | 0.376732 | 0.520175 |
+| 153 | 0.136467 | 0.373037 | 0.518850 |
+| 253 | 0.132550 | 0.378361 | 0.520050 |
+
+The source answers use the planned estimator. The occurrence check
+explicitly counts histories to test recovery even if the planner can
+integrate that probability exactly. The two-person calculation gives
+0.196410 for the joint probability that A had a first episode and B
+caused it. In the separate household calculation, both tested people
+acquired infection with probability 0.242414. The dependence between
+them explains why multiplying the marginals gives only 0.152102.
+
+See [the date experiment](date_scans.md) for the effect of visiting
+groups of dates in a shuffled order at equal proposal counts, and
+[the allocation comparison](results.md) for costs per sweep.
 
 ## What to inspect
 
@@ -47,13 +76,15 @@ precision. The ordinary tests do not depend on hardware speed.
 
 | Material at the reference commit | Decision and replacement |
 | --- | --- |
-| Seven notebooks | Replace each in place. SIS uses the two-person example. Progression covers ascertainment. Attribution compares two orders. SIR uses a slice update. Phylogenetics uses weighted sequence evidence. Hagelloch and the greenhouse use explicit case bounds with the original data. |
+| Seven notebooks | Replace each in place. SIS uses the two-person example. Progression covers ascertainment. Attribution compares two orders. SIR compares the recommended analysis with a slice update. Phylogenetics compares a recommended MCMC fit with independently weighted particles. Hagelloch and the greenhouse use explicit case bounds with the original data. |
 | 30 interactive lessons | Retain all. Test every section of the single-file atlas with networking disabled. |
 | 60 compatible planner choices and four incompatible choices | Retain all. The four total-rate studies cannot identify an individual source. `Plans.choices()` tests the refusal before building the 60 supported entries. |
 | 14 move illustrations | Retain all. Simulate each selected change from a common history, then recompute its score. A deliberately impossible link illustrates rejection. Chosen examples cannot measure acceptance frequency. |
 | Stored output, plot-specific helper scripts and old chain files | Retire. Recompute results from records and the applicable project environment. |
 
 ## Longer runs of the teaching examples
+
+### Earlier runs with fixed schedules
 
 A script called the functions behind the notebooks with
 `PATHOGEN_FULL_RUN=true` on Linux x86-64. Julia 1.13.5 ran with one

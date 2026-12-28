@@ -18,9 +18,13 @@ length(analysis.reports)
 # ## Read the answer
 #
 # The first fit assumes known detection probabilities. The second estimates the probability that a severe illness is detected.
-# Keep a person with no reports in the population. Their history can still affect other people.
+# Estimate how many people developed severe illness in each analysis, including illnesses with no report.
+# Four people had no surveillance. Their risk comes from the model for illness.
 
 # %% code
+for analysis_fit in (analysis.fixed, analysis.uncertain)
+    display(summary(posterior(analysis_fit, first(analysis_fit.plan.questions))))
+end
 answer = posterior(fit, ParameterValue(:severe))
 summary(answer)
 

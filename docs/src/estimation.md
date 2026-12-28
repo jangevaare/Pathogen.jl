@@ -155,17 +155,18 @@ between runs. Inspect the result on your own machine.
 pilot.timing
 ```
 
-A pilot is a short preliminary run. Each candidate starts on private
-copies of your chains. The generator passed to `tune_sampler` supplies
-the pilot seeds. Production continues the streams saved with the four
-chains. The pilot tests complete sweeps and estimates
+Here `tune_sampler` is a second, optional comparison from the current
+chain states. It calls the same pilot as `recommend`. Every schedule
+starts from copies of those states with separate random streams.
+The original chains remain available for continuation. The pilot tests complete sweeps and estimates
 Monte Carlo error, the variation caused by finite sampling time.
 It compares the largest scaled error across the questions, accounting for
 computation time. It can use a sampled indicator for one question and
 a conditional probability for another. Inspect `pilot.comparisons`, `pilot.moves` and `pilot.skipped`.
 A constant trace may reflect a
-known value, a rare event or a stuck chain. Check `ranked` and inspect the
-traces. An unranked plan is a starting suggestion. Missing episodes, a
+known value, a rare event or a stuck chain. Inspect `pilot.traces`. A
+known constant can have zero error. A run of identical answers cannot
+establish that the answer is constant. Missing episodes, a
 flat chain or equal batch means for a varying quantity can prevent a
 meaningful comparison.
 
@@ -189,13 +190,27 @@ state can make an episode certain. Other convincing evidence may still
 leave a pilot unranked.
 
 The pilot compares averages over batches of consecutive draws and warns
-about disagreement between starts. In this fixed-window example it
-scales date errors by follow-up length. For one-pass reports it uses
-the delay bounds when available. It scales parameter errors by the
+about disagreement between starts. Date errors are divided by the
+length of follow-up. It scales parameter errors by the
 prior standard deviation where available. The comparison uses the
 largest squared scaled error across questions times the measured seconds.
 
-The flag `pilot.ranked` means a comparison was possible. Check
+For an average conditional on occurrence, let ``I`` mark draws with a
+defined value ``x``. The pilot estimates the error of the ratio
+``\sum I x / \sum I`` from batches of ``I(x-\bar x)/\bar I``, using
+zero in missing rows. This keeps gaps between episodes on the chain's
+original clock. A second calculation checks the occurrence probability
+itself. Batch means require sufficient mixing and enough long batches.
+See [Flegal and Jones (2010)](https://doi.org/10.1214/09-AOS735).
+A short pilot provides a screening estimate. The [NIMBLE comparison
+of parameter blocks](https://r-nimble.org/manual/cha-mcmc.html) instead
+looks at effective draws per second for the slowest model variable.
+
+The flag `pilot.ranked` means at least two schedules provided usable
+errors for every question. `pilot.assessed` means one schedule supplied
+usable errors. On its own, that schedule can still support a comparison
+of estimators. Inspect `pilot.schedule_comparisons` and
+`pilot.estimator_comparisons` separately. Check
 `pilot.plan.notes` before using the result. If one estimate differs from
 another by more than three times the sum of their estimated Monte Carlo
 standard errors, the plan names the two candidates. This check includes
@@ -203,10 +218,12 @@ the chance of the episode occurring. It is a warning about sampling
 noise, with no formal significance level. All candidates could miss the
 same plausible set of histories.
 
-Use `iterate!(fit, n, pilot.plan)` for a further run. The selected proposal
-covariances and schedule stay fixed. The pilot has not advanced your
-production chains. Allow separate warmup and check the estimates again
-on longer chains with dispersed starts.
+After a ranking, the selected proposal covariances stay fixed. A lone
+eligible schedule retains its original covariance settings and can
+adapt during production warmup. For a new run use
+`infer(StableRNG(725), problem, pilot.plan; warmup=200, sweeps=800)`.
+To continue the existing chains, keep using their original `fit.plan`.
+Check the estimates again on longer chains with dispersed starts.
 
 ### Has everyone had a chance to change?
 
@@ -276,28 +293,39 @@ many sweeps will suffice in another outbreak.
 
 A one-pass fit holds the set of cases fixed. Keep [everyone at risk](decisions.md)
 in the population, including people known to have stayed susceptible.
-A random walk proposes
-new dates near the current dates. With many observations, changing them all
-at once can make a whole proposal fail because one date conflicts with a
-report, a parent or a genetic sample. A plan groups about ten dates at a
-time and shuffles the groups on each sweep. Each group needs a likelihood
-evaluation. Use `strategy=:course, event_batches=20` to request 20 groups
-or `event_batches=1` for one joint proposal. Calling `iterate!` directly
-with a numeric date scale still defaults to one group.
+If onset is exactly two days after exposure, one free date determines
+both events. With a two-to-four-day delay, both dates can vary. A pinned
+date is never selected. The planner compares three amounts of work on
+the remaining `n` groups.
 
-For a one-pass PhyloILM, `strategy=:coupled` proposes source assignments
-with the affected acquisition dates. The genetic evidence still enters
-the decision. When you ask about order or sources, the automatic pilot
-includes this option alongside separate proposals. With two or more
-movable acquisitions and finite bounds, try `strategy=:linked` to
-propose linked dates and transmission reversals after the date batches.
-A one-pass ILM uses temporary sources. To update paired dates directly use
-`strategy=:paired`. These extra moves need distinct dates. Keep the batch
-proposal alone for zero latency.
+| Strategy | Groups tried per sweep | With 314 dates |
+|:--|:--|--:|
+| `:dates` | One at random | 1 |
+| `:date_batch` | A random sample of `ceil(sqrt(n))` distinct groups | 18 |
+| `:date_pass` | Every group in a random order | 314 |
+
+When two rules give the same work, the planner measures that schedule
+once. Each attempt uses the same [date proposal](@ref "Visit one date or the whole roster").
+Acceptance is decided separately for each group. A sweep also runs any
+parameter and parent updates in the schedule. A pass can be expensive.
+Inspect `pilot.timing` for attempted and changed dates across chains,
+the mean fraction of groups each chain left untouched, elapsed seconds
+and bytes used by the measured traces. With a single random attempt,
+10,000 sweeps average only about 32 attempts per date, before rejection.
+For a fixed number ``k`` of distinct groups per sweep, a given date is
+missed over ``s`` sweeps with probability ``(1-k/n)^s``.
+
+For a compatible SIR case series, the planner can also compare a
+conditional update of the dates given parents. For an SI series with
+unassigned dates, use `UnorderedCaseDates` to bind the evidence. Only
+the assignment can change, so the automatic plan exchanges case paths.
 
 Conditional questions for the same person and time share one status
 calculation. Questions about possible parents of the same acquisition also
-share a calculation. The pilot counts that time once. If only one path
+share a calculation for each method. If two questions use different
+methods, the pilot charges once to read saved links and once to average
+over possible parents. Use the same method for every parent in a ranking.
+If only one path
 is unknown and every parameter is fixed, integrating over that path gives
 the same status probabilities on every draw.
 
@@ -309,9 +337,8 @@ For a single pair in order or source questions, `tune_sampler` also tries
 `strategy=:focused` where supported. This schedule keeps the general
 moves and adds a joint date shift and a reversal for the named people.
 A graph with only total hazards uses a paired date shift and a signed
-gap instead. In a one-pass fit the extra shift has a width of one fifth
-of the batch proposal's standard deviation. This is a starting scale for
-the comparison. It is fixed during production.
+gap instead. The planner omits these extra moves when dates are linked
+by exact elapsed times.
 
 After reinfection these moves choose one follow-up acquisition per person
 uniformly. A missing episode or an absent required link means a skipped
@@ -321,7 +348,7 @@ clock. Inspect these separately.
 
 ## Limit memory in longer runs
 
-After warmup, use `rows = question_draws!(fit, 1000, pilot.plan)`
+After warmup, use `rows = question_draws!(fit, 1000, fit.plan)`
 to advance your chains and keep just the requested answers. The rows
 contain the chain and sweep numbers. The model retains its restart
 state and any histories saved before this call. You can repeat the
@@ -334,7 +361,7 @@ reconstruct sources later or estimate reproduction from histories, keep
 enough complete states. Numeric answers alone cannot recover a network.
 
 ```@example estimate
-rows = question_draws!(fit, 100, pilot.plan; every=2, save_every=50)
+rows = question_draws!(fit, 100, fit.plan; every=2, save_every=50)
 @assert nrow(rows) == 50 * 4 * length(questions)
 first(rows, 4)
 ```

@@ -37,10 +37,10 @@ function report(label, fit)
     println("Study ", label, " applied ", plan.strategy, " (", assessment.status,
             "), estimators ", plan.estimators, ", rounds ", assessment.rounds)
     println("Analysis ", plan.problem.analysis_id, ", saved fit bytes ", Base.summarysize(fit))
-    show(stdout, "text/plain", posterior_estimates(fit); allcols=true, allrows=true, truncate=0)
-    println()
-    show(stdout, "text/plain", move_diagnostics(fit); allcols=true, allrows=true, truncate=0)
-    println()
+    for table in (assessment.sampler.timing, posterior_estimates(fit), move_diagnostics(fit))
+        show(stdout, MIME"text/plain"(), table; allcols=true, allrows=true, truncate=0)
+        println()
+    end
     if label in ("tomato", "hagelloch")
         # Compare the same child's or plant's first date across chains.
         # Summaries for the entire roster are in the pilot coverage table.

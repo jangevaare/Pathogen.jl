@@ -52,8 +52,9 @@ samples, including one from each of A’s episodes in that history.
 
 These schedules come from [calls to the Julia planner](../examples/plans/questions.jl)
 made when the manual is built. Change the question, then read the printed
-plan and try the Julia code. With all histories known, `infer` takes
-`history=Plans.recorded()` and keeps those paths fixed. Visits, pinned
+plan and try the Julia code. These are static inspections. With all
+histories known, `Plans.fit` binds `fixed_paths=recorded(model)` before
+planning. Visits, pinned
 dates or sequence samples guide the search for starting histories.
 Without those records, the model can simulate paths forward.
 
@@ -61,6 +62,47 @@ Without those records, the model can simulate paths forward.
 `plan.assessment.outbreak.observed` to see which evidence informed the
 plan. The disease graph alone cannot tell you how fast an outbreak
 spread. Use the following checks to decide which schedules to compare.
+
+### Give planning a time budget
+
+When you have a study and questions, you can compare a fixed amount of
+work or add one soft limit in seconds. The following optional call
+includes the search for valid starts, preparation, compilation inside
+the planner, warmup, measured sweeps and any optional stages.
+
+```julia
+using Pathogen, Random
+include("docs/examples/sis/first_study.jl")
+(; problem, questions) = TwoPersonStudy.study()
+plan = recommend(MersenneTwister(52), problem, questions...;
+                 chains=4, pilot=(seconds=30, refine=4, warmup=64, sweeps=128, batches=8))
+display(plan)
+fit = infer(MersenneTwister(53), problem, plan; warmup=2500, sweeps=10_000)
+```
+
+A sweep or a callback can finish after the limit. Inspect
+`plan.assessment.overrun`. A `StartExhausted` exception reports attempts
+and failure reasons for an incomplete start search. Once all starts are
+available, a timeout retains the last usable comparison or falls back to
+the original schedule. Only rounds completed by every competing schedule
+and chain enter the comparison. Inspect `plan.assessment.sampler.effort`
+if measurement began. Production has its own random stream and work budget.
+
+To repeat a decision, keep the complete plan with the study, production
+seed and package environment. For example, use Julia's `Serialization`
+in the same trusted environment with any custom callbacks loaded.
+
+```julia
+using Serialization
+serialize("study-plan.jls", (;problem, plan, seed=53))
+saved = deserialize("study-plan.jls")
+fit = infer(MersenneTwister(saved.seed), saved.problem, saved.plan;
+            warmup=2500, sweeps=10_000)
+```
+
+This run copies the saved starts and uses the selected settings directly.
+Re-running the pilot with the same seed can give a different decision
+because the timing measurements change.
 
 ## Match the schedule to the study
 
@@ -369,6 +411,10 @@ using Pathogen
 # Skip this line if you already loaded the module above.
 include("docs/examples/plans/panels.jl")
 x = PanelStudy.panel()
+primary = PanelStudy.analyse(x.records)
+display(posterior_estimates(primary))
+
+# Controlled comparison of a fixed number of path attempts.
 fit, pilot = PanelStudy.compare(x.records)
 display(pilot.plan)
 display((pilot.plan.strategy, pilot.plan.path_attempts, pilot.plan.estimators))
@@ -395,14 +441,14 @@ If `pilot.ranked` is false, read the warnings and investigate the
 traces. In particular, check for chains where person 7 never changes
 status. See [how to keep and test a schedule](estimation.md).
 
-After checking the pilot, you can keep its choice. Pass the whole plan
-to `iterate!`. The short lengths here illustrate the calls. Warmup is
-unrecorded, so the first saved state is the starting history.
+To run the controlled comparison separately from the primary fit, pass
+its whole plan to `infer`. The short lengths here illustrate the calls.
+Warmup is unrecorded.
 
 ```julia
-iterate!(fit, 100, pilot.plan; save_every=0)
-iterate!(fit, 500, pilot.plan)
-display(posterior_estimates(fit, pilot.plan; burnin=1))
+using Random
+comparison = infer(MersenneTwister(815406), fit, pilot.plan; warmup=100, sweeps=500)
+display(posterior_estimates(comparison))
 ```
 
 ### Compare path updates using the same estimator

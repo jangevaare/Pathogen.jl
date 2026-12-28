@@ -31,6 +31,7 @@
   examples = realizations(MersenneTwister(15),result;n=1)
   prevalence = epidemic_trajectory(result;times=0:4,examples)
   @test only(prevalence.paths).key == only(examples).key
+  @test only(prevalence.paths).history === only(examples).state.history
   @test_throws ArgumentError epidemic_trajectory(fit;examples)
   @test_throws ArgumentError epidemic_trajectory(fit;examples=1)
   @test_throws ArgumentError epidemic_trajectory(other;examples)
@@ -42,6 +43,7 @@
   @test incidence.table.left == [0, 1, 2, 3]
   @test_throws ArgumentError epidemic_trajectory(fit; times=-1:4)
   states = state_probabilities(result;people=1,times=0:4)
+  @test states.with_episode + states.without_episode ≈ states.probability
   @test all(states.estimator .== :draw)
   @test all(sum(g.probability) ≈ 1 for g in groupby(states,[:person,:time]))
   susceptible = filter(row -> row.state == :S,states)

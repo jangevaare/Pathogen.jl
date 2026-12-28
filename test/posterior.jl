@@ -290,17 +290,10 @@ end
 end
 
 @testset "Follow a second-episode question from a measured plan to one complete outbreak" begin
-  people = Population(DataFrame(name=["A","B"]))
-  rates = SourceRates(3.,[0. 0.; 2. 0.])
-  model = TNILM(people,SIS(rates,1.);initial=[:S,:I],window=(0.,4.))
-  known = Dict(1=>[Event(1,:S=>:I,1.),Event(1,:I=>:S,2.),Event(1,:S=>:I,3.)],2=>Event[])
-  problem = InferenceProblem(model;fixed_paths=known)
-  q = InfectedBy(1,2;episode=2)
-  plan = recommend(MersenneTwister(900),problem,q;chains=2,
-                   pilot=(refine=1,warmup=4,sweeps=8,batches=2))
+  result = QuestionExamples.second_episode(; sweeps=16)
+  fit = result.fit
+  plan = fit.plan
   @test plan.assessment.rounds > 0
-  fit = infer(MersenneTwister(901),problem,plan;warmup=5,sweeps=16)
-  result = posterior(fit,q)
   table = only(eachrow(posterior_estimates(fit)))
   rank = only(eachrow(filter(r -> r.source == 2,source_ranking(result))))
   matrix = only(eachrow(filter(r -> r.recipient == 1 && r.source == 2,

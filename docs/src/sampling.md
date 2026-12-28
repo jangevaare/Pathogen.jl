@@ -48,6 +48,33 @@ proposal is rejected, the path stays as it was. An update that averaged
 over possible parents can still redraw them after the decision.
 See the [assumptions for each move](operators.md).
 
+### Visit one date or the whole roster
+
+Suppose all infections are known, but the visits only tell us when each
+one could have happened. `ShiftEventTime(width)` picks a movable date and
+proposes a zero-centred Gaussian change with standard deviation `width`.
+An exact elapsed time links two events into one group. Moving that group
+translates both dates and leaves the interval unchanged. Check the whole
+history after each attempt, including the parents and all visit results.
+
+A date has the same chance of selection in both directions. Its window
+can be nearly closed by the current locations of neighbouring events.
+Dropping such a date from the pool on this sweep would change the reverse
+selection probability. Instead, an unsupported proposal leaves the dates
+in place. A move cannot split a tie with a different group or introduce
+a new tie. The Gaussian displacement has the same density in either
+direction, and translating one free date has a Jacobian of one. Thus
+only the change in the log target enters the acceptance decision.
+
+With `scan=:batch` or `scan=:pass`, each attempt starts from the latest
+accepted history. The probability of choosing a particular ordered list
+of ``k`` groups from ``n`` is ``(n-k)!/n!``. The reversed list has the
+same probability. Each of the individual updates preserves the posterior,
+so their composition and a random mixture of these orders preserve it too.
+See [Tierney (1994)](https://doi.org/10.1214/aos/1176325750) on combining
+Markov transitions. Compare [coverage and cost](@ref "How many dates change together?")
+before deciding how many groups to visit per sweep.
+
 ### Follow one reversal through the code
 
 Select **Reverse a transmission** above, then compare the score

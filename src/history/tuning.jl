@@ -374,20 +374,23 @@ function _best_methods(options,shared=())
       push!(indices,index)
     end
     isfinite(cost) || continue
-    # A conditional method is the first option. Its computation has
-    # one shared cost for the whole group and zero marginal cost.
-    # Either pay once or use sampled values for every member.
-    for (group,seconds) in shared
-      any(j -> indices[j] == 1,group) || continue
+    # A group can use one or both methods. Charge for the recorded
+    # parents once if any question needs them. When switching the
+    # whole group to recorded parents, pay only the additional cost.
+    for (group,primary,alternate) in shared
+      used = any(j -> indices[j] == 2,group)
+      used && (cost += alternate)
+      all(j -> indices[j] == 2,group) && continue
       if all(j -> length(options[j]) == 2 && options[j][2].error <= threshold,group)
         extra = sum(options[j][2].seconds - options[j][indices[j]].seconds for j in group)
-        if extra < seconds
+        used || (extra += alternate)
+        if extra < primary
           indices[group] .= 2
           cost += extra
           continue
         end
       end
-      cost += seconds
+      cost += primary
     end
     loss = (threshold^2*cost,cost)
     if loss < best
@@ -400,10 +403,25 @@ end
 function _estimator_choices(fit,plan,trial,batches,scales=nothing)
   primary = first(trial.traces)
   groups = _question_groups(fit,plan.questions,primary.methods)
-  shared = [(g,primary.cost[first(g)]/1.e9) for g in groups if length(g) > 1]
   costs = copy(primary.cost)
-  for (g,_) in shared
+  alternate = length(trial.traces) > 1 ? copy(last(trial.traces).cost) : zero(costs)
+  # A request explicitly using saved parents already pays for reading
+  # the same child's parent. Other requests can reuse that reading.
+  if length(trial.traces) > 1
+    for g in _question_groups(fit,plan.questions,last(trial.traces).methods)
+      any(j -> primary.methods[j] === :draw,g) && (alternate[g] .= 0)
+    end
+  end
+  shared = Tuple{Vector{Int},Float64,Float64}[]
+  for g in groups
+    length(g) > 1 || continue
+    # One source calculation answers every parent question for that
+    # episode. For status questions, sampled answers are read separately.
+    links = plan.questions[first(g)] isa InfectedBy
+    seconds = links ? sum(alternate[g])/1.e9 : 0.
+    push!(shared,(g,costs[first(g)]/1.e9,seconds))
     costs[first(g)] = 0
+    links && (alternate[g] .= 0)
   end
   options = map(eachindex(plan.questions)) do j
     q = plan.questions[j]
@@ -413,14 +431,15 @@ function _estimator_choices(fit,plan,trial,batches,scales=nothing)
     # once for its schedule as well as for the methods it uses.
     [_pilot_error(fit,q,t.methods[j],view(t.values,:,:,j),batches,
                   trial.seconds/length(plan.questions) +
-                  (t === primary ? costs[j] : t.cost[j])/1.e9,
+                  (t === primary ? costs[j] : alternate[j])/1.e9,
                   scales === nothing ? _question_scale(fit,q) : scales[j]) for t in choices]
   end
   bundles = unique([ones(Int,length(options)),length.(options),_best_methods(options,shared)])
   return map(bundles) do idx
     bundle = [options[j][idx[j]] for j in eachindex(idx)]
-    for (g,seconds) in shared
-      k = findfirst(j -> idx[j] == 1,g)
+    for (g,first_cost,second_cost) in shared, (method,seconds) in enumerate((first_cost,second_cost))
+      iszero(seconds) && continue
+      k = findfirst(j -> idx[j] == method,g)
       k === nothing && continue
       j = g[k]
       bundle[j] = merge(bundle[j],(seconds=bundle[j].seconds+seconds,))
@@ -521,7 +540,9 @@ even if every pilot draw has a defined answer. Its episode occurrences or
 nonempty cohort need to follow from fixed paths or evidence for an
 occurrence error of zero. Dates or orders fixed by observation bounds and
 parameters with point priors can be identified as constants. If no
-comparison is conclusive, the first compatible choice is kept with a warning.
+comparison is conclusive, the default schedule is kept if included in
+the trial. Otherwise the first compatible choice is kept with a warning.
+Only a ranking across schedules carries pilot tuning into production.
 
 A custom question can return `missing` on an unseen history. If it has
 an answer on every pilot draw, the pilot still marks its occurrence
