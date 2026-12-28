@@ -292,6 +292,9 @@ function _pilot_strategies(fit::MCMC,qs,risk_update)
   _unordered_dates(problem) === nothing || return [:exchange]
   choices = Symbol[:auto]
   if problem.model.conditioning === :first_event || _has_case_roster(problem)
+    # Compare complete passes on the same roster. A cheap single-date
+    # step can leave most dates untouched throughout a short pilot.
+    _prefer_case_sweep(problem) && return [:case_pass,:case_sources]
     append!(choices,(:dates,:date_batch,:date_pass))
     _has_case_roster(problem) && _can_use_sir(problem) &&
       _sir_table_bytes(problem) <= 64 * 1024^2 && push!(choices,:sir)
@@ -600,15 +603,16 @@ end
 # For k distinct choices per sweep, each date is missed with probability
 # 1 - k/n. Multiply over independent shuffles to get the expected fraction.
 function _date_coverage(fit,plan,trial,sweeps)
-  shifts = filter(m -> m isa ShiftEventTime,plan.moves)
+  shifts = filter(m -> m isa Union{ShiftEventTime,CaseTimeSweep},plan.moves)
   known = _has_case_roster(fit.problem) || fit.model.conditioning === :first_event
   if isempty(shifts) || !known
     return (missing,missing,missing,missing,missing,missing)
   end
   n = length(_date_groups(fit.problem,first(fit.markov_chains).current.history))
-  k = [_date_attempts(m.scan,n) for m in shifts]
+  k = [m isa CaseTimeSweep ? n : _date_attempts(m.scan,n) for m in shifts]
   untouched = n == 0 ? missing : prod(1 .- k ./ n)^sweeps
-  rows = filter(row -> occursin("ShiftEventTime(",row.move),trial.stats)
+  rows = filter(row -> occursin("ShiftEventTime(",row.move) ||
+                       occursin("CaseTimeSweep(",row.move),trial.stats)
   observed = n == 0 ? missing : 1 - mean(trial.touched)/n
   return (n,sum(k),sum(rows.attempts),sum(rows.changed),untouched,observed)
 end

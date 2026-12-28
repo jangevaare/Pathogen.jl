@@ -95,6 +95,7 @@ Pathogen.ResamplePath
 ```@docs
 Pathogen.EventTimeGibbs
 Pathogen.ShiftEventTime
+Pathogen.CaseTimeSweep
 Pathogen.SwapPaths
 Pathogen.LinkedShift
 Pathogen.ReverseTransmission
@@ -113,6 +114,7 @@ Pathogen.SIRTimeGibbs
 ```@docs
 Pathogen.UpdateParameters
 Pathogen.RateGibbs
+Pathogen.RateAllocation
 Pathogen.RateScale
 ```
 

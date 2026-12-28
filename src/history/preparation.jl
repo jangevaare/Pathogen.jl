@@ -68,9 +68,12 @@ _basis_feature(x::LocalRate) = LocalRate((args...) -> _basis_value(x(args...)))
 _basis_feature(x::AbstractVector) = LocalRate((p,pop,i,s,k) -> _basis_value(x[i]))
 _basis_feature(x::AbstractMatrix) = LocalRate((p,pop,i,j,s,k) -> _basis_value(x[j,i]))
 
-_basis_rate(r, power, pair=false) = isempty(power) ? _basis_feature(r) : nothing
-function _basis_rate(r::RateFormula, power, pair=false)
-  terms = Tuple(_RateTerm((), _basis_value(t.scale), _basis_feature(t.coefficient))
+# Linear allocations only multiply a coefficient by one rate. Keep the
+# original feature in that case, including small nonzero spatial weights.
+# General polynomial preparation needs the extra exponent-range checks.
+_basis_rate(r, power, pair=false, feature=_basis_feature) = isempty(power) ? feature(r) : nothing
+function _basis_rate(r::RateFormula, power, pair=false, feature=_basis_feature)
+  terms = Tuple(_RateTerm((), feature(t.scale), feature(t.coefficient))
                 for t in r.terms if t.powers == power)
   isempty(terms) && return nothing
   if length(terms) == 1
@@ -80,29 +83,30 @@ function _basis_rate(r::RateFormula, power, pair=false)
   end
   return RateFormula(terms)
 end
-function _basis_rate(r::FactorizedRates, power, pair)
+function _basis_rate(r::FactorizedRates, power, pair, feature=_basis_feature)
   a, b = Tuple[], Tuple[]
   _register_rate!(a, Symbol[], r.recipient)
   _register_rate!(b, Symbol[], r.source)
   factors = FactorizedRates[]
   for x in unique!(a), y in unique(b)
     Tuple(sort!(Symbol[x..., y...])) == power || continue
-    push!(factors, FactorizedRates(_basis_rate(r.recipient, x), _basis_rate(r.source, y)))
+    push!(factors, FactorizedRates(_basis_rate(r.recipient,x,false,feature),
+                                   _basis_rate(r.source,y,false,feature)))
   end
   isempty(factors) && return nothing
   length(factors) == 1 && return first(factors)
   return LocalRate((p, pop, i, j, s, k) ->
     sum(f -> _pair_rate(f, p, pop, i, j, s, k), factors))
 end
-function _basis_rate(r::SourceRates, power, pair=false)
-  spark = _basis_rate(r.external, power)
-  weights = _basis_rate(r.pair, power, true)
+function _basis_rate(r::SourceRates, power, pair=false, feature=_basis_feature)
+  spark = _basis_rate(r.external,power,false,feature)
+  weights = _basis_rate(r.pair,power,true,feature)
   weights === nothing && return spark
   return SourceRates(spark === nothing ? 0.0 : spark, weights, r.candidates)
 end
-function _basis_model(m, power)
+function _basis_model(m, power, feature=_basis_feature)
   rates = map(values(m.rates)) do x
-    r = _basis_rate(x, power)
+    r = _basis_rate(x,power,false,feature)
     r === nothing ? 0.0 : r
   end
   return EpidemicModel(ILM, m.graph, m.population, m.initial, m.window,
