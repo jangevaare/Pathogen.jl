@@ -183,7 +183,7 @@ ClockRate(name::Symbol=:clock; units="substitutions per site per time unit") =
   ParameterValue(name; units)
 
 """
-    CustomQuestion(label, f; outcome=:continuous, units="", conditioning="the answer is defined")
+    CustomQuestion(label, f; outcome=:continuous, units="", always_defined=false, conditioning=...)
 
 Call `f(draw)` once per evaluated state. Return a finite real answer or
 `missing` when the question is undefined. Choose `:binary` for zero or one,
@@ -191,6 +191,12 @@ Call `f(draw)` once per evaluated state. Return a finite real answer or
 or `:continuous` for a measured quantity. Describe what must hold for an
 answer to exist in `conditioning`. The function must be deterministic,
 treat the draw as read-only and be available to any recording workers.
+
+Set `always_defined=true` if every supported history has a numeric answer,
+including a count that can be zero. The pilot can then compare schedules
+without estimating the probability that the answer exists. Returning
+`missing` violates this declaration and raises an error. The description
+in `conditioning` alone never makes this guarantee.
 """
 struct CustomQuestion{F} <: InferenceQuestion
   label::String
@@ -198,12 +204,14 @@ struct CustomQuestion{F} <: InferenceQuestion
   outcome::Symbol
   units::String
   conditioning::String
+  always_defined::Bool
   function CustomQuestion(label::AbstractString, f::F; outcome=:continuous, units="",
-                          conditioning="the answer is defined") where F
+                          always_defined::Bool=false,
+                          conditioning=always_defined ? "all histories" : "the answer is defined") where F
     isempty(strip(label)) && throw(ArgumentError("Supply a label for the question"))
     outcome in (:binary,:count,:discrete,:continuous) ||
       throw(ArgumentError("Use :binary, :count, :discrete or :continuous for the outcome"))
-    return new{F}(label, f, outcome, units, conditioning)
+    return new{F}(label, f, outcome, units, conditioning, always_defined)
   end
 end
 

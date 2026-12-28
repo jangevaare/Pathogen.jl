@@ -203,7 +203,8 @@ end
 # analysis fixes the cases. In a graph fit we need evidence that each
 # required episode is present, independently of this pilot's draws.
 function _known_denominator(problem::InferenceProblem, q)
-  q isa Union{TransmissionRoute,ReproductionNumber,CustomQuestion} && return false
+  q isa CustomQuestion && return q.always_defined
+  q isa Union{TransmissionRoute,ReproductionNumber} && return false
   q isa Union{InfectionDate,Before,InfectedBy} || return true
   problem.model.conditioning === :first_event && return true
   fixed(i,n) = !(i in problem.hidden) || _acquisition_required(problem,i,n)
@@ -547,10 +548,11 @@ comparison is conclusive, the default schedule is kept if included in
 the trial. Otherwise the first compatible choice is kept with a warning.
 Only a ranking across schedules carries pilot tuning into production.
 
-A custom question can return `missing` on an unseen history. If it has
-an answer on every pilot draw, the pilot still marks its occurrence
-error as unknown. To compare schedules in that case, use related built-in
-questions and check the custom quantity on the production draws.
+A custom question can return `missing` on an unseen history. By default,
+the pilot treats its occurrence error as unknown if every pilot draw
+has an answer. For a function that returns a number on every supported
+history, use [`CustomQuestion`](@ref) with `always_defined=true`. Pathogen
+checks this declaration when evaluating the question.
 
 A ranking compares estimated precision per second. Inspect `result.plan.notes`
 for disagreement with another candidate. A gap larger than three times

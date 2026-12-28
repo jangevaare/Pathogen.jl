@@ -68,6 +68,35 @@ end
   @test score(present,day).flag === :insufficient
 end
 
+@testset "A custom count can have a known denominator without a known answer" begin
+  m = ILM(Population(DataFrame(id=[1])),SI(1.);initial=[:S],window=(0.,1.))
+  f = MCMC(m)
+  rng = StableRNG(913)
+  start!(rng,f;history=History(m,Event[]))
+  start!(rng,f;history=History(m,[Event(1,:S=>:I,0.5)]))
+  total = CustomQuestion("Acquisitions",d -> length(d.history);outcome=:count,always_defined=true)
+  descriptive = CustomQuestion("Acquisitions",d -> length(d.history);conditioning="all histories")
+  counts = reshape([0.,0.,1.,0.,1.,0.,1.,1.],8,1)
+  score(q,x) = Pathogen._pilot_error(f,q,:draw,x,2,1.)
+  @test score(total,counts).flag === :varying
+  @test score(total,counts).v.occurrence_mcse == 0.
+  @test score(total,zeros(8,1)).flag === :flat
+  @test score(descriptive,counts).flag === :insufficient
+  answer = posterior(f,total;burnin=0)
+  @test answer.conditioning == "all histories"
+  @test summary(answer).estimate == 0.5
+  @test summary(answer).occurrence_mcse == 0.
+  @test ismissing(summary(posterior(f,descriptive;burnin=0)).occurrence_mcse)
+  for quantity in (:people,:episodes,:peak)
+    @test summary(outbreak_distribution(f,quantity;burnin=0)).occurrence_mcse == 0.
+  end
+  @test summary(outbreak_distribution(f,:first_acquisition;burnin=0)).occurrence == 0.5
+  bad = CustomQuestion("Missing onset",d -> missing;always_defined=true)
+  @test_throws ArgumentError posterior(f,bad;burnin=0)
+  partial = CustomQuestion("Missing onset",d -> missing)
+  @test summary(posterior(f,partial;burnin=0)).occurrence == 0.
+end
+
 @testset "Warmup pilots have no access to production state" begin
   t = (0.,log(4.))
   m = EpidemicModel(ILM,DiseaseGraph(:SIS),Population(DataFrame(id=[1])),[:S],t,

@@ -173,7 +173,10 @@ end
 
 function _sampled_answer(fit,d,q::CustomQuestion)
   result = q.f(d)
-  ismissing(result) && return missing
+  if ismissing(result)
+    q.always_defined && throw(ArgumentError("$(q.label) returned missing with always_defined=true"))
+    return missing
+  end
   result isa Real && isfinite(Float64(result)) ||
     throw(ArgumentError("Return a finite real or missing from $(q.label)"))
   q.outcome === :binary && !(result in (0,1)) &&
