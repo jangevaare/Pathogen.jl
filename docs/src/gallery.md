@@ -145,7 +145,7 @@ These quantities have different units and denominators.
 ```@example gallery
 changes = CustomQuestion("How many changes of state?",
                          draw -> length(draw.state.history);
-                         outcome=:count, units="changes")
+                         outcome=:count, units="changes", always_defined=true)
 fig = Figure(size=(940,480))
 posteriorplot!(fig[1,1], answer(ReproductionNumber(from=0.,to=2.)); wrap=32)
 posteriorplot!(fig[1,2], answer(changes); wrap=32)

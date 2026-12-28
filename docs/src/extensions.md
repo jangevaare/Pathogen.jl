@@ -99,7 +99,7 @@ function infectious_overlap(history, from, to)
 end
 
 question = CustomQuestion("At least two infectious residents between checks",
-    draw -> infectious_overlap(draw.history, 2.0, 4.0))
+    draw -> infectious_overlap(draw.history, 2.0, 4.0); outcome=:binary, always_defined=true)
 ```
 
 Pass the question and schedule to `recommend` with the generated records.

@@ -104,6 +104,8 @@ function check_examples()
     end
 
     foreach(check_decision, (reports.fixed, reports.fit))
+    @assert reports.burden.always_defined
+    @assert summary(posterior(reports.fit, reports.burden)).occurrence_mcse == 0
     @assert hasproperty(first(reports.fit.markov_chains).current.parameters, :severe)
     @assert only(reports.fixed.plan.questions) === first(reports.fit.plan.questions)
     @assert isempty(reports.fixed.problem.priors)

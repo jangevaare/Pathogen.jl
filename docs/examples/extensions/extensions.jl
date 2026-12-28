@@ -64,7 +64,7 @@ function cedar_court()
         @assert infectious_overlap(one_acquisition, 2.0, 4.0) == expected
     end
     question = CustomQuestion("At least two infectious residents between checks",
-        draw -> infectious_overlap(draw.history, 2.0, 4.0); outcome=:binary)
+        draw -> infectious_overlap(draw.history, 2.0, 4.0); outcome=:binary, always_defined=true)
 
     problem = InferenceProblem(records)
     plan = recommend(StableRNG(415), problem, question;
