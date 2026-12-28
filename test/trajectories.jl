@@ -14,6 +14,15 @@
   @test saved.links === nothing && saved.provenance === :unavailable
   @test [s.key.sweep for s in selected] == result.draws.sweep
   @test [s.weight for s in selected] == [0.5, 0.5]
+  # The same chain and sweep numbers can occur in unrelated fits.
+  other = deepcopy(fit)
+  @test_throws ArgumentError saved_outbreak(other, first(selected))
+  @test_throws ArgumentError saved_outbreak(result, first(selected_histories(other)))
+  excluded = selected_histories(fit)[2]
+  @test excluded.key.sweep == 2
+  @test_throws ArgumentError saved_outbreak(result, excluded)
+  @test saved_outbreak(fit, excluded).state === excluded.state
+  @test_throws ArgumentError saved_outbreak(result, merge(first(selected),(weight=1.,)))
   @test outbreak_measures(first(selected).state.history) ==
     (people=2, episodes=3, first_acquisition=1., peak=2, peak_time=1.5)
   one_path = epidemic_trajectory(first(selected).state.history)
@@ -31,4 +40,36 @@
   @test edges.probability[edges.recipient .== 1] == [0.5, 0.0, 0.5]
   @test all(ismissing, edges.probability[edges.recipient .== 2])
   @test all(iszero, edges.occurrence[edges.recipient .== 2])
+end
+
+
+@testset "Examples omit impossible particles and keep rare ones on the log scale" begin
+  people = Population(DataFrame(id=[1]))
+  model = ILM(people,SI(0.5); initial=[:S],window=(0.,2.))
+  fit = MCMC(model)
+  for events in (Event[], [Event(1,:S => :I,1.)])
+    start!(MersenneTwister(8),fit;history=History(model,events))
+  end
+  question = InfectionDate(1)
+  plan = sampling_plan(fit,question)
+  absent, present = [chain.current for chain in fit.markov_chains]
+  draws = [present,absent,present]
+  particles = ParticleFit(fit,plan,3,draws,[0.,1.,0.],[-Inf,0.,-800.],[1,2,3],DataFrame(),0.)
+  answer = posterior(particles,question)
+  @test nrow(answer.draws) == 3
+  @test summary(answer).log_occurrence == -800.
+  for source in (particles,answer)
+    rows = selected_histories(source)
+    @test [row.key.particle for row in rows] == [1,2,3]
+    @test_throws ArgumentError saved_outbreak(source,first(rows))
+    @test saved_outbreak(source,last(rows)).key == (particle=3,ancestor=3)
+    @test last(rows).logweight == -800.
+    curve = epidemic_trajectory(source;times=0:2,examples=3)
+    @test [path.key.particle for path in curve.paths] == [2,3]
+    @test curve.table.mean == [0.,0.,0.]
+    # Stored particles 1 and 3 have identical states, but particle 1 has
+    # no support. A copied key cannot make that history eligible.
+    impossible = merge(last(rows),(key=(particle=1,ancestor=1),))
+    @test_throws ArgumentError saved_outbreak(source,impossible)
+  end
 end

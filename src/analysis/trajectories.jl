@@ -98,7 +98,9 @@ are counts, so no person-time denominator is implied. Provide a grid with
 
 The returned `table` includes the observation times or bin edges. For
 context, `paths` holds up to `examples` complete curves in storage order.
-The band is pointwise. Use [`outbreak_measures`](@ref) on each history
+Impossible particles are excluded. Finite log weights remain eligible
+even when the ordinary probability rounds to zero. The band is pointwise.
+Use [`outbreak_measures`](@ref) on each history
 to study peak timing, which can differ from the peak of the mean curve.
 """
 function epidemic_trajectory(source; quantity=:prevalence, state=nothing, times=nothing,
@@ -108,6 +110,10 @@ function epidemic_trajectory(source; quantity=:prevalence, state=nothing, times=
   quantity === :incidence && state !== nothing &&
     throw(ArgumentError("Incidence counts new episodes. Select a state for prevalence only."))
   rows = selected_histories(source; selection...)
+  # Keep every row in the source table for auditing. Only supported
+  # histories can supply an example curve or contribute to a band.
+  filter!(row -> isfinite(row.logweight), rows)
+  isempty(rows) && throw(ArgumentError("No supported histories are available for these curves."))
   start, stop = first(rows).state.history.window
   grid = times === nothing ? collect(range(start, stop; length=101)) : _bin_edges(times)
   start <= first(grid) && last(grid) <= stop || throw(ArgumentError("Use times within follow-up"))
@@ -208,17 +214,54 @@ function epidemic_trajectory(history::History; quantity=:prevalence, state=nothi
   return (; table, quantity, state, window=history.window)
 end
 
+# A result fixes its sample even if a chain later continues. Its rows are
+# ordered first by chain and then by sweep. Search just the selected chain
+# so visiting each saved outbreak does not require rescanning every row.
+function _in_result(result, selected)
+  rows, key = result.draws, selected.key
+  if result.fit isa ParticleFit
+    index = key.particle
+  else
+    group = searchsorted(rows.chain, key.chain)
+    isempty(group) && return false
+    position = searchsortedfirst(view(rows.sweep, group), key.sweep)
+    position > length(group) && return false
+    index = group[position]
+  end
+  index in axes(rows,1) || return false
+  row = rows[index,:]
+  return _draw_key(result.fit,row) == key && row.weight == selected.weight &&
+         row.logweight == selected.logweight
+end
+
 """
     saved_outbreak(source, selected)
 
 Inspect one row of `selected_histories(source)` as a complete outbreak.
+Use the fit or posterior result that supplied this row. The saved key,
+state and result selection must still match.
 Reconstruct the genealogy from that state's own links when dated sequences
 are present. A marginal fit has no assigned links. Use `realizations` with
 an explicit random number generator to add them for illustration.
 """
 function saved_outbreak(source, selected)
-  fit = _analysis_fit(source isa PosteriorResult ? source.fit : source)
-  state = selected.state
+  run = source isa PosteriorResult ? source.fit : source
+  key = selected.key
+  expected = run isa ParticleFit ? (:particle,:ancestor) : (:chain,:sweep)
+  keys(key) == expected && isfinite(selected.logweight) ||
+    throw(ArgumentError("Choose a supported history from selected_histories(source)."))
+  state = _draw_at(run,key).state
+  state === selected.state ||
+    throw(ArgumentError("This history does not belong to the supplied fit."))
+  if source isa PosteriorResult
+    _in_result(source,selected) ||
+      throw(ArgumentError("This history was not part of the selected posterior sample."))
+  elseif source isa ParticleFit
+    source.logweights[key.particle] == selected.logweight &&
+      source.weights[key.particle] == selected.weight ||
+      throw(ArgumentError("The selected particle has a different weight in this population."))
+  end
+  fit = _analysis_fit(run)
   links = state.transmissions
   provenance = isnothing(links) ? :unavailable : :retained
   forest = fit.model isa EpidemicModel{PhyloILM} ? genealogy(fit, state) : nothing

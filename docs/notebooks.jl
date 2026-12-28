@@ -118,12 +118,23 @@ function manual_links(text)
     replace(text,
         "](../examples/" => "](download/",
         "](../../test/interaction_oracle.jl)" => "](download/interaction_oracle.jl)",
+        "](../../benchmark/v06/verification.md)" => "](#Longer-runs-of-the-teaching-examples)",
         "](../presentation.html)" => "](atlas.html)")
 end
 
 function build(directory)
     for file in readdir(directory; join=true)
         endswith(file, ".md") && write(file, manual_links(read(file, String)))
+    end
+    # Keep the longer runs in the source report. Include the same table
+    # in the offline manual without fitting any of the examples again.
+    report = read(joinpath(@__DIR__, "..", "benchmark", "v06", "verification.md"), String)
+    heading = "## Longer runs of the teaching examples"
+    results = split(report, heading; limit=2)[2]
+    results = replace(results, "](../../docs/lessons)" => "](#Pick-a-notebook)",
+                              "](../../docs/src/datasets.md)" => "](datasets.md)")
+    open(joinpath(directory, "examples.md"), "a") do page
+        print(page, "\n", heading, results)
     end
     base = joinpath(@__DIR__,"examples")
     dest = joinpath(directory,"download")

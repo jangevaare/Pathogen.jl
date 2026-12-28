@@ -21,9 +21,30 @@ explicit convention.
 | What changes with school, household or distance? | Recorded measles cases | [Hagelloch](../examples/hagelloch/hagelloch.ipynb) |
 | What can inspections tell us about infection times? | Plant locations and reports | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) |
 
-The last two examples use the data already distributed with Pathogen.
-Their notebooks give the study references. The corresponding cohorts do
-not establish complete detection of hidden infections.
+### Hagelloch measles records
+
+Pfeilsticker's [1863 dissertation](https://archive.org/details/beitrgezurpatho00pfeigoog)
+describes the 1861 outbreak. Oesterle reanalysed it in 1992. The
+[surveillance data dictionary](https://surveillance.r-forge.r-project.org/pkgdown/reference/hagelloch.html)
+describes the records for 188 children. The notebook uses the CSV files
+distributed with Pathogen. The 69 family identifiers refer to 56 locations.
+The household indicator means a shared recorded location. Class zero
+contributes no classroom contact. The removal report is the earlier of
+death, when recorded, and four days after the rash. These are modelling
+choices. They affect which contacts and dates can explain a case.
+
+### Greenhouse inspections
+
+Hughes, McRoberts, Madden and Nelson (1997), *Validating mathematical models
+of plant-disease progress in space and time*, describe this study. The
+bundled observations and coordinates come from the R package
+[EpiILM](https://CRAN.R-project.org/package=EpiILM), version 1.4.2
+(Warriyar and Deardon, 2018). The 520 plants were inspected two weeks
+apart. Of these, 13 were detected by day 42, 314 during subsequent
+inspections, and 193 remained undetected. The model starts on day 42.
+It assumes that an undetected plant remained susceptible through day 98
+and that a later detection puts acquisition in the preceding 14 days.
+An analysis allowing missed infections would need a detection model.
 
 ## Sources for the new examples
 

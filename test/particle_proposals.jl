@@ -85,15 +85,15 @@ end
   @test weight2 ≈ log(1.5)-2
   @test d2.score.epidemic-weight2 ≈ log(0.5)-1.75
 
-  # Legacy graph proposals leave the ordered transition marks fixed.
-  legacy = particle_sis(w;conditioning=:first_event)
-  r = Pathogen._legacy_dates(ParticleTape([0.5]),legacy.problem,d.history)
+  # With membership fixed, change the dates while preserving the order of events.
+  conditioned = particle_sis(w;conditioning=:first_event)
+  r = Pathogen._fixed_membership_dates(ParticleTape([0.5]),conditioned.problem,d.history)
   @test [e.time for e in r.history] == [1.,2.,3.]
   @test r.logdensity ≈ -log(4)
-  @test Pathogen._legacy_dates(ParticleTape([0.1]),legacy.problem,d.history) === nothing
+  @test Pathogen._fixed_membership_dates(ParticleTape([0.1]),conditioned.problem,d.history) === nothing
 end
 
-@testset "Observed ties in the legacy graph stay in roster order" begin
+@testset "Simultaneous reports keep their roster order when dates change" begin
   pop = Population(DataFrame(id=1:3))
   g = GeneticData(JC69(0.1),[SequenceSample(1,1,3.,DNASeq("A"))])
   m = EpidemicModel(PhyloILM,SI,pop,fill(:S,3),(0,4),

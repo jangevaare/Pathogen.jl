@@ -29,15 +29,25 @@ end
 Base.summary(result::PosteriorResult) = result.summary
 function Base.show(io::IO, result::PosteriorResult)
   answer = summary(result)
-  print(io, result.label, "\n  ", result.conditioning,
-        " (probability ", answer.occurrence, ")\n  ")
+  print(io, result.label, "\n  ", result.conditioning)
+  # A particle can carry positive mass too small for an ordinary floating
+  # point probability. The conditional answer still has a denominator.
+  if iszero(answer.occurrence) && isfinite(answer.log_occurrence)
+    print(io, " (log probability ", answer.log_occurrence, ")\n  ")
+  else
+    print(io, " (probability ", answer.occurrence, ")\n  ")
+  end
   if ismissing(answer.estimate)
     print(io, answer.diagnostic)
   else
     print(io, "Estimate ", answer.estimate)
     isempty(result.units) || print(io, " ", result.units)
     if !ismissing(answer.joint_probability) && answer.occurrence < 1
-      print(io, ", joint probability ", answer.joint_probability)
+      if iszero(answer.joint_probability) && answer.estimate > 0
+        print(io, ", log joint probability ", answer.log_occurrence + log(answer.estimate))
+      else
+        print(io, ", joint probability ", answer.joint_probability)
+      end
     end
     print(io, " (", result.estimator, " estimator)")
     isnothing(result.fallback) || print(io, "\n  ", result.fallback)

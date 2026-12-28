@@ -114,6 +114,8 @@ Random.rand(::FirstPossibleChoice) = 0.
   conditional = posterior(rare,route)
   @test summary(conditional).estimate == 1.
   @test summary(conditional).log_occurrence == -800.
+  @test occursin("log probability -800", repr(conditional))
+  @test occursin("log joint probability -800", repr(conditional))
   @test conditional.distribution.probabilities == [0.,1.]
   example = only(realizations(MersenneTwister(13),rare,conditional;n=1,given=true))
   @test example.key == (particle=2,ancestor=2)

@@ -402,7 +402,12 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
                           regularization, progress=false, channel=nothing, monitor=nothing,
                           automatic=false, path_attempts=1)
   _check_continuation(mc,original)
+  # The refresh interval and regularization determine the next proposal
+  # just as much as the running moments do. Preserve all three settings
+  # when a chain pauses partway through warmup or moves to another worker.
   mc.adaptation_until = until
+  mc.adaptation_interval = interval
+  mc.adaptation_regularization = regularization
   caches = _FeatureCaches(IdDict(),Ref{Any}(mc.current.parameters))
   problem = _with_rate_cache(original,caches)
   accepted_parameters = any(r -> r.f.cache isa _ProposalFeatureCache,values(caches.rates)) ?
@@ -517,7 +522,10 @@ parameters to the risk update. Alternatively supply `moves` with explicit
 parameter blocks. Gaussian blocks learn a separate covariance in each
 chain when `adapt_until` is positive. Adapt at multiples of `adapt_cov`
 and the cutoff, counted in completed sweeps. Set `adapt_cov=0` for the
-initial covariance throughout. See [`move_diagnostics`](@ref).
+initial covariance throughout. The defaults above apply to a new chain.
+On continuation, omitted warmup settings keep the previous cutoff,
+refresh interval and regularization. Supply a value to change that
+setting from the next sweep onward. See [`move_diagnostics`](@ref).
 
 For one serial chain an explicit RNG drives the sweeps. Otherwise each
 chain continues its own stream from initialization, independent of worker
