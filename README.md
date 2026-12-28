@@ -26,7 +26,7 @@ and routes between them.
 | --- | --- |
 | Could there have been an infection between visits? | [SIS simulation and inference](docs/examples/sis/sis.ipynb) |
 | How does the observation process affect the estimate? | [Severity, reporting delays and coverage](docs/examples/progression/progression.ipynb) |
-| Who infected whom? | [Compare sources](docs/examples/attribution/attribution.ipynb) and [reconstruct a network](docs/examples/sir/sir.ipynb) |
+| Who infected whom? | [Compare sources](docs/examples/attribution/attribution.ipynb) and [check who was infectious](docs/examples/sir/sir.ipynb) |
 | What can dated sequences tell us? | [A phylodynamic fit](docs/examples/phylo/phylo.ipynb) |
 | Why do the chains disagree about a cluster? | [Compare sources](docs/src/transmission-pilots.md), [exchange whole histories](docs/src/tempering.md) or [weigh alternative routes](docs/src/annealing.md) |
 | Could a child have been infected by a housemate? | [Hagelloch measles](docs/examples/hagelloch/hagelloch.ipynb) |
@@ -99,7 +99,9 @@ julia --project=docs docs/make.jl
 
 Open `docs/build/index.html`. The manual displays Makie figures from full
 runs without repeating the long fits. Each [notebook](docs/src/examples.md)
-contains its own data and code. To explore the sampling steps offline,
+contains its own data and code. The [plotting guide](docs/src/plotting.md)
+shows how to read source probabilities by acquisition date, counts over
+time and joint parameter distributions. To explore the sampling steps offline,
 open `docs/build/atlas.html`. The manual includes
 [the history of the sampling methods](docs/src/sampler-history.md),
 [a worked likelihood calculation](docs/src/likelihood.md) and

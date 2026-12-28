@@ -13,7 +13,7 @@ three starts with `burnin=0` for this exercise. In an analysis, use retained
 draws after warmup.
 
 ```@example gallery
-using Pathogen, CairoMakie, Random, Distributions
+using Pathogen, CairoMakie, Distributions
 CairoMakie.activate!(type="svg")
 include("docs/examples/questions/answers.jl")
 fit = QuestionExamples.competing_histories()
@@ -30,29 +30,20 @@ in which the selected episode did not occur.
 source.draws[:, [:chain, :sweep, :weight, :defined, :value]]
 ```
 
-## Three explanations for the same record
+## How do the state probabilities change?
 
-The first column follows A₁ → B₁ → A₂. The second shows an outside
-introduction. The third has no second illness. We deliberately request
-one of each. Panel counts alone cannot tell us how probable a route is.
-
-```@example gallery
-histories = realizations(MersenneTwister(43), source; n=3, strata=(true, false, :undefined))
-[(h.key, h.stratum, h.basis, h.probability) for h in histories]
-```
-
-```@example gallery
-plot(histories; person=1, episode=2)
-```
-
-The heatmap and individual paths below use these same illustrative histories.
 A negative visit is a measurement with imperfect sensitivity. A can test
 negative while infectious. Returning to susceptibility after recovery
-leaves an earlier episode in the record.
+leaves an earlier episode in the record. The lower panel separates people
+who have recovered from those who have yet to acquire infection.
 
 ```@example gallery
-stateplot(source; person=1, stacked=true, examples=histories)
+stateplot(source; person=1, stacked=true)
 ```
+
+The contribution from each possible parent depends on the episode being
+present. The source table and transmission matrix use the same episode
+and estimator as the original question.
 
 ```@example gallery
 source_ranking(source)
@@ -89,14 +80,12 @@ posteriorplot(status; visits=[5.0 => false])
 One episode has probability ⅓ and two have probability ⅔. The second
 episode began on day 4 or 4.5, with equal conditional probability.
 A separate mark gives the probability mass at each date.
-The coloured circles identify two explicitly selected histories.
 
 ```@example gallery
 date = answer(InfectionDate(1; episode=2))
-examples = realizations(MersenneTwister(54), date; n=2, given=:defined)
 fig = Figure(size=(940,440))
 posteriorplot!(fig[1,1], answer(EpisodeCount(1)); wrap=32)
-posteriorplot!(fig[1,2], date; examples, wrap=32)
+posteriorplot!(fig[1,2], date; wrap=32)
 fig
 ```
 
@@ -204,7 +193,7 @@ posteriorplot!(fig[1,2], cohort; wrap=32)
 fig
 ```
 
-## Follow a fitted result into one history
+## Check the source probabilities against a known answer
 
 Now use a separate fitted study. A has two known episodes. B is infectious
 throughout. Outside exposure contributes a rate of three and B contributes
@@ -224,30 +213,16 @@ matrix = only(eachrow(filter(row -> row.source == 2 && row.recipient == 1,
 ```
 
 ```@example gallery
-chosen = realizations(MersenneTwister(902), fitted; n=3)
-explore(chosen)
+posteriorplot(fitted)
 ```
-
-The lower probability panel summarizes the entire retained sample. In the
-timeline and network above it, one possible outbreak has exactly one
-parent for this episode. The recorded parent for that draw cannot tell
-us the probability across all possible outbreaks. Use a connected Makie
-session to browse the alternatives. The static manual shows one selection.
 
 ## Checking numerical precision
 
-A trace uses original sweep numbers and leaves a gap at each undefined
-answer. The three teaching histories contain no production sweeps, so
-they cannot establish simulation precision. The precision panel reports
-that limitation. For a particle analysis it displays weights with lineage
-concentration. Use independent particle runs to assess simulation error.
-
-```@example gallery
-precisionplot(date)
-```
-
-Here is the corresponding precision check with actual production draws.
-The estimates come from the same fit as the linked view.
+The source plot describes the two possible outcomes. To check how well
+the fit estimated a probability, inspect Monte Carlo error using the
+production draws. Undefined answers leave gaps in a trace. For a particle
+analysis, check the concentration of weights and lineages and use
+independent runs to assess simulation error.
 
 ```@example gallery
 precisionplot(fitted)
@@ -256,4 +231,4 @@ precisionplot(fitted)
 To reuse a panel in a larger figure, supply a grid position or an existing
 `Axis`. The returned handles expose the axis, the plotted series and the
 numerical answer. To save a figure, call `save("source.svg", plot(source))`
-or choose a PNG or PDF filename. No plotting call samples new histories.
+or choose a PNG or PDF filename. These panels use the supplied draws and weights.

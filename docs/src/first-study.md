@@ -79,7 +79,6 @@ before using a small difference to support a decision.
 
 ```julia
 result = posterior(fit, InfectedBy(1, 2))
-examples = realizations(MersenneTwister(54), fit, result; n=6)
 summary(result)
 ```
 
@@ -93,7 +92,9 @@ These reference values come from [a separate calculation](../../test/interaction
 It tracks three possibilities for A at each visit and at B's acquisition.
 A can be susceptible with no earlier infection, infectious, or susceptible
 again. At B's acquisition the paths with an infectious A receive more weight.
-See [the posterior guide](posterior.md) for how to choose illustrative histories.
+See [the posterior guide](posterior.md) for how to count histories with
+a missing episode and [the plotting guide](plotting.md) for how to read
+the distribution of infectious counts over time.
 
 ## Allow time to try several strategies
 

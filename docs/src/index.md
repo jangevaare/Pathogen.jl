@@ -5,9 +5,9 @@ been infectious on Wednesday? What if a classmate became ill on Thursday?
 
 Pathogen.jl lets you ask these questions about individuals. Describe how
 people acquire infection, how they progress through illness and how you
-observe them. Simulate an outbreak or fit the model to records. Explore
-several possible histories, including those with an infection that nobody
-recorded.
+observe them. Simulate an outbreak or fit the model to records. Estimate
+when an infection might have occurred, who could have passed it on and
+how likely it was to go unrecorded.
 
 ```@raw html
 <div class="pg-welcome">
@@ -25,7 +25,7 @@ recorded.
 | Did someone ever acquire infection? Are they infectious today? | [Repeat infections and missed visits](../examples/sis/sis.ipynb) |
 | Does silence mean there was no illness? | [Severity, delays and surveillance gaps](../examples/progression/progression.ipynb) |
 | Who could have infected a particular person? | [Four possible networks with two dates](../examples/attribution/attribution.ipynb) |
-| Can the same reports support different chains of transmission? | [Two possible histories for three cases](../examples/sir/sir.ipynb) |
+| Can the same reports support different chains of transmission? | [Source probabilities for three cases](../examples/sir/sir.ipynb) |
 | Do many short encounters matter more than a few long ones? | [Household contact sensors](contacts.md) |
 | Do the dates support a link between children at the same address? | [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) |
 | Was a plant infectious a week before its first positive inspection? | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) |

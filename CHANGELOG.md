@@ -31,6 +31,7 @@
 
 - Each of the [seven notebooks](docs/src/examples.md) contains its own data, Julia code and Makie figures. The manual shows results from full runs without repeating the fits during the build.
 - Load a Makie backend to plot posterior answers, inspect state probabilities and check production chains. Circular markers use fill, outlines and labels alongside the colourblind-friendly palette.
+- See the full distribution of counts over time with `epidemicplot(fit)` and the joint distribution of two parameters with `posteriorplot(x, y)`.
 - Compare possible sources by acquisition interval with `posteriorplot(sources; acquisition, cutpoints)`. The [Hagelloch](docs/examples/hagelloch/hagelloch.ipynb) and [greenhouse](docs/examples/tomato/tomato.ipynb) studies show both the probabilities within each interval and the averages across dates.
 
 ### Moving from an earlier release
