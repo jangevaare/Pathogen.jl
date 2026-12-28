@@ -10,7 +10,7 @@ end
 @test !isnothing(Base.get_extension(Pathogen, :PathogenMakieExt))
 CairoMakie.activate!(type="png")
 @testset "Figures and linked histories" begin
-  for file in ("questions.jl", "histories.jl", "diagnostics.jl", "explorer.jl")
+  for file in ("questions.jl", "histories.jl", "diagnostics.jl", "explorer.jl", "reference_images.jl")
     @info "Checking figures" file
     @testset "$file" begin
       include(file)

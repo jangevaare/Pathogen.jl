@@ -1,237 +1,289 @@
-"""
-    posteriorplot(data; options...)
+# Defining these functions here lets the numerical package document the
+# interface. Loading Makie supplies their methods through the extension.
 
-Summarize a posterior result on the scale of the question.
-Load a Makie backend such as CairoMakie to create the figure.
+"""
+    posteriorplot(result; prior=nothing, logscale=false, examples=nothing)
+
+Show the possible outcomes of a question and their posterior probabilities.
+For an acquisition date, read the probability that the episode occurred
+before interpreting its conditional date distribution. For a parameter,
+supply its prior distribution to compare what the data added. A collection
+of compatible answers can compare people or trace infectiousness over time.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function posteriorplot end
-export posteriorplot
 
 """
-    posteriorplot!(panel, data; options...)
+    posteriorplot!(panel, result; prior=nothing, logscale=false, examples=nothing)
 
-Summarize a posterior result on the scale of the question.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`posteriorplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function posteriorplot! end
-export posteriorplot!
+export posteriorplot, posteriorplot!
 
 """
-    precisionplot(data; options...)
+    precisionplot(result; legend=true)
 
-Inspect sampling error and diagnostics separately from uncertainty about the outbreak.
-Load a Makie backend such as CairoMakie to create the figure.
+Check how well the simulation estimates the answer. For chains, compare
+estimates and the frequency of an episode. For particles, inspect weights
+and shared ancestry. An interval for the date of an infection measures
+something different from the simulation error of its estimated mean.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function precisionplot end
-export precisionplot
 
 """
-    precisionplot!(panel, data; options...)
+    precisionplot!(panel, result; legend=true)
 
-Inspect sampling error and diagnostics separately from uncertainty about the outbreak.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`precisionplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function precisionplot! end
-export precisionplot!
+export precisionplot, precisionplot!
 
 """
-    processplot(data; options...)
+    processplot(process)
 
-Draw the allowed changes of state and their causes.
-Load a Makie backend such as CairoMakie to create the figure.
+Read a disease process or model as a set of allowed changes of state.
+The circle marks the starting state and the arrowhead marks the destination.
+Rows separate competing causes with the same endpoints.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function processplot end
-export processplot
 
 """
-    processplot!(panel, data; options...)
+    processplot!(panel, process)
 
-Draw the allowed changes of state and their causes.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`processplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function processplot! end
-export processplot!
+export processplot, processplot!
 
 """
-    evidenceplot(data; options...)
+    evidenceplot(study; example=nothing, labels=nothing)
 
-Place observations and known event times on the study calendar.
-Load a Makie backend such as CairoMakie to create the figure.
+Place visits, reports, specimen dates and known restrictions on a common
+time axis. A missed test differs from a negative result. Supply an example
+history to see which inferred events could have generated the records.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function evidenceplot end
-export evidenceplot
 
 """
-    evidenceplot!(panel, data; options...)
+    evidenceplot!(panel, study; example=nothing, labels=nothing)
 
-Place observations and known event times on the study calendar.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`evidenceplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function evidenceplot! end
-export evidenceplot!
+export evidenceplot, evidenceplot!
 
 """
-    epidemicplot(data; options...)
+    epidemicplot(source; quantity=:prevalence, state=nothing, times=nothing, level=0.95, examples=0)
 
-Show prevalence or incidence over follow-up.
-Load a Makie backend such as CairoMakie to create the figure.
+Count people in a state or episodes beginning in each time interval.
+Choose `:incidence` for new episodes. For prevalence, the default counts
+infectious people. A fit gives pointwise intervals and can show individual
+trajectories. Use `:peak_time` to find the peak in each history before
+summarizing dates. Other summaries include `:people`, `:episodes`,
+`:first_acquisition` and `:peak`.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function epidemicplot end
-export epidemicplot
 
 """
-    epidemicplot!(panel, data; options...)
+    epidemicplot!(panel, source; quantity=:prevalence, state=nothing, times=nothing, level=0.95, examples=0)
 
-Show prevalence or incidence over follow-up.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`epidemicplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function epidemicplot! end
-export epidemicplot!
+export epidemicplot, epidemicplot!
 
 """
-    timelineplot(data; options...)
+    timelineplot(example; labels=nothing, person=nothing, episode=1, time=nothing)
 
-Show one row per person and the timing of their episodes.
-Load a Makie backend such as CairoMakie to create the figure.
+Read changes of state from left to right, with a separate row for each
+person. Episode numbers distinguish repeated acquisitions by the same
+person. Supply a study time to mark it across the roster.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function timelineplot end
-export timelineplot
 
 """
-    timelineplot!(panel, data; options...)
+    timelineplot!(panel, example; labels=nothing, person=nothing, episode=1, time=nothing)
 
-Show one row per person and the timing of their episodes.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`timelineplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function timelineplot! end
-export timelineplot!
+export timelineplot, timelineplot!
 
 """
-    transmissionplot(data; options...)
+    transmissionplot(source; episode=1)
 
-Trace the origins of infections in one or more complete outbreaks.
-Load a Makie backend such as CairoMakie to create the figure.
+Show the possible origins of a particular episode. A fit gives a matrix
+of marginal probabilities. A selected outbreak gives a coherent network,
+including outside introductions. A set of examples shows alternative
+networks side by side. Combining likely arrows can create a cycle that
+never occurred in any of the selected histories.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function transmissionplot end
-export transmissionplot
 
 """
-    transmissionplot!(panel, data; options...)
+    transmissionplot!(panel, source; episode=1)
 
-Trace the origins of infections in one or more complete outbreaks.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`transmissionplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function transmissionplot! end
-export transmissionplot!
+export transmissionplot, transmissionplot!
 
 """
-    genealogyplot(data; options...)
+    genealogyplot(example; labels=nothing, person=nothing, episode=1, time=nothing)
 
-Show the dated ancestry of sequence samples.
-Load a Makie backend such as CairoMakie to create the figure.
+Draw the dated ancestry of sampled sequences for one selected outbreak.
+Leaves are samples. A branch can predate the corresponding transmission.
+Separate roots are possible when the data support multiple introductions.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function genealogyplot end
-export genealogyplot
 
 """
-    genealogyplot!(panel, data; options...)
+    genealogyplot!(panel, example; labels=nothing, person=nothing, episode=1, time=nothing)
 
-Show the dated ancestry of sequence samples.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`genealogyplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function genealogyplot! end
-export genealogyplot!
+export genealogyplot, genealogyplot!
 
 """
-    locationplot(data; options...)
+    locationplot(example; population, x=nothing, y=nothing, time=nothing)
 
-Locate people and their infection states on the study map.
-Load a Makie backend such as CairoMakie to create the figure.
+Map the state of each person at a chosen time. Coordinates come from
+the roster. The default looks for x and y or longitude and latitude.
+Supply column names to use other coordinates. The location panel reports
+when a person has no recorded position.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function locationplot end
-export locationplot
 
 """
-    locationplot!(panel, data; options...)
+    locationplot!(panel, example; population, x=nothing, y=nothing, time=nothing)
 
-Locate people and their infection states on the study map.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`locationplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function locationplot! end
-export locationplot!
+export locationplot, locationplot!
 
 """
-    traceplot(data; options...)
+    traceplot(result; occurrence=false)
 
-Follow a sampled value over the original sweep numbers.
-Load a Makie backend such as CairoMakie to create the figure.
+Follow an answer along the original sampling clock. An absent episode
+leaves a gap in the date trace. Use `occurrence=true` to inspect when the
+episode is present, or supply a fit and `component=:posterior` to inspect
+the saved log posterior. Weighted particles have no sweep order.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function traceplot end
-export traceplot
 
 """
-    traceplot!(panel, data; options...)
+    traceplot!(panel, result; occurrence=false)
 
-Follow a sampled value over the original sweep numbers.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`traceplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function traceplot! end
-export traceplot!
+export traceplot, traceplot!
 
 """
-    diagnosticplot(data; options...)
+    diagnosticplot(fit; kind=:moves)
 
-Inspect movement within the chains or across genetic powers.
-Load a Makie backend such as CairoMakie to create the figure.
+Compare proposal movement by chain. Choose `:parents` to look for changes
+in the assigned source. For a tempered fit the default is `:exchanges`,
+which summarizes movement between genetic likelihood powers.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function diagnosticplot end
-export diagnosticplot
 
 """
-    diagnosticplot!(panel, data; options...)
+    diagnosticplot!(panel, fit; kind=:moves)
 
-Inspect movement within the chains or across genetic powers.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`diagnosticplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function diagnosticplot! end
-export diagnosticplot!
+export diagnosticplot, diagnosticplot!
 
 """
-    pilotplot(data; options...)
+    pilotplot(plan)
 
-Compare the cost and precision of the candidate schedules.
-Load a Makie backend such as CairoMakie to create the figure.
+Compare the cost and precision of candidate sampling schedules. Read the
+reason for an inconclusive comparison before accepting a recommendation.
+The comparison uses only work completed for every candidate.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function pilotplot end
-export pilotplot
 
 """
-    pilotplot!(panel, data; options...)
+    pilotplot!(panel, plan)
 
-Compare the cost and precision of the candidate schedules.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`pilotplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function pilotplot! end
-export pilotplot!
+export pilotplot, pilotplot!
 
 """
-    predictiveplot(data; options...)
+    predictiveplot(study, replicates; statistic=nothing, label=nothing)
 
-Compare observed records with simulated replicates.
-Load a Makie backend such as CairoMakie to create the figure.
+Compare the original records with observations from `posterior_predictive`.
+Replicates can repeat measurement of one outbreak or follow new outbreaks
+from the same initial states. Use one of these designs per panel.
+
+Load a Makie backend such as CairoMakie. Return a new figure.
 """
 function predictiveplot end
-export predictiveplot
 
 """
-    predictiveplot!(panel, data; options...)
+    predictiveplot!(panel, study, replicates; statistic=nothing, label=nothing)
 
-Compare observed records with simulated replicates.
-Supply a position in an existing Makie figure for this panel.
+Add the view described by [`predictiveplot`](@ref) to a figure position or an
+existing axis. Keep the returned handles to inspect or label the panel.
 """
 function predictiveplot! end
-export predictiveplot!
+export predictiveplot, predictiveplot!
 
-"""Inspect different views of the same sampled history in a linked figure."""
+"""
+    explore(source; draw=1, time=nothing, person=1, episode=1, return_controls=false)
+
+Follow one saved outbreak across a timeline, prevalence curve, map,
+transmission network and genealogy. Supply a fit, a posterior result or
+a set of examples. Browsing does not alter the posterior summary or
+generate new transmission links. Select `realizations` first if the
+source model integrated over possible parents.
+
+CairoMakie produces a still image. A live Makie session lets the reader
+change the selection. With `return_controls=true`, the returned object
+exposes the figure, current outbreak, controls and axes. For example,
+`view.controls.draw[] = 2` changes all five panels together.
+"""
 function explore end
 export explore

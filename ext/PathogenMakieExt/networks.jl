@@ -18,7 +18,7 @@ function _example_heading(example)
   date = hasproperty(key, :chain) ? "Chain $(key.chain), sweep $(key.sweep)" :
                                     "Particle $(key.particle), ancestor $(key.ancestor)"
   example.stratum === :all && return date
-  return "$date   ·   $(example.stratum) group $(percentage(example.probability))"
+  return "$date   ·   $(example.stratum) group $(_history_probability(example.log_probability))"
 end
 
 function _no_history_data!(panel, title, message, axis)
@@ -91,7 +91,7 @@ function Pathogen.transmissionplot!(panel, source::Ensemble; episode=1, labels=n
   values = fill(NaN, n+1, n)
   recipients = copy(names)
   for row in eachrow(probabilities)
-    recipients[row.recipient] = "$(names[row.recipient])  $(percentage(row.occurrence))"
+    recipients[row.recipient] = "$(names[row.recipient])  $(_history_probability(row.log_occurrence))"
     values[row.source+1,row.recipient] = coalesce(row.probability, NaN)
   end
   ax = _history_axis(panel; title, xlabel="Source, given the episode occurred",
@@ -157,6 +157,7 @@ function _genealogy_rows!(ax, part, names, labels, positions, person, episode)
       lines!(ax, [dates[node],dates[child]], fill(rows[child], 2); color=colour(3), linewidth=1.8)
     end
   end
+  return extrema(values(dates))
 end
 
 function Pathogen.genealogyplot!(panel, example::OutbreakRealization; labels=nothing,
@@ -171,12 +172,12 @@ function Pathogen.genealogyplot!(panel, example::OutbreakRealization; labels=not
   ax = _history_axis(panel; title, xlabel="Study time", yreversed=true, ygridvisible=false,
                      subtitle="Diamonds identify samples   ·   Branches trace ancestry", axis)
   sample_labels = String[]
+  start, stop = history.window
   for part in forest
-    _genealogy_rows!(ax, part, names, sample_labels, positions, person, episode)
+    root, tip = _genealogy_rows!(ax, part, names, sample_labels, positions, person, episode)
+    start, stop = min(start, root), max(stop, tip)
   end
   ax.yticks = (eachindex(sample_labels), sample_labels)
-  start, stop = history.window
-  start = min(start, minimum(part.root for part in forest))
   margin = 0.03*(stop-start)
   limits!(ax, start-margin, stop+margin, 0.5, length(sample_labels)+0.5)
   _clock!(ax, time)

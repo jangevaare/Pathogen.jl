@@ -1,3 +1,5 @@
+using PhyloModels: JC69, RNASeq
+using Distributions: Uniform
 using Test, Random, DataFrames, CairoMakie, Pathogen
 
 @testset "The same person can have two distinct episodes" begin
@@ -45,9 +47,9 @@ using Test, Random, DataFrames, CairoMakie, Pathogen
 
   # One person appears twice in the leaves, once per episode. The
   # ancestry view uses the same episode IDs as the network above.
-  samples = [SequenceSample(k, i, t, Pathogen.RNASeq("A"))
+  samples = [SequenceSample(k, i, t, RNASeq("A"))
              for (k, (i,t)) in enumerate([(1,1.7), (2,2.8), (1,3.8)])]
-  genetic = GeneticData(Pathogen.JC69(0.1), samples)
+  genetic = GeneticData(JC69(0.1), samples)
   forest = genealogy(history, links, genetic)
   sequenced = OutbreakRealization(key, 1., 0., state, links, forest, :retained, :all, 1., 0., 2.)
   tree = genealogyplot!(Figure()[1,1], sequenced; labels=names, selection...)
@@ -74,7 +76,7 @@ end
   population = Population(DataFrame(name=["Ada", "Bo"]))
   process = SEIR(0.2, 0.5, 0.4)
   visits = VisitSchedule([(1,2.), (1,5.), (2,6.)]; missed=[false,false,true])
-  reporting = DelayedReports(:E => :I, Dict(1=>[(2.,6.)]); delay=Pathogen.Uniform(0,2))
+  reporting = DelayedReports(:E => :I, Dict(1=>[(2.,6.)]); delay=Uniform(0,2))
   model = ILM(population, process; initial=[:S,:S], window=(0,8),
               observations=IndependentObservations(visits, reporting))
   records = HistoryObservations(model, ([false,true,missing], [Report(1,4.5)]))
@@ -90,4 +92,39 @@ end
   @test extension._reported_dates((case_reports=cases,)) ==
     [(person=1, time=5., kind=:onset), (person=1, time=9., kind=:removal)]
   @test evidenceplot(records) isa Figure
+end
+
+@testset "Very rare dates and late sequence reports stay visible" begin
+  population = Population(DataFrame(name=["Ada"]))
+  disease = SI(SourceRates(1., zeros(1,1)))
+  model = ILM(population, disease; initial=[:S], window=(0,3))
+  fit = MCMC(model)
+  rng = MersenneTwister(513)
+  start!(rng, fit; history=History(model))
+  infection = History(model, [Event(1, :S => :I, 1.)])
+  start!(rng, fit; history=infection)
+  draws = [chain.current for chain in fit.markov_chains]
+  particles = ParticleFit(fit, sampling_plan(fit, InfectionDate(1)), 2, draws,
+                          [1., 0.], [0., -800.], [1,2], DataFrame(), 0.)
+  canvas = Figure(size=(1100,800))
+  dates = epidemicplot!(canvas[1,1], particles; quantity=:first_acquisition)
+  @test occursin("log probability -800", dates.subtitle[])
+  sources = transmissionplot!(canvas[1,2], particles)
+  @test occursin("log probability -800", first(sources.yticks[][2]))
+
+  # A one-pass study can link a later specimen to the only episode.
+  # Neither plot should crop the sample at the end of follow-up.
+  samples = [SequenceSample(1, 1, 5., RNASeq("A"))]
+  genetics = GeneticData(JC69(0.1), samples; root=:first_jump_reports)
+  study = PhyloILM(population, disease; initial=[:S], window=(0,3), genetics=genetics)
+  evidence = evidenceplot!(canvas[2,1], InferenceProblem(study))
+  links = [Transmission(EpisodeID(1,first(infection).id), nothing)]
+  state = EpidemicState(infection; transmissions=links)
+  forest = genealogy(infection, links, genetics)
+  example = OutbreakRealization((chain=1, sweep=1), 1., 0., state, links, forest,
+                                :retained, :all, 1., 0., 1.)
+  tree = genealogyplot!(canvas[2,2], example)
+  @test last(first(evidence.limits[])) > 5.
+  @test last(first(tree.limits[])) > 5.
+  @test !isempty(Makie.colorbuffer(canvas))
 end

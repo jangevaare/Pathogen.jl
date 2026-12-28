@@ -50,8 +50,7 @@ function question_subtitle(result)
     "$(answer.draws) weighted particles" : "$(answer.used) of $(answer.draws) histories"
   lines = ["$horizon  ·  $population  ·  $method"]
   if result.conditioning != "all histories"
-    mass = iszero(answer.occurrence) && isfinite(answer.log_occurrence) ?
-           "log probability $(question_number(answer.log_occurrence))" : percentage(answer.occurrence)
+    mass = _history_probability(answer.log_occurrence)
     condition = "Given $(result.conditioning) ($mass)"
     if result.question isa Union{InfectionDate,InfectedBy}
       condition *= "  ·  No such episode $(percentage(1-answer.occurrence))"
@@ -61,7 +60,8 @@ function question_subtitle(result)
     push!(lines,condition)
   end
   if !ismissing(answer.joint_probability) && answer.occurrence < 1 && answer.used > 0
-    push!(lines,"Yes across all histories  $(percentage(answer.joint_probability))")
+    joint_mass = _history_probability(answer.log_occurrence + log(answer.estimate))
+    push!(lines,"Yes across all histories  $joint_mass")
   elseif !ismissing(answer.median)
     lower,upper = question_number(answer.lower),question_number(answer.upper)
     push!(lines,"Median $(question_number(answer.median))  ·  $(percentage(answer.level)) credible interval [$lower, $upper]")
@@ -244,7 +244,15 @@ Makie.plot(result::PosteriorResult;kwargs...) = Pathogen.posteriorplot(result;kw
 function comparison_table(results)
   isempty(results) && throw(ArgumentError("Choose at least one posterior result"))
   reference = first(results)
-  all(result -> result.fit === reference.fit && result.selection == reference.selection,results) ||
+  # A fit can continue after the first answer was read. Matching the
+  # requested burn-in alone would let a ranking combine different draws.
+  columns = reference.fit isa ParticleFit ? (:particle, :ancestor, :logweight) :
+                                           (:chain, :sweep, :logweight)
+  function same_sample(result)
+    result.fit === reference.fit && result.selection == reference.selection || return false
+    return all(name -> result.draws[!, name] == reference.draws[!, name], columns)
+  end
+  all(same_sample, results) ||
     throw(ArgumentError("Compare questions from the same fit and selection of draws"))
   all(result -> !ismissing(summary(result).estimate),results) ||
     throw(ArgumentError("At least one question is undefined. Display its individual result first."))
@@ -257,7 +265,7 @@ function comparison_table(results)
       throw(ArgumentError("Choose one recipient and episode to compare sources"))
     labels = [q.other == 0 ? "Outside" : names[q.other] for q in questions]
     title = "Possible sources for $(names[first_question.person]), episode $(first_question.episode)"
-    subtitle = "Given $(reference.conditioning) ($(percentage(summary(reference).occurrence)))"
+    subtitle = "Given $(reference.conditioning) ($(_history_probability(summary(reference).log_occurrence)))"
   elseif all(q -> q isa InfectiousAt && q.person == first_question.person,questions)
     times = [isnothing(q.time) ? last(reference.window) : q.time for q in questions]
     allunique(times) || throw(ArgumentError("Use one result per time"))

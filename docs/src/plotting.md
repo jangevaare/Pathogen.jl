@@ -32,7 +32,10 @@ first_outbreak = saved_outbreak(answer, rows[1])
 other_outbreak = saved_outbreak(answer, rows[3])
 fig = Figure(size=(1050, 720))
 for (column, outbreak) in enumerate((first_outbreak, other_outbreak))
-    timelineplot!(fig[1,column], outbreak; labels=answer.labels, person=1, episode=2)
+    timeline = timelineplot!(fig[1,column], outbreak; labels=answer.labels, person=1, episode=2)
+    if column == 1
+        Legend(fig[3,1:2], timeline; orientation=:horizontal, framevisible=false)
+    end
     transmissionplot!(fig[2,column], outbreak; labels=answer.labels, person=1, episode=2)
 end
 fig

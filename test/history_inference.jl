@@ -201,8 +201,13 @@ end
   end
   @test_throws ArgumentError summary(fit; time=-0.1)
   @test_throws ArgumentError summary(fit; burnin=61)
-  band = Pathogen._epidemic_curve_distribution(retained, :I, times; credibleinterval=1.0)
+  # With 38 equally weighted histories, each tail of a 95% interval
+  # contains less than one whole draw. Its limits are the observed extremes.
+  @test length(retained) == 38
+  band = epidemic_trajectory(fit; state=:I, times, burnin=5, thin=3, level=0.95).table
   counts(t) = [state_counts(h, t)[:I] for h in retained]
-  @test band[1:3] == [(t, minimum(counts(t))) for t in times]
-  @test band[4:end] == [(t, maximum(counts(t))) for t in reverse(times)]
+  @test band.time == times
+  @test band.mean ≈ [mean(counts(t)) for t in times]
+  @test band.lower == [minimum(counts(t)) for t in times]
+  @test band.upper == [maximum(counts(t)) for t in times]
 end

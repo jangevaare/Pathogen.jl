@@ -94,6 +94,21 @@ plan = recommend(MersenneTwister(52), problem, questions...;
 display(plan)
 ```
 
+Read `plan.assessment.status` before deciding what to run.
+
+| Status | What happened |
+| --- | --- |
+| `:static` | The planner inspected the model and records without using any random numbers. |
+| `:starts_only` | Each chain has a valid starting history. Use `pilot=(refine=4, sweeps=0)` to request this step alone. |
+| `:ranked` | The pilot could compare strategies. Inspect `plan.assessment.sampler.comparisons` to see the uncertainty and cost for each question. |
+| `:inconclusive` | The original strategy remains in place. Read `plan.notes` to see whether a rare episode, an unchanging answer or disagreement between chains prevented a choice. |
+
+If the budget runs out before every chain has a starting history,
+`StartExhausted` reports the attempts. Check dates and constraints before
+allowing more time. A calculation already in progress can finish after
+the deadline. Only complete comparison rounds count toward the ranking.
+Omit `seconds` to request the same amount of work on different computers.
+
 Pilot draws do not enter the estimate. With a plan in hand, use the same
 `infer` call as above. For a shorter script, supply the records and inputs once.
 

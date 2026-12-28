@@ -54,7 +54,7 @@ function _fixed_membership_dates(rng, problem, reference)
       previous = proposed.time
     end
   end
-  # Legacy columns can record simultaneous jumps in the fixed roster.
+  # Reports can record several events on the same day for different people.
   if reference.ties !== :course
     sort!(events,by=e -> e.time)
     any(k -> events[k].time == events[k-1].time, 2:length(events)) && return nothing

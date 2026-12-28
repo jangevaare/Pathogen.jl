@@ -1,3 +1,5 @@
+using Serialization
+
 @testset "A planning deadline applies to the analysis as a whole" begin
   people = Population(DataFrame(name=["A"]))
   final_visit = log(4.0)
@@ -93,6 +95,23 @@
   @test posterior_estimates(infer(rng,problem,measured;warmup=0,sweeps=3)).estimate ≈ [5/17,2/17]
 end
 
+@testset "Optional pilot settings are checked before drawing a single start" begin
+  people = Population(DataFrame(name=["A"]))
+  process = SI(SourceRates(0.5, zeros(1,1)))
+  network = TNILM(people, process; initial=[:I], window=(0.,1.))
+  sample = SequenceSample(1, 1, 0.5, Pathogen.RNASeq("A"))
+  genetic = PhyloILM(people, process; initial=[:I], window=(0.,1.),
+                     genetics=GeneticData(Pathogen.JC69(0.1), [sample]))
+  rng = MersenneTwister(860)
+  before = copy(rng)
+  for setting in ((clock=123,), (clock=nothing, people=[1]), (people=[1],),
+                  (threshold="low",), (min_correlation=NaN,))
+    @test_throws ArgumentError recommend(rng, network; pilot=(transmission=setting,))
+  end
+  @test_throws ArgumentError recommend(rng, genetic; pilot=(tempering=(distributed=1,),))
+  @test rand(copy(rng), UInt64, 4) == rand(before, UInt64, 4)
+end
+
 @testset "The adaptation and measurement clocks survive arbitrary chunks" begin
   people = Population(DataFrame(id=[1]))
   model = ILM(people,SIS(0.5,0.5);initial=[:S],window=(0.,2.))
@@ -102,7 +121,15 @@ end
   plan = recommend(fit,ParameterValue(:frequency))
   whole = deepcopy(only(fit.markov_chains))
   pieces = deepcopy(whole)
-  for (chain,counts) in ((whole,(11,)),(pieces,(2,5,1,3)))
+  Pathogen._pilot_sweep!(pieces.chain_rng,pieces,problem,2,plan,plan.moves,true,nothing;horizon=11)
+  # Stop in the middle of warmup. Reading the saved chain must preserve
+  # both the running covariance and the next draw from its random stream.
+  pieces = mktemp() do _, checkpoint
+    serialize(checkpoint, pieces)
+    seekstart(checkpoint)
+    deserialize(checkpoint)
+  end
+  for (chain,counts) in ((whole,(11,)),(pieces,(5,1,3)))
     for count in counts
       Pathogen._pilot_sweep!(chain.chain_rng,chain,problem,count,plan,plan.moves,true,nothing;horizon=11)
     end

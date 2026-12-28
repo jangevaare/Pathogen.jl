@@ -1,3 +1,4 @@
+using PhyloModels: JC69, DNASeq
 using Test, Random, DataFrames, Pathogen, CairoMakie
 
 @testset "Diagnostics use the sweep numbers, evidence and decisions from core" begin
@@ -78,9 +79,9 @@ end
 
 @testset "Exchange counts include times between saved cold states" begin
   people = Population(DataFrame(id=1:2))
-  samples = [SequenceSample(1,1,2.0,Pathogen.DNASeq("A")),
-             SequenceSample(2,2,3.0,Pathogen.DNASeq("C"))]
-  genetics = GeneticData(Pathogen.JC69(0.25),samples)
+  samples = [SequenceSample(1,1,2.0,DNASeq("A")),
+             SequenceSample(2,2,3.0,DNASeq("C"))]
+  genetics = GeneticData(JC69(0.25),samples)
   model = PhyloILM(people,SI(SourceRates(0.5,ones(2,2)));
                    initial=[:I,:S],window=(0.,4.),genetics)
   paths = Dict(1 => Event[], 2 => [Event(2,:S => :I,1.5)])

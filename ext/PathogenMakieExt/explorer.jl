@@ -1,11 +1,5 @@
 # All five panels take the same OutbreakRealization. The probability panel
 # belongs to the full selection and stays fixed while a reader moves in time.
-_explorer_fit(source::MCMC) = source
-_explorer_fit(source::TemperedMCMC) = source.cold
-_explorer_fit(source::ParticleFit) = source.fit
-_explorer_fit(result::PosteriorResult) = _explorer_fit(result.fit)
-_explorer_fit(examples::RealizationSet) = _explorer_fit(examples.result.fit)
-
 function Pathogen.explore(source::Union{Ensemble,RealizationSet}; draw=1, time=nothing,
     person=1, episode=1, labels=nothing, size=(1320, 1040), figure=(;),
     return_controls=false, selection...)
@@ -13,10 +7,13 @@ function Pathogen.explore(source::Union{Ensemble,RealizationSet}; draw=1, time=n
   result = from_examples ? source.result : source isa PosteriorResult ? source : nothing
   !isempty(selection) && result !== nothing &&
     throw(ArgumentError("The result already identifies the selected histories."))
-  rows = from_examples ? source : selected_histories(source; selection...)
+  # A particle with zero mass cannot represent the fitted outbreak. Very
+  # small positive probabilities remain selectable on the log scale.
+  rows = from_examples ? source :
+         filter(row -> isfinite(row.logweight), selected_histories(source; selection...))
   isempty(rows) && throw(ArgumentError("Select at least one saved history."))
   checkbounds(rows, draw)
-  fit = _explorer_fit(source)
+  fit = _study_fit(source)
   population = fit.model.population
   history = first(rows).state.history
   roster = eachindex(history.initial)
@@ -34,6 +31,13 @@ function Pathogen.explore(source::Union{Ensemble,RealizationSet}; draw=1, time=n
   panels = (timeline=Axis(canvas[2,1]), epidemic=Axis(canvas[2,2]),
             transmission=Axis(canvas[3,1]), location=Axis(canvas[3,2]),
             genealogy=Axis(canvas[4,1]))
+  # Build the key from the process so a state keeps its label and colour
+  # when an individual history skips that state altogether.
+  graph = history.graph
+  state_keys = [LineElement(color=_stage_colour(graph, state), linewidth=6) for state in graph.states]
+  state_names = [graph.labels[state] for state in graph.states]
+  Legend(canvas[6,1:2], state_keys, state_names; orientation=:horizontal, framevisible=false,
+         nbanks=cld(length(state_keys), 6), labelsize=14)
   if isnothing(result)
     epidemicplot!(canvas[4,2], source; selection..., title="All selected histories")
   else
@@ -84,7 +88,11 @@ function Pathogen.explore(source::Union{Ensemble,RealizationSet}; draw=1, time=n
       slider = Slider(box[2,1]; range=values, startvalue=initial)
       on(v -> (value[] = v), slider.value)
     end
-    Label(box[1,1], lift(v -> "$label  $(round(v; digits=3))", value); tellwidth=false)
+    display_value = lift(value) do number
+      shown = number isa Integer ? number : round(number; digits=3)
+      return "$label  $shown"
+    end
+    Label(box[1,1], display_value; tellwidth=false)
     return value
   end
   dates = sort!(unique!([collect(range(start,stop;length=201)); Float64(date)]))

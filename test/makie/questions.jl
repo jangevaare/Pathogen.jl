@@ -102,5 +102,9 @@ end
   @test curve.series.probabilities ≈ [0.,0.,2/3]
   @test posteriorplot!(fig[3,1],sources).series.probabilities ≈ [0.5,0.5]
   @test_throws ArgumentError posteriorplot([sources;read_answer(InfectedBy(1,2))])
+  # The same study and thinning settings can describe different samples
+  # if a chain continued between the two calls to posterior.
+  iterate!(fit, 1)
+  @test_throws ArgumentError posteriorplot([first(incidence), read_answer(EverInfected(2))])
   @test !isempty(Makie.colorbuffer(fig))
 end

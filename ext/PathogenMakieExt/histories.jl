@@ -192,8 +192,11 @@ function Pathogen.evidenceplot!(panel, source; labels=nothing, person=nothing, t
   # Reports can arrive after follow-up. Keep the follow-up lines at
   # their original length even when the calendar needs to extend further.
   dates = _reported_dates(records)
-  last_date = maximum((d.time for d in dates); init=last(model.window))
-  calendar = (first(model.window), last_date)
+  samples = isnothing(model.genetics) ? () : model.genetics.samples
+  sample_dates = [isfinite(s.time) ? s.time : first(model.window) for s in samples]
+  # A dated sequence can be a later report from the person's only
+  # episode, even when there is no separate CaseReports record.
+  calendar = extrema([model.window...; [d.time for d in dates]; sample_dates])
   ax = _roster_axis(panel, names, calendar; person, title, axis)
   followup = [Point2d(date, i) for i in eachindex(names) for date in model.window]
   linesegments!(ax, followup; color=(colour(7), 0.35), linewidth=1.5, label="Follow-up")
@@ -214,12 +217,8 @@ function Pathogen.evidenceplot!(panel, source; labels=nothing, person=nothing, t
                                   marker=:vline, markersize=13, color=colour(5), label="Inferred event")
   end
   records isa InferenceProblem && _evidence_bounds!(ax, records)
-  if model.genetics !== nothing
-    samples = model.genetics.samples
-    dates = [isfinite(s.time) ? s.time : first(model.window) for s in samples]
-    isempty(samples) || scatter!(ax, dates, [s.individual-0.17 for s in samples]; marker=:star5,
-      color=colour(4), markersize=13, label="Sequence collected")
-  end
+  isempty(samples) || scatter!(ax, sample_dates, [s.individual-0.17 for s in samples];
+    marker=:star5, color=colour(4), markersize=13, label="Sequence collected")
   _clock!(ax, time)
   return ax
 end
@@ -288,16 +287,21 @@ function _outbreak_distribution!(panel, source, quantity, title, axis, selection
   isnothing(label) && throw(ArgumentError("Unknown outbreak measure $quantity"))
   rows = selected_histories(source; selection...)
   values = [getproperty(outbreak_measures(row.state.history), quantity) for row in rows]
-  valid = findall(!ismissing, values)
-  weights = [rows[i].weight for i in valid]
-  probability = sum(weights)
-  subtitle = "Defined in $(percentage(probability)) of the posterior mass"
+  valid = [i for i in eachindex(rows) if !ismissing(values[i]) && isfinite(rows[i].logweight)]
+  # Condition before exponentiating. Even when all the dated histories
+  # have log weights below -800, their relative probabilities are known.
+  logs = Float64[rows[i].logweight for i in valid]
+  peak = maximum(logs; init=-Inf)
+  relative = exp.(logs .- peak)
+  total = sum(relative)
+  logmass = isempty(valid) ? -Inf : peak + log(total)
+  subtitle = "Chance of a defined answer   ·   $(_history_probability(logmass))"
   ax = _history_axis(panel; title=something(title, label), subtitle, xlabel=label,
                      ylabel="Cumulative probability when defined", axis)
-  if probability > 0
+  if !isempty(valid)
     order = sortperm(values[valid])
     x = Float64.(values[valid[order]])
-    y = cumsum(weights[order]) ./ probability
+    y = cumsum(relative[order]) ./ total
     stairs!(ax, [first(x); x], [0.; y]; step=:post, color=colour(1), linewidth=2.2)
   else
     text!(ax, 0.5, 0.5; text="No defined dates", align=(:center,:center), space=:relative)

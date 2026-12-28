@@ -12,13 +12,13 @@ seven notebooks focuses on a different question.
 
 | Example | Question | Approach |
 | --- | --- | --- |
-| [SIS simulation and inference](../examples/sis/sis.ipynb) | Did someone recover between negative tests? | Check two path samplers against exact probabilities and reconstruct possible sources. |
+| [Recurrent infection](../examples/sis/sis.ipynb) | Could A have recovered between two negative tests? | Compare current infectiousness with the chance of ever acquiring infection. Check both against exact answers. |
 | [Source attribution](../examples/attribution/attribution.ipynb) | Which route is most likely given two unordered dates? | Enumerate the alternatives and compare a marginal fit with one that retains links. |
-| [Disease progression and reporting](../examples/progression/progression.ipynb) | How often will severe cases be reported? | Follow two severity branches and inspect how coverage and delays change ascertainment. |
-| [SIR transmission network](../examples/sir/sir.ipynb) | Which of two people was infected first? | Draw individual dates, shift linked infections and try reversing a transmission. |
-| [SIR phylogeny](../examples/phylo/phylo.ipynb) | Do the chains agree on both dates and sequence evolution? | Split the risk and substitution steps, try slice sampling and use smaller batches of dates. |
-| [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) | Did infection come from inside or outside the study? | Use different fixed proposal widths for seven risks and interpret the rate at observed distances. |
-| [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) | What happened between inspections? | Tune the risk and date steps separately and sum over possible sources. |
+| [Disease progression and reporting](../examples/progression/progression.ipynb) | How often will severe cases be reported? | Compare fixed reporting probabilities with an estimate that allows uncertainty. |
+| [SIR transmission network](../examples/sir/sir.ipynb) | Could the second person have infected the third? | Use symptom dates to bound acquisition times. Estimate contact and recovery rates with a slice sampler. |
+| [Dated specimens](../examples/phylo/phylo.ipynb) | Do matching specimens change the likely source? | Follow weighted histories that allow an unsampled intermediary. |
+| [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) | How much risk did household members share? | Distinguish a shared address from classroom contact and distance. Inspect agreement across chains. |
+| [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) | What happened between inspections? | Bound acquisition dates by inspection intervals. Estimate how contact changes with distance. |
 
 Each analysis page in the built manual links to its notebook file.
 The [sampling presentation](../presentation.html) works without a Julia
@@ -88,6 +88,11 @@ lessons use subsets for the short check. Only full runs use the complete data.
 Keep the project manifest, Julia version, seeds and diagnostics with any
 results you report. Check convergence across independent runs and the
 precision of each quantity before drawing scientific conclusions.
+
+In the full school and greenhouse examples, four chains of 10,000 sweeps
+each still disagreed. Treat the estimates as a demonstration of how to
+recognize an unreliable run. The [verification notes](../../benchmark/v06/verification.md)
+give the seeds, precision and chain diagnostics.
 
 ## Build a local copy of this manual
 

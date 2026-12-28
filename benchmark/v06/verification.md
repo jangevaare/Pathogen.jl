@@ -52,3 +52,61 @@ precision. The ordinary tests do not depend on hardware speed.
 | 60 compatible planner choices and four incompatible choices | Retain all. The four total-rate studies cannot identify an individual source. `Plans.choices()` tests the refusal before building the 60 supported entries. |
 | 14 move illustrations | Retain all. Simulate each selected change from a common history, then recompute its score. A deliberately impossible link illustrates rejection. Chosen examples cannot measure acceptance frequency. |
 | Stored output, plot-specific helper scripts and old chain files | Retire. Recompute results from records and the applicable project environment. |
+
+## Longer runs of the teaching examples
+
+A script called the functions behind the notebooks with
+`PATHOGEN_FULL_RUN=true` on Linux x86-64. Julia 1.13.5 ran with one
+Julia thread and one BLAS thread. The documentation environment used
+DataFrames 1.8.3, Distributions 0.25.137, PhyloModels 0.4.1, PhyloTrees
+0.12.1, SliceSampling 0.7.12 and StableRNGs 1.1.0. The [lesson sources](../../docs/lessons)
+show the calls. The [data catalogue](../../docs/src/datasets.md) explains
+the study-specific assumptions and the origin of the bundled records.
+
+The table gives the mean for the named question. Monte Carlo standard
+error (MCSE) describes simulation noise in that mean. Split R-hat compares
+variation within and between chain segments. A large value is a reason
+to withhold the estimate, even when the run has produced many rows.
+The separate three-seed recovery study uses a different warmup and checks against
+independent answers.
+
+| Question | Seed | Mean | MCSE | Effective draws | Split R-hat |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Did B infect A, given A had a first episode? | 53 | 0.37674 | 0.00517 | 7,629 | 1.0000 |
+| Did A infect B in the unordered pair? | 671 | 0.48988 | 0.00243 | 41,613 | 1.0000 |
+| Did person 2 infect person 3 in the slice example? | 72 | 0.50000 | constant | — | — |
+| What was the reporting probability for a severe case? | 204 | 0.90070 | 0.00041 | 5,216 | one chain |
+| Hagelloch household coefficient | 4321 | 0.14384 | 0.02142 | 5.2 | 2.0095 |
+| Hagelloch classroom coefficient | 4321 | 0.02429 | 0.00176 | 7.6 | 1.3641 |
+| Greenhouse distance exponent | 621 | 2.55953 | 0.22623 | 3.6 | 3.6603 |
+| Greenhouse contact scale | 621 | 0.00274 | 0.00010 | 6.2 | 1.5957 |
+
+**Withhold the school and greenhouse estimates.** The four chains disagree
+for both the 188 children and the 520 plants. For Hagelloch, inspect how
+the household, classroom and distance terms move together. For the
+greenhouse, examine the distance exponent and the contact scale together.
+In both studies, inspect the dates as well. Changing only one date in a
+large roster can leave much of the initial history in place. Check
+agreement on independent runs before interpreting any coefficients.
+
+The recurrent, school and greenhouse examples use four chains, each with
+2,500 warmup sweeps and 10,000 retained sweeps. Seeds refer to
+`MersenneTwister` unless specified otherwise. In the recurrent example
+51 drives simulation, 52 is reserved for planning, 53 drives inference and
+54 selects illustrations. A first episode occurred in 21,396 of the
+40,000 draws. The joint probability of that episode and B as its source
+was 0.20152.
+
+The attribution example keeps 10,000 sweeps from each of four chains
+starting in opposite orders. The exact probability is 0.495. Negative
+correlation can give an estimated effective sample size above the row count.
+The slice example drops the first 2,500 of 10,000 sweeps from one chain.
+The two eligible sources contribute equal rates in every draw. The
+progression example summarizes the reporting probability over 10,000
+sweeps of a single chain. Its separate illustration of the second half of
+that chain uses fewer draws.
+
+The matching-specimen example used `StableRNG(524)` with 4,096 particles.
+The probability of A infecting B was 0.13046. There were 4,092.7 effective
+particles and 1,740.0 effective ancestral lineages. This one population
+cannot estimate variability across independent runs.

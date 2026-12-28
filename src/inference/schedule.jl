@@ -98,16 +98,20 @@ function _run_block!(rng,mc,problem::InferenceProblem,s::Schedule,target,n,save_
 end
 
 function _run_scheduled!(rng,fit,n,s::Schedule; progress::Bool=false,distributed::Bool=false,
-                         save_every::Integer=1,adapt_cov::Int=100,adapt_until::Union{Int,Nothing}=nothing,
-                         regularization::Real=1.e-6,_recorder=nothing)
+                         save_every::Integer=1,adapt_cov::Union{Int,Nothing}=nothing,
+                         adapt_until::Union{Int,Nothing}=nothing,
+                         regularization::Union{Real,Nothing}=nothing,_recorder=nothing)
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
   adapt_until === nothing || adapt_until >= 0 || throw(ArgumentError("Invalid adaptation cutoff"))
-  adapt_cov >= 0 || throw(ArgumentError("Invalid adaptation interval"))
-  isfinite(regularization) && regularization >= 0 || throw(ArgumentError("Invalid regularization"))
+  adapt_cov === nothing || adapt_cov >= 0 || throw(ArgumentError("Invalid adaptation interval"))
+  regularization === nothing || (isfinite(Float64(regularization)) && regularization >= 0) ||
+    throw(ArgumentError("Invalid regularization"))
   model, sweep = _model_only(fit), _ready_schedule(fit,s)
   return _advance_chains!(rng,fit,n,distributed,progress,_recorder) do stream, mc, show, channel, monitor
     _run_block!(stream,mc,model,sweep,GeneticTarget(),n,save_every;
-                adapt_cov=adapt_cov,adapt_until=something(adapt_until,mc.adaptation_until),
-                regularization=regularization,progress=show,channel=channel,monitor=monitor)
+                adapt_cov=something(adapt_cov,mc.adaptation_interval),
+                adapt_until=something(adapt_until,mc.adaptation_until),
+                regularization=something(regularization,mc.adaptation_regularization),
+                progress=show,channel=channel,monitor=monitor)
   end
 end

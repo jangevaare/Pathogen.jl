@@ -74,9 +74,14 @@ function compare(name, study)
   @assert all(state -> isfinite(logtarget(problem,state)), plan.starts)
   @printf("The repeated pilot took %.4f s. Start search and setup took %.4f s. ",
           measured.time, report.starts.seconds)
-  println("The first valid states took ", join(report.starts.attempts, " and "),
-          " attempts. The planner tried ", sum(report.starts.alternatives),
-          " additional states and replaced ", count(report.starts.replaced), ".")
+  println("Attempts per chain to find the first valid state were ",
+          join(report.starts.attempts, " and "), ".")
+  alternatives = sum(report.starts.alternatives)
+  retained = count(report.starts.replaced)
+  if alternatives > 0
+    label = alternatives == 1 ? "alternative" : "alternatives"
+    println("The planner considered $alternatives $label and used $retained.")
+  end
   println("The planner reported `", report.status, "` after ", report.rounds, " rounds. ",
           "It retained `", plan.strategy, "` with the `", only(plan.estimators), "` estimator.\n")
   timing = only(eachrow(report.sampler.timing))

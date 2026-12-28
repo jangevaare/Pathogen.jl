@@ -390,11 +390,19 @@ function _pilot_stages(fit,plan,pilot,limits)
       for key in keys(options)
         key in allowed || throw(ArgumentError("Unknown transmission pilot setting $key"))
         if key in (:threshold,:min_correlation)
-          0 <= options[key] <= 1 || throw(ArgumentError("Use $key between zero and one"))
+          options[key] isa Real && 0 <= options[key] <= 1 ||
+            throw(ArgumentError("Use $key between zero and one"))
         elseif !(key in (:clock,:people))
           _check_count(key,options[key])
         end
       end
+      # Run the same checks as the eventual transmission pilot now.
+      # Invalid requests must be reported even if the shared deadline
+      # leaves no time to reach this optional stage.
+      people = get(options,:people,nothing)
+      clock_move = _clock_pilot(fit.problem, get(options,:clock,:auto), people)
+      people !== nothing && clock_move === nothing &&
+        throw(ArgumentError("Selecting people requires an estimated clock"))
       1 <= get(options,:min_present,1) <= options.sweeps ||
         throw(ArgumentError("Set min_present between one and the number of pilot sweeps"))
     else
@@ -403,6 +411,8 @@ function _pilot_stages(fit,plan,pilot,limits)
       _powered_schedule(fit,plan)
       all(k -> k in (:warmup,:sweeps,:powers,:swap_every,:passes,:spacing,:distributed),keys(options)) ||
         throw(ArgumentError("Unknown temperature pilot setting"))
+      get(options,:distributed,false) isa Bool ||
+        throw(ArgumentError("Set distributed to true or false for a temperature pilot"))
       _check_count(:warmup,options.warmup)
       _check_count(:passes,get(options,:passes,2),2)
       interval = _check_count(:swap_every,get(options,:swap_every,5),1)

@@ -56,13 +56,15 @@ mutable struct MarkovChain{S,M<:AbstractILM,D,A}
   stats::Dict{String,_MoveStats}
   analysis_id::UInt128
   adaptation_until::Int
+  adaptation_interval::Int
+  adaptation_regularization::Float64
 end
 
 function _chain(::Type{S}, ::Type{M}, state::D, rng, tuning::A;
                 save_initial=true, analysis_id=zero(UInt128)) where {S,M,D,A}
   draws = save_initial ? D[_snapshot(state)] : D[]
   return MarkovChain{S,M,D,A}(state, draws, save_initial ? [0] : Int[], 0, rng, tuning,
-                               Dict{String,_MoveStats}(),analysis_id,0)
+                               Dict{String,_MoveStats}(), analysis_id, 0, 100, 1.e-6)
 end
 
 # Agreement at the current draw does not imply identical support or
@@ -85,12 +87,15 @@ end
 # Send just the restart state to a worker. It returns a new chunk of draws.
 function _checkpoint(mc::MarkovChain)
   return typeof(mc)(_snapshot(mc.current), similar(mc.draws, 0), Int[], mc.iterations,
-                    deepcopy(mc.chain_rng), deepcopy(mc.tuning), deepcopy(mc.stats), mc.analysis_id, mc.adaptation_until)
+                    deepcopy(mc.chain_rng), deepcopy(mc.tuning), deepcopy(mc.stats), mc.analysis_id,
+                    mc.adaptation_until, mc.adaptation_interval, mc.adaptation_regularization)
 end
 
 function _append_chunk!(mc, chunk)
   mc.current, mc.iterations = chunk.current, chunk.iterations
   mc.adaptation_until = chunk.adaptation_until
+  mc.adaptation_interval = chunk.adaptation_interval
+  mc.adaptation_regularization = chunk.adaptation_regularization
   mc.chain_rng, mc.tuning, mc.stats = chunk.chain_rng, chunk.tuning, chunk.stats
   append!(mc.draws, chunk.draws)
   append!(mc.saved_sweeps, chunk.saved_sweeps)

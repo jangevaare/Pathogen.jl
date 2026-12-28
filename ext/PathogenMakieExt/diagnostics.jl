@@ -290,7 +290,7 @@ function Pathogen.predictiveplot!(panel, records::HistoryObservations, replicate
 end
 
 function Pathogen.predictiveplot!(panel,fit::Union{_ChainFit,ParticleFit},replicates;kwargs...)
-  base = Pathogen._analysis_fit(fit)
+  base = _study_fit(fit)
   return Pathogen.predictiveplot!(panel,HistoryObservations(base.model,base.problem.data),replicates;kwargs...)
 end
 

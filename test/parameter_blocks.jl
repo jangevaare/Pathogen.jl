@@ -1,3 +1,5 @@
+using Serialization
+
 @testset "Named blocks adapt privately and freeze on an absolute sweep" begin
   # Fixed paths and a small positive log density exercise parameter-only updates.
   pop = Population(DataFrame(id=[1]))
@@ -9,15 +11,33 @@
   other = deepcopy(fit)
   moves = (UpdateParameters(; block=:x, covariance=:prior),
            UpdateParameters(; block=(:y,), covariance=fill(0.01, 1, 1)))
-  options = (adapt_until=11, adapt_cov=4, moves=moves)
+  @test all(c -> c.adaptation_interval == 100 && c.adaptation_regularization == 1.e-6,
+            fit.markov_chains)
+  options = (adapt_until=11, adapt_cov=4, regularization=0.025, moves=moves)
   iterate!(other, 19; options...)
   iterate!(fit, 7; distributed=true, save_every=0, options...)
-  iterate!(fit, 4; distributed=true, save_every=3, options...)
+  # Sweep 7 falls between the refreshes at 4 and 8. A restart must
+  # still refresh at 8 and again at the final warmup sweep of 11.
+  fit = mktemp() do _, checkpoint
+    serialize(checkpoint, fit)
+    seekstart(checkpoint)
+    deserialize(checkpoint)
+  end
+  changed = deepcopy(fit)
+  iterate!(changed, 1; moves, adapt_cov=2, regularization=0.15, adapt_until=10)
+  iterate!(changed, 3; moves)
+  for chain in changed.markov_chains
+    @test chain.adaptation_interval == 2
+    @test chain.adaptation_regularization == 0.15
+    @test chain.adaptation_until == 10
+    @test all(block -> block.moments.n == 10, values(chain.tuning))
+  end
+  iterate!(fit, 4; distributed=true, save_every=3, moves)
   @test all(c -> length(c.draws) == 2, fit.markov_chains)
   frozen = [copy(c.tuning[1].covariance) for c in fit.markov_chains]
   @test fit.markov_chains[1].tuning[1] !== fit.markov_chains[2].tuning[1]
   @test frozen[1] != frozen[2]
-  iterate!(fit, 8; save_every=3, options...)
+  iterate!(fit, 8; save_every=3, moves)
   for (i, c) in enumerate(fit.markov_chains)
     whole = other.markov_chains[i]
     @test c.saved_sweeps == [0, 9, 12, 15, 18]
