@@ -233,12 +233,20 @@ end
   @test plan.frozen
   @test last(plan.moves).walk_scale == 2.0
   @test isnothing(last(base.moves).walk_scale)
-  fit = infer(MersenneTwister(113),p,plan;warmup=5,sweeps=25)
+  fit = infer(MersenneTwister(113),p,plan;warmup=5,sweeps=100)
   @test last(fit.plan.moves) === last(plan.moves)
-  for chain in fit.markov_chains
-    stats = chain.stats["2 " * Pathogen._move_name(last(plan.moves))]
-    @test stats.attempts == stats.changed == 30
-    @test 0 < stats.walk_accepted <= stats.walk_attempts <= 30
+  rows = move_diagnostics(fit; include_walks=true)
+  @test !hasproperty(move_diagnostics(fit), :walk_attempts)
+  @test names(rows)[end-1:end] == ["walk_attempts", "walk_accepted"]
+  for (i,chain) in enumerate(fit.markov_chains)
+    date, block = eachrow(filter(r -> r.chain == i, rows))
+    @test date.walk_attempts == date.walk_accepted == 0
+    @test block.attempts == block.changed == 105
+    @test ismissing(block.accepted)
+    @test 0 < block.walk_accepted <= block.walk_attempts
+    # Both passes can propose a coefficient. Independent prior proposals
+    # are omitted from the Gaussian walk totals.
+    @test block.attempts < block.walk_attempts < 2 * block.attempts
     @test all(d -> logtarget(p,d.state) ≈ sum(d.components), chain.draws)
   end
 end

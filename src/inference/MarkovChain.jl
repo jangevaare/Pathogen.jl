@@ -25,24 +25,34 @@ function _count_move!(stats, outcome, changed, start)
 end
 
 """
-    move_diagnostics(fit)
+    move_diagnostics(fit; include_walks=false)
 
 One row per chain and move. `attempts` includes infeasible selections.
 `accepted` counts accepted Metropolis proposals and is missing for
 Gibbs draws and callbacks. `changed` counts changes to the returned
 state, including a conditional redraw of sources after rejection.
 Elapsed seconds include the first invocation and any compilation.
+
+Set `include_walks=true` for the Gaussian proposal counts within a
+[`RateAllocation`](@ref) with one extra input. The columns `walk_attempts`
+and `walk_accepted` exclude independent prior proposals and conditional
+draws of the linear rates. Other updates have zero counts in both columns.
 """
-function move_diagnostics(fit)
+function move_diagnostics(fit; include_walks::Bool=false)
   rows = DataFrame(chain=Int[], move=String[], kind=Symbol[], attempts=Int[],
                    accepted=Union{Int,Missing}[], changed=Int[], infeasible=Int[],
                    seconds=Float64[])
+  if include_walks
+    rows.walk_attempts = Int[]
+    rows.walk_accepted = Int[]
+  end
   for (i, mc) in enumerate(fit.markov_chains)
     for name in sort!(collect(keys(mc.stats)))
       s = mc.stats[name]
       accepted = s.kind === :mh ? s.accepted : missing
-      push!(rows, (i, name, s.kind, s.attempts, accepted, s.changed,
-                   s.infeasible, s.nanoseconds / 1e9))
+      row = (i, name, s.kind, s.attempts, accepted, s.changed,
+             s.infeasible, s.nanoseconds / 1e9)
+      push!(rows, include_walks ? (row..., s.walk_attempts, s.walk_accepted) : row)
     end
   end
   return rows

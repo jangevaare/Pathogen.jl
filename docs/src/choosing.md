@@ -163,6 +163,9 @@ can then be drawn conditionally. For an input such as a distance exponent,
 the proposal integrates out those rates before drawing them again. The
 component assignments are discarded. They describe terms in a hazard,
 whereas retained transmission links describe which episode supplied a case.
+By default the move does this twice per sweep. Each pass uses the new
+rates from the preceding pass and can update the exponent. Use
+`RateAllocation(passes=1)` to make just one pass.
 
 When there is one such input, the pilot uses its Gaussian walk acceptance
 during warmup to choose a width for each candidate. It pools the chains,
@@ -174,6 +177,10 @@ by at most half or grow by at most a factor of two. The pilot then measures
 each candidate with its width fixed. A ranked plan keeps the winning
 width throughout production. To choose a fixed multiplier yourself,
 use `RateAllocation(walk_scale=...)` in a manual schedule.
+
+A rate block can change even if every exponent proposal failed. Check
+`move_diagnostics(fit; include_walks=true)` to count the attempts and
+acceptances of the Gaussian walk separately from the block.
 
 Inspect `plan.assessment.sampler.timing` for date attempts, changes and
 the fraction untouched. Compare the precision of dates, parameters and
