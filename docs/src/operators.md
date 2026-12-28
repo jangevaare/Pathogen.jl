@@ -31,6 +31,8 @@ is uncertain. A time move can update dates and durations between path moves.
 | `ConditionalPath()` | One person's trajectory, including event count and labels | Fixed follow-up. Uses visits, event windows, incoming risk and the effects of the proposed path on other people. It can move the free dates on a path with exact pins. |
 | `ResamplePath()` | One person's trajectory | Fixed follow-up with no exact dates on the selected path. Simulates with the other paths held fixed and applies a Metropolis–Hastings correction for the full target and proposal densities. |
 | `EventTimeGibbs()` | One event time, with labels and any retained links fixed | Untied histories under either follow-up convention. Uses the epidemic, scheduled visit and retained source terms to propose the date. |
+| [`CaseTimeSweep`](@ref) | All free dates, one decision per date | For complete case reports, sum over possible parents or preserve a sampled network during the pass. |
+| [`RateAllocation`](@ref) | Linear rates and declared coefficient inputs | For an eligible additive rate model, draw the linear rates conditionally and update inputs such as a distance exponent. |
 | `ShiftEventTime(width)` | One existing event time | Proposes a Gaussian displacement with standard deviation `width`, preserves within-person order and retained links, and corrects for the full target. Works with first-event conditioning. |
 | `SwapPaths()` | The paths assigned to two people | Exchanges paths of hidden people with the same initial state. Can change who acquired first while preserving the unordered dates. Observations and covariates stay with their original people. |
 | `ClockShift(slope=0.1)` | Acquisition dates and a positive clock rate | Use with sequences when dates and clock move together. [Estimate a slope during warmup](transmission-pilots.md). |
@@ -78,7 +80,23 @@ or declaration order. Use `WithSources(SIRTimeGibbs())` for such an
 ILM with individual source rates. The optimized schedule has no
 correction for sequence evidence, a network prior or a reporting density.
 
-For the other one-pass courses, or when sequences inform the links,
+With complete [`CaseReports`](@ref), local time-independent hazards and
+hard bounds on dates and no network prior or sequences,
+[compare two full passes](@ref "A complete roster with uncertain dates").
+`CaseTimeSweep()` visits the free dates in a random order. Given the other
+dates, the feasible interval for one date is the same in both directions.
+The uniform proposal densities cancel. The acceptance ratio includes the
+change in waiting times and in the total hazard at every affected jump.
+
+With `CaseTimeSweep(condition_on_network=true)`, each parent must remain
+infectious when its child acquires infection. These extra restrictions
+also give the same interval in both directions. For a feasible proposal
+the individual source rates at jumps stay constant, leaving just the
+change in integrated hazards. An ILM uses temporary links. A TNILM
+redraws its links at the end of either pass.
+
+Use general moves for other evidence. For example, when sequences inform
+the links,
 `extra_moves=(EventTimeGibbs(), LinkedShift(0.5), ReverseTransmission())`
 adds the general moves after the regular `iterate!` sweep. They respect
 the original first-jump conditioning and hard date bounds. Use distinct
@@ -223,6 +241,16 @@ construct the model with `ILM` and use
 `(ConditionalPath(), EventTimeGibbs(), WithSources(LinkedShift(0.25)), UpdateParameters())`.
 
 ## Update parameters and continue a fit
+
+For the complete case series above, `RateAllocation()` can follow the
+date pass when each hazard is a sum of terms with at most one linear
+rate per term. The rates need independent Gamma or uniform priors with
+lower bound zero. Each pass assigns jumps to terms. If there is a
+coefficient input to update, the proposal integrates out the linear
+rates. The move draws those rates given the assignments even if it
+rejected the input proposal. The next pass uses those new values. See
+[`RateAllocation`](@ref) for the conditions on first-event sampling
+and the Gaussian proposal scale.
 
 `UpdateParameters()` proposes jointly from the priors. A Gaussian random
 walk takes a covariance in the block's parameter units. Use a matrix or
