@@ -74,6 +74,35 @@ end
   end
 end
 
+@testset "Both date passes recover order, infectious status and sources" begin
+  # With two susceptibles the total outside rate is 1. After the first
+  # jump the remaining case has rates 1/2 from outside and 1/2 from the
+  # first case. Thus the second time T is Erlang(2,1) truncated at 2.
+  # The earlier time given T is uniform on (0,T), with either order equally
+  # likely. Each case has probability 1/4 of infecting the other.
+  pop = Population(DataFrame(id=1:2))
+  rates = SourceRates(0.5,[0. 0.5; 0.5 0.])
+  reports = CaseReports([2.,2.];delay=(0.,2.))
+  # For T > 1 a named case is infectious at day 1 with probability
+  # 1/(2T). For T <= 1 both are already infectious.
+  mass = 1 - 3exp(-2.)
+  average = 0.75 * (2 - 10exp(-2.)) / mass
+  infectious = (1 - 2exp(-1.) + (exp(-1.) - exp(-2.))/2) / mass
+  for family in (ILM,TNILM), strategy in (:case_pass,:case_sources)
+    model = family(pop,SI(rates);initial=[:S,:S],window=(0.,2.))
+    p = InferenceProblem(model;constraints=reports)
+    method = family === TNILM ? :draw : :conditional
+    qs = (InfectionDate(1),InfectionDate(2),InfectiousAt(1,1.),InfectedBy(2,1;estimator=method))
+    plan = sampling_plan(p,qs...;strategy)
+    fit = infer(MersenneTwister(6152),p,plan;chains=1,warmup=200,sweeps=6000)
+    x,y,state,link = posterior(fit,qs)
+    @test mean(x.draws.value .< y.draws.value) ≈ 0.5 atol=.04
+    @test summary(x).estimate ≈ average atol=.04
+    @test summary(state).estimate ≈ infectious atol=.04
+    @test summary(link).estimate ≈ 0.25 atol=.04
+  end
+end
+
 @testset "The bounded rate update covers both truncation regimes" begin
   rng = MersenneTwister(3118)
   prior = Uniform(0.,2.)
