@@ -1,13 +1,3 @@
-# A coloured cell is a snapshot at one query time. Give sparse queries
-# their own tick marks and keep the first and last visits inside the axis.
-function _state_edges(times, window)
-  if length(times) == 1
-    half = (last(window) - first(window)) / 100
-    return [only(times)-half, only(times)+half]
-  end
-  return [first(times); (times[1:end-1] .+ times[2:end]) ./ 2; last(times)]
-end
-
 _state_visits!(plots, ax, law, data, rows, edges) = nothing
 function _state_visits!(plots, ax, law::IndependentObservations, data, rows, edges)
   for (channel, values) in zip(law.laws, data)
@@ -152,7 +142,7 @@ function Pathogen.stateplot!(panel, source::Ensemble; state=nothing, people=noth
   title = isnothing(state) ? "Who was infectious?" : "Who was in state $(graph.labels[state])?"
   description = source isa PosteriorResult && _illustrative(source) ?
                 "Illustrative histories" : "Probability from saved histories"
-  edges = _state_edges(grid, records.model.window)
+  edges = _snapshot_edges(grid, records.model.window)
   overview = _history_axis(layout[1,1]; title, subtitle="$description at the nearest requested time",
                            yticks=(eachindex(roster), question_lines.(names[roster], 14)),
                            yreversed=true, xgridvisible=false, ygridvisible=false, axis)

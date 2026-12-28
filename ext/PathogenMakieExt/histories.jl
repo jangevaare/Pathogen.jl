@@ -338,19 +338,27 @@ function _epidemic_marks!(ax, x, y, points; color, linewidth, linestyle=:solid)
 end
 
 function Pathogen.epidemicplot!(panel, source::Union{Ensemble,SingleHistory};
-    quantity=:prevalence, state=nothing, times=nothing, examples=0, rng=nothing, level=0.95,
+    quantity=:prevalence, state=nothing, times=nothing, style=:auto, examples=0, rng=nothing, level=0.95,
     title=nothing, time=nothing, person=nothing, episode=1, axis=(;), selection...)
   source isa PosteriorResult && !isempty(selection) &&
     throw(ArgumentError("The result already identifies the selected histories."))
+  style in (:auto, :distribution, :interval) ||
+    throw(ArgumentError("Choose :distribution or :interval for posterior count curves."))
   if !(quantity in (:prevalence, :incidence))
+    style === :auto || throw(ArgumentError("Set style for prevalence or incidence only."))
     source isa Ensemble || throw(ArgumentError("Select a fit or a result for an outbreak distribution"))
     result = outbreak_distribution(source, quantity; level, selection...)
     ax = _history_axis(panel; axis)
     return posteriorplot!(ax, result; title=something(title,result.label)).axis
   end
   single = source isa SingleHistory
+  single && style !== :auto &&
+    throw(ArgumentError("Choose a fit or posterior result to display uncertainty."))
+  distribution = style === :distribution || (!single && style === :auto && examples == 0)
+  distribution && examples != 0 &&
+    throw(ArgumentError("Use style=:interval to overlay example paths."))
   curve = single ? epidemic_trajectory(_as_history(source); quantity, state, times) :
-    epidemic_trajectory(source; quantity, state, times, examples, rng, level, selection...)
+    epidemic_trajectory(source; quantity, state, times, distribution, examples, rng, level, selection...)
   counts = curve.table
   prevalence = quantity === :prevalence
   points = prevalence && !isnothing(times) && length(times) <= 12
@@ -359,15 +367,18 @@ function Pathogen.epidemicplot!(panel, source::Union{Ensemble,SingleHistory};
   if single
     subtitle = "One complete history"
   else
-    paths = _example_curves(curve, times)
     sample = source isa PosteriorResult && _illustrative(source) ?
              "Illustrative histories" : "Posterior"
+    if distribution
+      return _count_probabilities!(panel, curve; title=something(title,name), time, axis, sample)
+    end
+    paths = _example_curves(curve, times)
     mean_mark = points ? "Filled circles show" : "Solid line shows"
     subtitle = "$sample  ·  $(percentage(level)) pointwise interval"
     subtitle *= "\n$mean_mark the mean"
     if !isempty(paths)
-      style = points ? "open circles" : "broken lines"
-      subtitle *= "  ·  $style show examples"
+      symbol = points ? "open circles" : "broken lines"
+      subtitle *= "  ·  $symbol show examples"
       subtitle *= "\n$(length(curve.paths)) examples  ·  $(length(paths)) distinct curves"
     end
   end

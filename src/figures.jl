@@ -4,12 +4,19 @@
 """
     posteriorplot(result; prior=nothing, logscale=false, examples=nothing)
     posteriorplot(sources; acquisition, cutpoints)
+    posteriorplot(x, y; bins=40)
 
 Show the possible outcomes of a question and their posterior probabilities.
 For an acquisition date, read the probability that the episode occurred
 before interpreting its conditional date distribution. For a parameter,
 supply its prior distribution to compare what the data added. A collection
 of compatible answers can compare people or trace infectiousness over time.
+
+Pass two continuous [`ParameterValue`](@ref) results from the same
+selected histories to see their joint distribution. Each cell shows the
+total posterior weight of the parameter pairs in that cell. Set `bins`
+to the number of equal-width intervals on each axis. The final bin
+includes the maximum on each axis.
 
 For a vector of [`InfectedBy`](@ref) results, pass the matching
 [`InfectionDate`](@ref) result as `acquisition` and increasing time
@@ -98,13 +105,20 @@ function evidenceplot! end
 export evidenceplot, evidenceplot!
 
 """
-    epidemicplot(source; quantity=:prevalence, state=nothing, times=nothing, level=0.95, examples=0, rng=nothing)
+    epidemicplot(source; quantity=:prevalence, state=nothing, times=nothing, style=:auto, level=0.95, examples=0, rng=nothing)
 
 Count people in a state or episodes beginning in each time interval.
 Choose `:incidence` for new episodes. For prevalence, the default counts
-infectious people. A fit gives pointwise intervals and can show individual
-trajectories. Pass the same `RealizationSet` used by your other panels as
-`examples`, or supply an example count and an explicit `rng`. Use `:peak_time` to find the peak in each history before
+infectious people. A fit or posterior result shows the probability of
+each count in each column using all selected histories and their weights.
+Prevalence columns show snapshots at the nearest requested time. Incidence
+columns span the actual intervals `(left, right]`. See
+[`epidemic_trajectory`](@ref) with `distribution=true` for the numbers.
+
+Choose `style=:interval` for a mean and pointwise interval. Supplying
+`examples` (a `RealizationSet` or a count with an explicit `rng`) opts into
+this style. A single history shows its count over time.
+Use `:peak_time` to find the peak in each history before
 summarizing dates. Other summaries include `:people`, `:episodes`,
 `:first_acquisition` and `:peak`.
 
@@ -113,7 +127,7 @@ Load a Makie backend such as CairoMakie. Return a new figure.
 function epidemicplot end
 
 """
-    epidemicplot!(panel, source; quantity=:prevalence, state=nothing, times=nothing, level=0.95, examples=0, rng=nothing)
+    epidemicplot!(panel, source; quantity=:prevalence, state=nothing, times=nothing, style=:auto, level=0.95, examples=0, rng=nothing)
 
 Add the view described by [`epidemicplot`](@ref) to a figure position or an
 existing axis. Keep the returned handles to inspect or label the panel.
