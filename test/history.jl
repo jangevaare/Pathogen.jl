@@ -56,7 +56,6 @@ end
   @test_throws ArgumentError DiseaseGraph([:a, :b], edges)
   @test_throws ArgumentError DiseaseGraph(states, [edges; edges])
   @test_throws ArgumentError DiseaseGraph(states, edges; infectious=[:absent])
-  @test_throws ArgumentError Events{SI}(h)
   recipe = Pathogen.RecipesBase.apply_recipe
   @test length(recipe(Dict{Symbol,Any}(), h)) == 9
   s = first(recipe(Dict{Symbol,Any}(), h, :at_risk))
@@ -66,55 +65,6 @@ end
   @test s.plotattributes[:seriestype] == :steppost
   @test Pathogen._count_by_state(h, :mild, 0.5) == 1
   @test_throws ArgumentError Pathogen._count_by_state(h, :other, 0.5)
-end
-
-@testset "Compact course histories share state queries" begin
-  for S in (SI, SIR, SEI, SEIR)
-    graph = DiseaseGraph(S)
-    @test first(graph.transitions).acquisition
-    @test first(graph.transitions).to == (S in (SEIR, SEI) ? State_E : State_I)
-    initial = [State_I, State_S, State_S]
-    events = Events{S}(initial)
-    for (k, t) in enumerate(graph.transitions)
-      events[t.to][2] = 1.0 * k
-    end
-    h = History(events, (0, 4))
-    @test h.initial == initial
-    @test isequal(convert(Matrix{Float64}, Events{S}(h)), convert(Matrix{Float64}, events))
-    for time in (0, 1, 2, 3, 4), i in eachindex(initial), side in (:left, :right)
-      @test state_at(h, i, time; side=side) == state_at(events, i, time; side=side)
-    end
-  end
-  rf = RiskFunctions{SIR}((p, pop, i) -> 0.0, (p, pop, i) -> 1.0,
-                          (p, pop, i, j) -> 0.0, (p, pop, i) -> 1.0, (p, pop, i) -> 0.5)
-  rp = RiskParameters{SIR}(fill(Float64[], 5)...)
-  sim = Simulation(Population(DataFrame(id=[1])), [:R], rf, rp)
-  @test simulate!(MersenneTwister(10), sim).iterations == 0
-  @test simulate!(MersenneTwister(11), sim; tmax=5.0).time == 5
-  obs = observe(MersenneTwister(12), sim, Uniform(), Uniform())
-  @test obs.infection == obs.removal == [-Inf]
-end
-
-@testset "Compact simulation stops without rewinding" begin
-  rf = RiskFunctions{SI}((p, pop, i) -> 1.0, (p, pop, i) -> 1.0,
-                         (p, pop, i, j) -> 0.0, (p, pop, i) -> 1.0)
-  rp = RiskParameters{SI}(fill(Float64[], 4)...)
-  for family in (ILM, TNILM)
-    sim = Simulation(family, Population(DataFrame(id=1:2)), rf, rp)
-    rng = MersenneTwister(127)
-    untouched = copy(rng)
-    @test simulate!(rng, sim; nmax=0).iterations == 0
-    @test simulate!(rng, sim; tmax=0.0).time == 0
-    @test rand(rng) == rand(untouched)
-    @test simulate!(rng, sim; nmax=1).iterations == 1
-    t = sim.time
-    @test simulate!(rng, sim; nmax=1).time == t
-    @test_throws ArgumentError simulate!(rng, sim; tmax=t-1)
-    @test_throws ArgumentError simulate!(rng, sim; nmax=-1)
-    @test_throws ArgumentError simulate!(rng, sim; pmax=0.0)
-    @test sim.time == t
-    @test simulate!(rng, sim; nmax=2).iterations == 2
-  end
 end
 
 @testset "Separation of entry episodes, infectiousness and conditioning" begin
@@ -136,15 +86,15 @@ end
                    sources=[Transmission(child, EpisodeID(1, 0))])) == -Inf
   @test_throws ArgumentError EpidemicModel(ILM, g, pop, h.initial, h.window, rates; conditioning=:other)
   # The roster order within a tied column determines the second jump rate.
-  dates = Events{SIR}([1.0, 1.0, -Inf], [NaN, NaN, 1.0])
-  tied = History(dates)
+  tied = History(DiseaseGraph(SIR), [:S, :S, :I], (0., 2.),
+                 [Event(1,1,:infection,1.), Event(2,2,:infection,1.),
+                  Event(3,3,:removal,1.)]; ties=:course)
   @test [e.individual for e in tied] == [1, 2, 3]
   @test state_at(tied, 1, 1; side=:left) === :S
   @test state_at(tied, 1, 1) === :I
-  @test_throws ArgumentError History(dates, (0.0, 2.0))
   pressure = SourceRates(0.0, [0.0 2 0; 7 0 0; 1 1 0])
   x = (infection=pressure, removal=0.5)
-  legacy = EpidemicModel(ILM, tied.graph, pop, tied.initial, tied.window, x; conditioning=:legacy)
+  legacy = EpidemicModel(ILM, tied.graph, pop, tied.initial, tied.window, x; conditioning=:first_event)
   @test replay(legacy, tied).epidemic ≈ log(1/2.5) + log(3) + log(0.5)
   fixed = EpidemicModel(ILM, tied.graph, pop, tied.initial, tied.window, x)
   @test replay(fixed, tied).epidemic == -Inf
@@ -152,7 +102,7 @@ end
 
 @testset "Person networks distinguish entry episodes from bystanders" begin
   h = History(DiseaseGraph(SIR), [:I, :S, :R], (0, 1))
-  net = TransmissionNetwork(h.initial)
+  net = TransmissionNetwork(h, Transmission[])
   @test isempty(Pathogen._episode_links(h, net))
   for k in 1:3
     bad = deepcopy(net)

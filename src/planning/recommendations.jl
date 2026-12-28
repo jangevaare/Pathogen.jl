@@ -1,6 +1,8 @@
 # A scientific model may already have been bound to records. Split off
 # fitting inputs once, before making any computational decisions.
-const _Study = Union{MCMC,EpidemicModel,HistoryObservations}
+const _Study = Union{MCMC,EpidemicModel,HistoryObservations,InferenceProblem}
+
+_setup(problem::InferenceProblem; kwargs...) = (MCMC(problem), (;kwargs...))
 
 _setup(fit::MCMC;kwargs...) = (fit,(;kwargs...))
 function _setup(records::HistoryObservations;kwargs...)
@@ -9,10 +11,10 @@ function _setup(records::HistoryObservations;kwargs...)
 end
 function _setup(model::EpidemicModel; data=nothing,samples=nothing,parameters=NamedTuple(),
                 priors=NamedTuple(),substitution_parameters=(),hidden=eachindex(model.initial),
-                constraints=EventWindow[],nmax=typemax(Int),kwargs...)
+                constraints=EventWindow[],fixed_paths=nothing,nmax=typemax(Int),kwargs...)
   fit = MCMC(model;data=data,samples=samples,parameters=parameters,priors=priors,
              substitution_parameters=substitution_parameters,hidden=hidden,
-             constraints=constraints,nmax=nmax)
+             constraints=constraints,fixed_paths=fixed_paths,nmax=nmax)
   return fit,(;kwargs...)
 end
 
@@ -65,46 +67,40 @@ function _preliminary(fit,qs,cap,profile,schedule,strategy,max_grid,risk_update,
   end
   rec = _planning_recommendation(fit,cap,profile,qs;path_attempts=path_attempts,
                                  event_batches=event_batches,source_proposals=source_proposals)
-  if fit isa MCMC{DiseaseGraph}
-    all(isnothing,(event_batches,link_rate,reversals)) ||
-      throw(ArgumentError("Date batches and SIR sweep settings apply to a one-pass fit"))
-    requested = path_attempts === nothing ? rec.path_attempts : path_attempts
-    parents = source_proposals === nothing ? rec.source_proposals : source_proposals
-    plan = sampling_plan(fit,qs...;strategy=strategy,risk_update=risk_update,max_grid=max_grid,
+  all(isnothing,(event_batches,link_rate,reversals)) ||
+      throw(ArgumentError("Use Schedule to select an explicit date or source update"))
+  requested = path_attempts === nothing ? rec.path_attempts : path_attempts
+  parents = source_proposals === nothing ? rec.source_proposals : source_proposals
+  plan = sampling_plan(fit,qs...;strategy=strategy,risk_update=risk_update,max_grid=max_grid,
                          path_attempts=requested,source_proposals=parents)
-  else
-    source_proposals === nothing || throw(ArgumentError("Use source_proposals with a genetic history model"))
-    plan = sampling_plan(fit,qs...;strategy=strategy,risk_update=risk_update,
-                         event_batches=event_batches,path_attempts=path_attempts,
-                         link_rate=link_rate,reversals=reversals)
-  end
   return plan,rec.notes
-end
-
-function _sampler_pilot(rng,fit,qs,base,settings,max_grid,risk_update,event_batches)
-  parents = nothing
-  if fit isa MCMC{DiseaseGraph,PhyloILM}
-    parents = last(base.moves).proposals
-  end
-  attempts = base.path_attempts == 0 ? nothing : base.path_attempts
-  defaults = (max_grid=max_grid,risk_update=risk_update,event_batches=event_batches,
-              path_attempts=attempts,source_proposals=parents)
-  options = merge(defaults,settings)
-  result = tune_sampler(rng,fit,qs...;options...)
-  report = (selected=result.selected,ranked=result.ranked,comparisons=result.comparisons,
-            moves=result.moves,timing=result.timing,skipped=result.skipped)
-  return result.plan,report
 end
 
 function _recommend(rng,fit,qs; schedule=nothing,strategy::Symbol=:auto,
                     max_grid::Integer=100000,risk_update=nothing,path_attempts=nothing,
                     event_batches=nothing,link_rate=nothing,reversals=nothing,
                     source_proposals=nothing,pilot_draws=(),household=nothing,
-                    covariate_contrasts=NamedTuple(),pilot::NamedTuple=NamedTuple())
-  all(k -> k in (:sampler,:transmission,:tempering) && getproperty(pilot,k) isa NamedTuple,
-      keys(pilot)) || throw(ArgumentError("Use named settings for sampler, transmission or tempering pilots"))
-  isempty(pilot) || !isempty(fit.markov_chains) ||
-    throw(ArgumentError("Start chains for private pilots first, or pass pilot settings to infer"))
+                    covariate_contrasts=NamedTuple(),pilot=nothing,chains=nothing,starts=nothing,
+                    history=nothing,initialization=NamedTuple(),_clock=_monotonic_seconds,
+                    _entered=_clock(),_cost=nothing)
+  existing = fit.markov_chains
+  if !isempty(existing)
+    starts === nothing || throw(ArgumentError("A started fit already supplies initial states"))
+    starts = [chain.current.state for chain in existing]
+  end
+  if starts !== nothing
+    starts isa Union{Tuple,AbstractVector} && all(s -> s isa EpidemicState,starts) ||
+      throw(ArgumentError("Give one complete EpidemicState per chain in starts"))
+    history === nothing && isempty(initialization) ||
+      throw(ArgumentError("Use either complete starting states or initialization settings"))
+    chains === nothing || chains == length(starts) ||
+      throw(ArgumentError("Supply one starting state per chain"))
+    chains = length(starts)
+  end
+  chains === nothing || (chains = _check_count(:chains,chains,1))
+  static = pilot === nothing || (pilot isa NamedTuple && isempty(pilot))
+  static && starts !== nothing && isempty(existing) &&
+    throw(ArgumentError("Use pilot=(refine=0, sweeps=0) to check supplied starts"))
   if source_proposals !== nothing
     source_proposals isa Integer && !(source_proposals isa Bool) &&
       0 <= source_proposals < typemax(Int) || throw(ArgumentError("Use a nonnegative source proposal count"))
@@ -114,37 +110,52 @@ function _recommend(rng,fit,qs; schedule=nothing,strategy::Symbol=:auto,
                              covariate_contrasts=covariate_contrasts)
   plan, notes = _preliminary(fit,qs,cap,profile,schedule,strategy,max_grid,risk_update,
                              path_attempts,event_batches,source_proposals,link_rate,reversals)
-  sampler = transmission = tempering = nothing
-  if haskey(pilot,:sampler)
-    schedule === nothing && strategy === :auto && link_rate === nothing && reversals === nothing ||
-      throw(ArgumentError("Use a sampler pilot to compare strategies before choosing one"))
-    plan,sampler = _sampler_pilot(rng,fit,qs,plan,pilot.sampler,max_grid,risk_update,event_batches)
-    # A pilot can change the number of attempts and the kind of date
-    # proposal. The selected plan carries its own reasons and settings.
-    empty!(notes)
-    push!(notes,"Compared $(nrow(sampler.timing)) schedules on private copies. " *
-                "Inspect pilot precision and cost in plan.assessment.sampler.")
-  end
-  if haskey(pilot,:transmission)
-    trial = tune_transmission(rng,fit,plan;pilot.transmission...)
-    transmission = (diagnostics=trial.diagnostics,moves=trial.moves,clock=trial.clock,seeds=trial.seeds)
-    plan = trial.plan
-  end
-  if haskey(pilot,:tempering)
-    trial = tune_tempering(rng,fit,plan;pilot.tempering...)
-    tempering = (powers=trial.powers,swap_every=trial.swap_every,exchanges=trial.exchanges,seeds=trial.seeds)
-    push!(notes,"Use sequence powers $(trial.powers) for tempering. Check exchanges and complete round trips.")
-  end
+  _check_coverage(fit,plan)
   append!(notes,_planning_notes(cap,profile,plan))
-  if plan.frozen
-    push!(notes,"The proposal settings are fixed for production. Verify mixing with independent chains.")
-  elseif tempering !== nothing
-    push!(notes,"Only the temperature settings are fixed by this pilot. Ordinary MCMC can still adapt during warmup.")
+  assessment = (status=:static, capabilities=cap, outbreak=profile, sampler=nothing,
+                transmission=nothing, tempering=nothing, rounds=0)
+  if static
+    return SamplingPlan(plan.problem,plan.strategy,plan.schedule,plan.questions,plan.estimators,
+                        unique([plan.notes;notes]),assessment,nothing,chains)
   end
-  assessment = (capabilities=cap,outbreak=profile,sampler=sampler,
-                transmission=transmission,tempering=tempering)
+  limits = _pilot_limits(pilot,starts !== nothing)
+  budget = _PilotBudget(_clock,Float64(_entered),limits.seconds)
+  explicit = schedule !== nothing || strategy !== :auto
+  candidates, skipped = _comparison_plans(fit,plan,pilot,limits,explicit,max_grid,risk_update)
+  scales = _comparison_scales(fit,plan.questions,pilot)
+  stages = _pilot_stages(fit,plan,pilot,limits)
+  count = something(chains,4)
+  prepared, search = _prepare_starts(rng,fit,count,budget,limits,starts,history,initialization,max_grid)
+  start_seconds = _elapsed(budget)
+  refined = _refine_starts!(prepared,plan,limits,budget)
+  duplicates = _duplicate_starts(prepared)
+  diagnostics = merge(search,(refined=refined, duplicates=duplicates,
+                               supplied=starts !== nothing, seconds=start_seconds))
+  if !isempty(duplicates)
+    push!(notes,"Some starting states coincide. Inspect assessment.starts.duplicates and check whether the records force agreement.")
+  end
+  states = [deepcopy(chain.current.state) for chain in prepared.markov_chains]
+  status = isempty(candidates) ? :starts_only : :inconclusive
+  sampler = nothing
+  if !isempty(candidates) && !_expired(budget)
+    plan,sampler = _compare_schedules(rng,prepared,plan,candidates,skipped,limits,scales,budget,_cost)
+    if sampler.ranked
+      status = :ranked
+      push!(notes,"Compared complete rounds on private chains. Check agreement and precision on independent production draws.")
+    end
+  end
+  if status === :inconclusive
+    push!(notes,"The pilot could not distinguish the strategies reliably. Keeping the original schedule and estimators.")
+  end
+  transmission,tempering = _optional_pilots!(notes,rng,prepared,plan,stages,budget)
+  _check_coverage(prepared,plan)
+  elapsed = _elapsed(budget)
+  rounds = sampler === nothing ? 0 : sampler.rounds
+  report = merge(assessment,(;status,starts=diagnostics,limits,elapsed,rounds,sampler,transmission,
+                 tempering,overrun=max(0.,elapsed-limits.seconds),scales,
+                 covariance=plan.frozen && status === :ranked ? :pilot : :schedule))
   return SamplingPlan(plan.problem,plan.strategy,plan.schedule,plan.questions,plan.estimators,
-                      unique([plan.notes;notes]),assessment)
+                      unique([plan.notes;notes]),report,states,count)
 end
 
 """
@@ -162,21 +173,31 @@ The default attempts paths for half the hidden roster per sweep, rounded up
 and capped at 16 attempts, selecting with replacement. If pilot histories
 show more than ten parent options per acquisition on the median draw, a
 genetic graph fit tries up to four alternatives with a proposal correction.
-Override these costs with `path_attempts` and `source_proposals`. For one-pass
-models see [`sampling_plan`](@ref) for the date and risk options. Pass a
+Override these costs with `path_attempts` and `source_proposals`. Pass a
 [`Schedule`](@ref) for complete control of the moves.
 
-No chains run by default. With a started fit, supply settings such as
-`pilot=(sampler=(warmup=64,sweeps=128), transmission=(sweeps=128,))`.
-The optional pilots run on private copies, in the order [`tune_sampler`](@ref),
-[`tune_transmission`](@ref), [`tune_tempering`](@ref). Each receives its own
-named tuple of keywords. Read the corresponding tables in `plan.assessment`.
-A sampler comparison needs at least one question. A transmission pilot
-requires retained links and a tempering pilot requires genetic evidence.
-A short pilot can miss whole explanations of an outbreak.
+No chains run by default and inspecting the rules consumes no random
+numbers. For an unstarted problem, `pilot=(refine=4, sweeps=0)` prepares
+and checks starting states only. To compare eligible strategies, use
+`pilot=(refine=4, warmup=64, sweeps=128, batches=8)`. Add `seconds=30`
+for one shared soft deadline. These counts are also the defaults for
+a time-only pilot. A callback or compilation can run past the deadline.
+Inspect `plan.assessment.status`, `elapsed`, `overrun`, `starts` and
+`sampler.comparisons`. A short pilot cannot establish convergence.
+
+Each candidate uses independent streams from the same complete starting
+states. Only complete rounds contribute to the ranking. The loss is
+elapsed time times the largest squared Monte Carlo error scaled by the
+question's units. Occurrence errors enter separately. Supply `scales`
+in question order to change these units. Explicit schedules keep their
+moves. Request additional diagnostics with nested `transmission` and
+`tempering` settings. A new combination of moves requires a separate
+comparison before use. See also [`tune_sampler`](@ref).
 """
-function recommend(rng::AbstractRNG,input::_Study,qs...;questions=nothing,kwargs...)
+function recommend(rng::AbstractRNG,input::_Study,qs...;questions=nothing,
+                   _clock=_monotonic_seconds,kwargs...)
+  entered = _clock()
   fit,options = _setup(input;kwargs...)
-  return _recommend(rng,fit,_requests(qs,questions);options...)
+  return _recommend(rng,fit,_requests(qs,questions);_clock=_clock,_entered=entered,options...)
 end
 recommend(input::_Study,qs...;kwargs...) = recommend(_default_rng(),input,qs...;kwargs...)

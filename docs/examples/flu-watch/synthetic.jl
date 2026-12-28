@@ -1,6 +1,8 @@
 module SyntheticContacts
 
 using Pathogen, StableRNGs, Statistics, Random
+using DataFrames, Distributions
+import Pathogen: DiseaseGraph, Transition
 
 # Both fictional rosters match the published totals. Their episode sizes,
 # contact attributes and the pairing between attributes and outcomes are invented.

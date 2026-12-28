@@ -1,6 +1,7 @@
 module Notifications
 
 using Pathogen, CSV
+using DataFrames, Distributions
 
 function read_counts()
     data = CSV.read(joinpath(@__DIR__, "daily.csv"), DataFrame; types=Dict(:date => String))

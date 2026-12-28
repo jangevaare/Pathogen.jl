@@ -1,0 +1,57 @@
+@testset "A change of state and the sources of infection have different axes" begin
+  people = Population(DataFrame(name=["A", "B"]))
+  contacts = [0.0 0.8; 0.3 0.0]
+  disease = SIS(SourceRates(0.2, contacts), 0.4)
+  model = ILM(people, disease; initial=[:S, :I], window=(0, 5))
+  states = [:S, :I]
+  @test generator(model, (;), 1, states) ≈ [-0.5 0.5; 0.4 -0.4]
+  @test generator(model, (;), 2, [:I, :I]) ≈ [-1.0 1.0; 0.4 -0.4]
+  @test states == [:S, :I]
+  contacts[2, 1] = 8.0
+  disease[:I, :S] = 0.0
+  @test generator(model, (;), 1, states) ≈ [-0.5 0.5; 0.4 -0.4]
+  @test disease[:I, :S] == 0.0
+
+  staged = SEIR(1.0, 2.0, 3.0)
+  @test_throws KeyError staged[:R, :S]
+  @test_throws ArgumentError staged[:R, :unknown]
+  @test_throws ArgumentError staged[:R, :R] = 0.1
+  @test_throws DomainError staged[:R, :S] = -1
+  staged[:R, :S] = (p, pop, i, states, period) -> states[i] == :R ? period : 0
+  changing = ILM(people, staged; initial=[:E, :I], window=(0, 5), changes=[2.0])
+  @test generator(changing, (;), 1, [:E, :I], 2)[4,1] == 2.0
+  @test_throws ArgumentError generator(changing, (;), 1, [:E, :I], 3)
+  @test changing.graph.episode_states == Set([:E, :I])
+  @test_throws ArgumentError TNILM(people, staged; initial=[:E, :I], window=(0, 5))
+
+  for disease in (SI(1), SIR(1,2), SEI(1,2), SEIR(1,2,3),
+                  SIS(1,2), SIRS(1,2,3), SEIRS(1,2,3,4))
+    @test disease isa DiseaseProcess
+    @test count(edge -> edge.acquisition, disease.transitions) == 1
+  end
+end
+
+@testset "Each acquisition has a cause and an editing ID" begin
+  people = Population(DataFrame(name=["A"]))
+  disease = DiseaseProcess(:S, :I; infectious=[:I])
+  disease[:S, :I, :community] = Acquisition(0.4)
+  disease[:S, :I, :household] = Acquisition(0.3)
+  disease[:I, :S] = 0.9
+  model = ILM(people, disease; initial=[:S], window=(0, 5))
+  @test generator(model, (;), 1, [:S]) ≈ [-0.7 0.7; 0.9 -0.9]
+  @test_throws ArgumentError disease[:S, :I]
+  @test_throws ArgumentError History(model, [Event(1, :S => :I, 1.0)])
+  events = [Event(1, (:S, :I, :community), 1.0), Event(1, 1, :I => :S, 2.0),
+            Event(1, (:S, :I, :household), 3.0)]
+  path = History(model, events)
+  @test [e.id for e in path] == [2, 1, 3]
+  @test state_at(path, 1, 3; side=:left) == :S
+  @test state_at(path, 1, 3) == :I
+  @test length(collect(acquisitions(path, 1))) == 2
+  @test last(retime(path, 3, 3.2).events).id == 3
+  coverage = Dict(1 => [(0.0, 5.0)])
+  reports = DelayedReports((:S, :I, :household), coverage; delay=Uniform(0, 1))
+  @test observation_loglikelihood(path, reports, [Report(1, 3.5)]) == 0.0
+  combined = DelayedReports(AllCauses(:S, :I), coverage; delay=Uniform(0, 1), recurrent=true)
+  @test observation_loglikelihood(path, combined, [Report(1,1.5), Report(1,3.5)]) == 0.0
+end

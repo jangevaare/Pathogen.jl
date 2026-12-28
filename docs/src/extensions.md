@@ -98,7 +98,7 @@ function infectious_overlap(history, from, to)
         state_counts(history, event.time)[:I] >= 2, history)
 end
 
-question = InferenceQuestion("At least two infectious residents between checks",
+question = CustomQuestion("At least two infectious residents between checks",
     draw -> infectious_overlap(draw.history, 2.0, 4.0))
 ```
 

@@ -1,6 +1,7 @@
-# A short executable check of the examples, including the Plots recipes.
-# Run with GKSwstype=100 julia --project=docs test/examples.jl
-using Pathogen, Random, Plots, StableRNGs
+# Run with julia --project=docs test/examples.jl
+using Pathogen, Random, StableRNGs, DataFrames, Statistics, Distributions, PhyloModels
+import Pathogen: replay, simulate!, DiseaseGraph, Transition
+include("../docs/examples/tomato/inspections.jl")
 
 include("../docs/examples/sis/sis_visits.jl")
 include("../docs/examples/sis/sequence_visits.jl")
@@ -20,7 +21,6 @@ include("../docs/examples/plans/panels.jl")
 include("../docs/examples/households/pairs.jl")
 include("../docs/examples/contacts/weights.jl")
 include("../docs/examples/reproduction/uncertain.jl")
-include("../docs/examples/reproduction/curves.jl")
 include("../docs/examples/voyages/voyages.jl")
 include("../docs/examples/admissions/outcomes.jl")
 
@@ -31,8 +31,7 @@ function check_examples()
     @assert any(ismissing, sis.observations.data)
     @assert all(c -> c.current.sources === nothing, sis.interaction.markov_chains)
     times = range(0, log(4); length=21)
-    @assert length(plot(sis.interaction, times; burnin=26).series_list) == 2
-    @assert length(plot(sis.interaction, :I, times; burnin=26, thin=5).series_list) == 1
+    @assert !isempty(epidemic_trajectory(sis.interaction; times))
 
     one = ContactSequences.exact(:one)
     @assert one.ever ≈ 0.5230703689981233
@@ -53,23 +52,13 @@ function check_examples()
     @assert first(sources.marginal.markov_chains).current.sources === nothing
     @assert length(first(sources.joint.markov_chains).current.sources) == 2
     d = first(sources.joint.markov_chains).current
-    @assert !isempty(plot(d.history, d.sources).series_list)
-    @assert length(plot(:severe, reports.uncertain).series_list) == length(reports.uncertain.markov_chains)
-    @assert length(custom_course().series_list) == 9
-
-    migration = hagelloch_ilm()
-    fit = migration.fit
-    sim = Simulation(ILM, fit.population, fit.starting_states,
-                     fit.risk_functions, last(first(fit.markov_chains).risk_parameters))
-    simulate!(MersenneTwister(304), sim; tmax=10.0)
-    @assert length(plot(sim, 5.0).series_list) == 4
-    @assert length(plot(sim, 5.0; show_states=false).series_list) == 1
-    @assert isempty(plot(sim, 5.0; show_individuals=false).series_list)
-
-    legacy = slice_example()
-    chain = first(legacy.markov_chains)
-    @assert last(chain.log_posterior) ≈ sum(replay(legacy, chain))
-    @assert last(chain.transmission_network) isa TransmissionNetwork
+    @assert !isempty(outbreak_measures(d.history))
+    @assert length(custom_course().initial) == 40
+    for fit in (hagelloch_ilm(; sweeps=3, chains=1).fit, inspections(; sweeps=3, chains=1).fit,
+                slice_example(; sweeps=3))
+        draw = first(fit.markov_chains).current
+        @assert logtarget(fit, draw.state) ≈ sum(draw.components)
+    end
 
     for scenario in (:local,:outside)
         example = CompetingSources.example(scenario;chains=1)
@@ -128,7 +117,7 @@ function check_examples()
     # In the planner's recorded outbreak, A's two sequences belong to
     # different episodes. The dates stay fixed as the rates change.
     complete = Plans.fit(:phylo, :complete)
-    plan = sampling_plan(complete, InferenceQuestion(:source,3,2))
+    plan = sampling_plan(complete, InfectedBy(3,2))
     start!(StableRNG(212), complete; history=Plans.recorded())
     iterate!(complete, 2, plan)
     latest = only(complete.markov_chains).current
@@ -138,9 +127,9 @@ function check_examples()
     # the first positive period can be absent from every sampled path.
     pairs_fit = HouseholdPCR.individual_fit(; seed=801, chains=1)
     iterate!(pairs_fit, 4; moves=HouseholdPCR.moves(), save_every=2)
-    questions = (InferenceQuestion(:ever, 60),
-                 InferenceQuestion(:infectious, 60; time=4),
-                 InferenceQuestion(:source, 60, 59))
+    questions = (EverInfected(60),
+                 InfectiousAt(60; time=4),
+                 InfectedBy(60, 59))
     panel = posterior_estimates(pairs_fit, sampling_plan(pairs_fit, questions...))
     @assert 0 < panel.estimate[2] <= panel.estimate[1] < 1
     @assert ismissing(panel.estimate[3]) == iszero(panel.occurrence[3])
@@ -170,10 +159,6 @@ function check_examples()
     rt, cohorts = UncertainDates.summaries(UncertainDates.fit_dates(; sweeps=3))
     @assert rt.local_cases[2] ≈ cohorts.realized_R[1]
     @assert cohorts.nonempty[2] + cohorts.nonempty[3] ≈ 1
-    # Draw one point per estimable window or nonempty cohort.
-    points(p) = sort([v for s in p.series_list if s[:seriestype] == :scatter for v in s[:x]])
-    @assert points(ReproductionFigures.instantaneous(rt)) == rt.right[rt.status .== :ok]
-    @assert points(ReproductionFigures.cohorts(cohorts)) == cohorts.right[cohorts.nonempty .> 0]
     # Keep the patients still admitted at the change point in the first exposure.
     split = WardOutcomes.exact_means(; change=2)
     @assert split.share ≈ 92/101 && split.later_share ≈ 63/154
@@ -195,5 +180,4 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     check_examples()
-    include("../docs/examples/plans/check_question_diagnostics.jl")
 end

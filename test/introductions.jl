@@ -256,32 +256,3 @@ end
   @test_throws ArgumentError ChangeSharedSource((1,2);episodes=nothing)
   @test_throws ArgumentError apply_move(StableRNG(42),ChangeSharedSource((6,8)),fit.problem,d,work)
 end
-
-@testset "A shared parent change restores one-pass source probabilities" begin
-  pop = Population(DataFrame(id=1:4))
-  initial = [State_I, State_I, State_S, State_S]
-  seq = Union{Nothing,RNASeq}[nothing,nothing,RNASeq("A"),RNASeq("C")]
-  obs = EventObservations{SI}([-Inf,-Inf,1.75,2.75],seq)
-  unit(p,pop,i) = 1.
-  rf = RiskFunctions{SI}((p,pop,i) -> p[1],unit,(p,pop,i,j) -> 0.1 * (i+j),unit)
-  none = UnivariateDistribution[]
-  priors = RiskPriors{SI}(UnivariateDistribution[Uniform(0.1,0.3)],none,none,none)
-  fit = MCMC(obs,EventExtents{SI}(1.),pop,initial,rf,priors,JC69,
-             UnivariateDistribution[Uniform(0.25,4.)])
-  events = Events{SI}([-Inf,-Inf,1.,2.])
-  links = [Transmission(EpisodeID(i,i),EpisodeID(1,0)) for i in (3,4)]
-  network = TransmissionNetwork(History(events),links)
-  risk = RiskParameters{SI}([0.2],Float64[],Float64[],Float64[])
-  p = (risk=risk,substitution=JC69(1.))
-  score = replay(fit,HistoryDraw(events,p,network,HistoryScore(0,0,0,0,0)))
-  old = HistoryDraw(events,p,network,score)
-  chain = Pathogen._chain(SI,PhyloILM,old,nothing,nothing)
-  step = ChangeSharedSource((3,4))
-  schedule = Pathogen._course_schedule(fit,chain,(step,),GeneticTarget(0.4))
-  rng = IntroductionTestRNG(0,EpisodeID(2,0),0.)
-  after, terms = Pathogen._apply_course_moves(rng,chain,(old,nothing),schedule)
-  @test all(t -> t.source == EpisodeID(2,0),after.sources)
-  @test after.score ≈ replay(fit,after)
-  @test sum(terms) ≈ after.score.source
-  @test old.sources == links && old.score.source != after.score.source
-end

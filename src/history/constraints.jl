@@ -1,18 +1,18 @@
 """
-    EventWindow(individual, transition, lower, upper=lower; occurrence=1)
+    EventWindow(person, transition, lower, upper=lower; occurrence=1)
 
-Require the specified occurrence of a named transition for one person
-during follow-up. Equal endpoints pin the event to its exact time.
-The ordinal counts matching transitions in the person's path, independent
-of the arbitrary editing IDs in that history.
+Require a change of state during a closed interval. Equal endpoints specify
+an exact date. The occurrence counts matching changes in this person's path,
+in time order. Use `:S => :I`, a triple such as `(:S, :I, :household)`, or
+[`AllCauses(:S, :I)`](@ref AllCauses) to include every route.
 """
 struct EventWindow
   individual::Int
-  transition::Symbol
+  transition::_EdgeSelector
   lower::Float64
   upper::Float64
   occurrence::Int
-  function EventWindow(individual::Integer, transition::Symbol, lower::Real,
+  function EventWindow(individual::Integer, transition::_EdgeSelector, lower::Real,
                        upper::Real=lower; occurrence::Integer=1)
     individual > 0 && occurrence > 0 ||
       throw(ArgumentError("Individual and occurrence must be positive"))
@@ -23,20 +23,145 @@ struct EventWindow
   end
 end
 
-function _constraints(model, constraints)
-  result = collect(EventWindow, constraints)
-  sort!(result, by=w -> (w.individual, w.transition, w.occurrence))
-  pinned = Set{Float64}()
+"""
+    EventOccurrence(person, transition, required; occurrence=1)
+
+Require an occurrence, or forbid it with `required=false`. To record exactly
+two acquisitions, require the second and forbid the third. Omit both rules
+if the number acquired is unknown. Entry conditions do not count as jumps.
+"""
+struct EventOccurrence
+  individual::Int
+  transition::_EdgeSelector
+  required::Bool
+  occurrence::Int
+  function EventOccurrence(person::Integer, transition::_EdgeSelector, required::Bool;
+                           occurrence::Integer=1)
+    person > 0 && occurrence > 0 || throw(ArgumentError("Use a positive person and occurrence"))
+    return new(person, transition, required, occurrence)
+  end
+end
+
+"""
+    DurationConstraint(person, first, second, lower, upper=lower;
+                       occurrence=1, first_occurrence=occurrence, second_occurrence=occurrence)
+
+Require both events and bound the elapsed time between them. For example,
+`DurationConstraint(1, :S => :E, :E => :I, 2, 4)` requires onset two to
+four days after exposure. Specify each ordinal separately to relate events
+in different episodes. Count across parallel causes with [`AllCauses`](@ref).
+"""
+struct DurationConstraint
+  individual::Int
+  first::_EdgeSelector
+  second::_EdgeSelector
+  lower::Float64
+  upper::Float64
+  first_occurrence::Int
+  second_occurrence::Int
+  function DurationConstraint(person::Integer, first::_EdgeSelector, second::_EdgeSelector,
+                              lower::Real, upper::Real=lower; occurrence::Integer=1,
+                              first_occurrence::Integer=occurrence,
+                              second_occurrence::Integer=occurrence)
+    person > 0 && first_occurrence > 0 && second_occurrence > 0 ||
+      throw(ArgumentError("Use a positive person and event ordinals"))
+    first === second && first_occurrence == second_occurrence &&
+      throw(ArgumentError("Choose two different events for the duration"))
+    lo, hi = Float64(lower), Float64(upper)
+    0 <= lo <= hi < Inf || throw(ArgumentError("A duration needs finite nonnegative bounds"))
+    return new(person, first, second, lo, hi, first_occurrence, second_occurrence)
+  end
+end
+
+# Existing date proposals need only the projected windows. Every complete
+# path also passes the forbidden-event and elapsed-time checks below.
+struct _BoundConstraints <: AbstractVector{EventWindow}
+  windows::Vector{EventWindow}
+  forbidden::Vector{EventOccurrence}
+  durations::Vector{DurationConstraint}
+  case_roster::Bool
+end
+Base.size(c::_BoundConstraints) = size(c.windows)
+Base.getindex(c::_BoundConstraints, i::Int) = c.windows[i]
+_forbidden(c::_BoundConstraints) = c.forbidden
+_forbidden(c) = ()
+_durations(c::_BoundConstraints) = c.durations
+_durations(c) = ()
+_has_case_roster(problem) = problem.constraints isa _BoundConstraints && problem.constraints.case_roster
+_has_constraint(c, i) = any(w -> w.individual == i, c) || any(w -> w.individual == i, _forbidden(c))
+_is_acquisition(g, selector) = all(name -> transition(g, name).acquisition, _edge_names(g, selector))
+
+function _bound_selector(g, selector)
+  names = _edge_names(g, selector)
+  return length(names) == 1 ? only(names) : selector
+end
+
+function _constraints(model, constraints; case_roster=false)
+  graph = model.graph
+  windows = Dict{Tuple{Int,_EdgeSelector,Int},Tuple{Float64,Float64}}()
+  durations = DurationConstraint[]
+  forbidden = EventOccurrence[]
+  required = EventOccurrence[]
+  for rule in constraints
+    rule isa Union{EventWindow,EventOccurrence,DurationConstraint} ||
+      throw(ArgumentError("Use EventWindow, EventOccurrence or DurationConstraint for a hard constraint"))
+    i = rule.individual
+    i <= length(model.initial) || throw(ArgumentError("Unknown individual $i"))
+    if rule isa DurationConstraint
+      start_ref, stop_ref = _bound_selector(graph, rule.first), _bound_selector(graph, rule.second)
+      push!(durations, DurationConstraint(i, start_ref, stop_ref, rule.lower, rule.upper;
+            first_occurrence=rule.first_occurrence, second_occurrence=rule.second_occurrence))
+      push!(required, EventOccurrence(i, start_ref, true; occurrence=rule.first_occurrence))
+      push!(required, EventOccurrence(i, stop_ref, true; occurrence=rule.second_occurrence))
+      continue
+    end
+    name = _bound_selector(graph, rule.transition)
+    if rule isa EventOccurrence
+      push!(rule.required ? required : forbidden, EventOccurrence(i, name, rule.required;
+                                                                occurrence=rule.occurrence))
+    else
+      model.window[1] <= rule.lower <= rule.upper <= model.window[2] && rule.upper > model.window[1] ||
+        throw(ArgumentError("Window for individual $i ($name) outside follow-up"))
+      key = (i, name, rule.occurrence)
+      haskey(windows, key) && throw(ArgumentError("Duplicate window for individual $i ($name)"))
+      windows[key] = (rule.lower, rule.upper)
+    end
+  end
+  for rule in required
+    get!(windows, (rule.individual, rule.transition, rule.occurrence), model.window)
+  end
+  for rule in forbidden, (i, name, ordinal) in keys(windows)
+    i == rule.individual && rule.transition === name && ordinal >= rule.occurrence &&
+      throw(ArgumentError("Occurrence $(rule.occurrence) of $name is both required and forbidden for person $i"))
+  end
+
+  # Tighten the individual windows for initialization. Still check the
+  # relationship itself on every path. Two separately feasible dates
+  # can describe an impossible latent period.
+  for pass in 1:length(durations)+1
+    changed = false
+    for rule in durations
+      first_key = (rule.individual, rule.first, rule.first_occurrence)
+      second_key = (rule.individual, rule.second, rule.second_occurrence)
+      a, b = windows[first_key]
+      c, d = windows[second_key]
+      before = (max(a, c-rule.upper), min(b, d-rule.lower))
+      after = (max(c, a+rule.lower), min(d, b+rule.upper))
+      first(before) <= last(before) && first(after) <= last(after) ||
+        throw(ArgumentError("The dates for person $(rule.individual) cannot satisfy the required duration."))
+      changed |= before != (a,b) || after != (c,d)
+      windows[first_key], windows[second_key] = before, after
+    end
+    changed || break
+  end
+  result = [EventWindow(i, name, lo, hi; occurrence=k) for ((i, name, k), (lo, hi)) in windows]
+  sort!(result, by=w -> (w.individual, string(w.transition), w.occurrence))
+  pinned = Dict{Float64,EventWindow}()
   earliest = model.window[1]
   for (k, w) in enumerate(result)
     i, name = w.individual, w.transition
-    i <= length(model.initial) && haskey(model.graph.index, name) ||
-      throw(ArgumentError("Unknown individual $i or transition $name"))
-    model.window[1] <= w.lower <= w.upper <= model.window[2] && w.upper > model.window[1] ||
-      throw(ArgumentError("Window for individual $i ($name) outside follow-up"))
+    w.upper > model.window[1] || throw(ArgumentError("Person $i would have to jump before follow-up."))
     if k > 1 && result[k-1].individual == i && result[k-1].transition === name
-      result[k-1].occurrence == w.occurrence &&
-        throw(ArgumentError("Duplicate window for individual $i ($name, occurrence $(w.occurrence))"))
       earliest < w.upper || throw(ArgumentError("Contradictory $name windows for individual $i"))
     else
       earliest = model.window[1]
@@ -44,41 +169,93 @@ function _constraints(model, constraints)
     earliest = max(earliest, w.lower)
     if w.lower == w.upper
       t = _time_key(w.lower)
-      t in pinned && throw(ArgumentError("Tied exact events at $t including individual $i"))
-      push!(pinned, t)
+      if haskey(pinned, t) && !(case_roster && model.conditioning === :first_event)
+        throw(ArgumentError("Tied exact events at $t including individual $i"))
+      end
+      pinned[t] = w
     end
   end
-  return result
+  for rule in durations
+    if rule.lower == rule.upper && !case_roster && model.conditioning === :fixed
+      bounds = windows[(rule.individual, rule.first, rule.first_occurrence)]
+      first(bounds) == last(bounds) || throw(ArgumentError(
+        "An exact duration with a free date needs known event membership. Supply CaseReports or pin both dates."))
+    end
+  end
+  return _BoundConstraints(result, forbidden, durations, case_roster)
 end
 
 _hidden_pins(problem) = any(w -> w.lower == w.upper && w.individual in problem.hidden,
                             problem.constraints)
 
-function _satisfies(h, constraints)
+_matches_edge(graph, event, name::Symbol) = event.transition === name
+_matches_edge(graph, event, selector) = event.transition in _edge_names(graph, selector)
+
+function _occurrence_event(h, person, selector, ordinal)
+  count = 0
+  for event in events_for(h, person)
+    _matches_edge(h.graph, event, selector) || continue
+    count += 1
+    count == ordinal && return event
+  end
+  return nothing
+end
+_occurrence_event(h, rule) = _occurrence_event(h, rule.individual, rule.transition, rule.occurrence)
+
+function _duration_events(h, rule)
+  start = _occurrence_event(h, rule.individual, rule.first, rule.first_occurrence)
+  stop = _occurrence_event(h, rule.individual, rule.second, rule.second_occurrence)
+  return start, stop
+end
+
+function _satisfies(h, constraints, person=0)
   for w in constraints
-    count = 0
-    for event in events_for(h, w.individual)
-      event.transition === w.transition || continue
-      count += 1
-      if count == w.occurrence
-        w.lower <= event.time <= w.upper || return false
-        break
-      end
-    end
-    count == w.occurrence || return false
+    person == 0 || w.individual == person || continue
+    event = _occurrence_event(h, w)
+    event !== nothing && w.lower <= event.time <= w.upper || return false
+  end
+  for rule in _forbidden(constraints)
+    person == 0 || rule.individual == person || continue
+    _occurrence_event(h, rule) === nothing || return false
+  end
+  for rule in _durations(constraints)
+    person == 0 || rule.individual == person || continue
+    start, stop = _duration_events(h, rule)
+    (start === nothing || stop === nothing) && return false
+    # Evaluating the bound in date coordinates also recognizes a date
+    # computed as onset minus a fixed duration in floating-point arithmetic.
+    rule.lower <= stop.time-start.time <= rule.upper ||
+      stop.time-rule.upper <= start.time <= stop.time-rule.lower ||
+      start.time+rule.lower <= stop.time <= start.time+rule.upper || return false
   end
   return true
 end
 
-function _event_time_bounds(problem, h, e)
+function _event_time_bounds(problem, h, event)
+  lower, upper = h.window
   for w in problem.constraints
-    w.individual == e.individual && w.transition === e.transition || continue
-    ordinal = 0
-    for other in events_for(h, e.individual)
-      other.transition === e.transition && (ordinal += 1)
-      other.id == e.id && break
-    end
-    ordinal == w.occurrence && return (w.lower, w.upper)
+    w.individual == event.individual && _matches_edge(h.graph, event, w.transition) || continue
+    match = _occurrence_event(h, w)
+    match !== nothing && match.id == event.id || continue
+    lower = max(lower, w.lower)
+    upper = min(upper, w.upper)
   end
-  return h.window
+  return lower, upper
 end
+
+# Use joint bounds only when moving one date. A block translation must
+# preserve the gap between linked dates without fixing their old values.
+function _duration_bounds(problem, h, event, lower, upper)
+  for rule in _durations(problem.constraints)
+    rule.individual == event.individual || continue
+    start, stop = _duration_events(h, rule)
+    if event.id == start.id
+      lower, upper = max(lower, stop.time-rule.upper), min(upper, stop.time-rule.lower)
+    elseif event.id == stop.id
+      lower, upper = max(lower, start.time+rule.lower), min(upper, start.time+rule.upper)
+    end
+  end
+  return lower, upper
+end
+
+include("case_reports.jl")

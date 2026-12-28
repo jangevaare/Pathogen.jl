@@ -103,7 +103,7 @@ end
   @test length(cohort_reproduction(fit,0:4;burnin=0,by_draw=true).sweep) == 8
   @test estimate_Rt(fit,0:4,[1.];prehistory=[0],burnin=0).status[1] == :incompatible
 
-  legacy = MCMC(EpidemicModel(TNILM,g,pop,initial,t,rates;conditioning=:legacy))
+  legacy = MCMC(EpidemicModel(TNILM,g,pop,initial,t,rates;conditioning=:first_event))
   start!(rng,legacy;history=h,sources=links)
   @test_throws ArgumentError estimate_Rt(legacy,0:4,Exponential();burnin=0)
   @test_throws ArgumentError cohort_reproduction(legacy,0:4;burnin=0)
@@ -280,15 +280,6 @@ end
                      window=2,sources=Transmission[],prehistory=[0.])
   @test tail.status == [:ok]
   @test tail.pressure[1] == nextfloat(0.)
-  # No recorded jump means a compact course supplies no calendar.
-  legacy = History(Events{SI}([-Inf]))
-  @test_throws ArgumentError estimate_Rt(legacy,0:1,Exponential();
-      sources=Transmission[],prehistory=[0.])
-  cases = estimate_Rt(legacy,0:1,Exponential();assume_complete=true,
-                      sources=Transmission[],prehistory=[0.])
-  @test cases.pressure[1] ≈ 1-exp(-1.)
-  missinglag = estimate_Rt(legacy,5:6,[1.];assume_complete=true,sources=Transmission[])
-  @test missinglag.status == [:incomplete]
 end
 
 @testset "Ordering simultaneous events does not extend follow-up" begin
@@ -296,7 +287,6 @@ end
   pop = Population(DataFrame(id=[1]))
   jumps = [Event(1,1,:infection,0.8)]
   ordered = History(g,[:S],(0.,2.),jumps;ties=:course)
-  implicit = History(Events{SI}([0.8]))
   links = [Transmission(EpisodeID(1,1),nothing)]
   @test episode_incidence(ordered,0:2;sources=links).imported == [1,0]
   @test_throws ArgumentError episode_incidence(ordered,0:4;sources=links,assume_complete=true)
@@ -305,11 +295,7 @@ end
   tied = History(g,[:S,:S],(0.,2.),[Event(2,2,:infection,.8),jumps[1]];ties=:course)
   @test episode_incidence(tied,0:2;external=:local).local_cases == [2,0]
   @test_throws ArgumentError episode_incidence(tied,0:3;external=:local,assume_complete=true)
-  for h in (implicit,copy(implicit),retime(implicit,1,.8))
-    @test_throws ArgumentError episode_incidence(h,0:4;sources=links)
-    @test episode_incidence(h,0:4;sources=links,assume_complete=true).imported == [1,0,0,0]
-  end
-  for h in (ordered,implicit)
+  for h in (ordered, )
     m = EpidemicModel(TNILM,g,pop,h.initial,h.window,(infection=SourceRates(.5,zeros(1,1)),))
     fit = MCMC(m)
     start!(StableRNG(92),fit;history=h,sources=links)

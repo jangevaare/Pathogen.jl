@@ -549,7 +549,7 @@ estimate_Rt(sim::Simulation,edges,generation;kwargs...) =
   estimate_Rt(_default_rng(),sim,edges,generation;kwargs...)
 
 function _reproduction_draws(visit,rng,fit::MCMC{S,M},needlinks,complete,burnin,thin) where {S,M}
-  if !complete && (S !== DiseaseGraph || fit.problem.model.conditioning === :legacy)
+  if !complete && (S !== DiseaseGraph || fit.problem.model.conditioning === :first_event)
     throw(ArgumentError("Confirm that the case series covers these bins with assume_complete=true"))
   end
   for (c,s,d) in _retained(fit,burnin,thin)

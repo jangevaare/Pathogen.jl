@@ -91,7 +91,7 @@ end
   end
 
   @testset "No silent omission of evidence or denominators" begin
-    legacy = EpidemicModel(ILM,graph,pop,initial,window,rates;conditioning=:legacy)
+    legacy = EpidemicModel(ILM,graph,pop,initial,window,rates;conditioning=:first_event)
     step = RateGibbs(:x,:y)
     pref = prepare_rates(legacy,h)
     @test_throws ArgumentError Pathogen._pair_law(pref,p,priors,step.block)
@@ -197,7 +197,7 @@ end
   rng = StableRNG(38)
   fit = MCMC(m;parameters=p,priors=priors,hidden=Int[])
   start!(rng,fit;history=h)
-  plan = sampling_plan(fit,InferenceQuestion(:parameter,:x))
+  plan = sampling_plan(fit,ParameterValue(:x))
   @test first(plan.moves) isa RateGibbs
   iterate!(rng,fit,1,plan)
   d = first(fit.markov_chains).current

@@ -21,7 +21,7 @@
 
   route = TransmissionRoute((1,0),2,3,(2,2))
   cohort = ReproductionNumber(from=0.,to=1.,cutoff=5.)
-  callback = InferenceQuestion("total events",d -> length(d.history))
+  callback = CustomQuestion("total events",d -> length(d.history))
   # Person 1 was infectious at entry but never reacquired in this draw.
   questions = (EverInfected(1;estimator=:draw),InfectiousAt(1,0.;estimator=:draw),
                EpisodeCount(2),InfectionDate(2;episode=2),
@@ -45,7 +45,7 @@
   @test ismissing(first(posterior_estimates(fit,ReproductionNumber(from=4.5);burnin=0).estimate))
   @test_throws ArgumentError TransmissionRoute(1,(2,0))
   @test_throws ArgumentError ReproductionNumber(to=4.,cutoff=3.)
-  @test_throws ArgumentError posterior_estimates(fit,InferenceQuestion("invalid",d -> Inf);burnin=0)
+  @test_throws ArgumentError posterior_estimates(fit,CustomQuestion("invalid",d -> Inf);burnin=0)
 
   draws = [mc.current for mc in fit.markov_chains]
   weights = [0.2,0.4,0.4,0.0]
@@ -83,7 +83,7 @@ end
   pop = Population(DataFrame(id=1:2))
   initial,window = [:S,:S],(0.,3.)
   model = EpidemicModel(TNILM,g,pop,initial,window,
-                        (infection=SourceRates(1.,ones(2,2)),);conditioning=:legacy)
+                        (infection=SourceRates(1.,ones(2,2)),);conditioning=:first_event)
   h = History(g,initial,window,[Event(2,2,:infection,1.),Event(1,1,:infection,1.)];ties=:course)
   links = [Transmission(EpisodeID(1,1),nothing),Transmission(EpisodeID(2,2),EpisodeID(1,1))]
   fit = MCMC(model;hidden=Int[])
@@ -94,47 +94,6 @@ end
   result = ParticleFit(fit,plan,1,[d],[1.],[0.],[1],DataFrame(),0.)
   @test isequal(question_draws(result).value,[0.,0.,1.,0.5,missing])
   @test posterior_estimates(result).occurrence == [1.,1.,1.,1.,0.]
-end
-
-@testset "Named parameters come from saved one-pass particle states" begin
-  pop = Population(DataFrame(id=1:2))
-  obs = EventObservations{SI}([-Inf,1.5],Union{Nothing,RNASeq}[nothing,RNASeq("A")])
-  unit(p,pop,i) = 1.
-  rates = RiskFunctions{SI}((p,pop,i) -> p[1],unit,(p,pop,i,j) -> 0.3,unit)
-  none = UnivariateDistribution[]
-  priors = RiskPriors{SI}(UnivariateDistribution[Gamma(2,0.2)],none,none,none)
-  fit = MCMC(obs,EventExtents{SI}(1.),pop,[State_I,State_S],rates,priors,JC69,
-             UnivariateDistribution[Gamma(2,0.2)])
-  events = Events{SI}([-Inf,1.])
-  p = (risk=RiskParameters{SI}([0.2],Float64[],Float64[],Float64[]),substitution=JC69(0.6))
-  network = TransmissionNetwork(History(events),[Transmission(EpisodeID(2,2),EpisodeID(1,0))])
-  d = HistoryDraw(events,p,network,HistoryScore(0.,0.,0.,0.,0.))
-  plan = sampling_plan(fit)
-  result = ParticleFit(fit,plan,1,[d],[1.],[0.],[1],DataFrame(),0.)
-  questions = (ParameterValue(:ϵ₁),ClockRate(:λ))
-  @test question_draws(result,questions).value ≈ [0.2,0.6]
-  @test posterior_estimates(result,questions).estimate ≈ [0.2,0.6]
-  @test_throws ArgumentError posterior_estimates(result,ParameterValue(:unknown))
-
-  values = reshape([0.,0.,1.,0.,0.,1.,1.,1.],8,1)
-  examine(q) = Pathogen._pilot_error(fit,q,:draw,values,2,1.)
-  @test examine(TransmissionRoute((1,0),2)).flag === :varying
-  @test examine(ReproductionNumber()).flag === :varying
-  @test examine(ReproductionNumber(to=0.25)).flag === :insufficient
-
-  # One-pass base frequencies are represented by priors, but the
-  # proposal covariance deliberately contains only the free rates.
-  substitution_priors = UnivariateDistribution[Gamma(2,0.2);
-      [DiscreteNonParametric([x],[1.]) for x in (1/16,2/16,5/16,8/16)]]
-  freq_fit = MCMC(obs,EventExtents{SI}(1.),pop,[State_I,State_S],rates,priors,F81,substitution_priors)
-  sm = Pathogen.generate(StableRNG(905),F81,substitution_priors)
-  parameters = (risk=p.risk,substitution=sm)
-  state = HistoryDraw(events,parameters,network,d.score)
-  push!(freq_fit.markov_chains,Pathogen._chain(SI,PhyloILM,state,nothing,nothing))
-  name = last(propertynames(sm))
-  frequency = Pathogen._pilot_error(freq_fit,ParameterValue(name),:draw,
-                                    fill(getproperty(sm,name),8,1),2,1.)
-  @test frequency.flag === :fixed && iszero(frequency.error)
 end
 
 @testset "Pilot denominators use fixed episodes and cohort bounds" begin

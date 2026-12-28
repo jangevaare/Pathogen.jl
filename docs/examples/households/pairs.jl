@@ -1,6 +1,8 @@
 module HouseholdPCR
 
 using Pathogen, CSV, LinearAlgebra, SparseArrays, StableRNGs, Statistics
+using DataFrames, Distributions
+import Pathogen: DiseaseGraph, Transition
 
 pairs_table() = CSV.read(joinpath(@__DIR__, "uk_pcr_pairs.csv"), DataFrame)
 

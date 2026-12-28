@@ -60,9 +60,11 @@ Specify the substitution model, either a fixed value such as `JC69(0.1)`
 or a function of the parameters, e.g. `p -> JC69(p.λ)`. The root specifies
 how introductions are related. By default each entry episode and external
 introduction starts an independent stationary lineage. A finite root date
-at or before the start of follow-up specifies a shared ancestor. Only the
-four one-pass presets allow `:legacy`. It restores the old clock origin
-and the use of report dates, including reports after removal.
+at or before the start of follow-up specifies a shared ancestor. Only
+one-pass processes allow `:first_jump_reports`. This places the common
+ancestor at the first jump (or the earliest sample if no jumps occurred)
+and associates a later report with that person's sole episode, even
+after removal. Epidemic conditioning is selected independently.
 
 Keep the model reusable by supplying dated [`SequenceSample`](@ref)s to
 `MCMC(model; samples=records)`. The shorter `GeneticData(substitution,
@@ -82,8 +84,8 @@ struct GeneticData{M,A}
     if root isa Real
       root = Float64(root)
       isfinite(root) || throw(ArgumentError("Specify a finite root date"))
-    elseif !(root in (:independent, :legacy))
-      throw(ArgumentError("Use :independent, :legacy or a shared root date"))
+    elseif !(root in (:independent, :first_jump_reports))
+      throw(ArgumentError("Use :independent, :first_jump_reports or a shared root date"))
     end
     data = isempty(samples) ? nothing : _Alignment(samples)
     return new{typeof(substitution),typeof(data)}(substitution, root, data)
@@ -124,13 +126,13 @@ function _validate_samples(samples, root, graph, n, span)
   # A one-pass report always identifies its episode, even after removal.
   # Applying this rule to recurrent infections could silently attach a
   # sample collected between episodes to the previous infection.
-  root === :legacy && !_one_pass_preset(graph) &&
-    throw(ArgumentError("Legacy report dates require SI, SIR, SEI or SEIR. Use :independent or a shared root date."))
+  root === :first_jump_reports && !_one_pass_preset(graph) &&
+    throw(ArgumentError("Report dates after removal require a one-pass process. Use :independent or a shared root date."))
   root isa Real && root > span[1] &&
     throw(ArgumentError("The shared ancestor must precede or coincide with process entry"))
   for s in samples
     s.individual <= n || throw(ArgumentError("Unknown individual for sample $(s.id)"))
-    root === :legacy || span[1] <= s.time <= span[2] ||
+    root === :first_jump_reports || span[1] <= s.time <= span[2] ||
       throw(ArgumentError("Sample $(s.id) outside follow-up"))
   end
 end
@@ -251,7 +253,7 @@ function _rooted_tree(time, legacy, capacity=0)
 end
 
 function _genealogy(h, links, samples, root)
-  legacy = root === :legacy
+  legacy = root === :first_jump_reports
   marks = _lineage_events(h, links, samples, legacy)
   marks === nothing && return nothing
   needed, continues = _sampled_ancestry(marks)
@@ -546,13 +548,6 @@ function _genetic_score(m, h, p, links, cache=nothing)
   return _forest_genetic_score(trees, model, g.sequences, cache)
 end
 
-
-# Date columns and explicit histories use exactly the same ancestry,
-# sample dates, sequence data and pruning calculation.
-function _genetic_score(m, events::Events, p, net::TransmissionNetwork, cache=nothing)
-  h = History(events)
-  return _genetic_score(m,h,p,_episode_links(h,net),cache)
-end
 
 function _forest_genetic_score(trees, model, sequences, cache)
   if cache !== nothing && _cacheable_substitution(model)

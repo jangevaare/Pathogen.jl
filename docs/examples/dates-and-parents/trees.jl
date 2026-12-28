@@ -1,6 +1,8 @@
 module FixedTrees
 
 using Pathogen
+using DataFrames, PhyloModels
+import Pathogen: replay
 
 # Newick for this study. Tip labels use sample IDs so that two samples
 # from the same host would still have different names. Keep times in days.

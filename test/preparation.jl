@@ -14,7 +14,7 @@
                      parameters=(:range,), cache=10, states=false)
   rates = (acquire=SourceRates(x*factor+x*y, y * sparse(W)),recover=0.15+0.5*x^2)
   p = (x=0.2,y=1.15,range=0.5)
-  for convention in (:legacy,:fixed), net in (nothing,prior)
+  for convention in (:first_event,:fixed), net in (nothing,prior)
     m = EpidemicModel(TNILM,graph,pop,initial,t,rates;changes=[2.,2.5,4.5],
                       conditioning=convention, tnprior=net)
     joint = prepare_rates(m,h,p;sources=links)
@@ -109,7 +109,7 @@ end
   pop = Population(DataFrame(id=[1]))
   rates = (acquire=RateFormula(:x)*hazard,recover=RateFormula(:y))
   p = (x=2.,y=3.)
-  for (conditioning,time) in ((:fixed,1.),(:legacy,.7))
+  for (conditioning,time) in ((:fixed,1.),(:first_event,.7))
     h = History(g,[:I],t,[Event(1,1,:recover,time)])
     model = EpidemicModel(ILM,g,pop,h.initial,t,rates;conditioning=conditioning)
     @test isapprox(prepare_rates(model,h;backend=:table)(p),replay(model,h,p).epidemic;atol=1.e-12)
@@ -124,7 +124,7 @@ end
   rates = (acquire=RateFormula(:x)*feature,recover=.4)
   p = (x=.5,)
   m = EpidemicModel(ILM,g,pop,[:S,:S],(0.,1.),rates;
-                    conditioning=:legacy,changes=[.25,.5])
+                    conditioning=:first_event,changes=[.25,.5])
   for date in (.5,.75)
     h = History(g,m.initial,m.window,[Event(1,2,:acquire,date),Event(2,1,:acquire,.9)])
     target = log(2/3) - (.5+.4)*(.9-date) + log(.5)

@@ -168,50 +168,6 @@ end
   @test isfinite(observation_loglikelihood(h, law, data))
   @test observation_loglikelihood(h, law, Report[]) == -Inf
   @test_throws ArgumentError observe(rng, path(nextfloat(1.0)), law)
-
-  pop = Population(DataFrame(id=[1]))
-  unit(p, pop, i) = 1.0
-  rf = RiskFunctions{SIR}(unit, unit, (p, pop, i, j) -> 1.0, unit, unit)
-  rp = RiskParameters{SIR}(fill(Float64[], 5)...)
-  sim = Simulation(pop, [:S], rf, rp)
-  sim.events.infection[1] = 1.0
-  sim.events.removal[1] = stop
-  compact = observe(MersenneTwister(4), sim, delay, Exponential(); force=true)
-  @test compact.infection[1] ≈ expected atol=1e-14 rtol=0
-  @test_throws ArgumentError observe(rng, sim, Uniform(1.0, 2.0), Exponential(); force=true)
-  regular = Exponential(0.4)
-  ordinary = 1.0 + rand(copy(rng), truncated(regular, 0.0, stop - 1.0))
-  @test observe(rng, sim, regular, Exponential(); force=true).infection[1] == ordinary
-end
-
-@testset "Forced discrete reports include removal and reject zero mass" begin
-  pop = Population(DataFrame(id=[1]))
-  unit(p, pop, i) = 1.0
-  rf = RiskFunctions{SIR}(unit, unit, (p, pop, i, j) -> 1.0, unit, unit)
-  rp = RiskParameters{SIR}(fill(Float64[], 5)...)
-  sim = Simulation(pop, [:S], rf, rp)
-  sim.events.infection[1] = 1.0
-  sim.events.removal[1] = 3.0
-  rng = MersenneTwister(574)
-  immediate = Binomial(1, 0.0)
-  # Neither distribution can report in [1, 3]. A quantile at probability
-  # zero can look like a feasible report even though its mass is zero.
-  for delay in (Binomial(4, 1.0), Categorical([0.0, 0.0, 1.0]))
-    @test_throws ArgumentError observe(rng, sim, delay, immediate; force=true)
-    @test isnan(observe(rng, sim, delay, immediate).infection[1])
-  end
-  # The first two atoms lie at the onset and one day after it. Both
-  # remain possible and the third atom falls after removal.
-  sim.events.removal[1] = 2.5
-  sample = [observe(rng, sim, Binomial(2, 0.25), immediate; force=true).infection[1]
-            for k in 1:128]
-  @test Set(sample) == Set([1.0, 2.0])
-  sim.events.removal[1] = 3.0
-  endpoint = Binomial(2, 1.0)
-  @test observe(rng, sim, endpoint, immediate; force=true).infection == [3.0]
-  @test isnan(observe(rng, sim, endpoint, immediate).infection[1])
-  sim.events.removal[1] = 1.5
-  @test observe(rng, sim, Binomial(2, 0.25), immediate; force=true).infection == [1.0]
 end
 
 @testset "Forced integer reports below probability-scale precision" begin
@@ -229,7 +185,9 @@ end
     rng = MersenneTwister(713)
     reference = copy(rng)
     expected = [searchsortedfirst(cumulative, exp(-randexp(reference))) - 1 for _ in 1:64]
-    actual = [Pathogen._course_report_time(rng, delay, 1.0, lastday + 1.25) - 1.0 for _ in 1:64]
+    mass = Pathogen._report_interval_logmass(delay, 0.0, lastday + 0.25)
+    actual = [Pathogen._forced_report_time(rng, delay, 1.0, lastday + 1.25, mass) - 1
+              for _ in 1:64]
     @test actual == expected
     @test rand(rng) == rand(reference)
   end

@@ -1,6 +1,8 @@
 module PanelStudy
 
 using Pathogen, StableRNGs, Statistics
+using DataFrames, Distributions
+import Pathogen: DiseaseGraph, simulate!
 import MCMCDiagnosticTools as Diagnostics
 
 # Each source shares a fraction of its contacts among three housemates.
@@ -59,7 +61,7 @@ function initialize(records; seed=815401)
     fit
 end
 
-questions() = (InferenceQuestion(:parameter,:beta), InferenceQuestion(:ever,7))
+questions() = (ParameterValue(:beta), EverInfected(7))
 
 function compare(records; seed=815404, warmup=100, sweeps=500, path_attempts=(1,6))
     fit = initialize(records)

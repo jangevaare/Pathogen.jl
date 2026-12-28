@@ -38,11 +38,8 @@ function _conditional_parents(fit,d,q)
   return result
 end
 
-const _MULTI_SOURCE_QUESTIONS = (:introductions,:route,:reproduction)
-_multi_source_question(q) = q.kind in _MULTI_SOURCE_QUESTIONS
-
 function _route_links(h,q)
-  route,introduced = q.detail
+  route,introduced = q.route,q.introduced
   episodes = EpisodeID[]
   for (i,n) in route
     if n == 0
@@ -83,7 +80,7 @@ function _route_answer(fit,d,q,method)
 end
 
 function _cohort_question_limits(fit,q)
-  from,to,cutoff = q.detail
+  from,to,cutoff = q.from,q.to,q.cutoff
   stop = cutoff === nothing ? _summary_end(fit) : cutoff
   upper = to === nothing ? stop : to
   upper <= stop && (from === nothing || from < upper) ||
@@ -127,111 +124,133 @@ function _conditional_source_count(fit,d,h,origins;ids=nothing)
   return total
 end
 
-function _multi_source_answer(fit,d,q,method)
-  q.kind === :route && return _route_answer(fit,d,q,method)
-  q.kind === :reproduction && return _offspring_answer(fit,d,q,method)
+_multi_source_answer(fit,d,q::TransmissionRoute,method) = _route_answer(fit,d,q,method)
+_multi_source_answer(fit,d,q::ReproductionNumber,method) = _offspring_answer(fit,d,q,method)
+function _multi_source_answer(fit,d,q::IntroductionCount,method)
   method === :draw && return Float64(count(link -> link.source === nothing,d.sources))
   return _conditional_source_count(fit,d,d.history,(nothing,))
 end
 
-function _sampled_answer(fit,d,q)
-  if q.kind === :callback
-    result = q.detail.f(d)
-    ismissing(result) && return missing
-    result isa Real && isfinite(Float64(result)) ||
-      throw(ArgumentError("Return a finite real or missing from $(q.detail.label)"))
-    return Float64(result)
-  end
-  if q.kind === :parameter
-    j = findfirst(==(q.parameter),_draw_names(fit,d.parameters))
-    return _draw_values(fit,d.parameters)[j]
-  end
-  if q.kind in (:infectious,:ever,:episodes)
-    t = q.time === nothing ? _summary_end(fit) : q.time
-    info = _person_draw(_stored_history(d),q.person,t)
-    q.kind === :episodes && return Float64(info.episodes)
-    return Float64(q.kind === :ever ? info.acquired : info.infectious)
-  end
-  h = d.history
-  e = _acquired_event(h,q.person,q.episode)
-  e === nothing && return missing
-  q.kind === :date && return e.time
-  q.kind === :source && return Float64(_sampled_parent(d,e) == q.other)
-  other = _acquired_event(h,q.other,q.other_episode)
-  other === nothing && return missing
-  return Float64(e.time < other.time)
+function _sampled_answer(fit,d,q::CustomQuestion)
+  result = q.f(d)
+  ismissing(result) && return missing
+  result isa Real && isfinite(Float64(result)) ||
+    throw(ArgumentError("Return a finite real or missing from $(q.label)"))
+  q.outcome === :binary && !(result in (0,1)) &&
+    throw(ArgumentError("Return zero or one for a binary outcome in $(q.label)"))
+  q.outcome === :count && !(isinteger(result) && result >= 0) &&
+    throw(ArgumentError("Return a nonnegative integer count in $(q.label)"))
+  return Float64(result)
 end
 
-function _check_question(fit::MCMC{S,M}, q; parameters=nothing) where {S,M}
-  q.kind === :callback && return
-  if q.kind === :parameter
-    if S === DiseaseGraph || parameters !== nothing
-      names = _draw_names(fit,parameters)
-    else
-      if isempty(fit.markov_chains)
-        names = Symbol.(_parameters(fit.risk_priors))
-        if fit.substitution_model !== nothing && isconcretetype(fit.substitution_model)
-          append!(names,fieldnames(fit.substitution_model))
-        end
-      else
-        names = _draw_names(fit,first(fit.markov_chains).current.parameters)
-      end
-    end
-    q.parameter in names || throw(ArgumentError("No estimated parameter named $(q.parameter)"))
-    return
-  end
-  needs_sources = q.kind === :source || q.kind in _MULTI_SOURCE_QUESTIONS
-  if q.kind === :route
-    route,_ = q.detail
-    for (i,n) in route
-      checkbounds(_roster(fit),i)
-      S !== DiseaseGraph && n > 1 &&
-        throw(ArgumentError("One-pass fits have at most one follow-up episode per person"))
-    end
-  elseif q.kind === :reproduction
-    from,to,cutoff = _cohort_question_limits(fit,q)
-    if S === DiseaseGraph
-      for t in (from,to,cutoff)
-        t === nothing || _check_time(fit.problem.model,t,:right)
-      end
-    end
-  elseif q.kind !== :introductions
-    checkbounds(_roster(fit),q.person)
-    q.other > 0 && checkbounds(_roster(fit),q.other)
-  end
-  if S === DiseaseGraph
-    q.time === nothing || _check_time(fit.problem.model,q.time,:right)
-    needs_sources && _require_sources(fit.problem.model)
-  elseif q.episode != 1 || q.other_episode != 1
+function _sampled_answer(fit,d,q::ParameterValue)
+  j = findfirst(==(q.parameter),_draw_names(fit,d.parameters))
+  return _draw_values(fit,d.parameters)[j]
+end
+
+_read_status(status, ::EverInfected) = status.acquired
+_read_status(status, ::InfectiousAt) = status.infectious
+_read_status(status, ::EpisodeCount) = status.episodes
+function _sampled_answer(fit,d,q::_TimedQuestion)
+  t = isnothing(q.time) ? _summary_end(fit) : q.time
+  status = _person_draw(_stored_history(d),q.person,t)
+  return Float64(_read_status(status,q))
+end
+
+function _sampled_answer(fit,d,q::InfectionDate)
+  event = _acquired_event(d.history,q.person,q.episode)
+  return isnothing(event) ? missing : event.time
+end
+
+function _sampled_answer(fit,d,q::InfectedBy)
+  event = _acquired_event(d.history,q.person,q.episode)
+  return isnothing(event) ? missing : Float64(_sampled_parent(d,event) == q.other)
+end
+
+function _sampled_answer(fit,d,q::Before)
+  first = _acquired_event(d.history,q.person,q.episode)
+  other = _acquired_event(d.history,q.other,q.other_episode)
+  (isnothing(first) || isnothing(other)) && return missing
+  return Float64(first.time < other.time)
+end
+_sampled_answer(fit,d,q::_MultipleSources) = _multi_source_answer(fit,d,q,:draw)
+
+function _check_question(fit::MCMC{S}, q::ParameterValue; parameters=nothing) where S
+  names = _draw_names(fit,parameters)
+  q.parameter in names || throw(ArgumentError("No estimated parameter named $(q.parameter)"))
+end
+
+_check_question(fit, q::Union{CustomQuestion,IntroductionCount}; parameters=nothing) = nothing
+
+function _check_episode(fit::MCMC{S}, person, episode) where S
+  checkbounds(_roster(fit),person)
+  S !== DiseaseGraph && episode > 1 &&
     throw(ArgumentError("One-pass fits have at most one follow-up episode per person"))
-  end
-  if needs_sources && q.estimator === :draw && M === ILM
-    throw(ArgumentError("Use conditional source probabilities or sample_sources for an ILM"))
+end
+
+function _check_question(fit, q::Union{InfectedBy,InfectionDate,Before}; parameters=nothing)
+  _check_episode(fit,q.person,q.episode)
+  q isa Before && _check_episode(fit,q.other,q.other_episode)
+  q isa InfectedBy && q.other > 0 && checkbounds(_roster(fit),q.other)
+end
+
+function _check_question(fit, q::TransmissionRoute; parameters=nothing)
+  for (person,episode) in q.route
+    _check_episode(fit,person,episode)
   end
 end
 
-function _estimator(fit::MCMC{S,M}, q, prefer_draw=false; parameters=nothing) where {S,M}
-  _check_question(fit,q;parameters=parameters)
-  if q.kind in _MULTI_SOURCE_QUESTIONS
-    if q.estimator === :conditional && M === PhyloILM
-      throw(ArgumentError("Sequence evidence couples source assignments. Use retained links for this question"))
+function _check_question(fit, q::ReproductionNumber; parameters=nothing)
+  limits = _cohort_question_limits(fit,q)
+  if fit isa MCMC{DiseaseGraph}
+    for time in limits
+      time === nothing || _check_time(fit.problem.model,time,:right)
     end
-    q.estimator === :auto || return q.estimator
-    return M === ILM ? :conditional : :draw
   end
-  allowed = q.kind === :source ||
-            (q.kind in (:ever,:infectious) && _conditional_status_support(fit,q.person))
-  if q.estimator === :conditional && !allowed
-    if S === DiseaseGraph && q.kind in (:ever,:infectious)
-      throw(ArgumentError(_conditional_status_issue(fit.problem,q.person)))
+end
+
+function _check_question(fit, q::_TimedQuestion; parameters=nothing)
+  checkbounds(_roster(fit),q.person)
+  if fit isa MCMC{DiseaseGraph} && q.time !== nothing
+    _check_time(fit.problem.model,q.time,:right)
+  end
+end
+
+function _estimator(fit::MCMC{S,M}, q::InferenceQuestion, prefer_draw=false; parameters=nothing) where {S,M}
+  _check_question(fit,q;parameters)
+  if q isa _SourceQuestion
+    _require_sources(fit.problem.model)
+    if q.estimator === :draw && M === ILM
+      throw(ArgumentError("Use conditional source probabilities or explicitly augment an ILM with realizations"))
     end
-    throw(ArgumentError("No conditional estimator for this question"))
+  end
+  return _choose_estimator(fit,q,prefer_draw)
+end
+
+_choose_estimator(fit, q::InferenceQuestion, prefer_draw) = :draw
+
+function _choose_estimator(fit::MCMC{S,M}, q::_MultipleSources, prefer_draw) where {S,M}
+  if q.estimator === :conditional && M === PhyloILM
+    throw(ArgumentError("Sequence evidence couples source assignments. Use retained links for this question"))
   end
   q.estimator === :auto || return q.estimator
-  if prefer_draw && !(q.kind === :source && M === ILM)
-    return :draw
+  return M === ILM ? :conditional : :draw
+end
+
+function _choose_estimator(fit::MCMC{S,M}, q::InfectedBy, prefer_draw) where {S,M}
+  q.estimator === :auto || return q.estimator
+  return prefer_draw && M !== ILM ? :draw : :conditional
+end
+
+function _choose_estimator(fit, q::_StatusQuestion, prefer_draw)
+  allowed = _conditional_status_support(fit,q.person)
+  if q.estimator === :conditional && !allowed
+    reason = fit isa MCMC{DiseaseGraph} ? _conditional_status_issue(fit.problem,q.person) :
+             "Conditional status requires a fixed follow-up window"
+    throw(ArgumentError(reason))
   end
-  return allowed ? :conditional : :draw
+  q.estimator === :auto || return q.estimator
+  return !prefer_draw && allowed ? :conditional : :draw
 end
 
 # One filter answers both status questions at a given time. Likewise,
@@ -247,7 +266,7 @@ function _question_groups(fit,questions,methods,skip=nothing)
       push!(groups,[j])
       continue
     end
-    key = q.kind === :source ? (:source,q.person,q.episode) :
+    key = q isa InfectedBy ? (:source,q.person,q.episode) :
           (:status,q.person,q.time === nothing ? _summary_end(fit) : q.time)
     slot = get!(index,key,length(groups)+1)
     slot > length(groups) && push!(groups,Int[])
@@ -263,7 +282,7 @@ function _answer_group!(out,fit,d,questions,methods,group)
     out[j] = _multi_source_answer(fit,d,q,methods[j])
   elseif methods[j] === :draw
     out[j] = _sampled_answer(fit,d,q)
-  elseif q.kind === :source
+  elseif q isa InfectedBy
     probabilities = _conditional_parents(fit,d,q)
     for k in group
       out[k] = probabilities === nothing ? missing : get(probabilities,questions[k].other,0.0)
@@ -272,7 +291,7 @@ function _answer_group!(out,fit,d,questions,methods,group)
     t = q.time === nothing ? _summary_end(fit) : q.time
     status = _conditional_status(fit.problem,d,q.person,t)
     for k in group
-      out[k] = questions[k].kind === :ever ? status.ever : status.infectious
+      out[k] = questions[k] isa EverInfected ? status.ever : status.infectious
     end
   end
 end
@@ -280,7 +299,11 @@ end
 # Keep answers only within this traversal. Reuse a conditional answer
 # across draws only when all its conditioning inputs are fixed by the fit.
 function _answer_reader(fit,questions,methods; skip=nothing)
-  groups = _question_groups(fit,questions,methods,skip)
+  # Freeze the reader inputs once. In particular, a live recorder must not
+  # follow later changes to the plan's vectors midway through a chain.
+  questions = Tuple(questions)
+  methods = Tuple(methods)
+  groups = Tuple(_question_groups(fit,questions,methods,skip))
   fixed = map(groups) do group
     # A positive visit can settle whether infection ever occurred while
     # the chance of still being infectious depends on the recovery rate.

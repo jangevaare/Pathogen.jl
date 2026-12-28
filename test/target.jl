@@ -105,8 +105,7 @@ Random.rand(rng::OriginEndpointRNG) = rng.u
       @test apply_move(OriginEndpointRNG(u),ResampleSources(3),p,d,LikelihoodWorkspace(m)) === d
     end
   end
-  rates = Pathogen.TransmissionRates(zeros(3), [0. 0. 0.; 0. 0. 1.; 0. 0. 0.])
-  @test generate(OriginEndpointRNG(0.),Transmission,rates,nothing,3) == EndogenousTransmission(3,2)
+  @test first(Pathogen._draw_origin(OriginEndpointRNG(0.), [1 => -Inf, 2 => 0.0])) == 2
   rounded = [1 => log(prevfloat(1.)), 2 => -Inf]
   @test first(Pathogen._draw_origin(OriginEndpointRNG(prevfloat(1.)),rounded)) == 1
 end

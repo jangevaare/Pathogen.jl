@@ -1,6 +1,8 @@
 module KnownHistory
 
 using Pathogen, LinearAlgebra
+using DataFrames
+import Pathogen: DiseaseGraph, replay
 
 function compare()
   g = DiseaseGraph(SIR)

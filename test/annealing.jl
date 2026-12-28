@@ -18,8 +18,8 @@ end
 
 @testset "Anneal the two possible parents against independent weights" begin
   fit,h,outside,from_a = powered_fixture()
-  plan = sampling_plan(fit,InferenceQuestion(:source,2,1;estimator=:draw),
-                       InferenceQuestion(:source,2,1;estimator=:conditional))
+  plan = sampling_plan(fit,InfectedBy(2,1;estimator=:draw),
+                       InfectedBy(2,1;estimator=:conditional))
   # One draw of each parent from a uniform mixture. The epidemic
   # assignment probabilities are 1/3 and 2/3 and the genetic factors
   # for a mismatch are 1/16 and (1-exp(-0.5))/16.
@@ -93,9 +93,9 @@ end
                     (acquire=SourceRates(0.5,zeros(2,2)),recover=[0.5,0.]); genetics=g)
   visits = VisitSchedule([(1,t)];sensitivity=0.8,specificity=0.9)
   fit = MCMC(m,visits,[false])
-  plan = sampling_plan(fit,InferenceQuestion(:ever,1;estimator=:draw),
-                            InferenceQuestion(:date,1),InferenceQuestion(:date,1;episode=2),
-                            InferenceQuestion(:source,1,0;estimator=:draw))
+  plan = sampling_plan(fit,EverInfected(1;estimator=:draw),
+                            InfectionDate(1),InfectionDate(1;episode=2),
+                            InfectedBy(1,0;estimator=:draw))
   # Two specified forward simulations. No jump, then acquisition on
   # day 0.5 and no recovery. Only the test differs in their weights.
   rng = ParticleTape([0.5,0.5],[2.,0.25,2.])
@@ -132,7 +132,7 @@ end
   start!(rng,fit; history=h,sources=from_a)
   before = deepcopy(first(fit.markov_chains).current)
   plan = sampling_plan(fit,(EventTimeGibbs(),ResampleSources(),UpdateParameters()),
-                       InferenceQuestion(:parameter,:clock),InferenceQuestion(:date,2))
+                       ParameterValue(:clock),InfectionDate(2))
   r1 = annealed_smc(StableRNG(991),fit,plan;particles=8,powers=[0.,0.5,1.],sweeps=2)
   r2 = annealed_smc(StableRNG(991),fit,plan;particles=8,powers=[0.,0.5,1.],sweeps=2)
   @test isequal(r1.stages,r2.stages)
@@ -147,17 +147,10 @@ end
 end
 
 @testset "One-pass stages preserve the epidemic and sequence targets" begin
-  for (width,base) in ((0.,0.5),(2.,1.))
-    fit = particle_course(width)
-    run = annealed_smc(StableRNG(231),fit; powers=(0.,0.65,1.),particles=4,sweeps=2)
-    @test run.log_normalizer ≈ log(base/4)
-    @test first(run.stages.log_increment) ≈ log(base) atol=1e-12
-    @test all(d -> d.score ≈ replay(fit,d), run.draws)
-  end
   fit = compact_clock_fixture()
   fit = MCMC(fit; tnprior=TNPrior([1.,0.,0.],ones(3,3)))
   for strategy in (:joint,:coupled,:course)
-    plan = sampling_plan(fit,InferenceQuestion(:source,2,1);strategy=strategy)
+    plan = sampling_plan(fit,InfectedBy(2,1);strategy=strategy)
     run = annealed_smc(StableRNG(327),fit,plan;particles=4,powers=(0.,1.),sweeps=2)
     @test run.fit.problem !== fit.problem && run.plan.problem === run.fit.problem
     @test all(d -> d.score ≈ replay(fit,d),run.draws)
@@ -176,8 +169,6 @@ end
     @test_throws ArgumentError annealed_smc(rng,fit;history=h,settings...)
   end
   @test_throws ArgumentError annealed_smc(rng,fit)
-  @test_throws ArgumentError annealed_smc(rng,particle_course(1.);history=h)
-  @test_throws ArgumentError annealed_smc(rng,particle_course(1.);proposal=identity)
   other = MCMC(EpidemicModel(ILM,SI,Population(DataFrame(id=[1])),[:S],(0,1),(infection=1.,)))
   @test_throws ArgumentError annealed_smc(rng,other;particles=1)
   @test_throws ArgumentError annealed_smc(rng,fit;history=h,

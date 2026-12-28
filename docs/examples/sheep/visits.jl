@@ -1,6 +1,8 @@
 module SheepVisits
 
 using Pathogen, CSV, StableRNGs, Statistics
+using DataFrames
+import Pathogen: DiseaseGraph, Transition
 
 intervals() = CSV.read(joinpath(@__DIR__, "intervals.csv"), DataFrame)
 

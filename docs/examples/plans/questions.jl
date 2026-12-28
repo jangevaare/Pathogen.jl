@@ -3,6 +3,8 @@
 module Plans
 
 using Pathogen
+using DataFrames, Distributions, PhyloModels
+import Pathogen: DiseaseGraph
 
 function fit(family, evidence)
     people = Population(DataFrame(id=1:4))

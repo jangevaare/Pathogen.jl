@@ -5,9 +5,7 @@
 Replicate measurements conditional on a fitted history and its parameters.
 With a visit or reporting law, the result has the same `.data` format as
 `observe(simulation, law)`. For example, compare the number of positive
-tests across posterior replicates with the observed count. A one-pass
-`EventExtents` specifies hard bounds. Supply a reporting or testing law
-when generating replicate observations from that fit.
+tests across posterior replicates with the observed count.
 
 For sequences, supply a vector of [`SequenceSample`](@ref)s with collection
 dates and no bases. The result is [`GeneticData`](@ref). The fitted links
@@ -16,7 +14,7 @@ These checks hold the epidemic path fixed within each draw.
 """
 function observe(rng::AbstractRNG, fit::MCMC, d::Union{HistoryDraw,EpidemicState},
                  law=fit.model.observations)
-  (law === nothing || law isa EventExtents) &&
+  law === nothing &&
     throw(ArgumentError("Supply a probability law to generate measurements"))
   s = d isa HistoryDraw ? d.state : d
   h = s.history

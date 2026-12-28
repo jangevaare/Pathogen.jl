@@ -37,13 +37,8 @@ function _clock_pilot(problem, clock, people)
   if clock === :auto
     problem.model isa EpidemicModel{PhyloILM} || return nothing
     priors = problem.priors
-    if priors isa NamedTuple
       haskey(priors,:clock) && !(problem.model.genetics.substitution isa NASM) &&
         _positive_clock(priors.clock) && 0 < problem.parameters.clock < Inf || return nothing
-    else
-      _absolute_clock(problem.parameters.substitution, priors) &&
-        problem.parameters.substitution.λ > 0 || return nothing
-    end
     clock = :clock
   end
   # Reuse the validation and episode selection of the eventual proposal.
@@ -193,25 +188,11 @@ function _shared_moves(fit, pilots, rows, threshold, max_pairs, max_assignments,
   return Tuple(steps)
 end
 
-# A one-pass analysis may allow tied latent dates or an unbounded
-# report lag. Keep its original transitions and still measure disagreement.
-function _pilot_problem(fit::MCMC, pilots)
-  bounds = fit.event_extents
-  all(b -> b === nothing || 0 <= b[1] <= b[2] < Inf,
-      (bounds.infection,bounds.exposure,bounds.removal)) || return nothing
-  all(mc -> allunique([e.time for e in mc.current.history]), pilots) || return nothing
-  return _course_problem(fit, first(pilots))
-end
 _pilot_problem(p::InferenceProblem, pilots) = p
 
 function _transmission_plan(plan, steps, extras, notes)
   options = plan.options
-  if !(plan.problem isa _ReportedCases)
-    steps = (steps..., extras...)
-  elseif !isempty(extras)
-    previous = haskey(options,:extra_moves) ? options.extra_moves : ()
-    options = merge(options, (extra_moves=(previous...,extras...),))
-  end
+  steps = (steps..., extras...)
   return SamplingPlan(plan.problem,plan.strategy,plan.path_attempts,steps,options,
                       plan.questions,plan.estimators,notes,true)
 end
@@ -292,7 +273,8 @@ function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=
                            max_sources::Integer=2, max_cases::Integer=24,
                            max_assignments::Integer=16, source_proposals::Integer=4,
                            min_present::Integer=max(2,cld(sweeps,10)), threshold::Real=0.25,
-                           clock=:auto, people=nothing, min_correlation::Real=0.3) where {S,M}
+                           clock=:auto, people=nothing, min_correlation::Real=0.3,
+                           check_budget=nothing) where {S,M}
   M === ILM && throw(ArgumentError("A transmission pilot requires retained sources"))
   _check_plan(fit, plan)
   isempty(fit.markov_chains) && throw(ArgumentError("Start the fit before running a transmission pilot"))
@@ -313,8 +295,17 @@ function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=
   seeds = [rand(rng, UInt64) for _ in pilots]
   streams = MersenneTwister.(seeds)
   adapt = !plan.frozen && warmup > 0
+  function advance!(stream,chain,count,moves,learning,monitor)
+    if check_budget === nothing
+      return _pilot_sweep!(stream,chain,model,count,plan,moves,learning,monitor)
+    end
+    for _ in 1:count
+      check_budget()
+      _pilot_sweep!(stream,chain,model,1,plan,moves,learning,monitor;horizon=count)
+    end
+  end
   for (stream, mc) in zip(streams,pilots)
-    _pilot_sweep!(stream, mc, model, warmup, plan, initial, adapt, nothing)
+    advance!(stream,mc,warmup,initial,adapt,nothing)
     empty!(mc.stats)
   end
   steps = adapt ? _freeze_steps(model, plan, initial, pilots) : initial
@@ -325,7 +316,7 @@ function tune_transmission(rng::AbstractRNG, fit::MCMC{S,M}, plan::SamplingPlan=
       _record_links!(traces[i], length(traces[i].sweeps)+1, d)
       pilot === nothing || _record_clock!(moments[i], pilot, problem, d)
     end
-    _pilot_sweep!(streams[i], pilots[i], model, sweeps, plan, steps, false, monitor)
+    advance!(streams[i],pilots[i],sweeps,steps,false,monitor)
   end
   tables = _link_tables(traces, max_cases, min_present)
   notes = copy(plan.notes)

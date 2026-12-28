@@ -14,7 +14,6 @@ supports_tempering(::Union{ResamplePath, ConditionalPath, SwapPaths, UpdateParam
                            ResampleSources, LinkedShift, ReverseTransmission, SubtreeMove,
                            PairTimeMove, JointIntroductions, ChangeSharedSource, ClockShift}) = true
 
-supports_tempering(step::_ReportedSweep) = step.dates isa Float64
 supports_tempering(s::Schedule) = !isempty(s.moves) && all(supports_tempering,s.moves)
 
 function _powered_schedule(fit, plan)
@@ -121,7 +120,6 @@ end
 # Keep mutable, one-pass parameter groups private. Immutable problem
 # settings can be shared. Each replica always owns its start and tuning.
 _replica_problem(p::InferenceProblem) = p
-_replica_problem(p::_ReportedCases) = _problem_with(p; priors=deepcopy(p.priors))
 
 function _private_plan(fit,plan)
   _check_plan(fit,plan)
@@ -168,11 +166,6 @@ _exchange_logratio(left, right, a, b) = (left - right) * (b.genetic - a.genetic)
 
 function _exchange_states!(a, b)
   a.current, b.current = b.current, a.current
-  if a.tuning isa _CourseTuning
-    x, y = a.tuning, b.tuning
-    x.network_logprobabilities, y.network_logprobabilities =
-      y.network_logprobabilities, x.network_logprobabilities
-  end
   return nothing
 end
 
@@ -420,7 +413,7 @@ can leave all chains in one explanation of the outbreak.
 function tune_tempering(rng::AbstractRNG, fit::MCMC, plan::SamplingPlan=sampling_plan(fit);
                         powers=(1,0.5,0.2,0), swap_every::Integer=5,
                         warmup::Integer=50, sweeps::Integer=200, passes::Integer=2,
-                        spacing::Symbol=:auto, distributed::Bool=false)
+                        spacing::Symbol=:auto, distributed::Bool=false, check_budget=nothing)
   b = _ladder_powers(powers)
   spacing in (:auto,:swaps,:distance) || throw(ArgumentError("Use :auto, :swaps or :distance for spacing"))
   warmup >= 0 && passes >= 2 || throw(ArgumentError("Use nonnegative warmup and at least two passes"))
@@ -430,14 +423,24 @@ function tune_tempering(rng::AbstractRNG, fit::MCMC, plan::SamplingPlan=sampling
                    accepted=Int[], changed=Int[], rate=Float64[],
                    distance=Union{Missing,Float64}[], adjustment=Symbol[])
   seeds = UInt64[]
+  function advance!(pilot, count)
+    if check_budget === nothing
+      return iterate!(pilot,count;save_every=0,distributed=distributed)
+    end
+    for _ in 1:count
+      check_budget()
+      iterate!(pilot,1;save_every=0,distributed=distributed)
+    end
+  end
   for pass in 1:passes
+    check_budget === nothing || check_budget()
     push!(seeds,rand(rng,UInt64))
     pilot = TemperedMCMC(MersenneTwister(last(seeds)),fit,plan;powers=b,swap_every=swap_every)
-    iterate!(pilot,warmup;save_every=0,distributed=distributed)
+    advance!(pilot,warmup)
     for ladder in pilot.ladders
       _start_measurement!(ladder.stats)
     end
-    iterate!(pilot,sweeps;save_every=0,distributed=distributed)
+    advance!(pilot,sweeps)
     attempts, accepted, changed = (zeros(Int,length(b)-1) for _ in 1:3)
     means = zeros(length(b))
     for ladder in pilot.ladders

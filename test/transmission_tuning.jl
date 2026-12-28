@@ -48,7 +48,7 @@ end
   starts = [deepcopy(mc.chain_rng) for mc in fit.markov_chains]
   @test_throws ArgumentError sampling_plan(fit,())
   manual = (ConditionalPath(),UpdateParameters(),ResampleSources())
-  plan = sampling_plan(fit,manual,InferenceQuestion(:date,2))
+  plan = sampling_plan(fit,manual,InfectionDate(2))
   @test plan.strategy === :manual && plan.moves === manual && plan.path_attempts == 1
   result = tune_transmission(rng,fit,plan;warmup=4,sweeps=6,min_correlation=0.)
   @test result.plan.frozen && !plan.frozen
@@ -71,20 +71,6 @@ end
   @test_throws ArgumentError tune_transmission(rng,fit; min_correlation=-0.1)
 end
 
-@testset "One-pass transmission pilots and split clock updates" begin
-  fit = compact_clock_fixture()
-  rng = StableRNG(1657)
-  start!(rng, fit, 2; attempts=10, progress=false)
-  result = tune_transmission(rng,fit;warmup=3,sweeps=6,min_correlation=0.)
-  @test result.plan.frozen && result.clock.name === :clock
-  @test result.clock.observations == 12
-  @test any(m -> m isa JointIntroductions, result.plan.options.extra_moves)
-  @test all(mc -> length(mc.draws) == 1, fit.markov_chains)
-  iterate!(rng,fit,4,result.plan;progress=false,distributed=false)
-  @test all(d.score ≈ replay(fit,d) for mc in fit.markov_chains for d in mc.draws)
-  @test transmission_diagnostics(fit).trace.sweep == [1,2,3,4,1,2,3,4]
-end
-
 @testset "A closed population cannot have two introductions" begin
   fit = compact_clock_risk((p,pop,i) -> 0.)
   rng = StableRNG(7350)
@@ -93,23 +79,6 @@ end
   trial = tune_transmission(rng,fit; warmup=1, sweeps=2, clock=nothing)
   @test !haskey(trial.plan.options,:extra_moves)
   @test any(s -> occursin("No final pilot history",s), trial.plan.notes)
-end
-
-@testset "Preserve one-pass pilots with tied reports" begin
-  pop = Population(DataFrame(id=1:2))
-  unit(p,pop,i) = 1.
-  rf = RiskFunctions{SIR}((p,pop,i) -> p[1],unit,(p,pop,i,j) -> 0.,unit,unit)
-  priors = RiskPriors{SIR}(UnivariateDistribution[Uniform(.75,1.25)],
-                            (UnivariateDistribution[] for _ in 1:4)...)
-  fit = MCMC(EventObservations{SIR}([2.,2.],[4.,4.]), EventExtents{SIR}(1.,0.), pop, rf, priors)
-  rng = StableRNG(96)
-  start!(rng,fit;attempts=4,progress=false)
-  pilot = tune_transmission(rng,fit,sampling_plan(fit;strategy=:course);warmup=1,sweeps=2)
-  @test pilot.diagnostics.trace.introductions == [2,2]
-  @test !haskey(pilot.plan.options,:extra_moves)
-  @test any(note -> occursin("Keep one-pass",note), pilot.plan.notes)
-  iterate!(rng,fit,2,pilot.plan;progress=false,distributed=false)
-  @test all(d -> replay(fit,d) ≈ d.score, first(fit.markov_chains).draws)
 end
 
 @testset "Target disagreeing directions, preserving a broad schedule" begin

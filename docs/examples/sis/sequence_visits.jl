@@ -1,6 +1,8 @@
 module ContactSequences
 
 using Pathogen, StableRNGs, LinearAlgebra
+using DataFrames, PhyloModels
+import Pathogen: DiseaseGraph
 
 # A has two negative tests and missed a visit. B acquired at u.
 # C was infectious at entry and remains so. C can infect A directly
@@ -26,8 +28,8 @@ function example(evidence=:match; sensitivity=0.8)
                            missed=[false,true,false],sensitivity,specificity=0.9)
     fit = MCMC(model,visits,[false,missing,false];hidden=[1])
     observed = History(model.graph,initial,model.window,[Event(20,2,:acquire,u)])
-    questions = (InferenceQuestion(:ever,1),InferenceQuestion(:infectious,1),
-                 InferenceQuestion(:source,2,1),InferenceQuestion(:source,2,3))
+    questions = (EverInfected(1),InfectiousAt(1),
+                 InfectedBy(2,1),InfectedBy(2,3))
     plan = sampling_plan(fit,(ConditionalPath(1),ResampleSources()),questions...)
     return (;fit,observed,plan)
 end

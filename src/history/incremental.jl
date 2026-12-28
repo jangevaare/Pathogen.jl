@@ -210,20 +210,6 @@ function _pooled_jump!(table, m, p, states, period, k, r, j, was, now)
   _set_slot!(table, _slot(states, j, k), rate)
 end
 
-# When a source departs, keep columns for people who already acquired.
-# Their rates are conditional on the state just before acquisition. The
-# remaining recipients only need the contributions still active now.
-function _departing_rate(pair::LocalRate{<:_CoursePair}, p, pop, i, j, states, period, was, now)
-  # Course weights never inspect states. When scoring without
-  # columns we can recover the contribution from the pair rate.
-  if pair.f.columns === nothing
-    return _pair_rate(pair, p, pop, i, j, states, period)
-  end
-  values = pair.f.columns.internal
-  old = values[j,i]
-  values[j,i] = 0.0
-  return old
-end
 
 function _departing_rate(pair::AbstractMatrix, p, pop, i, j, states, period, was, now)
   return _pair_rate(pair, p, pop, i, j, states, period)
@@ -347,13 +333,13 @@ _last_jump_id(h::History) = isempty(h.events) ? 0 : last(h.events).id
 # Build anew at each period boundary and whenever parameters change.
 function _sweep_logdensity!(work, m, h, p, table; record=nothing, score=true)
   last_id = _last_jump_id(h)
-  if m.conditioning === :legacy && last_id == 0
+  if m.conditioning === :first_event && last_id == 0
     return 0.0
   end
   _reset!(work, m)
   states = work.states
   time, stop = m.window
-  first_jump = m.conditioning === :legacy
+  first_jump = m.conditioning === :first_event
   # Legacy graph histories start with the rate at the first event.
   # No hazard or survival in any preceding period enters the score.
   period = first_jump && h isa History ? _period(m, first(h.events).time) : 1
@@ -361,7 +347,7 @@ function _sweep_logdensity!(work, m, h, p, table; record=nothing, score=true)
   ll = 0.0
   for e in h
     if !(time < e.time <= stop)
-      m.conditioning === :legacy && h.ties === :course &&
+      m.conditioning === :first_event && h.ties === :course &&
         time == e.time && time > m.window[1] || return -Inf
     end
     while _next_change(m, period) <= e.time
@@ -386,12 +372,12 @@ function _sweep_logdensity!(work, m, h, p, table; record=nothing, score=true)
     time = e.time
     # The final event can leave the graph in a state whose outgoing
     # rates have no role in this history. Keep tied predecessors intact.
-    if (m.conditioning === :legacy || time == stop) && e.id == last_id
+    if (m.conditioning === :first_event || time == stop) && e.id == last_id
       return ll
     end
     _table_jump!(table, m, p, states, period, i, m.graph.transitions[k])
   end
-  m.conditioning === :legacy && return ll
+  m.conditioning === :first_event && return ll
   while time < stop
     next = min(stop, _next_change(m, period))
     ll -= _table_total(table) * (next - time)

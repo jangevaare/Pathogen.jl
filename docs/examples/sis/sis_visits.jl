@@ -1,5 +1,7 @@
 # julia --project=. "docs/examples/sis/sis_visits.jl"
 using Pathogen, Random, Statistics
+using DataFrames
+import Pathogen: DiseaseGraph, Transition, simulate!
 
 function sis_visits(rng=MersenneTwister(601); data_rng=MersenneTwister(618),
                     sweeps=20_000, warmup=500)

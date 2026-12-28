@@ -22,7 +22,7 @@
             Event(9,1,:progress,1.),Event(10,2,:recover,2.9),
             Event(11,5,:recover,4.4)]
   h = History(graph,initial,t,events)
-  for convention in (:legacy,:fixed)
+  for convention in (:first_event,:fixed)
     m = fixture(K,convention)
     links = sample_sources(rng,m,h,p)
     target = replay(m,h,p;sources=links)
@@ -127,7 +127,7 @@ end
     dominant && (W[1,130] = 100.)
     m = EpidemicModel(ILM,g,pop,initial,(0.,1.),
           (acquire=SourceRates(0.1,RateFormula(:contact)*W), recover=0.8);
-          conditioning=:legacy)
+          conditioning=:first_event)
     automatic = prepare_rates(m,h)
     @test (dominant ? :events : :blocks) in automatic.backends
     @test automatic(p) ≈ replay(m,h,p).epidemic

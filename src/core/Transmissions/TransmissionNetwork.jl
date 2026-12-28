@@ -17,10 +17,6 @@ struct TransmissionNetwork <: AbstractTN
     end
     return new(BitVector(external), sparse(internal))
   end
-
-  function TransmissionNetwork(starting_states::DiseaseStates)
-    return new(starting_states .!= Ref(State_S), spzeros(Bool, length(starting_states), length(starting_states)))
-  end
 end
 
 """

@@ -182,22 +182,11 @@ function _has_support(m, h, p)
   return m.tnprior === nothing || _each_source((child, logs) -> true, m, h, p)
 end
 
-function _one_pass_preset(g)
-  issetequal(g.infectious, (State_I,)) || return false
-  active = State_E in g.states ? (State_E, State_I) : (State_I,)
-  issetequal(g.episode_states, active) || return false
-  for S in (SI, SIR, SEI, SEIR)
-    if issetequal(g.transitions, _course(S)) && issetequal(g.states, convert(Tuple, S))
-      return true
-    end
-  end
-  return false
-end
-
 function _initial_sources(h)
   # Preserve the external flags for the four one-pass courses, including
   # people latent or removed at entry. Other graphs can specify these flags.
-  _one_pass_preset(h.graph) && return h.initial .!= State_S
+  roles = _one_pass_edges(h.graph)
+  roles === nothing || return h.initial .!= roles.acquisition.from
   return [s in h.graph.episode_states for s in h.initial]
 end
 

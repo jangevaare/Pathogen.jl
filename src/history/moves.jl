@@ -44,6 +44,8 @@ function _block_priors(move, priors)
 end
 
 function _block_covariance(move, priors)
+  all(d -> d isa ContinuousUnivariateDistribution, values(priors)) ||
+    throw(ArgumentError("Use a separate prior proposal without a covariance for discrete parameters"))
   n = length(priors)
   if move.covariance === :prior
     variances = [var(d) / (10 * n) for d in values(priors)]
@@ -398,7 +400,8 @@ function apply_move(rng, move::ShiftEventTime, problem, draw, work)
   options = [e for e in h if e.individual in problem.hidden]
   isempty(options) && return _infeasible(work, draw)
   e = rand(rng, options)
-  hnew = _time_edit(h, e, e.time + move.width * randn(rng))
+  displacement = move.width * randn(rng)
+  hnew = _shift_dates(problem, h, e, displacement)
   return _accept_edit(rng, work, problem, draw, hnew, draw.sources, 0.0)
 end
 
@@ -425,4 +428,30 @@ function apply_move(rng, ::SwapPaths, problem, draw, work)
   isempty(problem.hidden) && return _infeasible(work, _after_collapse(rng, m, draw))
   i, j = rand(rng, problem.hidden), rand(rng, problem.hidden)
   return _path_accept(rng, work, problem, draw, _exchange(h, i, j), 0.0)
+end
+
+# An exact latent period leaves one time coordinate. Selecting either
+# endpoint moves the same block, with the same probability in reverse.
+# The proposal is symmetric and the change of coordinate has unit slope.
+function _shift_dates(problem, history, selected, displacement)
+  dates = Dict(selected.id => selected.time + displacement)
+  for pass in 1:length(_durations(problem.constraints))
+    count = length(dates)
+    for rule in _durations(problem.constraints)
+      rule.individual == selected.individual && rule.lower == rule.upper || continue
+      start, stop = _duration_events(history, rule)
+      if haskey(dates, start.id)
+        dates[stop.id] = dates[start.id] + rule.lower
+      elseif haskey(dates, stop.id)
+        dates[start.id] = dates[stop.id] - rule.lower
+      end
+    end
+    length(dates) == count && break
+  end
+  length(dates) == 1 && return _time_edit(history, selected, dates[selected.id])
+  for event in history
+    haskey(dates, event.id) && continue
+    any(==(event.time), values(dates)) && return nothing
+  end
+  return _edited_history(history, dates, Dict{Int,Vector{Event}}())
 end

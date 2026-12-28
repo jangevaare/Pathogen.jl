@@ -138,7 +138,7 @@ end
   weights[4,2], weights[4,3] = u, 4u
   rates = (exposure=SourceRates(outside, weights), infection=1.0, removal=0.0)
   pop = Population(DataFrame(id=1:4))
-  model = EpidemicModel(ILM, SEIR, pop, [:S,:S,:S,:E], (-1,1), rates; conditioning=:legacy)
+  model = EpidemicModel(ILM, SEIR, pop, [:S,:S,:S,:E], (-1,1), rates; conditioning=:first_event)
   h = History(model.graph, model.initial, model.window, [Event(1,4,:infection,0.0)])
   work = LikelihoodWorkspace(model)
   score = replay(model, h; workspace=work, incremental=true)
@@ -229,7 +229,7 @@ end
 @testset "No rate evaluations after follow-up" begin
   g, initial, window = DiseaseGraph(:SIS), [:S], (0.,1.)
   pop = Population(DataFrame(id=[1]))
-  for convention in (:fixed,:legacy)
+  for convention in (:fixed,:first_event)
     unused = LocalRate((args...) -> error("outside follow-up"); parameters=())
     m = EpidemicModel(ILM,g,pop,initial,window,(acquire=1.0,recover=unused);
                       conditioning=convention)
@@ -237,7 +237,7 @@ end
     direct = replay(m,h).epidemic
     @test replay(m,h;incremental=true).epidemic == direct
     @test prepare_rates(m,h;backend=:table)(NamedTuple()) == direct
-    if convention === :legacy
+    if convention === :first_event
       m0 = EpidemicModel(ILM,g,pop,initial,window,(acquire=unused,recover=unused);
                          conditioning=convention)
       empty = History(g,initial,window)

@@ -1,5 +1,7 @@
 # julia --project=. "docs/examples/progression/severity_reports.jl"
 using Pathogen, Random
+using DataFrames, Distributions, Statistics
+import Pathogen: DiseaseGraph, Transition, simulate!
 
 function severity_reports(rng=MersenneTwister(204);
                           ascertainment=(mild=0.25, severe=0.9, mean_delay=1.5), sweeps=500)

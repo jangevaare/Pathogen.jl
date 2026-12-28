@@ -1,6 +1,8 @@
 module ExtensionLesson
 
 using Pathogen, Random, StableRNGs
+using DataFrames
+import Pathogen: replay, simulate!
 
 function pooled_screen(days)
     # A false signal can occur with no infection. Each infectious resident
@@ -61,7 +63,7 @@ function cedar_court()
             [Event(1, 2, :infection, day)])
         @assert infectious_overlap(one_acquisition, 2.0, 4.0) == expected
     end
-    question = InferenceQuestion("At least two infectious residents between checks",
+    question = CustomQuestion("At least two infectious residents between checks",
         draw -> infectious_overlap(draw.history, 2.0, 4.0))
 
     schedule = Schedule(ResamplePath(), TwoTimeScales(ShiftEventTime(0.2), ShiftEventTime(1.25));

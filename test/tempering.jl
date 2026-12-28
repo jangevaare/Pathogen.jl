@@ -139,39 +139,6 @@ end
   end
 end
 
-@testset "One-pass weighted joint and split parameter transitions" begin
-  rng = StableRNG(4433)
-  fit = compact_clock_fixture()
-  fit = MCMC(fit; tnprior=TNPrior([1.,0.,0.],ones(3,3)))
-  start!(rng,fit;attempts=10,progress=false)
-  for strategy in (:course,:joint,:coupled)
-    plan = sampling_plan(fit;strategy=strategy)
-    run = TemperedMCMC(rng,fit,plan; powers=(1.,0.3,0.),swap_every=2)
-    @test run.cold.problem !== fit.problem
-    @test run.cold.population === fit.population
-    @test run.cold.problem === run.plan.problem
-    ladder = first(run.ladders)
-    Pathogen._exchange_round!(ladder,run.powers)
-    @test ladder.stats.changed == [0,0]
-    @test ladder.stats.accepted == [1,0]
-    d = first(ladder.replicas).current
-    shifted = Pathogen._snapshot(d)
-    shifted.parameters.risk.sparks[1] += 0.01
-    @test Pathogen._state_changed(d,shifted)
-    changed = MCMC(fit; substitution_model_prior=UnivariateDistribution[Uniform(8.,9.)])
-    @test isempty(changed.markov_chains)
-    @test replay(changed,d).prior == -Inf
-    @test run.cold.substitution_model_prior !== fit.substitution_model_prior
-    @test run.cold.substitution_model_prior == fit.substitution_model_prior
-    iterate!(run,6)
-    for mc in first(run.ladders).replicas
-      @test replay(fit,mc.current) ≈ mc.current.score
-      @test all(d -> d.score ≈ replay(fit,d), mc.draws)
-      @test sum(mc.network_logprobabilities) ≈ mc.current.score.source
-    end
-  end
-end
-
 @testset "Spacing pilots preserve endpoints and leave no production draws" begin
   values = (1.,0.5,0.)
   @test Pathogen._space_powers(values,[50,50],[3,3]) == values
@@ -268,50 +235,6 @@ end
 
 # Make a fixed symmetric clock proposal so that the rejection threshold
 # can be computed independently from the two dated bases.
-struct ClockProposalRNG <: AbstractRNG
-  probability::Float64
-end
-Random.rand(rng::ClockProposalRNG) = rng.probability
-Pathogen.generate(::ClockProposalRNG, ::Type{JC69}, old::JC69, Σ::Matrix{Float64}) = JC69(0.35)
-
-Pathogen._date_order(::ClockProposalRNG, events::Events{SI}, extents::EventExtents{SI}) = Int[]
-Pathogen.generate(::ClockProposalRNG, ::Type{RiskParameters{SI}}, old::RiskParameters{SI},
-                  Σ::Matrix{Float64}) = old
-
-@testset "Joint and split clock transitions screen against the chosen power" begin
-  fit = compact_clock_fixture()
-  events = Events{SI}([-Inf,1.,2.])
-  h = History(events)
-  network = TransmissionNetwork(h,[Transmission(EpisodeID(2,2),EpisodeID(1,0)),
-                                   Transmission(EpisodeID(3,3),EpisodeID(2,2))])
-  p = (risk=RiskParameters{SI}([0.2],Float64[],Float64[],Float64[]), substitution=JC69(1.))
-  seed = HistoryDraw(events,p,network,HistoryScore(0,0,0,0,0))
-  score = replay(fit,seed)
-  # B is sampled first, and C one day later. For their two different
-  # bases the JC69 likelihood ratio is (1-exp(-0.35))/(1-exp(-1)).
-  ratio = expm1(-0.35)/expm1(-1.)
-  for power in (0.,0.4,0.6,1.)
-    d = HistoryDraw(seed.state,score)
-    proposed, accepted, possible = Pathogen._update_substitution(
-      ClockProposalRNG(sqrt(ratio)),fit,d,ones(1,1),Pathogen._GeneticCache(),GeneticTarget(power))
-    clock = proposed.parameters.substitution
-    base, genetic = Pathogen._marginal(proposed.score), proposed.score.genetic
-    @test proposed.score ≈ replay(fit,proposed)
-    @test possible
-    @test accepted == (power < 0.5)
-    @test clock.λ == (accepted ? 0.35 : 1.)
-    @test genetic ≈ score.genetic + (accepted ? log(ratio) : 0.)
-    @test base ≈ Pathogen._marginal(score) + (accepted ? log(ratio) : 0.)
-    # Isolate one joint risk and clock proposal with risk held constant.
-    mc = MarkovChain(StableRNG(330),fit,seed.state)
-    next, _ = Pathogen._course_transition(ClockProposalRNG(sqrt(ratio)),mc,fit,
-       ones(1,1),ones(1,1),0.1,GeneticTarget(power); event_batches=0,DA_couple=true)
-    @test next.parameters.substitution.λ == clock.λ
-    @test next.score.genetic ≈ genetic
-    @test next.score ≈ replay(fit,next)
-  end
-end
-
 @testset "The same schedule runs at the posterior and intermediate powers" begin
   fit,h,outside,_ = powered_fixture()
   rng = StableRNG(7669)

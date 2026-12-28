@@ -32,6 +32,7 @@ _rate_declarations(x::SourceRates) =
 
 function _planning_conditional_status(problem)
   bounded = Set(w.individual for w in problem.constraints)
+  union!(bounded, (rule.individual for rule in _forbidden(problem.constraints)))
   eligible = filter(i -> !(i in bounded),problem.hidden)
   isempty(eligible) && return 0
   return _conditional_status_issue(problem,first(eligible)) === nothing ? length(eligible) : 0
@@ -54,13 +55,14 @@ function model_capabilities(fit::MCMC{DiseaseGraph,M};max_grid::Integer=100000) 
   p, m = fit.problem, fit.problem.model
   g = m.graph
   has_paths = !isempty(p.hidden)
-  fixed = m.conditioning === :fixed
+  fixed = m.conditioning === :fixed && !_has_case_roster(p)
   acquires = [e for e in g.transitions if e.acquisition]
   decomposed = !isempty(acquires) && _decomposed(m)
   recurrent = _can_reach_acquisition(g,(e.to for e in acquires),length(g.states))
   variable = fixed && _can_reach_acquisition(g,view(m.initial,p.hidden),p.nmax)
   movable = p.nmax > 0 && any(i -> !isempty(g.outgoing[m.initial[i]]),p.hidden)
   full_grid = fixed && has_paths && _fixed_grid_exceeds(p,max_grid)
+  reason = _sir_exclusion(p)
   rate_notes = String[]
   blocks = _direct_blocks(p,rate_notes)
   hazard_structure = unique([kind for r in values(m.rates) for kind in _rate_declarations(r)])
@@ -78,55 +80,15 @@ function model_capabilities(fit::MCMC{DiseaseGraph,M};max_grid::Integer=100000) 
           fixed_observation_law=_fixed_evidence(p.law),
           exact_status_people=_planning_conditional_status(p),
           exact_rate_blocks=[move.block for move in blocks if move isa RateGibbs],
-          rate_notes=rate_notes, exact_sir_dates=false,
-          exact_sir_table_bytes=missing, conditional_grid_limit=max_grid,
+          rate_notes=rate_notes, exact_sir_dates=reason === nothing, sir_exclusion=reason,
+          exact_sir_table_bytes=reason === nothing ? _sir_table_bytes(p) : missing,
+          conditional_grid_limit=max_grid,
           conditional_path=fixed && has_paths && !full_grid,
           fixed_boundaries_exceed_grid=full_grid, pinned_hidden_dates=_hidden_pins(p))
 end
 
-# Check the same date intervals used at initialization. An exposure
-# before entry has no date to move, and the onset report can pin a
-# removal even when the declared removal delay has positive width.
-function _movable_course_date(dates,ext,initial,i)
-  if isfinite(dates.infection[i])
-    lower,upper = _onset_bounds(i,ext,dates)
-    lower < upper && return true
-    if initial[i] === State_S && ext.exposure !== nothing
-      a,b = _exposure_bounds(lower,ext)
-      a < b && return true
-    end
-  end
-  if dates.removal !== nothing && isfinite(dates.removal[i])
-    lower,upper = _removal_report_bounds(i,ext,dates)
-    lower < upper && return true
-  end
-  return false
-end
-
-function model_capabilities(fit::MCMC{S,M};max_grid::Integer=100000) where {S<:DiseaseStateSequence,M}
-  max_grid > 0 || throw(ArgumentError("Use a positive max_grid"))
-  ext = fit.event_extents
-  bounds = (ext.infection,ext.exposure,ext.removal)
-  dates = fit.event_observations
-  movable = any(i -> _movable_course_date(dates,ext,fit.starting_states,i),eachindex(dates.infection))
-  n = length(fit.starting_states)
-  exact_sir = S === SIR && M === TNILM && fit.transmission_network_prior === nothing &&
-              all(b -> b === nothing || 0 <= b[1] <= b[2] < Inf,bounds)
-  g = DiseaseGraph(S)
-  return (conditioning=:legacy, disease_states=length(g.states),
-          transitions=length(g.transitions), branching_states=0,
-          recurrence=false, hidden_people=0, episode_counts=:fixed,
-          potentially_movable_dates=movable, decomposed_sources=true,
-          retained_sources=M !== ILM, network_prior=fit.transmission_network_prior !== nothing,
-          sequences=M === PhyloILM,
-          source_integration=M === PhyloILM ? :conditional_on_other_links : :independent,
-          linked_moves=_course_pairs(_model_only(fit)), hazard_structure=[:one_pass_callbacks],
-          fixed_observation_law=true, exact_status_people=0, exact_rate_blocks=Tuple[],
-          rate_notes=String[], exact_sir_dates=exact_sir,
-          exact_sir_table_bytes=exact_sir ? big(n)^2 * sizeof(Float64) : missing,
-          conditional_grid_limit=max_grid, conditional_path=false,
-          fixed_boundaries_exceed_grid=false, pinned_hidden_dates=false)
-end
+model_capabilities(problem::InferenceProblem; kwargs...) = model_capabilities(MCMC(problem); kwargs...)
+outbreak_profile(problem::InferenceProblem; kwargs...) = outbreak_profile(MCMC(problem); kwargs...)
 
 _planning_span(xs) = isempty(xs) ? missing : extrema(xs)
 _planning_interval(xs) = isempty(xs) ? missing :
@@ -198,7 +160,7 @@ function _profile_inputs(fit::MCMC{DiseaseGraph}, household)
       push!(reports,(rows=length(data), covered_people=covered,
                      coverage_fraction=covered_time/n,
                      onset_detection=law.detection isa Real ? law.detection : missing,
-                     recurrent=law.recurrent, transitions=sort!(collect(law.transitions))))
+                     recurrent=law.recurrent, transitions=sort!(collect(_report_marks(m.graph, law.transitions)))))
     else
       unclassified += 1
     end
@@ -210,34 +172,18 @@ function _profile_inputs(fit::MCMC{DiseaseGraph}, household)
             maximum(r -> _source_capacity(r,n,!isempty(m.graph.infectious)),acquisitions)
   observed = (roster=n, entry_episode_people=count(s -> s in m.graph.episode_states,m.initial),
               entry_infectious=count(s -> s in m.graph.infectious,m.initial),
-              fixed_followup_case_count=missing, reported_people=length(report_people),
+              fixed_followup_case_count=_has_case_roster(p) ? count(w -> _is_acquisition(m.graph, w.transition), p.constraints) : missing,
+              reported_people=length(report_people),
               report_date_span=_planning_span(report_times), visits=visits, reports=reports,
               unclassified_observation_channels=unclassified, sequences=sequences)
   declared = (window=m.window, change_points=length(m.changes),
               hard_event_windows=length(p.constraints),
+              forbidden_occurrences=length(_forbidden(p.constraints)),
+              duration_constraints=length(_durations(p.constraints)),
               history_event_limit=p.nmax == typemax(Int) ? nothing : p.nmax,
               source_origins_upper_bound=origins, covariates=propertynames(m.population.risks),
               pair_covariates=m.population.distances !== nothing,
               households=_household_profile(m.population,household))
-  return observed, declared
-end
-
-function _profile_inputs(fit::MCMC{S}, household) where S<:DiseaseStateSequence
-  obs, initial, pop = fit.event_observations, fit.starting_states, fit.population
-  n = length(initial)
-  seq = obs.seq === nothing ? Int[] : findall(x -> x !== nothing,obs.seq)
-  observed = (roster=n, entry_episode_people=count(s -> s in (State_E,State_I),initial),
-              entry_infectious=count(==(State_I),initial),
-              fixed_followup_case_count=count(i -> initial[i] === State_S && isfinite(obs.infection[i]),
-                                              eachindex(initial)),
-              reported_people=count(isfinite,obs.infection),
-              report_date_span=_planning_span(filter(isfinite,obs.infection)),
-              visits=(), reports=(), unclassified_observation_channels=0,
-              dated_removals=obs.removal === nothing ? 0 : count(isfinite,obs.removal),
-              sequences=_sequence_profile(seq,obs.infection[seq],n))
-  declared = (window=missing, hard_delay_bounds=fit.event_extents,
-              source_origins_upper_bound=n, covariates=propertynames(pop.risks),
-              pair_covariates=pop.distances !== nothing, households=_household_profile(pop,household))
   return observed, declared
 end
 
@@ -396,7 +342,7 @@ function _planning_recommendation(fit::MCMC, capabilities, profile, questions;
   notes = String[]
   n = capabilities.hidden_people
   attempts, batches, proposals = nothing, nothing, nothing
-  if capabilities.conditioning === :fixed && n > 0
+  if capabilities.conditioning === :fixed && n > 0 && !_has_case_roster(fit.problem)
     # Half as many uniformly selected attempts as hidden people reaches
     # about 39% for large rosters. Each attempt may revisit the whole roster.
     attempts = path_attempts === nothing ? min(16,cld(n,2)) : _path_attempts(fit.problem,path_attempts)
@@ -406,13 +352,6 @@ function _planning_recommendation(fit::MCMC, capabilities, profile, questions;
     push!(notes,"Use $count per sweep for $people. " *
                 "Uniform selection reaches about $percent% per sweep before checking feasibility or acceptance.")
     n > 32 && path_attempts === nothing && push!(notes,"The default caps path work at 16 attempts per sweep. Increase it for more coverage per sweep.")
-  elseif fit isa MCMC{<:DiseaseStateSequence}
-    batches = event_batches === nothing ? _course_batches(fit) : event_batches
-    ncases = profile.observed.fixed_followup_case_count
-    count = batches == 1 ? "one date batch" : "$batches date batches"
-    cases = ncases == 1 ? "one follow-up case" : "$ncases follow-up cases"
-    push!(notes,"The recorded courses fix $cases. The date random walk would use " *
-                "$count to limit the number of dates proposed together.")
   end
   if capabilities.sequences && fit isa MCMC{DiseaseGraph}
     bound = profile.declared.source_origins_upper_bound
@@ -441,7 +380,7 @@ function _planning_recommendation(fit::MCMC, capabilities, profile, questions;
       end
     end
   end
-  if capabilities.sequences && any(q -> q.kind === :source,questions)
+  if capabilities.sequences && any(q -> q isa InfectedBy,questions)
     push!(notes,"A conditional parent estimate scores sequence evidence with the rest of the links held fixed.")
   end
   return (path_attempts=attempts, event_batches=batches, source_proposals=proposals, notes=notes)

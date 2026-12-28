@@ -102,7 +102,7 @@ model,h = ContactMeasures.outbreak()
 priors = (x=Gamma(1,0.05), y=Gamma(1,0.05))
 fit = MCMC(model; hidden=Int[], parameters=(x=0.05,y=0.05), priors)
 start!(StableRNG(1634),fit; history=h)
-plan = sampling_plan(fit, InferenceQuestion(:source,1,5))
+plan = sampling_plan(fit, InfectedBy(1,5))
 display(plan)
 nothing # hide
 ```

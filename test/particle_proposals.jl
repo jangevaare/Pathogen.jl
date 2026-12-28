@@ -86,62 +86,18 @@ end
   @test d2.score.epidemic-weight2 ≈ log(0.5)-1.75
 
   # Legacy graph proposals leave the ordered transition marks fixed.
-  legacy = particle_sis(w;conditioning=:legacy)
+  legacy = particle_sis(w;conditioning=:first_event)
   r = Pathogen._legacy_dates(ParticleTape([0.5]),legacy.problem,d.history)
   @test [e.time for e in r.history] == [1.,2.,3.]
   @test r.logdensity ≈ -log(4)
   @test Pathogen._legacy_dates(ParticleTape([0.1]),legacy.problem,d.history) === nothing
 end
 
-function particle_course(width)
-  pop = Population(DataFrame(id=1:2))
-  seq = Union{Nothing,RNASeq}[RNASeq("A"),nothing]
-  obs = EventObservations{SI}([2.,NaN],seq)
-  unit(p,pop,i) = 1.
-  rf = RiskFunctions{SI}(unit,unit,(p,pop,i,j) -> 0.,unit)
-  none = UnivariateDistribution[]
-  priors = RiskPriors{SI}(none,none,none,none)
-  return MCMC(obs,EventExtents{SI}(width),pop,rf,priors,JC69,
-              UnivariateDistribution[Uniform(0.25,4.)])
-end
-
-@testset "Reports define the proposed one-pass dates" begin
-  for width in (2.,0.)
-    fit = particle_course(width)
-    d,w = Pathogen._initial_particle(StableRNG(589),fit,nothing,nothing,0.,nothing)
-    @test d.score.epidemic ≈ -log(2.)
-    @test d.score.genetic ≈ -log(4.)
-    @test w ≈ (width == 0 ? -log(2.) : 0.)
-    @test d.score ≈ replay(fit,d)
-  end
-  @test_throws ArgumentError Pathogen._particle_template(particle_course(Inf),nothing)
-end
-
-@testset "One-pass latency ties and a pinned removal" begin
-  pop = Population(DataFrame(id=[1]))
-  unit(p,pop,i) = 1.
-  rf = RiskFunctions{SEIR}(unit,unit,(p,pop,i,j) -> 0.,unit,unit,unit)
-  none = UnivariateDistribution[]
-  priors = RiskPriors{SEIR}(none,none,none,none,none,none)
-  for (removal,expected) in ((7.,0.25),(5.,0.5))
-    obs = EventObservations{SEIR}([5.],[removal],Union{Nothing,RNASeq}[RNASeq("C")])
-    fit = MCMC(obs,EventExtents{SEIR}(0.,2.,4.),pop,rf,priors,JC69,
-               UnivariateDistribution[Uniform(0.1,2.)])
-    events,logq = Pathogen._reported_dates(StableRNG(30),fit)
-    @test events.infection == events.exposure
-    @test 5 <= events.removal[1] <= removal
-    @test exp(logq) ≈ expected
-    state,w = Pathogen._initial_particle(StableRNG(31),fit,nothing,nothing,0.,nothing)
-    @test state.score ≈ replay(fit,state)
-    @test w ≈ state.score.epidemic - logq
-  end
-end
-
 @testset "Observed ties in the legacy graph stay in roster order" begin
   pop = Population(DataFrame(id=1:3))
   g = GeneticData(JC69(0.1),[SequenceSample(1,1,3.,DNASeq("A"))])
   m = EpidemicModel(PhyloILM,SI,pop,fill(:S,3),(0,4),
-                    (infection=SourceRates(1.,zeros(3,3)),); conditioning=:legacy, genetics=g)
+                    (infection=SourceRates(1.,zeros(3,3)),); conditioning=:first_event, genetics=g)
   fit = MCMC(m;hidden=[3],constraints=[EventWindow(3,:infection,1.5,2.5)])
   h = History(m.graph,m.initial,m.window,[Event(i,i,:infection,t)
               for (i,t) in ((2,1.),(1,1.),(3,2.))]; ties=:course)
@@ -151,18 +107,6 @@ end
   @test [(e.individual,e.time) for e in d.history] == [(1,1.),(2,1.),(3,1.75)]
   @test w ≈ -log(3.) - 0.75
   @test d.score ≈ replay(fit,d)
-end
-
-@testset "Count an unsupported substitution rate as a failed particle" begin
-  fit = particle_course(0.)
-  fit.substitution_model_prior[1] = Uniform(-1.,1.)
-  # First particle has a negative rate. Second has a positive rate and
-  # one possible parent. Include both attempts in the normalizer.
-  rng = ParticleTape([0.1,0.75,0.25])
-  run = annealed_smc(rng,fit;particles=2,sweeps=0,resample_threshold=0)
-  @test run.ancestors == [2]
-  @test run.draws[1].parameters.substitution.λ == 0.5
-  @test run.log_normalizer ≈ -log(16.)
 end
 
 @testset "A negative rate variable has zero initial particle weight" begin

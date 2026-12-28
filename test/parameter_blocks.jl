@@ -25,7 +25,7 @@
     @test c.current.parameters == whole.current.parameters
     @test c.current.parameters.z == 8
     @test all(d -> sum(d.score) ≈ sum(replay(fit, d)), c.draws)
-    @test all(t -> Pathogen.OnlineStats.nobs(t.moments) == 11, values(c.tuning))
+    @test all(t -> t.moments.n == 11, values(c.tuning))
     @test frozen[i] == c.tuning[1].covariance == whole.tuning[1].covariance
     @test rand(copy(c.chain_rng)) == rand(copy(whole.chain_rng))
   end
@@ -75,64 +75,23 @@ end
   @test_throws ArgumentError iterate!(fit, 1; moves=(ResampleSources(),), split_parameters=true)
 end
 
-@testset "Time, reversal and source diagnostics for one-pass fits" begin
-  rng = StableRNG(682)
-  for phylo in (false, true)
-    sim, priors, bounds, states = rng_fixture(SIR, phylo)
-    simulate!(rng, sim; tmax=80.0)
-    obs = rng_observe(rng, sim)
-    fit = rng_mcmc(obs, sim, priors, bounds, states)
-    start!(rng, fit; attempts=32)
-    if phylo
-      iterate!(rng, fit, 3, 0.04; split_parameters=true, progress=false, event_batches=0)
-      iterate!(rng, fit, 2, 0.04; DA_couple=true, progress=false)
-    else
-      iterate!(rng, fit, 5, SIRTimeGibbs(link_rate=1.0, reversals=3); progress=false)
-    end
-    info = move_diagnostics(fit)
-    @test "Risk" in info.move
-    @test "Sources" in info.move
-    if phylo
-      @test "Substitution" in info.move && "Risk and substitution" in info.move
-      @test sum(info.attempts[info.move .== "Sources"]) == 3
-    else
-      @test :gibbs in info.kind
-      @test sum(info.attempts[info.move .== "Reversal"]) == 15
-    end
-    @test all(info.attempts .>= info.changed)
-    @test all(d -> sum(d.score) ≈ sum(replay(fit, d)), first(fit.markov_chains).draws)
-  end
-end
-
 @testset "Conditional risk changes beside a large, fixed survival term" begin
   # The probability of the bystander's event-free path is constant in λ.
   # In Float64 both endpoint log densities round to -1e20.
   pop = Population(DataFrame(id=1:3))
   initial = fill(:S, 3)
   spark(p, pop, i) = i == 3 ? 1e20 : i == 2 ? p[1] : 1.0
-  unit(p, pop, i) = 1.0
-  rf = RiskFunctions{SI}(spark, unit, (p, pop, i, j) -> 0.0, unit)
-  rates(x) = RiskParameters{SI}([x], Float64[], Float64[], Float64[])
-  none = UnivariateDistribution[]
-  priors = RiskPriors{SI}([Uniform(0.5, 2.5)], none, none, none)
-  obs = EventObservations{SI}(ILM, [0.0, 1.0, NaN])
-  fit = MCMC(obs, EventExtents{SI}(0.0), pop, initial, rf, priors)
-  events = Events{SI}([0.0, 1.0, NaN])
-  work = LikelihoodWorkspace(SI, 3, ILM)
   expected = log(2) - 1
-  @test Pathogen._course_difference(work, fit, -1e20, rates(1.0), events,
-                                    -1e20, rates(2.0), events) ≈ expected
   function probe(rng, target, x)
     @test target([2.0]) - target([1.0]) ≈ expected
     @test target([0.1]) == -Inf
     return x
   end
-  Pathogen._update_risk(StableRNG(8), probe, fit, rates(1.0), events, nothing, work, -1e20)
 
   g = DiseaseGraph(SI)
   h = History(g, initial, (-1, 1), [Event(1, 1, :infection, 0), Event(2, 2, :infection, 1)])
   model = EpidemicModel(ILM, g, pop, initial, h.window,
-    (infection=(p, pop, i, s, t) -> spark((p.λ,), pop, i),); conditioning=:legacy)
+    (infection=(p, pop, i, s, t) -> spark((p.λ,), pop, i),); conditioning=:first_event)
   graph_fit = MCMC(model; parameters=(λ=1.0,), priors=(λ=Uniform(0.5, 2.5),), hidden=Int[])
   start!(StableRNG(9), graph_fit; history=h)
   iterate!(StableRNG(10), graph_fit, 1; risk_update=probe)

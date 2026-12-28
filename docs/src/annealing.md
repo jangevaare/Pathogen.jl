@@ -252,7 +252,7 @@ independent runs to judge precision.
 group = ResampleSources((2,3))
 updates = Schedule(ConditionalPath(1; source_block=group), ResampleSources())
 questions = (EverInfected(1; time=1.5),
-             InferenceQuestion("A infected both", CompetingSources.both_from_a))
+             CustomQuestion("A infected both", CompetingSources.both_from_a))
 plan = recommend(contact.fit, questions...; schedule=updates)
 chains = infer(StableRNG(442), contact.fit, plan; history=contact.history,
                chains=2, warmup=8, sweeps=32)

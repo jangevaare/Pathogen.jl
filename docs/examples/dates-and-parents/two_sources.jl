@@ -1,6 +1,8 @@
 module TwoSources
 
 using Pathogen
+using DataFrames, PhyloModels
+import Pathogen: DiseaseGraph, replay
 
 # Two possible transmission histories on the same roster. Only A and B
 # were sampled. G was already infectious when follow-up began.

@@ -1,6 +1,8 @@
 module DatesAndParents
 
 using Pathogen, CSV, StableRNGs, Statistics
+using DataFrames, Distributions, PhyloModels
+import Pathogen: DiseaseGraph
 
 # All columns in the simulated alignment use the same substitution law.
 # Their order has no effect on the likelihood. Repeated columns retain

@@ -1,6 +1,8 @@
 module VoyageReports
 
 using Pathogen, CSV, Random
+using DataFrames, Distributions
+import Pathogen: DiseaseGraph, Transition
 
 # Public counts from the CDC, in source order. See NOTICE.txt.
 voyages() = CSV.read(joinpath(@__DIR__, "counts.csv"), DataFrame)

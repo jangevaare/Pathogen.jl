@@ -187,7 +187,7 @@ end
   spark(p, pop, i, states, period) = 0.2 * (i + period)
   m = EpidemicModel(TNILM, graph, pop, initial, (0, 2),
       (acquire=SourceRates(spark, fill(0.35, 3, 3)), recover=0.4);
-      changes=[0.2, 0.6, 1.75], conditioning=:legacy)
+      changes=[0.2, 0.6, 1.75], conditioning=:first_event)
   h = History(graph, initial, m.window, [Event(12, 1, :acquire, 1.0),
               Event(9, 2, :acquire, 0.6), Event(6, 3, :recover, 1.4)])
   links = [Transmission(EpisodeID(2, 9), EpisodeID(3, 0)),

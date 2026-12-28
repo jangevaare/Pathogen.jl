@@ -139,7 +139,8 @@ Report(i::Integer, time::Real; occurrence::Integer=0) = Report(i, time, occurren
     DelayedReports(transitions, coverage; delay, detection=1.0,
                    suppress_on=Symbol[], force=false, recurrent=false)
 
-Each selected onset can yield at most one report, independently given
+Use a state pair, a cause triple, an explicit [`AllCauses`](@ref) selector,
+or a collection of these selectors. Each selected onset can yield at most one report, independently given
 the history. The default selects the first matching onset per person.
 With `recurrent=true`, select every such onset and include the onset
 ordinal in simulated reports. Reports without ordinals are scored by
@@ -151,7 +152,7 @@ An entry state alone does not generate a report.
 inside process follow-up. Missing keys or empty collections mean no coverage.
 Overlapping intervals are treated as a union.
 
-`delay` is a continuous, nonnegative delay distribution, and `detection` is a
+`delay` is a nonnegative continuous or integer delay distribution, and `detection` is a
 probability of attempting a report. Either may be a callable
 `(history, onset, parameters) -> value`, for example to vary ascertainment by
 severity or a covariate. A report is observed if its time lies in coverage
@@ -170,13 +171,20 @@ and no onset can all give the same recorded data. The law assumes no
 false-positive reports and receives no transmission sources.
 """
 struct DelayedReports{D,P}
-  transitions::Set{Symbol}
+  transitions::Set{_EdgeSelector}
   coverage::Dict{Int,Vector{Tuple{Float64,Float64}}}
   delay::D
   detection::P
-  suppress_on::Set{Symbol}
+  suppress_on::Set{_EdgeSelector}
   force::Bool
   recurrent::Bool
+end
+
+_report_selectors(names) = Set{_EdgeSelector}(names)
+_report_selectors(name::_EdgeSelector) = Set{_EdgeSelector}((name,))
+
+function _report_marks(graph, selectors)
+  return Set{Symbol}(name for selector in selectors for name in _edge_names(graph, selector))
 end
 
 function DelayedReports(transitions, coverage; delay, detection=1.0,
@@ -198,14 +206,11 @@ function DelayedReports(transitions, coverage; delay, detection=1.0,
     end
     windows[individual] = merged
   end
-  return DelayedReports(Set{Symbol}(transitions), windows, delay, detection,
-                        Set{Symbol}(suppress_on), force, recurrent)
+  return DelayedReports(_report_selectors(transitions), windows, delay, detection,
+                        _report_selectors(suppress_on), force, recurrent)
 end
 
 function _check_reporting(h::History, law::DelayedReports)
-  all(name -> haskey(h.graph.index, name), law.transitions) &&
-    all(name -> haskey(h.graph.index, name), law.suppress_on) ||
-    throw(ArgumentError("a reporting transition is missing from the disease graph"))
   for (i, intervals) in law.coverage
     i <= length(h.initial) || throw(ArgumentError("coverage lies outside the history roster"))
     for (a, b) in intervals
@@ -219,6 +224,8 @@ end
 function _report_onsets(h::History, law::DelayedReports, person=0)
   # A single-person score is evaluated only after validating the full law.
   person == 0 && _check_reporting(h, law)
+  reported = _report_marks(h.graph, law.transitions)
+  suppressed = _report_marks(h.graph, law.suppress_on)
   events = person == 0 ? h : events_for(h, person)
   onsets = Tuple{Event,Float64,Int}[]
   pending = Dict{Int,Vector{Int}}()
@@ -226,14 +233,14 @@ function _report_onsets(h::History, law::DelayedReports, person=0)
   for event in events
     i = event.individual
     haskey(law.coverage, i) && !isempty(law.coverage[i]) || continue
-    if event.transition in law.suppress_on && haskey(pending, i)
+    if event.transition in suppressed && haskey(pending, i)
       for k in pending[i]
         onset, _, order = onsets[k]
         onsets[k] = (onset, event.time, order)
       end
       empty!(pending[i])
     end
-    if event.transition in law.transitions && (law.recurrent || !haskey(counts, i))
+    if event.transition in reported && (law.recurrent || !haskey(counts, i))
       counts[i] = get(counts, i, 0) + 1
       push!(onsets, (event, Inf, counts[i]))
       isempty(law.suppress_on) || push!(get!(Vector{Int}, pending, i), length(onsets))
@@ -246,8 +253,10 @@ _observation_value(value::UnivariateDistribution, args...) = value
 
 function _report_distribution(h::History, law::DelayedReports, onset, parameters)
   delay = _observation_value(law.delay, h, onset, parameters)
-  delay isa ContinuousUnivariateDistribution && minimum(delay) >= 0 ||
-    throw(ArgumentError("report delay must be a continuous distribution with nonnegative support"))
+  supported = delay isa ContinuousUnivariateDistribution ||
+              (delay isa DiscreteUnivariateDistribution && eltype(delay) <: Integer)
+  supported && minimum(delay) >= 0 ||
+    throw(ArgumentError("Use a continuous or integer delay with nonnegative support"))
   return delay
 end
 
@@ -255,6 +264,27 @@ _report_logdifference(a, b) = b < a ? a + log(-expm1(b - a)) : -Inf
 
 # Distinct ends of a very short interval can have identical log CDFs.
 # For a uniform law the overlap itself gives the exact numerator.
+# Suppression at time t excludes a report at t. Integer delays put mass
+# on that boundary, so count days in [lo, hi) explicitly. In an extreme
+# tail a CDF difference can round to zero even on the log scale.
+function _report_interval_logmass(delay::DiscreteUnivariateDistribution, lo, hi)
+  lo < hi || return -Inf
+  first_day = ceil(Int, lo)
+  hi == Inf && return first_day == 0 ? 0.0 : logccdf(delay, first_day - 1)
+  last_day = ceil(Int, hi) - 1
+  last_day < first_day && return -Inf
+  upper = logcdf(delay, last_day)
+  lower = first_day == 0 ? -Inf : logcdf(delay, first_day - 1)
+  if upper > lower
+    return _report_logdifference(upper, lower)
+  end
+  total = -Inf
+  for day in first_day:last_day
+    total = _report_logadd(total, logpdf(delay, day))
+  end
+  return total
+end
+
 function _report_interval_logmass(delay::Uniform, lo, hi)
   a, b = minimum(delay), maximum(delay)
   span = min(hi,b) - max(lo,a)
@@ -286,10 +316,12 @@ function _unobserved_delay_logmass(delay, windows, onset, stop, domain_end)
   cursor = 0.0
   for (a, b) in windows
     lower = max(0.0, a - onset)
-    upper = min(stop, b) - onset
+    # Surveillance includes its last day, but suppression excludes its own.
+    right = delay isa DiscreteUnivariateDistribution ? floor(b - onset) + 1 : b - onset
+    upper = min(stop - onset, right)
     lower < upper || continue
     logmass = _report_logadd(logmass, _report_interval_logmass(delay, cursor, lower))
-    cursor = upper
+    cursor = max(cursor, upper)
   end
   return _report_logadd(logmass, _report_interval_logmass(delay, cursor, domain_end))
 end
@@ -312,6 +344,16 @@ end
 function _report_history(h, law)
   law.detection isa Real && law.delay isa UnivariateDistribution && return h
   return _observation_history(h)
+end
+
+function _forced_report_time(rng, delay::DiscreteUnivariateDistribution, onset, stop, logmass)
+  target = logmass - randexp(rng)
+  cumulative = -Inf
+  for day in 0:(ceil(Int, stop - onset) - 1)
+    cumulative = _report_logadd(cumulative, logpdf(delay, day))
+    cumulative >= target && return onset + day
+  end
+  throw(ArgumentError("The reporting interval contains no supported delay"))
 end
 
 # For a nonnegative continuous delay, F(x) / F(limit) is the forced CDF.
@@ -538,4 +580,3 @@ _fixed_evidence(law::VisitSchedule) =
 _fixed_evidence(law::DelayedReports) =
   law.detection isa Real && law.delay isa ContinuousUnivariateDistribution
 _fixed_evidence(law::IndependentObservations) = all(_fixed_evidence,law.laws)
-_fixed_evidence(::EventExtents) = true

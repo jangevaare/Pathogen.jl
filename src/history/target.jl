@@ -8,7 +8,7 @@ sequence score. This keeps hard sample dates, ancestry constraints and
 impossible sequence patterns out of the auxiliary distributions.
 
 A target changes how a transition uses the score. Stored draws and
-[`replay`](@ref) always contain the original, unweighted contributions.
+a component audit always contain the original, unweighted contributions.
 """
 struct GeneticTarget
   power::Float64
@@ -33,6 +33,10 @@ target it receives. Proposal probabilities belong in the transition.
 """
 logtarget(score::HistoryScore) = sum(score)
 function logtarget(target::GeneticTarget, score::HistoryScore)
+  for name in fieldnames(HistoryScore)
+    term = getfield(score, name)
+    isfinite(term) || term == -Inf || throw(DomainError(term, "Undefined log contribution for $name"))
+  end
   target.power == 1 && return sum(score)
   return score.epidemic + score.observation + score.prior +
          _sequence_term(target,score.genetic) + score.source

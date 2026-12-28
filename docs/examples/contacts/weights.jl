@@ -1,6 +1,8 @@
 module ContactMeasures
 
 using Pathogen, CSV, StableRNGs, Statistics
+using DataFrames, Distributions
+import Pathogen: DiseaseGraph, replay
 
 # Each row is an unordered pair, observed over the same three days.
 observed() = CSV.read(joinpath(@__DIR__, "pairs.csv"), DataFrame)
@@ -73,7 +75,7 @@ function fit_rates(a=1., b=1.; draws=1000, seed=1634)
     for share in (0.1,0.3,0.7,0.9)
         start!(rng,fit; history=h, parameters=(x=0.1*share,y=0.1*(1-share)))
     end
-    plan = sampling_plan(fit,InferenceQuestion(:source,1,5))
+    plan = sampling_plan(fit,InfectedBy(1,5))
     @assert only(plan.moves) isa RateGibbs
     iterate!(fit,draws,plan)
     return fit,plan

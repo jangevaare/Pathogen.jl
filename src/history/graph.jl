@@ -10,13 +10,15 @@ struct Transition
   from::Symbol
   to::Symbol
   acquisition::Bool
+  cause::Union{Nothing,Symbol}
 end
+Transition(name::Symbol, from::Symbol, to::Symbol, acquisition::Bool) =
+  Transition(name, from, to, acquisition, name)
 Transition(name::Symbol, from::Symbol, to::Symbol; acquisition::Bool=false) =
   Transition(name, from, to, acquisition)
 
 """
     DiseaseGraph(states, transitions; infectious=[], episode_states=nothing, labels=Dict(), colors=Dict())
-    DiseaseGraph(SI | SIR | SEI | SEIR)
     DiseaseGraph(:SIS | :SIRS | :SEIRS)
 
 Define a finite state graph. Names are local to this graph. A person in
@@ -37,6 +39,8 @@ struct DiseaseGraph
   episode_states::Set{Symbol}
   index::Dict{Symbol,Int}
   outgoing::Dict{Symbol,Vector{Int}}
+  endpoints::Dict{Pair{Symbol,Symbol},Vector{Int}}
+  state_index::Dict{Symbol,Int}
   labels::Dict{Symbol,String}
   colors::Dict{Symbol,Any}
 
@@ -52,12 +56,15 @@ struct DiseaseGraph
       throw(ArgumentError("Unknown plot state"))
     outgoing = Dict(s => Int[] for s in names)
     index = Dict{Symbol,Int}()
+    endpoints = Dict{Pair{Symbol,Symbol},Vector{Int}}()
+    state_index = Dict(state => k for (k, state) in enumerate(names))
     for (k, edge) in enumerate(edges)
       edge.from in names && edge.to in names ||
         throw(ArgumentError("Unknown endpoint of $(edge.name)"))
       edge.from != edge.to || throw(ArgumentError("A jump must change state"))
       index[edge.name] = k
       push!(outgoing[edge.from], k)
+      push!(get!(Vector{Int}, endpoints, edge.from => edge.to), k)
     end
     active = Set{Symbol}(infectious)
     for edge in edges
@@ -85,16 +92,13 @@ struct DiseaseGraph
       end
     end
     return new(names, edges, Set{Symbol}(infectious), active, index, outgoing,
+               endpoints, state_index,
                Dict(s => string(get(labels, s, s)) for s in names), Dict{Symbol,Any}(colors))
   end
 end
 
 """Return the transition definition with the given local name."""
 transition(g::DiseaseGraph, name::Symbol) = g.transitions[g.index[name]]
-
-# The same definitions determine the columns in the compact one-pass storage.
-DiseaseGraph(::Type{S}) where S <: DiseaseStateSequence =
-  DiseaseGraph(convert(Tuple, S), _course(S); infectious=[State_I])
 
 function DiseaseGraph(name::Symbol)
   acquire = Transition(:acquire, :S, :I; acquisition=true)
@@ -114,3 +118,52 @@ end
 function Base.show(io::IO, g::DiseaseGraph)
   print(io, "DiseaseGraph(", join(g.states, ", "), " with ", length(g.transitions), " transitions)")
 end
+
+include("process.jl")
+
+# A few numerical benchmarks describe their reference paths using named
+# jumps. Build their graphs from the same ordered states as the presets.
+function _benchmark_graph(states)
+  edges = Transition[]
+  for k in 2:length(states)
+    destination = states[k]
+    name = destination === :E ? :exposure : destination === :I ? :infection : :removal
+    push!(edges, Transition(name, states[k-1], destination; acquisition=k == 2))
+  end
+  return DiseaseGraph(states, edges; infectious=[:I])
+end
+DiseaseGraph(::typeof(SI)) = _benchmark_graph((:S, :I))
+DiseaseGraph(::typeof(SIR)) = _benchmark_graph((:S, :I, :R))
+DiseaseGraph(::typeof(SEI)) = _benchmark_graph((:S, :E, :I))
+DiseaseGraph(::typeof(SEIR)) = _benchmark_graph((:S, :E, :I, :R))
+
+# A one-pass case history permits just one acquisition, an optional
+# latent stage, and optional removal. Its state names are immaterial.
+function _one_pass_edges(graph)
+  length(graph.infectious) == 1 || return nothing
+  infectious = only(graph.infectious)
+  acquisitions = filter(edge -> edge.acquisition, graph.transitions)
+  length(acquisitions) == 1 || return nothing
+  acquisition = only(acquisitions)
+  stages = [acquisition.from, acquisition.to]
+  onset = acquisition
+  if acquisition.to !== infectious
+    outgoing = graph.outgoing[acquisition.to]
+    length(outgoing) == 1 || return nothing
+    onset = graph.transitions[only(outgoing)]
+    onset.to === infectious || return nothing
+    push!(stages, infectious)
+  end
+  issetequal(graph.episode_states, stages[2:end]) || return nothing
+  removal = nothing
+  if !isempty(graph.outgoing[infectious])
+    length(graph.outgoing[infectious]) == 1 || return nothing
+    removal = graph.transitions[only(graph.outgoing[infectious])]
+    push!(stages, removal.to)
+  end
+  allunique(stages) && issetequal(stages, graph.states) &&
+    length(graph.transitions) == length(stages)-1 || return nothing
+  return (; acquisition, onset, removal)
+end
+
+_one_pass_preset(graph) = _one_pass_edges(graph) !== nothing

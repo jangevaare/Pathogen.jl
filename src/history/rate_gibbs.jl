@@ -7,7 +7,7 @@ Requires independent Gamma priors, [`RateFormula`](@ref) hazards linear
 in the selected block, fixed observation parameters and no additional
 parameter dependence. A jump must be independent of the block or have
 a rate proportional to one selected rate or a sum of the two. Mixed
-denominators, such as an initial competing hazard in a legacy fit, can
+denominators, such as an initial competing hazard when conditioning on the first event, can
 rule out this update. Use [`UpdateParameters`](@ref) for general models.
 
 For Gamma updates with known epidemic histories, see

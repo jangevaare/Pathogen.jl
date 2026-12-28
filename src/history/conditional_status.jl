@@ -6,7 +6,7 @@ function _conditional_status_issue(problem, i)
   m isa EpidemicModel{PhyloILM} && return "Conditional status does not support genetic evidence"
   m.tnprior === nothing || return "Conditional status does not support transmission network priors"
   problem.nmax == typemax(Int) || return "Conditional status does not support a finite event limit"
-  any(e -> e.individual == i, problem.constraints) &&
+  _has_constraint(problem.constraints, i) &&
     return "Conditional status does not support event bounds on the selected person"
   all(law isa VisitSchedule for (law, _) in _observations(problem.law, problem.data)) ||
     return "Conditional status only supports visit observations"

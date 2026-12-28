@@ -94,7 +94,7 @@ Likewise, a distribution of expected introduction counts can have a
 different spread from the distribution of realized counts. The latter
 needs a network for each history.
 
-For a question without a named constructor, give `InferenceQuestion`
+For a question without a named constructor, give `CustomQuestion`
 a deterministic function returning a number or `missing`. In an SIS
 model, these questions give the distribution of infectious prevalence
 on day 5 and the probability that at least two people were infectious.
@@ -102,8 +102,8 @@ They require a follow-up window that covers day 5.
 
 ```julia
 infectious_count(d) = state_counts(d.history, 5.0)[:I]
-counts = InferenceQuestion("Infectious on day 5", infectious_count)
-two_or_more = InferenceQuestion("At least two", d -> infectious_count(d) >= 2)
+counts = CustomQuestion("Infectious on day 5", infectious_count)
+two_or_more = CustomQuestion("At least two", d -> infectious_count(d) >= 2)
 rows = question_draws(fit, counts)
 posterior_estimates(fit, two_or_more)
 ```
@@ -272,7 +272,7 @@ import .QuestionDiagnostics as QD
 study = Plans.fit(:network, :visits)
 fit = infer(StableRNG(543), study; chains=4, warmup=200, sweeps=10_000)
 no_positive = (1, 4)
-missed = InferenceQuestion("People missed", d ->
+missed = CustomQuestion("People missed", d ->
     length(Set(e.individual for e in acquisitions(d.history)
                if e.individual in no_positive)))
 rows = question_draws(fit, missed)

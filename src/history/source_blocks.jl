@@ -164,8 +164,7 @@ function _assignment(t, row, draw, model, cache=nothing)
   source = _source_score(model,h,p,links)
   score = HistoryScore(s.epidemic,source,s.observation,s.prior,genetic)
   history = _stored_history(draw)
-  z = history isa Events ? TransmissionNetwork(h,links) : links
-  return HistoryDraw(history,p,z,score)
+  return HistoryDraw(history,p,links,score)
 end
 
 function _draw_assignment(rng, t, draw, model, power, cache=nothing)

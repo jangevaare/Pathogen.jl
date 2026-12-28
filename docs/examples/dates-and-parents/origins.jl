@@ -1,6 +1,8 @@
 module OriginChoices
 
 using Pathogen, StableRNGs
+using DataFrames, Distributions, PhyloModels
+import Pathogen: DiseaseGraph, replay
 
 """
     SwitchIntroductions(anchor, children, factor)

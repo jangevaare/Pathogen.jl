@@ -20,7 +20,7 @@ function _durations!(d,b,m,h,edge,x)
   entered = fill(start,length(m.initial))
   active = m.initial .== edge.from
   exposure = _RateSum()
-  if m.conditioning === :legacy && !isempty(h.events)
+  if m.conditioning === :first_event && !isempty(h.events)
     for i in eachindex(active)
       active[i] && (d.first[b] += _static_value(x,i))
     end
@@ -96,7 +96,7 @@ function _event_pressure!(d,b,m,h,edge,K,maxbytes)
     end
   end
   total = _receiver_sum(pressure,recipients)
-  if m.conditioning === :legacy && !isempty(h.events)
+  if m.conditioning === :first_event && !isempty(h.events)
     d.first[b] += total
   end
   time, stop = _risk_interval(m,h)
@@ -166,7 +166,7 @@ function _block_pressure!(d,b,m,h,edge,K,width,maxbytes)
       lo = first+(col-1)*width
       total = _RateSum(dot(view(F,:,col),view(S,:,col)),0.0)
       peak = _value(total)
-      if lo == 1 && m.conditioning === :legacy && !isempty(h.events)
+      if lo == 1 && m.conditioning === :first_event && !isempty(h.events)
         d.first[b] += _value(total)
       end
       for k in lo:min(lo+width-1,length(h.events))

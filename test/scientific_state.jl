@@ -97,7 +97,7 @@ end
   other = DiseaseGraph(reverse(g.states),reverse(g.transitions);infectious=[:I])
   rates = (infection=SourceRates(1.,fill(4.,2,2)),removal=1.)
   pop = Population(DataFrame(id=1:2))
-  m = ILM(pop,g,rates;initial=[:I,:S],window=(0.,2.),conditioning=:legacy)
+  m = ILM(pop,g,rates;initial=[:I,:S],window=(0.,2.),conditioning=:first_event)
   events = [Event(3,1,:removal,1.),Event(2,2,:infection,1.)]
   path = graph -> History(graph,m.initial,m.window,events;ties=:course)
   @test replay(m,path(g)).epidemic ≈ log(5/6)

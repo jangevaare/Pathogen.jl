@@ -22,12 +22,9 @@ end
 
 @testset "Reject parameter proposals outside the prior support" begin
   d = InverseGamma(1.5, 1.0)
-  priors = RiskPriors{SIR}(UnivariateDistribution[d],
-                           (UnivariateDistribution[] for _ in 1:4)...)
   for x in (-0.5, 0.0, 0.1)
-    p = RiskParameters{SIR}([x], (Float64[] for _ in 1:4)...)
     expected = x > 0 ? logpdf(d, x) : -Inf
-    @test Pathogen.logprior(p, priors) == expected
+    @test logprior((spark=x,), (spark=d,)) == expected
     @test Pathogen._parameter_prior((spark=x,), (spark=d,)) == expected
   end
   @test Pathogen._prior_logpdf(Normal(), -0.1) == logpdf(Normal(), -0.1)
@@ -103,7 +100,7 @@ end
   end
   @test all(d -> d.score == replay(measured, d), chain.draws)
   @test any(d -> d.score.prior > 0, chain.draws)
-  @test_throws ArgumentError MCMC(m; priors=(s=prior,))
+  @test MCMC(m; priors=(s=prior,)).problem.parameters.s ≈ quantile(prior,0.5)
   @test_throws ArgumentError MCMC(m; hidden=[1, 1])
   @test_throws ArgumentError MCMC(m; hidden=[2])
   @test_throws ArgumentError start!(measured; parameters=(other=1,), history=h)

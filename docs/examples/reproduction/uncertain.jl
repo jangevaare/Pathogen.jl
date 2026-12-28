@@ -1,6 +1,8 @@
 module UncertainDates
 
 using Pathogen, StableRNGs
+using DataFrames, Distributions, Statistics
+import Pathogen: DiseaseGraph
 
 # A acquired infection on day 1 and remained infectious through day 3.
 # B became exposed to both A and outside contacts from day 1 onwards.

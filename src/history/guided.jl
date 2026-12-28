@@ -29,9 +29,21 @@ struct GuidedStart
   end
 end
 
+"""
+    StartExhausted
+
+A bounded search ended before every chain had a supported state.
+`attempts` counts attempts per chain, `failures` describes the last failed
+checks and `elapsed` is in seconds. Exhaustion alone cannot establish
+that the observations are inconsistent.
+"""
 struct StartExhausted <: Exception
   reason::String
+  attempts::Vector{Int}
+  failures::Vector{String}
+  elapsed::Float64
 end
+StartExhausted(reason::String) = StartExhausted(reason, Int[], String[], 0.0)
 
 Base.showerror(io::IO, e::StartExhausted) = print(io, e.reason)
 
@@ -78,7 +90,7 @@ function _guided_reports(problem, i, requirements)
       lo < hi || throw(ArgumentError("No onset time for the report of individual $i at $(r.time)"))
       windows[occurrence] = (lo, hi)
     end
-    marks = BitSet(m.graph.index[t] for t in law.transitions)
+    marks = BitSet(m.graph.index[t] for t in _report_marks(m.graph, law.transitions))
     push!(requirements, _PathRequirement(marks, windows, maximum(keys(windows))))
   end
   return reports
@@ -132,7 +144,7 @@ function _guided_conflicts(problem, i, evidence, visits, reachable, indices)
         pins[_time_key(lo)] = g.transitions[first(requirement.marks)]
       end
     end
-    any(g.transitions[k].from in reachable[m.initial[i]] for k in requirement.marks) ||
+    isempty(requirement.windows) || any(g.transitions[k].from in reachable[m.initial[i]] for k in requirement.marks) ||
       throw(ArgumentError("A required transition is unreachable for individual $i"))
   end
 
@@ -199,6 +211,7 @@ function _guide_local(rng, work, problem, h, p, i, evidence, indices, initialize
     path = _conditional_history(rng, work, problem, h, p, i, indices, evidence.requirements,
                                 visits; guided=extras, affected=affected, max_grid=initializer.max_grid)
     path === nothing && continue
+    _satisfies(path, problem.constraints, i) || continue
     problem.nmax >= count(_ -> true, events_for(path, i)) || continue
     isempty(evidence.reports) && return path
     score = 0.0

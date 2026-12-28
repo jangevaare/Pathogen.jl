@@ -99,10 +99,10 @@ function _path_logdensity!(work, m, h, p, person=0;
   time, stop = F.(window)
   period = 1
   ll = zero(F)
-  first_jump = conditioning === :legacy
+  first_jump = conditioning === :first_event
   for e in h
     date = F(e.time)
-    time < date <= stop || (conditioning === :legacy && h.ties === :course &&
+    time < date <= stop || (conditioning === :first_event && h.ties === :course &&
       time == e.time && time > m.window[1]) || return -Inf
     while _next_change(m, period) <= e.time
       boundary = F(m.changes[period])
@@ -125,7 +125,7 @@ function _path_logdensity!(work, m, h, p, person=0;
     work.states[i] = edge.to
     time = date
   end
-  conditioning === :legacy && return ll
+  conditioning === :first_event && return ll
   # Account for all survivors, including a history with no events.
   while time < stop
     # Promote the date only after comparing it with the Inf sentinel.
@@ -140,7 +140,9 @@ end
 function _parameter_prior(p, priors)
   lp = 0.0
   for key in keys(priors)
-    lp += _prior_logpdf(getproperty(priors, key), getproperty(p, key))
+    term = _prior_logpdf(getproperty(priors, key), getproperty(p, key))
+    isfinite(term) || term == -Inf || throw(DomainError(term, "Undefined log prior for $key"))
+    lp += term
   end
   return lp
 end
@@ -151,11 +153,8 @@ function _score!(work, m, h, p, law, data, priors;
                  incremental=false, refresh=false, previous=nothing)
   prior = _parameter_prior(m, p, priors)
   if !isfinite(prior)
-    # An invalid clock can violate its prior and the substitution
-    # model itself. Diagnose both without evaluating an invalid tree.
-    invalid = priors isa _CoursePriors && priors.substitution_model !== nothing &&
-              !_supported_substitution(p.substitution)
-    return HistoryScore(0, 0, 0, -Inf, invalid ? -Inf : 0.)
+    prior == -Inf || throw(DomainError(prior, "A prior returned an undefined log density"))
+    return HistoryScore(0, 0, 0, -Inf, 0)
   end
   same_path = previous !== nothing && h === previous.history
   epidemic = same_path ? _prepared_epidemic(work,m,previous,p) : nothing
@@ -188,7 +187,7 @@ report collection represents observed silence. Replaying a fit includes
 its recorded evidence automatically.
 
 Recompute all terms from the original model, including endpoint survival
-for fixed follow-up. With `conditioning=:legacy`, condition the first jump on
+for fixed follow-up. With `conditioning=:first_event`, condition the first jump on
 a jump occurring and stop at the last jump. TNILM and PhyloILM need one source
 per acquisition. An impossible assignment has log probability `-Inf`.
 For an `ILM`, sources are integrated out. The optional

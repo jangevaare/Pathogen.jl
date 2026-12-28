@@ -1,6 +1,8 @@
 module WardOutcomes
 
 using Pathogen, CSV, StableRNGs, Statistics
+using DataFrames, Distributions
+import Pathogen: DiseaseGraph, Transition, replay
 
 admissions() = CSV.read(joinpath(@__DIR__, "admissions.csv"), DataFrame)
 

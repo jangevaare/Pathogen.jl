@@ -115,7 +115,7 @@ end
   @test prof.pilot.introduction_count.median == 1
   @test prof.observed.sequences.roster_fraction == 1/n
   @test prof.observed.sequences.finite_date_span == (3.,3.)
-  rec = Pathogen._planning_recommendation(fit,cap,prof,(InferenceQuestion(:source,n,n-1),))
+  rec = Pathogen._planning_recommendation(fit,cap,prof,(InfectedBy(n,n-1),))
   @test rec.path_attempts == 7
   @test rec.source_proposals == 4
   @test any(s -> occursin("13.5",s),rec.notes)
@@ -159,41 +159,4 @@ end
   @test pilot.known_household_links.maximum == 2
   @test pilot.within_household_fraction.median == .5
   @test pilot.within_household_fraction.n == 1
-end
-
-@testset "Compact courses provide fixed case counts and SIR eligibility" begin
-  pop = Population(DataFrame(id=1:4))
-  constant = (p,pop,i) -> 1.
-  rf = RiskFunctions{SIR}((p,pop,i) -> p[1],constant,(p,pop,i,j) -> 1.,constant,constant)
-  priors = RiskPriors{SIR}(UnivariateDistribution[Uniform(.1,1.)],
-                           (UnivariateDistribution[] for _ in 1:4)...)
-  dates = EventObservations{SIR}([-Inf,2.,3.,NaN],[6.,7.,8.,NaN])
-  fit = MCMC(dates,EventExtents{SIR}(1.,2.),pop,[:I,:S,:S,:S],rf,priors)
-  cap = Pathogen.model_capabilities(fit)
-  prof = Pathogen.outbreak_profile(fit)
-  @test cap.conditioning === :legacy && cap.episode_counts === :fixed
-  @test cap.exact_sir_dates && cap.linked_moves
-  @test cap.potentially_movable_dates
-  @test cap.exact_sir_table_bytes == 4^2 * sizeof(Float64)
-  @test !cap.conditional_path && !cap.recurrence
-  @test prof.observed.fixed_followup_case_count == 2
-  @test prof.observed.entry_infectious == 1
-  @test prof.observed.report_date_span == (2.,3.)
-  @test prof.observed.dated_removals == 3
-  @test ismissing(prof.declared.window) && ismissing(prof.pilot)
-  rec = Pathogen._planning_recommendation(fit,cap,prof,())
-  @test rec.path_attempts === nothing
-  @test rec.event_batches == 1
-
-  tied = EventObservations{SIR}([-Inf,2.,NaN,NaN],[NaN,2.,NaN,NaN])
-  pinned = MCMC(fit;event_observations=tied,event_extents=EventExtents{SIR}(0.,2.))
-  @test !model_capabilities(pinned).potentially_movable_dates
-
-  latent = RiskFunctions{SEI}(constant,constant,(p,pop,i,j) -> 1.,constant,constant)
-  fixed = RiskPriors{SEI}((UnivariateDistribution[] for _ in 1:5)...)
-  onset = EventObservations{SEI}([1.,NaN,NaN,NaN])
-  for first_state in (:E,:S)
-    sei = MCMC(onset,EventExtents{SEI}(1.,0.),pop,[first_state,:S,:S,:S],latent,fixed)
-    @test model_capabilities(sei).potentially_movable_dates == (first_state === :S)
-  end
 end

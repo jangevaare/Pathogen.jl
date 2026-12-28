@@ -213,7 +213,7 @@ end
   # rules as full replay, including ambiguity and zero-length branches.
   for (date, base) in ((1.0, "C"), (1.0 + eps(), "C"), (1.0, "N"), (1.0, "A"))
     m = model([SequenceSample(1, 1, 1.0, RNASeq("A")), SequenceSample(2, 1, date, RNASeq(base))],
-              JC69(0.3), :legacy)
+              JC69(0.3), :first_jump_reports)
     cached_genetic_score(Pathogen._GeneticCache(), m, h, NamedTuple(), links)
   end
 
@@ -311,60 +311,6 @@ end
   Pathogen._append_tree_branch!(tied_tree, 1, 0.0)
   contradicted = NodeDNA(2 => DNASeq("CCCCA"), 3 => DNASeq("CCCCC"))
   @test Pathogen._sequence_loglikelihood(tied_tree, JC69(0.1), contradicted; matrix_bytes=per_site) == -Inf
-end
-
-@testset "Partial likelihoods in one-pass inference" begin
-  pop = Population(DataFrame(id=1:3))
-  initial = [State_I, State_S, State_S]
-  alignment = Union{Nothing,RNASeq}[RNASeq(repeat("ACGU", 24)),
-    RNASeq("CCGU" * repeat("ACGU", 23)), RNASeq("AGGU" * repeat("ACGU", 23))]
-  observations = EventObservations{SI}([-Inf, 2.0, 3.0], alignment)
-  extents = EventExtents{SI}((0.1, 0.8))
-  one_rate = (p, pop, i) -> 1.0
-  risk = RiskFunctions{SI}((p, pop, i) -> 0.0, (p, pop, i) -> p[1],
-                           (p, pop, i, j) -> 1.0, one_rate)
-  priors = RiskPriors{SI}(UnivariateDistribution[], UnivariateDistribution[Uniform(0.2, 0.8)],
-                          UnivariateDistribution[], UnivariateDistribution[])
-  clock_prior = UnivariateDistribution[Uniform(0.02, 0.25)]
-  for split in (false, true), coupled in (false, true)
-    rng = StableRNG(273)
-    fit = MCMC(observations, extents, pop, initial, risk, priors, JC69abs, clock_prior)
-    start!(rng, fit; attempts=12, progress=false)
-    mc = first(fit.markov_chains)
-    work = LikelihoodWorkspace(SI, 3, PhyloILM)
-    for _ in 1:8
-      Pathogen.update!(rng, mc, fit, fill(0.002, 1, 1), fill(0.0004, 1, 1), 0.3;
-                       event_batches=2, DA_couple=coupled, split_parameters=split,
-                       likelihood_workspace=work)
-      @test isapprox(mc.current.score.genetic, replay(fit, mc.current).genetic; rtol=1e-13)
-      @test work.genetics.proposed === nothing
-    end
-    @test work.genetics.accepted.model === mc.current.parameters.substitution
-    @test any(sm -> sm !== first(mc.substitution_model), mc.substitution_model)
-    diagnostics = move_diagnostics(fit)
-    @test any(diagnostics.accepted .> 0)
-    @test any(diagnostics.accepted .< diagnostics.attempts)
-    if split && coupled
-      clock = first(propertynames(mc.current.parameters.substitution))
-      source = InferenceQuestion(:source, 3, 2)
-      @test :coupled in Pathogen._pilot_strategies(fit,(source,),nothing)
-      parents = sampling_plan(fit,source,InferenceQuestion(:source,3,1))
-      choices = question_draws(fit,parents;burnin=0)
-      @test all(isapprox.(choices.value[1:2:end] .+ choices.value[2:2:end],1.0))
-      pilot = tune_sampler(rng, fit, InferenceQuestion(:parameter, clock), source;
-                           strategies=[:joint, :course, :coupled], event_batches=2,
-                           warmup=4, sweeps=8, batches=2)
-      @test pilot.timing.strategy == [:joint, :course, :coupled]
-      @test length(pilot.plan.moves) == 3
-      @test pilot.plan.options.event_batches == 2
-      @test pilot.plan.options.split_parameters == (pilot.plan.strategy !== :joint)
-      @test pilot.plan.options.DA_couple == (pilot.plan.strategy === :coupled)
-      iterate!(rng, fit, 3, pilot.plan; progress=false)
-      @test isapprox(first(fit.markov_chains).current.score,
-                     replay(fit, first(fit.markov_chains).current); atol=1e-9)
-      @test all(isfinite, posterior_estimates(fit, pilot.plan).estimate)
-    end
-  end
 end
 
 @testset "Compare conditional parent estimates with full genetic replay" begin

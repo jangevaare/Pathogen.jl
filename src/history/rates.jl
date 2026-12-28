@@ -66,7 +66,7 @@ end
 
 With `conditioning=:fixed` the process runs over the entire window. To
 condition on a first jump and stop scoring at the last, pass
-`conditioning=:legacy`. This concerns the likelihood, independently of
+`conditioning=:first_event`. This concerns the likelihood, independently of
 surveillance. Sequence fits use [`GeneticData`](@ref).
 
 Define a piecewise-constant process on a finite window. Supply a named tuple
@@ -149,7 +149,7 @@ function EpidemicModel(::Type{M}, graph::DiseaseGraph, pop::Population, initial,
                        window, rates::NamedTuple; changes=Float64[], tnprior=nothing,
                        conditioning::Symbol=:fixed, genetics=nothing, observations=nothing) where M<:AbstractILM
   M in (ILM, TNILM, PhyloILM) || throw(ArgumentError("Expected ILM, TNILM or PhyloILM"))
-  conditioning in (:fixed, :legacy) || throw(ArgumentError("Use :fixed or :legacy conditioning"))
+  conditioning in (:fixed, :first_event) || throw(ArgumentError("Use :fixed or :first_event conditioning"))
   M === PhyloILM || genetics === nothing || throw(ArgumentError("Genetic data require PhyloILM"))
   n = individuals(pop)
   length(initial) == n || throw(DimensionMismatch("One initial state per person is required"))
@@ -190,7 +190,7 @@ function LikelihoodWorkspace(m::EpidemicModel)
   needs_indices(r) = r isa SourceRates && r.candidates === nothing &&
                      !(r.pair isa FactorizedRates) && _sparse_pairs(r.pair) === nothing
   indices = any(needs_indices, values(m.rates)) ? Int[] : nothing
-  return _workspace(DiseaseGraph, copy(m.initial), nothing, indices, _RateTable())
+  return _workspace(DiseaseGraph, copy(m.initial), indices, _RateTable())
 end
 
 function _reset!(work::LikelihoodWorkspace, m)
@@ -382,54 +382,78 @@ struct LocalRate{F}
 end
 (r::LocalRate)(args...) = r.f(args...)
 
-# The RiskFunctions constructors and user-written graph hazards use the
-# same edge names, eligibility and source conditioning in the reference
-# likelihood. Compact one-pass rate tables specialize this calculation.
-function _course_rates(rf::RiskFunctions{S}, tr=nothing, cache=nothing) where S
-  function external(p, pop, i, states, period)
-    value = rf.sparks(p.risk.sparks, pop, i)
-    tr === nothing || (tr.external[i] = value)
-    return value
-  end
-  spark = LocalRate(external)
-  weight = LocalRate(_CoursePair(rf, tr, cache))
-  pressure = SourceRates(spark, weight)
-  function rate(edge)
-    edge.acquisition && return pressure
-    if edge.to === State_I
-      return LocalRate((p, pop, i, states, period) -> rf.latency(p.risk.latency, pop, i))
-    end
-    return LocalRate((p, pop, i, states, period) -> rf.removal(p.risk.removal, pop, i))
-  end
-  names = map(edge -> edge.name, _course(S))
-  return NamedTuple{names}(map(rate, _course(S)))
+"""
+    ILM(population, disease::DiseaseProcess; initial, window, observations=nothing, changes=[])
+
+Take a snapshot of the process for this study. `initial` names one state
+per person at the start of `window`. Use `changes` to list the times when
+scheduled rates change. The first period is 1. To retain transmission
+links use [`TNILM`](@ref), or [`PhyloILM`](@ref) with genetic evidence.
+"""
+function ILM(pop::Population, disease::DiseaseProcess; initial, window, kwargs...)
+  graph, rates = _compile_process(disease)
+  return EpidemicModel(ILM, graph, pop, initial, window, rates; kwargs...)
 end
 
-# The old constructors specify no finite observation horizon. Their clock
-# can run until extinction. A one-pass score always conditions on a first
-# jump and omits survival after the last, even for an empty set of events.
-function _one_pass_model(family, pop, states, rf::RiskFunctions{S}, tnprior, genetics, law) where S
-  graph = DiseaseGraph(S)
-  initial = _initial(graph, states)
-  length(initial) == individuals(pop) || throw(DimensionMismatch("Expected one initial state per person"))
-  return _build_model(family, graph, pop, initial, (-Inf, Inf), _course_rates(rf),
-                      Float64[], tnprior, :legacy, genetics, law)
+"""Build a model retaining one origin for each acquisition. See [`ILM`](@ref)."""
+function TNILM(pop::Population, disease::DiseaseProcess; initial, window, kwargs...)
+  graph, rates = _compile_process(disease)
+  return EpidemicModel(TNILM, graph, pop, initial, window, rates; kwargs...)
 end
 
-# The first edge of a built-in course is acquisition. Its rate retains
-# the user's RiskFunctions, also used by the specialized column operations.
-_risk_functions(m) = first(values(m.rates)).pair.f.rf
+"""Build a model retaining origins and a sequence model. See [`GeneticData`](@ref)."""
+function PhyloILM(pop::Population, disease::DiseaseProcess; initial, window, genetics, kwargs...)
+  graph, rates = _compile_process(disease)
+  return EpidemicModel(PhyloILM, graph, pop, initial, window, rates; genetics=genetics, kwargs...)
+end
+
+function EpidemicModel(pop::Population, disease::DiseaseProcess; kwargs...)
+  graph, rates = _compile_process(disease)
+  return EpidemicModel(pop, graph, rates; kwargs...)
+end
+
+"""Construct a history with the entry states and time window of this study."""
+History(model::EpidemicModel, events=Event[]; kwargs...) =
+  History(model.graph, model.initial, model.window, events; kwargs...)
 
 """
-    EpidemicModel(family, course, pop, initial, window, rates; kwargs...)
+    generator(model, parameters, person, states, period=1)
 
-Use a predefined course such as `SIR` in place of `DiseaseGraph(SIR)`.
-A `RiskFunctions{SIR}` value can supply the rates. In that case pass
-`(risk=rp,)` as parameters, where `rp` is a `RiskParameters{SIR}`.
+Inspect instantaneous rates of change for one person. Rows are starting
+states and columns are destinations, both in `model.graph.states` order.
+For each row put this person in that state and hold the rest of the roster
+fixed. Parallel causes add. The diagonal is the negative total exit rate.
+This snapshot describes one person at a time. A joint roster has a larger
+state space.
 """
-function EpidemicModel(family::Type{<:AbstractILM}, ::Type{S}, pop::Population,
-                       initial, window, rates::Union{NamedTuple,RiskFunctions{S}};
-                       kwargs...) where S<:DiseaseStateSequence
-  hazards = rates isa NamedTuple ? rates : _course_rates(rates)
-  return EpidemicModel(family, DiseaseGraph(S), pop, initial, window, hazards; kwargs...)
+function generator(model::EpidemicModel, parameters, person::Integer, states, period::Integer=1)
+  graph = model.graph
+  length(states) == length(model.initial) ||
+    throw(DimensionMismatch("Supply the current state of every person"))
+  1 <= person <= length(states) || throw(ArgumentError("Unknown person $person"))
+  1 <= period <= length(model.changes)+1 || throw(ArgumentError("Unknown rate period $period"))
+  snapshot = _initial(graph, states)
+  rates, exits = _focal_rates!(snapshot, model, parameters, person, period)
+  matrix = zeros(length(graph.states), length(graph.states))
+  for (edge, rate) in zip(graph.transitions, rates)
+    matrix[graph.state_index[edge.from], graph.state_index[edge.to]] += rate
+  end
+  for k in eachindex(exits)
+    matrix[k, k] = -exits[k]
+  end
+  return matrix
+end
+
+function _check_inputs(rate::SourceRates)
+  _check_inputs(rate.external)
+  _check_inputs(rate.pair)
+end
+function _check_inputs(rate::FactorizedRates)
+  _check_inputs(rate.source)
+  _check_inputs(rate.recipient)
+end
+
+function EpidemicModel(family::Type{<:AbstractILM}, preset::Union{typeof(SI),typeof(SIR),typeof(SEI),typeof(SEIR)},
+                       population::Population, initial, window, rates::NamedTuple; kwargs...)
+  return EpidemicModel(family, DiseaseGraph(preset), population, initial, window, rates; kwargs...)
 end

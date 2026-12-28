@@ -40,6 +40,24 @@ struct History
     states = _initial(graph, initial)
     ties in (:reject, :course) || throw(ArgumentError("Expected :reject or :course for ties"))
     ordered = collect(Event, events)
+    # Preserve any IDs that already identify links, then fill gaps for
+    # events supplied without IDs. Resolve state pairs once at binding.
+    if any(e -> e.id == 0 || !(e.transition isa Symbol), ordered)
+      reserved = Set(e.id for e in ordered if e.id > 0)
+      next_id = 1
+      for (k, event) in enumerate(ordered)
+        id = event.id
+        if id == 0
+          while next_id in reserved
+            next_id += 1
+          end
+          id = next_id
+          next_id += 1
+        end
+        name = _edge_name(graph, event.transition)
+        ordered[k] = Event(id, event.individual, name, event.time)
+      end
+    end
     if ties === :course
       sort!(ordered, by=e -> (e.time, get(graph.index, e.transition, 0), e.individual))
     else

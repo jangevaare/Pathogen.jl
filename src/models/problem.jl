@@ -1,28 +1,23 @@
 # Records and path restrictions are fixed when comparing rival histories.
 # A model supplies the observation law. The sampler never supplies one.
-struct Evidence{D,A}
+struct Evidence{D,A,C}
   data::D
   hidden::Vector{Int}
-  constraints::Vector{EventWindow}
+  constraints::C
   alignment::A
+  fixed_paths::Union{Nothing,History}
 end
+Evidence(data, hidden, constraints, alignment) =
+  Evidence(data, hidden, constraints, alignment, nothing)
 
 function Base.getproperty(e::Evidence,k::Symbol)
   k === :samples && return e.alignment === nothing ? nothing : e.alignment.samples
   return getfield(e,k)
 end
 Base.propertynames(::Evidence, private::Bool=false) =
-  (:data,:hidden,:constraints,:alignment,:samples)
+  (:data,:hidden,:constraints,:alignment,:samples,:fixed_paths)
 
 # A problem travels to a worker without a chain, its RNG or saved draws.
-# The prior on risk groups and the clock is the only special representation
-# for the original case-report interface.
-struct _CoursePriors{S}
-  risk_priors::RiskPriors{S}
-  substitution_model::Union{Nothing,Type{<:NASM}}
-  substitution_model_prior::Union{Nothing,Vector{UnivariateDistribution}}
-end
-
 struct InferenceProblem{M,R,D,P,B,I}
   specification::M
   priors::R
@@ -42,8 +37,6 @@ function InferenceProblem(model,priors,evidence,parameters,nmax,block,index,targ
   return InferenceProblem(model,priors,evidence,parameters,nmax,block,index,target,
                           rand(RandomDevice(),UInt128))
 end
-
-const _ReportedCases = InferenceProblem{<:Any,<:_CoursePriors}
 
 function Base.getproperty(p::InferenceProblem, k::Symbol)
   # Computations receive a bound view. The fitted specification can
@@ -73,3 +66,52 @@ end
 
 _with_rate_cache(p::InferenceProblem, caches=_FeatureCaches()) =
   _problem_with(p; model=_with_rate_cache(p.specification,caches))
+
+# A fixed path describes every event of that person, including a known
+# absence of events when the list is empty. All other people remain free.
+function _fixed_paths(m, hidden, paths)
+  paths === nothing && return collect(Int, hidden), nothing
+  paths isa AbstractDict || throw(ArgumentError("Map each fixed person to their list of events."))
+  roster = eachindex(m.initial)
+  people = Int[]
+  events = Event[]
+  for (person, path) in paths
+    person isa Integer && person in roster || throw(ArgumentError("Unknown person $person in fixed_paths"))
+    push!(people, person)
+    for event in path
+      event isa Event && event.individual == person ||
+        throw(ArgumentError("Every event in the fixed path of person $person must belong to that person."))
+      push!(events, event)
+    end
+  end
+  unknown = setdiff(roster, people)
+  (hidden == roster || collect(hidden) == unknown) ||
+    throw(ArgumentError("Use fixed_paths alone to identify which people have known histories."))
+  isempty(people) && return unknown, nothing
+  return unknown, History(m, events)
+end
+
+function _matches_fixed(problem, history)
+  fixed = problem.evidence.fixed_paths
+  fixed === nothing && return true
+  for person in eachindex(fixed.initial)
+    person in problem.hidden && continue
+    expected = events_for(fixed, person)
+    actual = events_for(history, person)
+    length(expected) == length(actual) || return false
+    for (a, b) in zip(expected, actual)
+      a.transition === b.transition && a.time == b.time || return false
+    end
+  end
+  return true
+end
+
+function _check_fixed_support(evidence)
+  fixed = evidence.fixed_paths
+  fixed === nothing && return
+  for person in eachindex(fixed.initial)
+    person in evidence.hidden && continue
+    _satisfies(fixed, evidence.constraints, person) ||
+      throw(ArgumentError("The fixed path for person $person contradicts the event constraints."))
+  end
+end

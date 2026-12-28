@@ -74,9 +74,165 @@ function question_draws(result::ParticleFit,request=result.plan)
   index = repeat(axes(values,1);outer=size(values,2))
   particle = repeat(axes(values,2);inner=size(values,1))
   labels = map(_question_label,questions)
+  weights, logs = _particle_weights(result)
   return DataFrame(particle=particle,ancestor=result.ancestors[particle],index=index,
                    question=labels[index],estimator=estimators[index],value=vec(values),
-                   weight=result.weights[particle],logweight=result.logweights[particle])
+                   weight=weights[particle],logweight=logs[particle])
+end
+
+# Normalize once for the full population before conditioning on a particular
+# question. Keep finite log weights even when their ordinary weights round to zero.
+function _particle_weights(result)
+  logs = copy(result.logweights)
+  _normalize_particles!(logs)
+  normalized = exp.(logs)
+  weights = result.weights ≈ normalized ? copy(result.weights) : normalized
+  return weights, logs
+end
+
+# Only the pooled estimate, each chain and its batches need running moments.
+# The amount of storage for a summary is independent of the number of sweeps.
+mutable struct _AnswerMoments
+  draws::Int
+  used::Int
+  average::Float64
+  scatter::Float64
+  varied::Bool
+end
+_AnswerMoments() = _AnswerMoments(0,0,0.,0.,false)
+
+function _add_answer!(moments, value)
+  moments.draws += 1
+  ismissing(value) && return
+  difference = value - moments.average
+  moments.varied |= moments.used > 0 && !iszero(difference)
+  moments.used += 1
+  count = moments.used
+  moments.average += isfinite(difference) ? difference/count :
+                     value/count - moments.average/count
+  moments.scatter += difference * (value - moments.average)
+end
+
+function _answer_clock(fit,burnin,thin)
+  clocks = [view(chain.saved_sweeps,1+burnin:thin:length(chain.draws)) for chain in fit.markov_chains]
+  clock = first(clocks)
+  spacing = length(clock) > 1 ? clock[2] - clock[1] : 1
+  regular = spacing > 0 && all(==(clock),clocks) &&
+            all(i -> clock[i]-clock[i-1] == spacing,2:length(clock))
+  n = length(clock)
+  return (; regular, n, chains=length(clocks), batches=min(8,n))
+end
+
+function _answer_accumulator(clock)
+  return (total=_AnswerMoments(),
+          chains=[_AnswerMoments() for _ in 1:clock.chains],
+          batches=[_AnswerMoments() for _ in 1:clock.batches, _ in 1:clock.chains],
+          halves=[_AnswerMoments() for _ in 1:2, _ in 1:clock.chains])
+end
+
+function _accumulate_answer!(stats,clock,chain,value)
+  _add_answer!(stats.total,value)
+  _add_answer!(stats.chains[chain],value)
+  clock.regular || return
+  row = stats.chains[chain].draws
+  batch = cld(row*clock.batches,clock.n)
+  _add_answer!(stats.batches[batch,chain],value)
+  # For odd lengths omit only the middle draw from the split-chain check.
+  half = div(clock.n,2)
+  row <= half && _add_answer!(stats.halves[1,chain],value)
+  row > clock.n-half && _add_answer!(stats.halves[2,chain],value)
+end
+
+# Estimate the variance of a pooled mean from non-overlapping batches.
+# The second calculation treats entire independent chains as batches. Retain
+# the more conservative of the two errors if the chains disagree.
+function _mean_variance(residual,stats)
+  variance(groups) = sum(group -> residual(group)^2/group.draws,groups) /
+                     ((length(groups)-1)*stats.total.draws)
+  within = variance(stats.batches)
+  return length(stats.chains) == 1 ? within : max(within,variance(stats.chains))
+end
+
+# The unranked split R-hat here compares means on the original numerical
+# scale. A constant trace has no within-chain scale for this calculation.
+function _split_check(halves,center)
+  size(halves,2) >= 2 || return missing
+  n = first(halves).draws
+  offsets = map(group -> (group.average-center)*group.used/n, halves)
+  within = mean(halves) do group
+    gaps = n-group.used
+    extra = gaps == 0 ? 0.0 : (group.average-center)^2*(group.used/n)*gaps
+    (group.scatter + extra)/(n-1)
+  end
+  between = var(offsets)
+  iszero(within) && return iszero(between) ? missing : Inf
+  return sqrt((n-1)/n + between/within)
+end
+
+function _answer_precision(fit,q,method,stats,clock)
+  total = stats.total
+  occurrence = total.used/total.draws
+  known = occurrence == 1 && _known_denominator(fit,q)
+  occurrence_mcse = known ? 0.0 : missing
+  unavailable(reason) = (; mcse=missing, occurrence_mcse, effective_samples=missing,
+                            rhat=missing, diagnostic=reason)
+  total.used == 0 && return unavailable("No retained history has a defined answer.")
+  if !clock.regular
+    return unavailable("Use matching, regularly spaced saved sweeps for chain diagnostics.")
+  end
+  if clock.n >= 16 && occurrence < 1
+    presence = _mean_variance(group -> group.used - group.draws*occurrence,stats)
+    presence > 0 && (occurrence_mcse = sqrt(presence))
+  end
+  if !total.varied && _known_constant(fit,q,method)
+    return (; mcse=0.0, occurrence_mcse, effective_samples=missing, rhat=missing,
+            diagnostic="The inputs determine the answer. A constant has no scale for a chain comparison.")
+  end
+  clock.n >= 16 || return unavailable("Keep at least 16 saved draws per chain to estimate precision.")
+  rhat = _split_check(stats.halves,total.average)
+  if any(chain -> !chain.varied, stats.chains)
+    return merge(unavailable("A chain has no variation among its defined answers."),(; rhat))
+  end
+  if any(column -> count(group -> group.used > 0,column) < 2,eachcol(stats.batches))
+    return merge(unavailable("The conditioning event occurred in too few batches."),(; rhat))
+  end
+  # The ratio influence is zero on missing sweeps. Removing such sweeps
+  # before batching would silently change the time between observations.
+  variance = _mean_variance(stats) do group
+    group.used*(group.average-total.average)/occurrence
+  end
+  isfinite(variance) && variance > 0 || return merge(
+    unavailable("The batch means cannot resolve the simulation error."),(; rhat))
+  effective_samples = total.scatter / ((total.draws-1)*occurrence^2*variance)
+  diagnostic = ismissing(occurrence_mcse) ? "Occurrence uncertainty is unresolved." :
+               ismissing(rhat) ? "Use multiple chains to compare their means." :
+               rhat > 1.01 ? "The split-chain means differ. Inspect the traces." : nothing
+  return (; mcse=sqrt(variance), occurrence_mcse, effective_samples, rhat, diagnostic)
+end
+
+function _joint_probability(q,estimate,occurrence)
+  _question_outcome(q) === :binary || return missing
+  return ismissing(estimate) ? 0.0 : estimate*occurrence
+end
+
+function _chain_summary(fit,q,method,stats,clock)
+  total = stats.total
+  estimate = total.used == 0 ? missing : total.average
+  occurrence = total.used/total.draws
+  trace = total.used == 0 ? :absent : total.varied ? :varied : :constant
+  precision = _answer_precision(fit,q,method,stats,clock)
+  return (; estimate, occurrence, log_occurrence=log(occurrence), used=total.used,
+          draws=total.draws, trace, joint_probability=_joint_probability(q,estimate,occurrence),
+          precision..., effective_particles=missing, effective_lineages=missing)
+end
+
+function _particle_summary(result,q,values,logs)
+  stats = _particle_average(values,result,logs)
+  diagnostic = ismissing(stats.estimate) ? "No particle with positive weight has a defined answer." :
+               "Repeat the particle analysis independently to estimate simulation error."
+  return (; stats..., draws=length(values), trace=:particles,
+          joint_probability=_joint_probability(q,stats.estimate,stats.occurrence),
+          mcse=missing, occurrence_mcse=missing, effective_samples=missing, rhat=missing, diagnostic)
 end
 
 """
@@ -96,43 +252,54 @@ error. A flat chain trace can be a known probability, a fixed path or a
 warning that a chain is stuck. Inspect traces and agreement across chains.
 """
 function posterior_estimates(fit::MCMC,request=_stored_plan(fit);burnin::Integer=1,thin::Integer=1)
-  questions,estimators = _question_spec(fit,request)
-  n = length(questions)
-  means = zeros(n)
-  counts = zeros(Int,n)
-  changed = falses(n)
-  ndraws = 0
-  answers = _answer_reader(fit,questions,estimators)
-  for (_,_,d) in _retained(fit,burnin,thin)
-    ndraws += 1
-    for (j,x) in enumerate(answers(d))
-      ismissing(x) && continue
-      changed[j] |= counts[j] > 0 && x != means[j]
-      counts[j] += 1
-      delta = x - means[j]
-      means[j] += isfinite(delta) ? delta/counts[j] : x/counts[j] - means[j]/counts[j]
+  questions,methods = _question_spec(fit,request)
+  retained = _retained(fit,burnin,thin)
+  clock = _answer_clock(fit,burnin,thin)
+  accumulators = [_answer_accumulator(clock) for q in questions]
+  answers = _answer_reader(fit,questions,methods)
+  for (chain,_,draw) in retained
+    for (stats,value) in zip(accumulators,answers(draw))
+      _accumulate_answer!(stats,clock,chain,value)
     end
   end
-  estimates = Union{Missing,Float64}[counts[j]==0 ? missing : means[j] for j in 1:n]
-  status = [counts[j]==0 ? :absent : changed[j] ? :varied : :constant for j in 1:n]
-  return DataFrame(question=map(_question_label,questions),estimator=copy(estimators),
-                   estimate=estimates,occurrence=counts ./ ndraws,used=counts,
-                   draws=fill(ndraws,n),trace=status)
+  rows = map(questions,methods,accumulators) do q,estimator,stats
+    (; question=_question_label(q), estimator, _chain_summary(fit,q,estimator,stats,clock)...)
+  end
+  return DataFrame(rows)
 end
 
 posterior_estimates(result::TemperedMCMC,request=result.plan;kwargs...) =
   posterior_estimates(result.cold,request;kwargs...)
 
 function posterior_estimates(result::ParticleFit,request=result.plan)
-  questions,estimators = _question_spec(result,request)
-  answers = _particle_question_values(result,questions,estimators)
-  rows = DataFrame(question=String[],estimator=Symbol[],estimate=Union{Missing,Float64}[],
-                   occurrence=Float64[],log_occurrence=Float64[],used=Int[],
-                   effective_particles=Float64[],effective_lineages=Float64[])
-  for j in axes(answers,1)
-    values = view(answers,j,:)
-    stats = _particle_average(values,result)
-    push!(rows,(_question_label(questions[j]),estimators[j],Base.values(stats)...))
+  questions,methods = _question_spec(result,request)
+  answers = _particle_question_values(result,questions,methods)
+  _, logs = _particle_weights(result)
+  rows = map(questions,methods,eachrow(answers)) do q,estimator,values
+    (; question=_question_label(q), estimator, _particle_summary(result,q,values,logs)...)
+  end
+  return DataFrame(rows)
+end
+
+"""
+    target_draws(fit; burnin=1, thin=1)
+
+Read the ordinary log posterior (up to an additive constant) and its
+five contributions on the original sweep clock. Use these values to see
+whether a change in fit to the observations accompanies a change in the
+epidemic or transmission history. A tempered run contributes only its
+cold chains. Values come from each saved state's component record.
+To check a proposed history independently, use [`logtarget`](@ref).
+"""
+function target_draws(fit::MCMC; burnin::Integer=1, thin::Integer=1)
+  rows = DataFrame(chain=Int[], sweep=Int[], posterior=Float64[], epidemic=Float64[],
+                   source=Float64[], observation=Float64[], genetic=Float64[], prior=Float64[])
+  for (chain,sweep,draw) in _retained(fit,burnin,thin)
+    terms = draw.components
+    push!(rows,(chain,sweep,logtarget(terms),terms.epidemic,terms.source,
+                terms.observation,terms.genetic,terms.prior))
   end
   return rows
 end
+
+target_draws(run::TemperedMCMC; kwargs...) = target_draws(run.cold; kwargs...)

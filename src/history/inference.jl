@@ -3,7 +3,7 @@
 mutable struct _ParameterTuning
   names::Tuple
   initial::Matrix{Float64}
-  moments::OnlineStats.CovMatrix
+  moments::RunningCovariance
   covariance::Matrix{Float64}
 end
 
@@ -24,7 +24,7 @@ _parameter_vector(p, priors) = Float64[getproperty(p, k) for k in keys(priors)]
 
 """
     MCMC(model::EpidemicModel, [law, data]; parameters=NamedTuple(),
-         priors=NamedTuple(), hidden=eachindex(model.initial), nmax=typemax(Int),
+         priors=NamedTuple(), fixed_paths=nothing, nmax=typemax(Int),
          constraints=EventWindow[], substitution_parameters=(), samples=nothing)
     MCMC(observations::HistoryObservations; kwargs...)
 
@@ -33,19 +33,20 @@ sequences with `samples=records` unless the model already includes them.
 The scientific assumptions are in `fit.model`. Observations, sequence
 samples and hard constraints are available in `fit.evidence`.
 
-`hidden` contains the people
-whose entire paths can be resampled. For a subset, supply a supported
-history to `start!` to specify the other paths. An empty set fixes all
-paths. Observation data never implicitly fix a person's infection status.
+Supply `fixed_paths=Dict(person => events)` for each person whose complete
+path is known. An empty event list means the person remained in their
+entry state throughout follow-up. The remaining paths can change. Observation data never implicitly fix a person's infection status.
 An optional finite `nmax` restricts the target to at most that many jumps
 per hidden person. Exceeding it rejects a proposal. Fixed paths are exempt.
 Use `constraints` for [`EventWindow`](@ref) bounds or exact dates on just
-part of a person's path. Under `conditioning=:legacy` supply a complete
+part of a person's path. Under `conditioning=:first_event` supply a complete
 history to `start!`. Only the times of its given transitions can change.
 Use fixed follow-up to infer whether an episode occurred.
 
 `parameters` contains fixed values and starting values. A named independent
-continuous prior in `priors` makes that scalar parameter uncertain. Rate and
+prior in `priors` makes that scalar parameter uncertain. If a starting
+value is omitted, the prior median provides a deterministic starting
+point. Guided starts can disperse the chains with independent prior draws. Rate and
 observation callbacks both receive the parameter named tuple. Starting
 values are never copied from a simulation by `MCMC(observations)`.
 In a PhyloILM, list the prior names for the substitution parameters in
@@ -53,21 +54,31 @@ In a PhyloILM, list the prior names for the substitution parameters in
 """
 function MCMC(m::EpidemicModel{M}, law, data;
               parameters::NamedTuple=NamedTuple(), priors::NamedTuple=NamedTuple(),
-              hidden=eachindex(m.initial), nmax::Integer=typemax(Int),
+              hidden=eachindex(m.initial), fixed_paths=nothing, nmax::Integer=typemax(Int),
               constraints=EventWindow[], substitution_parameters=(), samples=nothing) where M
   law === nothing && data !== nothing && throw(ArgumentError("Missing observation law"))
   for (channel,records) in _observations(law,data)
     channel isa Union{DelayedReports,VisitSchedule} && records === nothing &&
       throw(ArgumentError("Supply observation records. Use an empty list of reports for observed silence."))
   end
-  people = collect(Int, hidden)
+  people, fixed = _fixed_paths(m, hidden, fixed_paths)
   allunique(people) && all(i -> 1 <= i <= length(m.initial), people) ||
     throw(ArgumentError("Hidden individuals must be distinct roster indices"))
   nmax >= 0 || throw(ArgumentError("nmax must be nonnegative"))
   for (key, prior) in pairs(priors)
-    haskey(parameters, key) || throw(ArgumentError("Missing starting value for $key"))
-    prior isa ContinuousUnivariateDistribution ||
-      throw(ArgumentError("Expected a continuous univariate prior for $key"))
+    prior isa UnivariateDistribution ||
+      throw(ArgumentError("Expected a univariate prior for $key"))
+    if !haskey(parameters, key)
+      centre = try
+        quantile(prior, 0.5)
+      catch err
+        err isa MethodError || rethrow()
+        throw(ArgumentError("Supply a starting value for $key because its prior has no median method"))
+      end
+      isfinite(centre) && insupport(prior, centre) ||
+        throw(ArgumentError("Supply a finite starting value within the prior support for $key"))
+      parameters = merge(parameters, NamedTuple{(key,)}((centre,)))
+    end
   end
   p = _parameters_from_vector(parameters, priors, _parameter_vector(parameters, priors))
   m = _bind_samples(m,samples)
@@ -80,7 +91,8 @@ function MCMC(m::EpidemicModel{M}, law, data;
     allunique(block) && all(k -> k isa Symbol && haskey(priors, k), block) ||
       throw(ArgumentError("Specify distinct substitution parameters with priors"))
   end
-  evidence = Evidence(data, people, _constraints(m, constraints), alignment)
+  evidence = Evidence(data, people, _constraints(m, constraints), alignment, fixed)
+  _check_fixed_support(evidence)
   model = _model_with(_with_alignment(m,nothing);observations=law)
   problem = InferenceProblem(model, priors, evidence, p, Int(nmax),
                              block, _observation_index(law, data), GeneticTarget())
@@ -102,7 +114,7 @@ function _within_limit(problem, h)
   return all(i -> h.offsets[i+1] - h.offsets[i] <= problem.nmax, problem.hidden)
 end
 
-# Legacy conditioning omits the waiting law of the first jump. It is
+# First-event conditioning omits the waiting law of the first jump. It is
 # defined for an observed set of jumps, not for comparing event counts.
 function _same_marks(a, b)
   a.offsets == b.offsets || return false
@@ -116,13 +128,14 @@ end
 # Ignore arbitrary editing IDs when checking a dispersed start or a replay.
 function _same_fixed_paths(fit, h)
   problem = fit.problem
+  _matches_fixed(problem,h) || return false
   isempty(fit.markov_chains) && return true
   reference = first(first(fit.markov_chains).draws).history
   return _matches_template(problem,reference,h)
 end
 
 function _matches_template(problem, reference, h)
-  problem.model.conditioning === :legacy && !_same_marks(reference,h) && return false
+  problem.model.conditioning === :first_event && !_same_marks(reference,h) && return false
   length(problem.hidden) == length(problem.model.initial) && return true
   hidden = Set(problem.hidden)
   fixed(path) = [(e.individual, e.transition, e.time) for e in path if !(e.individual in hidden)]
@@ -130,7 +143,8 @@ function _matches_template(problem, reference, h)
 end
 
 function _allowed_path(problem, h)
-  return h !== nothing && _within_limit(problem, h) && _satisfies(h, problem.constraints)
+  return h !== nothing && _within_limit(problem, h) && _matches_fixed(problem,h) &&
+         _satisfies(h, problem.constraints)
 end
 
 _supported(problem, h, p, score) = isfinite(_marginal(score)) && _has_support(problem.model, h, p)
@@ -174,17 +188,24 @@ function _fresh_history_score(problem,draw)
                 data=problem.data,priors=problem.priors,incremental=table)
 end
 
-function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, history, parameters, attempts, initializer, sources) where M
+function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, history, parameters, attempts, initializer, sources; search=false) where M
   m = problem.model
   work = LikelihoodWorkspace(m)
+  cases = history === nothing && _has_case_roster(problem)
+  if !cases && history === nothing && problem.evidence.fixed_paths !== nothing
+    history = problem.evidence.fixed_paths
+    if !isempty(problem.hidden) && !(initializer isa GuidedStart)
+      initializer = GuidedStart()
+    end
+  end
   guided = initializer isa GuidedStart
-  if m.conditioning === :legacy && (guided || history === nothing)
-    throw(ArgumentError("Legacy conditioning needs a supplied history with fixed events. Use fixed follow-up to sample event counts."))
+  if !cases && m.conditioning === :first_event && (guided || history === nothing)
+    throw(ArgumentError("First-event conditioning needs a supplied history with fixed events. Use fixed follow-up to sample event counts."))
   end
   guided || initializer === :simulation ||
     throw(ArgumentError("Choose GuidedStart() or :simulation as the initializer"))
   if history === nothing
-    length(problem.hidden) == length(m.initial) ||
+    cases || length(problem.hidden) == length(m.initial) ||
       throw(ArgumentError("Specify the fixed paths in a starting history"))
   else
     _check_history(m, history)
@@ -195,7 +216,8 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
     history !== nothing && !guided ||
       throw(ArgumentError("Supply a complete history alongside starting links"))
   end
-  disperse = guided && initializer.disperse && parameters === nothing && !isempty(problem.priors)
+  disperse = (guided ? initializer.disperse : search && history === nothing) &&
+             parameters === nothing && !isempty(problem.priors)
   conflict = "No supported starting history found"
   for attempt in 1:attempts
     p = _start_parameters(rng, problem, parameters, disperse)
@@ -203,7 +225,10 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
       conflict = "A prior draw fell outside the rate model's support"
       continue
     end
-    if guided
+    if cases
+      h = _case_start(rng,problem)
+      h === nothing && continue
+    elseif guided
       try
         h = _guided_start(rng, problem, p, history, initializer, disperse)
       catch err
@@ -234,7 +259,7 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
       conflict = "Dates, samples or parents have zero joint support"
       continue
     end
-    if guided
+    if guided && !cases
       for pass in 1:initializer.refinement, i in shuffle(rng, problem.hidden)
         draw = apply_move(rng, ConditionalPath(i; max_grid=initializer.max_grid), problem, draw, work)
       end
@@ -245,7 +270,7 @@ function _start_history(rng, problem::InferenceProblem{<:EpidemicModel{M}}, hist
     state = HistoryDraw(draw.history, p, draw.sources, check)
     return _chain(DiseaseGraph, M, state, rng, _ParameterBlocks(); analysis_id=problem.analysis_id)
   end
-  guided && throw(StartExhausted("Search stopped after $attempts attempts. $conflict"))
+  (guided || cases || search) && throw(StartExhausted("Search stopped after $attempts attempts. $conflict"))
   throw(ArgumentError("$conflict. Supply a feasible history or choose GuidedStart()"))
 end
 
@@ -302,7 +327,7 @@ function _prepare_move(mc, problem, move, index)
       names = keys(priors)
       block = get(mc.tuning, index, nothing)
       if block === nothing || block.names != names || block.initial != initial
-        block = _ParameterTuning(names, copy(initial), OnlineStats.CovMatrix(), copy(initial))
+        block = _ParameterTuning(names, copy(initial), RunningCovariance(length(names)), copy(initial))
         mc.tuning[index] = block
       end
       return (move=move, stats=stats, block=block)
@@ -314,20 +339,11 @@ end
 function _adapt_block!(block, draw, refresh, regularization)
   block === nothing && return
   x = Float64[getproperty(draw.parameters, k) for k in block.names]
-  OnlineStats.fit!(block.moments, x)
+  _record_parameters!(block.moments, x)
   if refresh
     block.covariance = _adapted_covariance(block.moments, block.initial,
                                            block.covariance, regularization)
   end
-end
-
-# One-pass replicas own separate vectors even when all the numbers
-# agree. Compare the contents before counting movement in an exchange.
-function _state_changed(a::HistoryDraw{P,L,H}, b::HistoryDraw{P,L,H}) where {P,L,H<:Events}
-  return _changed_risks(a.parameters.risk,b.parameters.risk) ||
-         !isequal(a.parameters.substitution,b.parameters.substitution) ||
-         _changed_dates(_stored_history(a),_stored_history(b)) ||
-         _changed_links(_stored_links(a),_stored_links(b))
 end
 
 function _state_changed(a, b)
@@ -380,6 +396,7 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
                           regularization, progress=false, channel=nothing, monitor=nothing,
                           automatic=false, path_attempts=1)
   _check_continuation(mc,original)
+  mc.adaptation_until = until
   caches = _FeatureCaches(IdDict(),Ref{Any}(mc.current.parameters))
   problem = _with_rate_cache(original,caches)
   accepted_parameters = any(r -> r.f.cache isa _ProposalFeatureCache,values(caches.rates)) ?
@@ -429,7 +446,7 @@ function _default_moves(problem, risk_update, split_parameters)
   model = problem.model
   steps = if isempty(problem.hidden)
     ()
-  elseif model.conditioning === :legacy
+  elseif model.conditioning === :first_event || _has_case_roster(problem)
     width = (model.window[2] - model.window[1]) / 20
     (ShiftEventTime(max(width, nextfloat(0.0))),)
   elseif _hidden_pins(problem)
@@ -458,7 +475,8 @@ function _default_moves(problem, risk_update, split_parameters)
   # In a fixed-window TN fit either path or parameter updates restore
   # all links. If both are fixed, only the source draw is needed.
   redraw = model isa EpidemicModel{PhyloILM} ||
-           (model isa EpidemicModel{TNILM} && (isempty(steps) || model.conditioning === :legacy))
+           (model isa EpidemicModel{TNILM} && (isempty(steps) || model.conditioning === :first_event ||
+                                                _has_case_roster(problem)))
   return redraw ? (steps..., ResampleSources()) : steps
 end
 
@@ -482,7 +500,7 @@ current state always advances, including on a distributed worker. Each move retu
 complete state. The default schedule omits path proposals when
 `hidden` is empty. Otherwise it uses [`ResamplePath`](@ref), or
 [`ConditionalPath`](@ref) if any hidden path has an exact event date.
-Legacy conditioning keeps the event set fixed and uses
+First-event conditioning keeps the event set fixed and uses
 [`ShiftEventTime`](@ref) with a standard deviation of 5% of the window.
 The default parameter proposal draws from the priors.
 A supplied `risk_update(rng, logdensity, current)` replaces that transition.

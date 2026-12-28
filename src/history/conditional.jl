@@ -45,18 +45,34 @@ struct _PathRequirement
   marks::BitSet
   windows::Dict{Int,Tuple{Float64,Float64}}
   last::Int
+  forbidden::Int
 end
+_PathRequirement(marks, windows, last) = _PathRequirement(marks, windows, last, typemax(Int))
 
 function _path_requirements(problem, i)
   graph = problem.model.graph
-  windows = Dict{Int,Dict{Int,Tuple{Float64,Float64}}}()
-  for e in problem.constraints
-    e.individual == i || continue
-    k = graph.index[e.transition]
-    get!(Dict{Int,Tuple{Float64,Float64}}, windows, k)[e.occurrence] = (e.lower, e.upper)
+  windows = Dict{Tuple,Dict{Int,Tuple{Float64,Float64}}}()
+  forbidden = Dict{Tuple,Int}()
+  marks(rule) = Tuple(graph.index[name] for name in _edge_names(graph, rule.transition))
+  for rule in problem.constraints
+    rule.individual == i || continue
+    dates = get!(Dict{Int,Tuple{Float64,Float64}}, windows, marks(rule))
+    dates[rule.occurrence] = (rule.lower, rule.upper)
   end
-  return [_PathRequirement(BitSet([k]), windows[k], maximum(keys(windows[k])))
-          for k in sort!(collect(keys(windows)))]
+  for rule in _forbidden(problem.constraints)
+    rule.individual == i || continue
+    key = marks(rule)
+    get!(Dict{Int,Tuple{Float64,Float64}}, windows, key)
+    forbidden[key] = min(get(forbidden, key, typemax(Int)), rule.occurrence)
+  end
+  requirements = _PathRequirement[]
+  for key in sort!(collect(keys(windows)))
+    dates = windows[key]
+    limit = get(forbidden, key, typemax(Int))
+    last = haskey(forbidden, key) ? limit-1 : maximum(keys(dates))
+    push!(requirements, _PathRequirement(BitSet(key), dates, last, limit))
+  end
+  return requirements
 end
 
 function _path_visits(problem, p, i; fixed_only=false)
@@ -82,7 +98,7 @@ end
 function _sample_emissions(problem, i, visits)
   m = problem.model
   genetics = m.genetics
-  if genetics !== nothing && genetics.root !== :legacy
+  if genetics !== nothing && genetics.root !== :first_jump_reports
     mask = [s in m.graph.episode_states ? 0.0 : -Inf for s in m.graph.states]
     for sample in genetics.samples
       sample.individual == i || continue
@@ -295,7 +311,7 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
   include_others = guided == 0
   neighbors = include_others ? _path_neighbors(work, m, i) : nothing
   known = include_others ? collect(events_for(h, i)) : Event[]
-  pins = Dict{Float64,Int}()
+  pins = Dict{Float64,BitSet}()
   others = Dict{Float64,Event}()
   bounds = Float64[b; m.changes; collect(keys(visits))]
   for e in h
@@ -307,7 +323,7 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
   for requirement in requirements, (lo, hi) in values(requirement.windows)
     a < lo <= b && push!(bounds, lo)
     a < hi <= b && push!(bounds, hi)
-    lo == hi && (pins[_time_key(lo)] = first(requirement.marks))
+    lo == hi && (pins[_time_key(lo)] = requirement.marks)
   end
   deleteat!(bounds, findall(==(a), bounds))
   sort!(unique!(map!(_time_key, bounds, bounds)))
@@ -346,19 +362,21 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
         cursor += 1
       end
     end
-    pin = get(pins, hi, 0)
-    pin != 0 && other !== nothing && return nothing
+    pin = get(pins, hi, nothing)
+    pin !== nothing && other !== nothing && return nothing
     boundary_kernel = identity
-    if pin != 0
-      edge = g.transitions[pin]
-      event = Event(1, i, edge.name, hi)
-      rate = _trajectory_jump!(work, m, p, i, period, event)[indices[edge.from]]
+    if pin !== nothing
       edges = [Tuple{Int,Float64}[] for _ in 1:ns]
-      rate > 0 && push!(edges[indices[edge.from]], (pin, log(rate)))
+      for mark in pin
+        edge = g.transitions[mark]
+        event = Event(1, i, edge.name, hi)
+        rate = _trajectory_jump!(work, m, p, i, period, event)[indices[edge.from]]
+        rate > 0 && push!(edges[indices[edge.from]], (mark, log(rate)))
+      end
       boundary_kernel = _PathKernel(edges, fill(-Inf, ns))
     end
     if j <= length(known) && known[j].time == hi
-      if pin == 0
+      if pin === nothing
         # A free jump initialized at a fixed boundary uses the rates
         # after an exogenous change and precedes the right-state test.
         if changed
@@ -378,16 +396,16 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
       end
       work.states[other.individual] = transition(g, other.transition).to
     end
-    push!(steps, _PathStep(hi, hi - time, other_exit, boundary_kernel, emission, pin != 0))
+    push!(steps, _PathStep(hi, hi - time, other_exit, boundary_kernel, emission, pin !== nothing))
     lo = hi
   end
   return steps
 end
 
 function _increment_path_count(requirement, count, mark, step)
-  if count == requirement.last || !(mark in requirement.marks)
-    return count
-  end
+  mark in requirement.marks || return count
+  count + 1 == requirement.forbidden && return -1
+  count == requirement.last && return count
   next = count + 1
   lo, hi = get(requirement.windows, next, (-Inf, Inf))
   lo <= step.time <= hi || return -1
@@ -526,6 +544,7 @@ end
 
 function _move_kind(::ConditionalPath, problem)
   pure = problem.model.conditioning === :fixed && problem.model.tnprior === nothing &&
+         isempty(_durations(problem.constraints)) &&
          problem.nmax == typemax(Int) && !(problem.model isa EpidemicModel{PhyloILM}) &&
          all(law isa VisitSchedule for (law, _) in _observations(problem.law, problem.data))
   return pure ? :gibbs : :mh

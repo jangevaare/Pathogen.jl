@@ -1,16 +1,4 @@
-# Fit-level replay checks the same component scores for both storage
-# formats. A case series has no fixed observation horizon, so use its
-# first and last events. A fixed window must match the supplied model.
-_draw_model(fit::MCMC, h) = fit.problem.model
-_draw_model(fit::MCMC{<:DiseaseStateSequence}, h) = _model_with(fit.problem.model; window=h.window)
-
-function _parameter_prior(p, priors::_CoursePriors)
-  prior = logprior(p.risk, priors.risk_priors)
-  if priors.substitution_model !== nothing
-    prior += logprior(p.substitution, priors.substitution_model_prior)
-  end
-  return prior
-end
+_draw_model(fit::MCMC, history) = fit.problem.model
 
 # Fixed inputs belong to the receiving fit, even when a draw originated
 # elsewhere. Read only the estimated parameters in the fit's prior order.
@@ -23,108 +11,124 @@ function _fit_parameters(prob::InferenceProblem, d::Union{HistoryDraw,EpidemicSt
   return _parameters_from_vector(prob.parameters, prob.priors, x)
 end
 
-# One-pass priors determine the course, the callback argument layout
-# and the substitution family. A finite prior density alone cannot
-# distinguish two clocks with the same number of parameters.
-function _fit_parameters(prob::_ReportedCases, d::Union{HistoryDraw,EpidemicState})
-  return _case_parameters(prob.priors,d.parameters)
-end
 
-function _case_parameters(priors::_CoursePriors{S},p) where S
-  p isa NamedTuple && haskey(p,:risk) && p.risk isa RiskParameters{S} ||
-    throw(ArgumentError("Specify the risk parameters for this course"))
-  sm = haskey(p,:substitution) ? p.substitution : nothing
-  family = priors.substitution_model
-  (family === nothing ? sm === nothing : sm isa family) ||
-    throw(ArgumentError("The substitution model must match the fit"))
-  for (values,group) in zip(_risk_groups(p.risk), _risk_groups(priors.risk_priors))
-    _check_group(values,group)
-  end
-  if family !== nothing
-    _check_substitution_count(sm,priors.substitution_model_prior)
-    _check_frequency_priors(family,priors.substitution_model_prior)
-  end
-  rp = all(x -> x === nothing || x isa Vector{Float64}, _risk_groups(p.risk)) ?
-       p.risk : _like(p.risk,convert(Vector{Float64},p.risk))
-  return (risk=rp,substitution=sm)
-end
-
-"""
-    replay(fit::MCMC, state::EpidemicState; workspace=nothing)
-    replay(fit::MCMC, draw::HistoryDraw; workspace=nothing)
-
-Independently replay a saved history with the fit's model, data, priors
-and fixed parameters. Only parameters with priors come from the draw.
-Use model-level replay to specify other fixed inputs.
-"""
-replay(fit::MCMC, d::HistoryDraw; kwargs...) = replay(fit, d.state; kwargs...)
-
-function _fit_support(fit, h)
-  prob = fit.problem
-  h isa History || throw(ArgumentError("Supply a completed history for replay"))
-  if prob isa _ReportedCases
-    h.initial == fit.model.initial || return HistoryScore(-Inf, 0, 0, 0, 0)
-    return nothing
-  end
-  # Windows and jump limits index the history by the fit's roster.
-  individuals(h) == length(fit.model.initial) ||
-    throw(ArgumentError("History and model need the same roster"))
-  if !_allowed_path(prob, h) || !_same_fixed_paths(fit, h)
-    return HistoryScore(0, 0, 0, -Inf, 0)
+function _fit_support(fit, history)
+  history isa History || throw(ArgumentError("Supply a completed history"))
+  _check_history(fit.problem.model, history)
+  if !_allowed_path(fit.problem, history) || !_same_fixed_paths(fit, history)
+    return HistoryScore(0, 0, -Inf, 0, 0)
   end
   return nothing
 end
 
-function replay(fit::MCMC, s::EpidemicState; workspace=nothing, incremental::Bool=false)
-  prob, h = fit.problem, s.history
-  unsupported = _fit_support(fit,h)
+function replay(fit::MCMC, state::EpidemicState; workspace=nothing, incremental=false,
+                priors=fit.problem.priors)
+  problem, history = fit.problem, state.history
+  unsupported = _fit_support(fit, history)
   unsupported === nothing || return unsupported
-  return replay(_draw_model(fit, h), h, _fit_parameters(prob, s);
-                law=prob.law, data=prob.data, priors=prob.priors, sources=_state_links(s,h),
-                workspace=workspace, incremental=incremental)
+  return replay(problem.model, history, _fit_parameters(problem, state);
+                law=problem.law, data=problem.data, priors=priors,
+                sources=state.transmissions, workspace=workspace, incremental=incremental)
+end
+replay(fit::MCMC, draw::HistoryDraw; kwargs...) = replay(fit, draw.state; kwargs...)
+replay(fit::MCMC, chain::MarkovChain, row::Integer=length(chain.draws); kwargs...) =
+  replay(fit, chain.draws[row]; kwargs...)
+
+"""
+    logprior(parameters, priors)
+    logprior(problem, parameters)
+
+Add the log densities or log probabilities of the named parameters with
+priors. Fixed inputs contribute nothing. A value outside its support
+gives `-Inf`. Use the same coordinates as the rate and clock functions.
+"""
+function logprior(parameters::NamedTuple, priors::NamedTuple)
+  for name in keys(priors)
+    haskey(parameters, name) || throw(ArgumentError("Missing value for $name"))
+  end
+  return _parameter_prior(parameters, priors)
+end
+logprior(problem::InferenceProblem, parameters::NamedTuple) = logprior(parameters, problem.priors)
+
+"""
+    loglikelihood(problem, state)
+
+Evaluate the complete-data log likelihood. It includes the epidemic,
+any assigned sources, the records and the sequences at genetic power one.
+The unobserved history and retained links are part of the supplied state.
+An observed-data likelihood would integrate over those unknowns. This
+calculation omits priors, so a change of prior alone leaves it unchanged.
+"""
+loglikelihood(problem::InferenceProblem, state::EpidemicState) =
+  sum(replay(_graph_fit(problem), state; priors=NamedTuple()))
+loglikelihood(fit::MCMC, state::EpidemicState) = sum(replay(fit, state; priors=NamedTuple()))
+
+# A skipped calculation has no numerical value. In particular, a sequence
+# likelihood we could not evaluate should never look like a perfect match.
+function _audit_failure(reason; epidemic=missing, source=missing, observation=missing,
+                        genetic=missing, prior=missing)
+  terms = (; epidemic, source, observation, genetic, prior, failed_check=reason)
+  return (value=-Inf, components=terms)
+end
+
+function _audit_score(value, score, model)
+  isfinite(value) && return (value=value, components=score)
+  score.prior == -Inf && return _audit_failure(:prior; prior=-Inf)
+  failed = score.epidemic == -Inf ? :epidemic :
+           score.observation == -Inf ? :observation :
+           score.source == -Inf ? :source : :genetic
+  genetic = model isa EpidemicModel{PhyloILM} && failed != :genetic ? missing : score.genetic
+  return _audit_failure(failed; score.epidemic, score.source, score.observation,
+                        score.prior, genetic)
 end
 
 """
-    logtarget(fit, state; integrate_sources=nothing, max_assignments=64,
-              target=GeneticTarget())
+    logtarget(problem, state; components=false, target=GeneticTarget())
+    logtarget(fit, state; components=false, target=GeneticTarget())
+    logtarget(target, draw.components)
 
-Recompute the log density of a state or saved draw. To sum over all
-incoming parents in a TNILM or PhyloILM, use `integrate_sources=:all`.
-To integrate selected parents, supply a tuple or vector of child
-[`EpisodeID`](@ref)s from this history. Retain every unselected link.
-The supplied values of integrated parents are ignored and can be omitted.
-All dates, parameters, observations and other assignments stay fixed.
+Reconstruct the outbreak in time order and return the log posterior up
+to a constant. This is the joint density of parameters, unobserved events
+and any retained links, given the study records. With `components=true`,
+read `answer.value` and the unweighted terms in `answer.components`.
+An impossible history gives `-Inf`. Its audit names the failed check
+and marks skipped calculations as `missing`.
 
-For a TNILM, normalized parent probabilities sum to one on their support.
-For a PhyloILM every combination is scored, including the sequence term
-at the requested power. The function throws if exact enumeration would
-exceed `max_assignments`. A corrected candidate pool in a sampler does
-not give the exact sum. Use [`replay`](@ref) for separate log components
-at specified assignments.
+An acquisition at total rate 5 with assigned contribution 2 adds
+`log(5)` to the epidemic term and `log(2/5)` to the source term.
+Only the sequence term is multiplied by the genetic power. Reading
+`draw.components` reuses the saved calculation. Pass `draw.state` to
+evaluate the evidence again.
+
+Use `integrate_sources=:all` or a collection of child [`EpisodeID`](@ref)s
+to sum over possible parents, keeping other assignments fixed. Exact
+enumeration for a PhyloILM stops at `max_assignments`. A sum over
+different genealogies has no single set of raw components.
 """
-function logtarget(fit::MCMC, s::EpidemicState; integrate_sources=nothing,
-                   max_assignments::Int=64, target::GeneticTarget=fit.problem.target)
-  integrate_sources === nothing && return logtarget(target,replay(fit,s))
-  prob, h = fit.problem, s.history
-  _fit_support(fit,h) === nothing || return -Inf
-  m, p = _draw_model(fit,h), _fit_parameters(prob,s)
-  _check_history(m,h)
-  score = _score!(LikelihoodWorkspace(m),m,h,p,prob.law,prob.data,prob.priors)
+function logtarget(fit::MCMC, state::EpidemicState; components::Bool=false,
+                   integrate_sources=nothing, max_assignments::Int=64,
+                   target::GeneticTarget=GeneticTarget())
+  problem, history = fit.problem, state.history
+  components && integrate_sources !== nothing &&
+    throw(ArgumentError("Request components for a specific assignment of parents"))
+  if _fit_support(fit, history) !== nothing
+    return components ? _audit_failure(:path_constraints; observation=-Inf) : -Inf
+  end
+  model, parameters = problem.model, _fit_parameters(problem, state)
+  if integrate_sources === nothing
+    score = replay(model, history, parameters; law=problem.law, data=problem.data,
+                   priors=problem.priors, sources=state.transmissions)
+    value = logtarget(target, score)
+    return components ? _audit_score(value, score, model) : value
+  end
+  score = _score!(LikelihoodWorkspace(model), model, history, parameters, problem.law,
+                  problem.data, problem.priors)
   base = _marginal(score)
   isfinite(base) || return -Inf
-  return base + _parent_sum(m,h,p,_state_links(s,h),integrate_sources,max_assignments,target)
+  return base + _parent_sum(model, history, parameters, state.transmissions, integrate_sources,
+                            max_assignments, target)
 end
-logtarget(fit::MCMC, d::HistoryDraw; kwargs...) = logtarget(fit,d.state;kwargs...)
-
-"""
-    replay(fit, chain, row=length(chain.draws))
-
-Independently recompute the five contributions to a saved draw. The
-default row is the last saved row, which may precede `chain.current`
-when thinning. For the current state use `replay(fit, chain.current)`.
-One-pass fits retain first-jump conditioning and hard date bounds.
-"""
-function replay(fit::MCMC{S,M}, chain::MarkovChain{S,M},
-                row::Integer=length(chain.draws); kwargs...) where {S,M}
-  return replay(fit, chain.draws[row]; kwargs...)
-end
+logtarget(problem::InferenceProblem, state::EpidemicState; kwargs...) =
+  logtarget(_graph_fit(problem), state; kwargs...)
+logtarget(input::Union{InferenceProblem,MCMC}, draw::HistoryDraw; kwargs...) =
+  logtarget(input, draw.state; kwargs...)

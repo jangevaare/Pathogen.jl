@@ -1,0 +1,352 @@
+# One deadline covers validation, initialization, warmup, estimation and any
+# optional stages. Reading it never advances the simulation's random stream.
+_monotonic_seconds() = time_ns() / 1e9
+struct _PilotBudget{C}
+  clock::C
+  started::Float64
+  seconds::Float64
+end
+_elapsed(budget) = budget.clock() - budget.started
+_remaining(budget) = budget.seconds - _elapsed(budget)
+_expired(budget) = _remaining(budget) <= 0
+
+struct _PilotExpired <: Exception end
+_check_budget(budget) = _expired(budget) && throw(_PilotExpired())
+
+function _check_count(name, count, minimum=0)
+  count isa Integer && !(count isa Bool) && minimum <= count <= typemax(Int) ||
+    throw(ArgumentError("Use an integer of at least $minimum for $name"))
+  return Int(count)
+end
+
+function _pilot_limits(pilot, supplied)
+  pilot isa NamedTuple || throw(ArgumentError("Supply pilot settings as a named tuple"))
+  for name in keys(pilot)
+    name in (:seconds,:attempts,:refine,:warmup,:sweeps,:batches,:sampler,:transmission,
+             :tempering,:scales) || throw(ArgumentError("Unknown pilot setting $name"))
+    if name in (:sampler,:transmission,:tempering)
+      pilot[name] isa NamedTuple || throw(ArgumentError("Use a named tuple for $name settings"))
+    end
+  end
+  sampler = get(pilot,:sampler,NamedTuple())
+  for key in keys(sampler)
+    key in (:warmup,:sweeps,:batches,:strategies,:path_attempts,:scales) ||
+      throw(ArgumentError("Unknown sampler setting $key"))
+  end
+  for stage in (sampler,get(pilot,:transmission,NamedTuple()),get(pilot,:tempering,NamedTuple()))
+    for key in intersect(keys(stage), keys(pilot))
+      stage[key] == pilot[key] || throw(ArgumentError("Conflicting pilot limits for $key"))
+    end
+  end
+  seconds = get(pilot,:seconds,Inf)
+  seconds isa Real && !(seconds isa Bool) && seconds > 0 &&
+    (!haskey(pilot,:seconds) || isfinite(Float64(seconds))) ||
+    throw(ArgumentError("The pilot time in seconds must be finite and positive"))
+  settings = merge(pilot,sampler)
+  attempts = _check_count(:attempts,get(pilot,:attempts,1000),1)
+  refine = _check_count(:refine,get(pilot,:refine,supplied ? 0 : 4))
+  warmup = _check_count(:warmup,get(settings,:warmup,64))
+  sweeps = _check_count(:sweeps,get(settings,:sweeps,128))
+  batches = _check_count(:batches,get(settings,:batches,8),2)
+  sweeps == 0 || batches <= div(sweeps,2) ||
+    throw(ArgumentError("Each measured batch needs at least two sweeps. Use sweeps=0 to prepare only starts."))
+  return (;seconds=Float64(seconds), attempts, refine, warmup, sweeps, batches)
+end
+
+function _comparison_scales(fit, questions, pilot)
+  supplied = get(get(pilot,:sampler,NamedTuple()),:scales,get(pilot,:scales,nothing))
+  scales = supplied === nothing ? [_question_scale(fit,q) for q in questions] : collect(supplied)
+  length(scales) == length(questions) && all(x -> x isa Real && 0 < Float64(x) < Inf,scales) ||
+    throw(ArgumentError("Give one finite positive scale for each question in the requested order"))
+  return Float64.(scales)
+end
+
+function _start_options(problem, history, max_grid, initialization)
+  # A narrow interval or exact date needs a guided draw, including when
+  # some neighbours' complete paths have already been supplied as evidence.
+  guided = history === nothing && problem.model.conditioning === :fixed &&
+           (!isempty(problem.constraints) || problem.law !== nothing ||
+            problem.model.genetics !== nothing || problem.evidence.fixed_paths !== nothing) &&
+           !_fixed_grid_exceeds(problem,max_grid)
+  initializer = guided ? GuidedStart(max_grid=max_grid, refinement=0) : :simulation
+  return merge((initializer=initializer, parameters=nothing, sources=nothing), initialization)
+end
+
+# Try one chain at a time and go back to a failed chain on the next pass.
+# The search cannot spend its whole budget polishing the first success.
+function _prepare_starts(rng, base, chains, budget, limits, supplied, history, initialization, max_grid)
+  fit = _empty_fit(base)
+  seeds = rand(rng, UInt64, chains)
+  attempts = zeros(Int, chains)
+  failed = fill("", chains)
+  streams = MersenneTwister.(seeds)
+  pending = trues(chains)
+  resize!(fit.markov_chains, chains)
+  options = _start_options(base.problem,history,max_grid,initialization)
+  for pass in 1:limits.attempts
+    for chain in eachindex(pending)
+      pending[chain] || continue
+      _expired(budget) && break
+      attempts[chain] += 1
+      try
+        stream = streams[chain]
+        if supplied === nothing
+          initial = _start_history(stream, base.problem, history, options.parameters, 1,
+                                   options.initializer, options.sources; search=true)
+        else
+          initial = _checked_chain(base, supplied[chain], stream)
+        end
+        # A supplied state can carry a score from another computation.
+        # Check the actual history, parameters and links from scratch.
+        isfinite(logtarget(base,initial.current.state)) ||
+          throw(ArgumentError("The initial state has zero probability under the fitted problem"))
+        fit.markov_chains[chain] = initial
+        pending[chain] = false
+      catch err
+        err isa StartExhausted || rethrow()
+        failed[chain] = err.reason
+      end
+    end
+    !any(pending) && break
+    _expired(budget) && break
+  end
+  if any(pending)
+    ready = count(!,pending)
+    reason = "Found $ready of $chains supported starting states. The search ended before all chains were ready."
+    throw(StartExhausted(reason, attempts, failed, _elapsed(budget)))
+  end
+  return fit, (;seeds, attempts, failures=failed)
+end
+
+function _refine_starts!(fit, plan, limits, budget)
+  model = _model_only(fit)
+  counts = zeros(Int, length(fit.markov_chains))
+  for pass in 1:limits.refine, (index,chain) in enumerate(fit.markov_chains)
+    _expired(budget) && return counts
+    _pilot_sweep!(chain.chain_rng,chain,model,1,plan,plan.moves,false,nothing)
+    isfinite(logtarget(fit,chain.current.state)) ||
+      error("A refinement sweep returned a state outside the posterior support")
+    counts[index] += 1
+  end
+  return counts
+end
+
+# Compare epidemiological identity, not a history's local editing numbers.
+# A forced common path is appropriate. Repeated movable paths deserve a note.
+function _duplicate_starts(fit)
+  chains = fit.markov_chains
+  return [(i,j) for i in eachindex(chains) for j in 1:i-1
+          if !_state_changed(chains[i].current,chains[j].current)]
+end
+
+# Every candidate receives the same states and independent streams. Each
+# monitor persists across chunks and appends on the measured sweep clock.
+# Warmup never calls a monitor. No pilot saves a growing list of histories.
+mutable struct _PilotCursor{P,C,T}
+  plan::P
+  chains::C
+  seeds::Vector{UInt64}
+  streams::Vector{MersenneTwister}
+  moves::Tuple
+  traces::T
+  monitors::Vector{Function}
+  warmup::Float64
+  preparation::Float64
+  sampling::Float64
+  measured::Int
+  horizon::Int
+end
+
+function _pilot_cursor(rng, fit, plan, limits)
+  chains = _pilot_copy.(fit.markov_chains)
+  seeds = rand(rng, UInt64, length(chains))
+  traces = [_pilot_trace(fit,plan,plan.estimators,limits.sweeps)]
+  sampled = _plan_estimates(fit,plan.questions,String[];prefer_draw=true)
+  sampled == plan.estimators || push!(traces,_pilot_trace(fit,plan,sampled,limits.sweeps))
+  monitors = Function[_pilot_monitor(traces,i) for i in eachindex(chains)]
+  return _PilotCursor(plan,chains,seeds,MersenneTwister.(seeds),plan.moves,traces,
+                      monitors,0.,0.,0.,0,limits.warmup)
+end
+
+function _prepare_measurement!(cursor, model)
+  cursor.moves = _freeze_steps(model,cursor.plan,cursor.moves,cursor.chains)
+  for chain in cursor.chains
+    empty!(chain.stats)
+  end
+  # Compile on a disposable copy. The first measured value will overwrite
+  # the preparation row and will be charged exactly once to the estimator.
+  cursor.preparation = @elapsed _pilot_sweep!(deepcopy(first(cursor.streams)),
+    _checkpoint(first(cursor.chains)),model,1,cursor.plan,cursor.moves,false,
+    _pilot_monitor(cursor.traces,1))
+  for trace in cursor.traces
+    fill!(trace.cost,zero(UInt64))
+  end
+end
+
+# A round is complete only when all candidates have advanced every chain.
+# Preserve the costs of the last common prefix if a deadline interrupts a
+# round. The extra transitions still count against the wall-clock budget.
+function _balanced_round!(cursors, model, budget, round, steps, warmup, cost)
+  costs = [[copy(t.cost) for t in cursor.traces] for cursor in cursors]
+  elapsed = zeros(length(cursors))
+  for offset in eachindex(cursors)
+    index = mod1(round+offset-1,length(cursors))
+    cursor = cursors[index]
+    for chain in eachindex(cursor.chains)
+      if _expired(budget)
+        for (candidate,previous) in zip(cursors,costs), (trace,times) in zip(candidate.traces,previous)
+          copyto!(trace.cost,times)
+        end
+        return false
+      end
+      monitor = warmup ? nothing : cursor.monitors[chain]
+      seconds = @elapsed _pilot_sweep!(cursor.streams[chain],cursor.chains[chain],model,steps,
+          cursor.plan,cursor.moves,warmup && !cursor.plan.frozen,monitor; horizon=cursor.horizon)
+      elapsed[index] += cost === nothing ? seconds : cost(cursor.plan.strategy,chain,steps,warmup)
+    end
+  end
+  for (cursor,seconds) in zip(cursors,elapsed)
+    if warmup
+      cursor.warmup += seconds
+    else
+      cursor.sampling += seconds
+      cursor.measured += steps
+    end
+  end
+  return true
+end
+
+function _run_balanced!(cursors, model, budget, total, warmup, cost)
+  completed, round = 0, 0
+  started = budget.clock()
+  while completed < total
+    round += 1
+    # A fixed-work experiment can amortize allocating the proposal workspace.
+    # With a deadline, check the remaining time before every single sweep.
+    steps = isfinite(budget.seconds) ? 1 : min(total-completed,16)
+    if isfinite(budget.seconds) && completed > 0
+      next_round = (budget.clock() - started) / completed
+      _remaining(budget) < next_round && break
+    end
+    _balanced_round!(cursors,model,budget,round,steps,warmup,cost) || break
+    completed += steps
+  end
+  return completed
+end
+
+function _measured_trial(cursor)
+  traces = [_PilotTrace(t.fit,t.questions,t.methods,t.values[1:cursor.measured,:,:],t.cost)
+            for t in cursor.traces]
+  seconds = max(eps(Float64),cursor.sampling - sum(t -> sum(t.cost)/1e9,traces))
+  return (moves=cursor.moves,stats=move_diagnostics((markov_chains=cursor.chains,)),
+          seconds=seconds,warmup=cursor.warmup,preparation=cursor.preparation,traces=traces)
+end
+
+function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost)
+  model = _model_only(fit)
+  cursors = [_pilot_cursor(rng,fit,plan,limits) for plan in plans]
+  warmed = _run_balanced!(cursors,model,budget,limits.warmup,true,cost)
+  measured = 0
+  if warmed == limits.warmup && !_expired(budget)
+    for cursor in cursors
+      _expired(budget) && break
+      _prepare_measurement!(cursor,model)
+    end
+    measured = _run_balanced!(cursors,model,budget,limits.sweeps,false,cost)
+  end
+  work = (warmup=warmed,rounds=measured,seeds=[c.seeds for c in cursors],scales=scales)
+  if measured < 2 * limits.batches
+    return base, merge(work,(ranked=false,selected=nothing,comparisons=DataFrame(),
+         timing=DataFrame(),moves=DataFrame(),skipped=skipped))
+  end
+  trials = [(cursor.plan,_measured_trial(cursor)) for cursor in cursors]
+  result = _rank_pilots(fit,base.questions,trials,skipped,limits.batches,measured;scales=scales)
+  report = merge(work,(selected=result.ranked ? result.selected : nothing,ranked=result.ranked,
+          comparisons=result.comparisons,moves=result.moves,timing=result.timing,skipped=skipped))
+  return result.ranked ? result.plan : base, report
+end
+
+function _comparison_plans(fit,plan,pilot,limits,explicit,max_grid,risk_update)
+  settings = get(pilot,:sampler,NamedTuple())
+  skipped = DataFrame(strategy=Symbol[],path_attempts=Int[],reason=String[])
+  if limits.sweeps == 0 || isempty(plan.questions) || isempty(plan.moves)
+    return SamplingPlan[], skipped
+  end
+  if explicit
+    any(k -> k in (:strategies,:path_attempts),keys(settings)) &&
+      throw(ArgumentError("A supplied schedule fixes the proposals. Omit candidate strategies and attempt counts."))
+    return [plan], skipped
+  end
+  attempts = plan.path_attempts == 0 ? nothing : plan.path_attempts
+  parents = fit.model isa EpidemicModel{PhyloILM} ? last(plan.moves).proposals : nothing
+  return _sampler_candidates(fit,Tuple(plan.questions);max_grid=max_grid,risk_update=risk_update,
+    path_attempts=get(settings,:path_attempts,attempts),source_proposals=parents,
+    strategies=get(settings,:strategies,nothing))
+end
+
+function _pilot_stages(fit,plan,pilot,limits)
+  stages = NamedTuple()
+  for name in (:transmission,:tempering)
+    haskey(pilot,name) || continue
+    options = merge((warmup=limits.warmup,sweeps=limits.sweeps),pilot[name])
+    if name === :transmission
+      fit.model isa EpidemicModel{ILM} &&
+        throw(ArgumentError("A transmission pilot needs retained links"))
+      _check_count(:sweeps,options.sweeps,2)
+      allowed = (:warmup,:sweeps,:max_pairs,:max_sources,:max_cases,:max_assignments,
+                 :source_proposals,:min_present,:threshold,:clock,:people,:min_correlation)
+      for key in keys(options)
+        key in allowed || throw(ArgumentError("Unknown transmission pilot setting $key"))
+        if key in (:threshold,:min_correlation)
+          0 <= options[key] <= 1 || throw(ArgumentError("Use $key between zero and one"))
+        elseif !(key in (:clock,:people))
+          _check_count(key,options[key])
+        end
+      end
+      1 <= get(options,:min_present,1) <= options.sweeps ||
+        throw(ArgumentError("Set min_present between one and the number of pilot sweeps"))
+    else
+      fit.model isa EpidemicModel{PhyloILM} ||
+        throw(ArgumentError("A temperature pilot needs sequence evidence"))
+      _powered_schedule(fit,plan)
+      all(k -> k in (:warmup,:sweeps,:powers,:swap_every,:passes,:spacing,:distributed),keys(options)) ||
+        throw(ArgumentError("Unknown temperature pilot setting"))
+      _check_count(:warmup,options.warmup)
+      _check_count(:passes,get(options,:passes,2),2)
+      interval = _check_count(:swap_every,get(options,:swap_every,5),1)
+      powers = _ladder_powers(get(options,:powers,(1.,0.5,0.2,0.)))
+      div(_check_count(:sweeps,options.sweeps),interval) >= (length(powers) == 2 ? 1 : 2) ||
+        throw(ArgumentError("Allow enough sweeps to try every temperature exchange"))
+      get(options,:spacing,:auto) in (:auto,:swaps,:distance) ||
+        throw(ArgumentError("Use :auto, :swaps or :distance for temperature spacing"))
+    end
+    stages = merge(stages, NamedTuple{(name,)}((options,)))
+  end
+  return stages
+end
+
+function _optional_pilots!(notes,rng,fit,plan,stages,budget)
+  transmission = tempering = nothing
+  check = isfinite(budget.seconds) ? () -> _check_budget(budget) : nothing
+  for (stage,settings) in pairs(stages)
+    try
+      _check_budget(budget)
+      if stage === :transmission
+        result = tune_transmission(rng,fit,plan;check_budget=check,settings...)
+        # Screening a new move does not measure its accuracy per second.
+        # Preserve the last checked schedule until that comparison is made.
+        transmission = (diagnostics=result.diagnostics,moves=result.moves,
+          clock=result.clock,seeds=result.seeds,proposed=result.plan.schedule,verified=false)
+        push!(notes,"Transmission diagnostics are available. The proposed combination was not ranked, so the schedule is unchanged.")
+      else
+        result = tune_tempering(rng,fit,plan;check_budget=check,settings...)
+        tempering = (powers=result.powers,swap_every=result.swap_every,
+                     exchanges=result.exchanges,seeds=result.seeds)
+      end
+    catch err
+      err isa _PilotExpired || rethrow()
+      push!(notes,"The shared time budget ended before the $stage pilot finished.")
+    end
+  end
+  return transmission,tempering
+end

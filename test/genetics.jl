@@ -75,8 +75,8 @@
     @test replay(absent, h, p; sources=links).genetic == -Inf
     @test_throws ArgumentError genealogy(h, links, data)
   end
-  @test_throws ArgumentError model(:legacy)
-  @test_throws ArgumentError genealogy(h, links, GeneticData(clock, gap; root=:legacy))
+  @test_throws ArgumentError model(:first_jump_reports)
+  @test_throws ArgumentError genealogy(h, links, GeneticData(clock, gap; root=:first_jump_reports))
   preset = DiseaseGraph(SIR)
   extended = DiseaseGraph(preset.states, preset.transitions;
                           infectious=[:I], episode_states=[:I,:R])
@@ -165,63 +165,4 @@ end
   decay = exp(-0.001)
   expected = 80 * (log(0.25 + 0.75 * decay) + 3 * log(0.25 - 0.25 * decay))
   @test Pathogen._sequence_loglikelihood(tree, JC69(0.1), leaves) ≈ expected
-end
-
-@testset "Sample support under one-pass date proposals" begin
-  # The specified observation bounds allow infection after the sample.
-  # Such a proposal must lose its sequence support without aborting the chain.
-  rng = StableRNG(213)
-  pop = Population(DataFrame(x=[1.0]))
-  obs = EventObservations{SI}([1.0], Union{Nothing,RNASeq}[RNASeq("AC")])
-  extents = EventExtents{SI}((-1.0, 1.0))
-  rf = RiskFunctions{SI}((p, pop, i) -> p[1], (p, pop, i) -> 1.0,
-                         (p, pop, i, j) -> 0.0, (p, pop, i) -> 1.0)
-  priors = RiskPriors{SI}(UnivariateDistribution[Uniform(1.0, 2.0)],
-                          (UnivariateDistribution[] for _ in 1:3)...)
-  fit = MCMC(obs, extents, pop, rf, priors, JC69abs, UnivariateDistribution[Uniform(0.01, 0.1)])
-  network = TransmissionNetwork(1)
-  network.external[1] = true
-  bad = Events{SI}([1.25])
-  @test_throws ArgumentError generate(Tree, bad, obs, network)
-  for (events, expected) in ((bad, -Inf), (Events{SI}([0.75]), 2log(0.25)))
-    tree, data = Pathogen._sequence_data(events, obs, network)
-    @test Pathogen._sequence_loglikelihood(tree, JC69(0.05), data) ≈ expected
-  end
-  start!(rng, fit; attempts=24, progress=false)
-  iterate!(rng, fit, 24, 1.0; progress=false)
-  mc = first(fit.markov_chains)
-  @test all(d -> d.infection[1] <= 1, mc.events)
-  @test mc.current.score.genetic ≈ replay(fit, mc.current).genetic
-end
-
-@testset "An initial combined score recovers its sequence and prior terms" begin
-  # A bystander's large integrated risk selects the high precision ratio.
-  # An unused parameter with uniform prior must still be free to move.
-  pop = Population(DataFrame(i=1:2))
-  one_rate = (p, pop, i) -> 1.0
-  rf = RiskFunctions{SIR}((p, pop, i) -> i == 1 ? 1.0 : 1e13, one_rate,
-                           (p, pop, i, j) -> 0.0, one_rate, one_rate)
-  rp = RiskParameters{SIR}([1.5], (Float64[] for _ in 1:4)...)
-  priors = RiskPriors{SIR}(UnivariateDistribution[Uniform(0.0, 3.0)],
-                            (UnivariateDistribution[] for _ in 1:4)...)
-  obs = EventObservations{SIR}([1.0, NaN], [2.0, NaN],
-    Union{Nothing,RNASeq}[RNASeq(repeat("A", 100)), nothing])
-  fit = MCMC(obs, EventExtents{SIR}(1.0, 1.0), pop, rf, priors, JC69abs,
-             UnivariateDistribution[Uniform(0.01, 0.1)])
-  events = Events{SIR}([0.5, NaN], [1.5, NaN])
-  net = TransmissionNetwork(2)
-  net.external[1] = true
-  sm = JC69(0.05)
-  prior = -log(3) - log(0.09)
-  sequence = 100log(0.25)
-  base = Pathogen.loglikelihood(rp, rf, events, pop, fit.starting_states)[1] + prior + sequence
-  mc = MarkovChain(StableRNG(330), fit, EpidemicState(events,net,(risk=rp,substitution=sm)))
-  @test mc.log_base_posterior ≈ base
-  Pathogen.update!(StableRNG(331), mc, fit, fill(1e-6, 1, 1), zeros(0, 0), 0.0;
-                   event_batches=0, DA_couple=true)
-  @test Pathogen._changed_risks(mc.current.parameters.risk, rp)
-  @test mc.draws[1].score.genetic ≈ sequence
-  @test mc.draws[1].score.prior ≈ prior
-  @test mc.current.score.genetic ≈ replay(fit, mc.current).genetic
-  @test mc.log_posterior[end] ≈ sum(replay(fit, mc.current))
 end

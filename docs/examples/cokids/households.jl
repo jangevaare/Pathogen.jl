@@ -1,6 +1,8 @@
 module CoKids
 
 using Pathogen, CSV, StableRNGs
+using DataFrames, Distributions, Statistics
+import Pathogen: DiseaseGraph, Transition, simulate!
 
 # Optional check using data/data_finalsize_stan_05072022 from the
 # original release. Only eight grouped counts accompany this example.

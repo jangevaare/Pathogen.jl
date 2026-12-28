@@ -178,13 +178,10 @@ end
 
 @testset "Finite follow-up with very small pressure" begin
   pop = Population(DataFrame(id=[1]))
-  rf = RiskFunctions{SI}((p, pop, i) -> 1e-310, (p, pop, i) -> 1.0,
-                         (p, pop, i, j) -> 0.0, (p, pop, i) -> 1.0)
-  rp = RiskParameters{SI}(fill(Float64[], 4)...)
   for family in (ILM, TNILM)
-    sim = Simulation(family, pop, [:S], rf, rp)
-    simulate!(StableRNG(8), sim; tmax=1.0)
-    @test sim.time == 1.0 && isnan(sim.events.infection[1])
+    process = SI(SourceRates(1e-310, zeros(1,1)))
+    model = family(pop, process; initial=[:S], window=(0.,1.))
+    @test isempty(simulate!(StableRNG(8), Simulation(model)).history)
   end
   # Use a draw from the same stream to place the first jump exactly
   # on the right endpoint, which belongs to the follow-up interval.
@@ -193,64 +190,6 @@ end
   h = simulate!(StableRNG(62), Simulation(m)).history
   @test length(h) == 1 && first(h).time == t
   @test replay(m, h).epidemic == -t
-end
-
-@testset "Compact simulation retries from its last completed jump" begin
-  pop = Population(DataFrame(id=1:5))
-  initial = [:I, :S, :S, :S, :S]
-  pressure = zeros(5, 5)
-  pressure[1, 2] = 3.0
-  pressure[2, 3] = 5.0
-  pressure[3, 4] = 7.0
-  pressure[3, 5] = 11.0
-  failure = Ref((0, 0))
-  function pair(p, pop, i, j)
-    failure[] == (i, j) && error("pair callback failed")
-    return pressure[j, i]
-  end
-  rf = RiskFunctions{SI}((p, pop, i) -> 0.0, (p, pop, i) -> 1.0,
-                         pair, (p, pop, i) -> 1.0)
-  rp = RiskParameters{SI}(fill(Float64[], 4)...)
-
-  for family in (ILM, TNILM)
-    sim = Simulation(family, pop, initial, rf, rp)
-    control = Simulation(family, pop, initial, rf, rp)
-    simulate!(StableRNG(11), sim; nmax=1)
-    simulate!(StableRNG(11), control; nmax=1)
-
-    # The next jump would enable two pair rates. Only the first is updated.
-    failure[] = (5, 3)
-    @test_throws ErrorException simulate!(StableRNG(12), sim)
-    @test sim.time == control.time
-    @test sim.disease_states == control.disease_states
-    @test sim.iterations == control.iterations == 1
-    @test isequal(sim.events.infection, control.events.infection)
-    if family === TNILM
-      @test sim.sources == control.sources
-    end
-
-    # A callback can also fail while rebuilding the last accepted rates.
-    failure[] = (3, 2)
-    retry_rng = StableRNG(13)
-    control_rng = copy(retry_rng)
-    @test_throws ErrorException simulate!(retry_rng, sim)
-    failure[] = (0, 0)
-    simulate!(retry_rng, sim)
-    simulate!(control_rng, control)
-
-    @test sim.time == control.time
-    @test sim.iterations == control.iterations == 4
-    @test sim.disease_states == control.disease_states == fill(:I, 5)
-    @test sim.events.infection == control.events.infection
-    @test sim.event_rates.infection == control.event_rates.infection
-    @test rand(retry_rng) == rand(control_rng)
-    if family === TNILM
-      @test sim.transmission_rates.external == control.transmission_rates.external
-      @test sim.transmission_rates.internal == control.transmission_rates.internal
-      @test sim.transmission_rates.internal[1, 2] == 3.0
-      @test sim.sources == control.sources
-    end
-  end
 end
 
 @testset "Fixed-window simulation retries without replacing its accepted history" begin

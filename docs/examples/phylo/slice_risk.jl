@@ -1,5 +1,6 @@
 # Run slice_example() after loading this file. See docs/src/examples.md for setup.
 using Pathogen, Random
+using DataFrames, Distributions
 import AbstractMCMC, LogDensityProblems
 using SliceSampling: RandPermGibbs, SliceSteppingOut
 
@@ -26,17 +27,18 @@ function slice_risk_update(width)
     end
 end
 
-function slice_example()
+function slice_example(; sweeps=100)
     rng = MersenneTwister(72)
-    pop = Population(DataFrame(id=1:3), ones(3, 3))
-    obs = EventObservations{SIR}([-Inf, 1.0, 2.0], [3.0, 4.0, 5.0])
-    unit(p, pop, i) = 1.0
-    rf = RiskFunctions{SIR}((p, pop, i) -> 0.0, unit, (p, pop, i, j) -> p[1],
-                            unit, (p, pop, i) -> p[1])
-    fixed = UnivariateDistribution[]
-    priors = RiskPriors{SIR}(fixed, fixed, [Exponential()], fixed, [Exponential()])
-    mcmc = MCMC(obs, EventExtents{SIR}(0.5, 0.5), pop, [State_I, State_S, State_S], rf, priors)
-    start!(rng, mcmc; attempts=10)
-    iterate!(rng, mcmc, 500, SIRTimeGibbs(); risk_update=slice_risk_update(0.5), adapt_cov=0)
-    return mcmc
+    people = Population(DataFrame(id=1:3))
+    rates = SourceRates(0.0, RateFormula(:contact) * ones(3, 3))
+    process = SIR(rates, RateFormula(:recovery))
+    model = TNILM(people, process; initial=[:I, :S, :S], window=(0, 6))
+    cases = CaseReports([nothing, 1.0, 2.0]; delay=(0, 0.5),
+                        removals=[3.0, 4.0, 5.0], removal_delay=(0, 0.5))
+    problem = InferenceProblem(model; constraints=cases,
+        parameters=(contact=0.5, recovery=0.2), priors=(contact=Exponential(), recovery=Exponential()))
+    fit = MCMC(problem)
+    start!(rng, fit)
+    iterate!(rng, fit, sweeps; risk_update=slice_risk_update(0.5))
+    return fit
 end

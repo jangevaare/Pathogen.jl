@@ -1,5 +1,7 @@
 # A supplied plan owns the observation records and parameters it was
 # checked against. Never replace those inputs with ones of the same size.
+_input_fit(problem::InferenceProblem, plan) = _input_fit(MCMC(problem), plan)
+
 function _input_fit(input::MCMC,plan)
   _check_plan(input,plan)
   return input
@@ -7,7 +9,7 @@ end
 
 function _input_fit(model::EpidemicModel,plan)
   p = plan.problem
-  !(p isa _ReportedCases) && (model === p.specification || model === p.model) ||
+  (model === p.specification || model === p.model) ||
     throw(ArgumentError("Use the model for which the plan was made"))
   return _graph_fit(p)
 end
@@ -31,25 +33,14 @@ function _fresh_starts(rng,base,chains,history,initialization,distributed,progre
     return fit
   end
   n = something(chains,4)
-  n isa Integer && !(n isa Bool) && n > 0 || throw(ArgumentError("Use a positive number of chains"))
-  if fit isa MCMC{DiseaseGraph}
-    p = fit.problem
-    # Forward simulation cannot hit pinned dates and can struggle with
-    # narrow surveillance windows. An explicit history takes precedence.
-    guided = history === nothing && fit.model.conditioning === :fixed &&
-             (p.law !== nothing || !isempty(p.constraints) || fit.model.genetics !== nothing) &&
-             !_fixed_grid_exceeds(p,max_grid)
-    method = guided ? GuidedStart(max_grid=max_grid) : :auto
-    start = merge((initializer=method,),initialization)
-    return start!(rng,fit,n;history=history,distributed=distributed,start...)
-  end
-  history === nothing || throw(ArgumentError("Use start!(rng, fit, state) for a one-pass starting state"))
-  return start!(rng,fit,n;progress=progress,distributed=distributed,initialization...)
+  _check_count(:chains,n,1)
+  options = _start_options(fit.problem,history,max_grid,initialization)
+  return start!(rng,fit,n; history=history,distributed=distributed,options...)
 end
 
 function _check_coverage(fit,plan)
   p = fit.problem
-  (p isa _ReportedCases || fit.model.conditioning !== :fixed || isempty(p.hidden)) && return
+  (fit.model.conditioning !== :fixed || _has_case_roster(p) || isempty(p.hidden)) && return
   p.nmax > 0 || return
   pinned = Set(w.individual for w in p.constraints if w.lower == w.upper)
   for i in p.hidden
@@ -131,7 +122,7 @@ function infer(rng::AbstractRNG,input::_Study,plan::Union{Nothing,SamplingPlan}=
     chains === nothing && warmup === nothing && save_every == 1 && isempty(initialization) &&
       !distributed && !progress ||
       throw(ArgumentError("Use particle options for SMC. Chain controls apply only to MCMC runs."))
-    if haskey(settings,:pilot) && !isempty(settings.pilot) && isempty(base.markov_chains)
+    if get(settings,:pilot,nothing) !== nothing && !isempty(settings.pilot) && isempty(base.markov_chains)
       throw(ArgumentError("For SMC, run recommend on a separately started pilot fit and pass its plan to infer"))
     end
     plan === nothing && (plan = recommend(rng,base;questions=questions,settings...))
@@ -139,17 +130,30 @@ function infer(rng::AbstractRNG,input::_Study,plan::Union{Nothing,SamplingPlan}=
     steps > 0 && _check_coverage(base,plan)
     return annealed_smc(rng,base,plan;history=history,sweeps=steps,options...)
   end
-  if plan === nothing && !(haskey(settings,:pilot) && !isempty(settings.pilot))
-    plan = recommend(rng,base;questions=questions,settings...)
-  end
-  plan === nothing || _check_coverage(base,plan)
-  max_grid = haskey(settings,:max_grid) ? settings.max_grid :
-             plan !== nothing && plan.assessment !== nothing ?
-             plan.assessment.capabilities.conditional_grid_limit : 100000
-  fit = _fresh_starts(rng,base,chains,history,initialization,distributed,progress,max_grid)
   if plan === nothing
-    plan = recommend(rng,fit;questions=questions,settings...)
-    _check_coverage(fit,plan)
+    plan = recommend(rng,base;questions=questions,chains=chains,history=history,
+                     initialization=initialization,settings...)
+    # A pilot has already consumed the initialization inputs once.
+    if plan.starts !== nothing
+      history,initialization = nothing,NamedTuple()
+    end
+  end
+  _check_coverage(base,plan)
+  if plan.chains !== nothing
+    chains === nothing || chains == plan.chains ||
+      throw(ArgumentError("The plan already specifies $(plan.chains) chains"))
+    chains = plan.chains
+  end
+  if plan.starts === nothing
+    max_grid = plan.assessment === nothing ? 100000 : plan.assessment.capabilities.conditional_grid_limit
+    fit = _fresh_starts(rng,base,chains,history,initialization,distributed,progress,max_grid)
+  else
+    history === nothing && isempty(initialization) ||
+      throw(ArgumentError("The plan already supplies complete starting states"))
+    fit = _empty_fit(base)
+    for state in plan.starts
+      start!(rng,fit,state)
+    end
   end
   return _production(rng,fit,plan,algorithm,options,warmup,sweeps,save_every,distributed,progress)
 end

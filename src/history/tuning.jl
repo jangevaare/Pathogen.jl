@@ -27,17 +27,10 @@ end
 
 _reset_pilot!(tuning::_ParameterBlocks) = empty!(tuning)
 
-function _reset_pilot!(tuning::_CourseTuning)
-  tuning.Σrp = OnlineStats.CovMatrix()
-  if tuning.Σsm !== nothing
-    tuning.Σsm = OnlineStats.CovMatrix()
-  end
-  tuning.adapted_Σrp = tuning.adapted_Σsm = nothing
-end
-
 function _pilot_copy(mc)
   pilot = _checkpoint(mc)
   pilot.iterations = 0
+  pilot.adaptation_until = 0
   _reset_pilot!(pilot.tuning)
   empty!(pilot.stats)
   return pilot
@@ -64,23 +57,12 @@ end
 
 _pilot_steps(problem::InferenceProblem,plan) = plan.moves
 
-function _pilot_steps(fit::MCMC,plan)
-  return _schedule_arguments(_ready_schedule(fit,plan.schedule))
-end
-
-function _freeze_steps(fit::MCMC,plan,steps,chains)
-  initial = Base.front(steps)
-  proposals = [_proposal_covariances(mc,initial,1) for mc in chains]
-  pooled = ntuple(j -> sum(c -> c[j], proposals)/length(chains),length(initial))
-  return (pooled...,last(steps))
-end
-
-function _pilot_sweep!(rng,mc,model,n,plan,moves,adapt,monitor)
-  interval = adapt ? max(1,div(n,3)) : 0
+function _pilot_sweep!(rng,mc,model,n,plan,moves,adapt,monitor; horizon=n)
+  interval = adapt ? max(1,div(horizon,3)) : 0
   schedule = _schedule(plan.problem,moves,plan.options,plan.path_attempts,
                        plan.schedule.automatic_rates,!adapt)
   return _run_block!(rng,mc,model,schedule,GeneticTarget(),n,0;
-                     adapt_cov=interval,adapt_until=adapt ? n : 0,monitor=monitor)
+                     adapt_cov=interval,adapt_until=adapt ? horizon : 0,monitor=monitor)
 end
 
 function _benchmark_plan(fit,plan,seeds,warmup,sweeps)
@@ -197,8 +179,8 @@ end
 
 function _question_scale(fit::MCMC{DiseaseGraph},q)
   problem = fit.problem
-  q.kind === :date && return problem.model.window[2]-problem.model.window[1]
-  if q.kind === :parameter
+  q isa InfectionDate && return problem.model.window[2]-problem.model.window[1]
+  if q isa ParameterValue
     prior = getproperty(problem.priors,q.parameter)
     s = try
       std(prior)
@@ -211,46 +193,13 @@ function _question_scale(fit::MCMC{DiseaseGraph},q)
   return 1.0
 end
 
-function _course_question_prior(fit,q)
-  p = first(fit.markov_chains).current.parameters
-  j = findfirst(==(q.parameter),_draw_names(fit,p))
-  n = length(fit.risk_priors)
-  return j <= n ? fit.risk_priors[j] : fit.substitution_model_prior[j-n]
-end
-
-function _question_scale(fit::MCMC{S},q) where S<:DiseaseStateSequence
-  if q.kind === :date
-    bounds = fit.event_extents
-    span = bounds.infection[2]-bounds.infection[1]
-    if bounds.exposure !== nothing
-      span += bounds.exposure[2]-bounds.exposure[1]
-    end
-    return 0 < span < Inf ? span : 1.0
-  end
-  if q.kind === :parameter
-    prior = _course_question_prior(fit,q)
-    return _point_prior(prior) ? 1.0 : sqrt(_proposal_variance(prior))
-  end
-  return 1.0
-end
-
-# Use observation bounds alone. A narrow window given the current
-# parents or the other dates can widen in the very next sweep.
-function _acquisition_bounds(p::_ReportedCases,i,ordinal)
-  p.model.initial[i] == State_S || return nothing
-  a, b = _onset_bounds(i,p.law,p.data)
-  isfinite(a) && isfinite(b) || return nothing
-  latent = p.law.exposure
-  return latent === nothing ? (a,b) : (a-latent[2],b-latent[1])
-end
-
 function _acquisition_bounds(p::InferenceProblem,i,ordinal)
   g = p.model.graph
   # A transition ordinal only identifies an acquisition ordinal when
   # that transition is the unique way an episode can begin.
   count(t -> t.acquisition,g.transitions) == 1 || return nothing
   for w in p.constraints
-    w.individual == i && w.occurrence == ordinal && transition(g,w.transition).acquisition &&
+    w.individual == i && w.occurrence == ordinal && _is_acquisition(g,w.transition) &&
       return (w.lower,w.upper)
   end
   return nothing
@@ -259,30 +208,10 @@ end
 function _fixed_dates(p,q)
   a = _acquisition_bounds(p,q.person,q.episode)
   a === nothing && return false
-  q.kind === :date && return a[1] == a[2]
+  q isa InfectionDate && return a[1] == a[2]
   b = _acquisition_bounds(p,q.other,q.other_episode)
   # The question is strictly earlier. A tie counts as false.
   return b !== nothing && (a[2] < b[1] || a[1] >= b[2])
-end
-
-function _known_constant(p::_ReportedCases,q,method)
-  q.kind in (:date,:order) && return _fixed_dates(p,q)
-  q.kind in (:ever,:episodes,:infectious) || return false
-  q.time === nothing && return true
-  if q.kind === :infectious
-    obs, ext = p.data, p.law
-    if isfinite(obs.infection[q.person])
-      a,b = _onset_bounds(q.person,ext,obs)
-      a <= q.time < b && return false
-    end
-    if ext.removal !== nothing && isfinite(obs.removal[q.person])
-      a,b = _removal_report_bounds(q.person,ext,obs)
-      a <= q.time < b && return false
-    end
-    return true
-  end
-  limits = _acquisition_bounds(p,q.person,1)
-  return limits === nothing || q.time < limits[1] || q.time >= limits[2]
 end
 
 # A perfect positive test in an episode state forces at least one
@@ -293,7 +222,7 @@ function _acquisition_required(problem, i, episode, time=nothing)
   g = m.graph
   any(w -> w.individual == i && w.occurrence >= episode &&
            (time === nothing || w.upper <= time) &&
-           transition(g,w.transition).acquisition,problem.constraints) && return true
+           _is_acquisition(g,w.transition),problem.constraints) && return true
   episode == 1 && !(m.initial[i] in g.episode_states) || return false
   for (law, data) in _observations(problem.law, problem.data)
     law isa VisitSchedule && law.specificity isa Real && law.specificity == 1 &&
@@ -308,13 +237,12 @@ end
 # Dates and attributions condition on an acquisition. A one-pass
 # analysis fixes the cases. In a graph fit we need evidence that each
 # required episode is present, independently of this pilot's draws.
-_known_denominator(::_ReportedCases, q) = !(q.kind in (:route,:reproduction,:callback))
 function _known_denominator(problem::InferenceProblem, q)
-  q.kind in (:route,:reproduction,:callback) && return false
-  q.kind in (:date,:order,:source) || return true
-  problem.model.conditioning === :legacy && return true
+  q isa Union{TransmissionRoute,ReproductionNumber,CustomQuestion} && return false
+  q isa Union{InfectionDate,Before,InfectedBy} || return true
+  problem.model.conditioning === :first_event && return true
   fixed(i,n) = !(i in problem.hidden) || _acquisition_required(problem,i,n)
-  return fixed(q.person,q.episode) && (q.kind !== :order || fixed(q.other,q.other_episode))
+  return fixed(q.person,q.episode) && (!(q isa Before) || fixed(q.other,q.other_episode))
 end
 
 _pilot_reference(fit) = isempty(fit.markov_chains) ? nothing : first(fit.markov_chains).current.history
@@ -322,22 +250,17 @@ _pilot_reference(fit) = isempty(fit.markov_chains) ? nothing : first(fit.markov_
 function _pilot_episode_present(fit::MCMC{DiseaseGraph},reference,i,episode)
   p = fit.problem
   episode == 0 && return p.model.initial[i] in p.model.graph.episode_states
-  if reference !== nothing && (p.model.conditioning === :legacy || !(i in p.hidden))
+  if reference !== nothing && (p.model.conditioning === :first_event || !(i in p.hidden))
     return _acquired_event(reference,i,episode) !== nothing
   end
   return _acquisition_required(p,i,episode)
-end
-
-function _pilot_episode_present(fit::MCMC{<:DiseaseStateSequence},reference,i,episode)
-  episode == 0 && return fit.model.initial[i] in fit.model.graph.episode_states
-  return episode == 1 && fit.starting_states[i] === State_S && isfinite(fit.event_observations.infection[i])
 end
 
 function _pilot_cohort_present(fit::MCMC{DiseaseGraph},q)
   p = fit.problem
   from,to,_ = _cohort_question_limits(fit,q)
   from_entry = from === nothing || from <= p.model.window[1]
-  fixed_count = p.model.conditioning === :legacy && from_entry && to == p.model.window[2]
+  fixed_count = p.model.conditioning === :first_event && from_entry && to == p.model.window[2]
   reference = _pilot_reference(fit)
   if reference !== nothing
     for e in acquisitions(reference)
@@ -348,32 +271,19 @@ function _pilot_cohort_present(fit::MCMC{DiseaseGraph},q)
     end
   end
   for w in p.constraints
-    transition(p.model.graph,w.transition).acquisition &&
+    _is_acquisition(p.model.graph,w.transition) &&
       (from === nothing || from < w.lower) && w.upper <= to && return true
   end
   return from_entry && any(i -> _acquisition_required(p,i,1,to),eachindex(p.model.initial))
 end
 
-function _pilot_cohort_present(fit::MCMC{<:DiseaseStateSequence},q)
-  from,to,_ = _cohort_question_limits(fit,q)
-  for i in eachindex(fit.starting_states)
-    _pilot_episode_present(fit,nothing,i,1) || continue
-    from === nothing && to == Inf && return true
-    bounds = _acquisition_bounds(fit.problem,i,1)
-    bounds === nothing && continue
-    lo,hi = bounds
-    (from === nothing || from < lo) && hi <= to && return true
-  end
-  return false
-end
-
 function _known_denominator(fit::MCMC,q)
-  if q.kind === :route
+  if q isa TransmissionRoute
     # Date proposals can retime these episodes. Consult a start only
     # when the path or its acquisitions are fixed by the fit.
-    reference = fit isa MCMC{DiseaseGraph} ? _pilot_reference(fit) : nothing
-    return all(r -> _pilot_episode_present(fit,reference,r...),first(q.detail))
-  elseif q.kind === :reproduction
+    reference = _pilot_reference(fit)
+    return all(r -> _pilot_episode_present(fit,reference,r...),q.route)
+  elseif q isa ReproductionNumber
     return _pilot_cohort_present(fit,q)
   end
   return _known_denominator(fit.problem,q)
@@ -382,28 +292,32 @@ end
 # A truly integrated one-person answer can be constant by construction.
 # Do not reward a sampled indicator merely for staying on one side.
 function _known_constant(problem::InferenceProblem,q,method)
-  (q.kind in (:parameter,:callback) || _multi_source_question(q)) && return false
-  q.kind in (:date,:order) && _fixed_dates(problem,q) && return true
-  q.kind === :ever && _acquisition_required(problem,q.person,1,q.time) && return true
-  if q.kind === :source
+  q isa ParameterValue && return _point_prior(problem.priors[q.parameter])
+  (q isa CustomQuestion || _multi_source_question(q)) && return false
+  q isa Union{InfectionDate,Before} && _fixed_dates(problem,q) && return true
+  q isa EverInfected && _acquisition_required(problem,q.person,1,q.time) && return true
+  if q isa InfectedBy
     return method === :conditional && isempty(problem.hidden) && isempty(problem.priors) &&
            !(problem.model isa EpidemicModel{PhyloILM})
   end
-  if q.kind in (:ever,:infectious) && method === :conditional
+  if q isa Union{EverInfected,InfectiousAt} && method === :conditional
     return _fixed_status(problem,q.person)
   end
-  return !(q.person in problem.hidden) && !(q.other in problem.hidden)
+  return !(q.person in problem.hidden) && (!(q isa Before) || !(q.other in problem.hidden))
 end
 
 function _known_constant(fit::MCMC{DiseaseGraph,M},q,method) where M
+  # With just one uncertain link, summing over that link removes the last
+  # source of randomness. More than one link can couple the answer to
+  # other parents through the genealogy, even on entirely fixed paths.
+  if q isa InfectedBy && method === :conditional && M === PhyloILM &&
+     isempty(fit.problem.hidden) && isempty(fit.problem.priors)
+    reference = _pilot_reference(fit)
+    return reference !== nothing && count(_ -> true, acquisitions(reference)) == 1
+  end
   if _multi_source_question(q) && method === :conditional
     return M !== PhyloILM && isempty(fit.problem.hidden) && isempty(fit.problem.priors)
   end
-  return _known_constant(fit.problem,q,method)
-end
-
-function _known_constant(fit::MCMC{<:DiseaseStateSequence},q,method)
-  q.kind === :parameter && return _point_prior(_course_question_prior(fit,q))
   return _known_constant(fit.problem,q,method)
 end
 
@@ -411,8 +325,11 @@ function _pilot_strategies(fit::MCMC{DiseaseGraph},qs,risk_update)
   problem = fit.problem
   isempty(problem.hidden) && return [:fixed]
   choices = Symbol[:auto]
-  if problem.model.conditioning === :legacy
+  if problem.model.conditioning === :first_event || _has_case_roster(problem)
     push!(choices,:dates)
+    _has_case_roster(problem) && _can_use_sir(problem) &&
+      _sir_table_bytes(problem) <= 64 * 1024^2 && push!(choices,:sir)
+    any(rule -> rule.lower == rule.upper, _durations(problem.constraints)) && return choices
   else
     _hidden_pins(problem) || push!(choices,:forward)
     push!(choices,:conditional)
@@ -426,28 +343,7 @@ function _pilot_strategies(fit::MCMC{DiseaseGraph},qs,risk_update)
   return choices
 end
 
-function _pilot_strategies(fit::MCMC{S,M},qs,risk_update) where {S<:DiseaseStateSequence,M}
-  automatic = sampling_plan(fit,qs...)
-  choices = Symbol[automatic.strategy]
-  if automatic.strategy === :sir
-    push!(choices,:sir_dates)
-  end
-  push!(choices,:course,:narrow,:wide)
-  if M === PhyloILM
-    risk_update === nothing && push!(choices,:joint)
-  end
-  if any(_direction_question,qs)
-    M === PhyloILM && push!(choices,:coupled)
-    if _course_pairs(fit)
-      M === ILM && push!(choices,:paired)
-      push!(choices,:linked)
-      _course_focus(fit,qs) === nothing || push!(choices,:focused)
-    end
-  end
-  return choices
-end
-
-function _pilot_error(fit,q,method,values,batches,seconds)
+function _pilot_error(fit,q,method,values,batches,seconds,scale=_question_scale(fit,q))
   v = _batch_errors(values,batches)
   if v.occurrence == 1 && !_known_denominator(fit,q)
     v = merge(v, (occurrence_mcse=missing,))
@@ -461,7 +357,7 @@ function _pilot_error(fit,q,method,values,batches,seconds)
   else
     :varying
   end
-  err = flag === :varying ? max(v.mcse/_question_scale(fit,q),v.occurrence_mcse) :
+  err = flag === :varying ? max(v.mcse/scale,v.occurrence_mcse) :
         flag === :fixed ? v.occurrence_mcse : Inf
   return (method=method,v=v,flag=flag,error=err,seconds=seconds)
 end
@@ -507,7 +403,7 @@ function _best_methods(options,shared=())
   return chosen
 end
 
-function _estimator_choices(fit,plan,trial,batches)
+function _estimator_choices(fit,plan,trial,batches,scales=nothing)
   primary = first(trial.traces)
   groups = _question_groups(fit,plan.questions,primary.methods)
   shared = [(g,primary.cost[first(g)]/1.e9) for g in groups if length(g) > 1]
@@ -523,7 +419,8 @@ function _estimator_choices(fit,plan,trial,batches)
     # once for its schedule as well as for the methods it uses.
     [_pilot_error(fit,q,t.methods[j],view(t.values,:,:,j),batches,
                   trial.seconds/length(plan.questions) +
-                  (t === primary ? costs[j] : t.cost[j])/1.e9) for t in choices]
+                  (t === primary ? costs[j] : t.cost[j])/1.e9,
+                  scales === nothing ? _question_scale(fit,q) : scales[j]) for t in choices]
   end
   bundles = unique([ones(Int,length(options)),length.(options),_best_methods(options,shared)])
   return map(bundles) do idx
@@ -583,15 +480,6 @@ function _pilot_candidate(fit::MCMC{DiseaseGraph},qs,s,max_grid,risk_update,batc
   return sampling_plan(fit,qs...;strategy=s,max_grid=max_grid,risk_update=risk_update,
                        path_attempts=attempts,source_proposals=proposals)
 end
-function _pilot_candidate(fit::MCMC{<:DiseaseStateSequence},qs,s,max_grid,risk_update,batches,attempts,proposals)
-  proposals === nothing || throw(ArgumentError("Use source_proposals with a genetic history model"))
-  if s in (:sir,:sir_dates) || (s === :auto && sampling_plan(fit,qs...).strategy === :sir)
-    return sampling_plan(fit,qs...;strategy=s,risk_update=risk_update,path_attempts=attempts)
-  end
-  return sampling_plan(fit,qs...;strategy=s,risk_update=risk_update,
-                       event_batches=batches,path_attempts=attempts)
-end
-
 # Under independent uniform selection each person misses one attempt
 # with probability 1 - 1/n. This is expected coverage of path attempts,
 # separate from acceptance and from the other moves in the schedule.
@@ -608,11 +496,7 @@ and adaptation stay untouched. The explicit random generator supplies
 pilot seeds. Run the chosen plan with `iterate!(rng,fit,n,result.plan)`.
 Pilot sweeps do not count as production warmup. A custom `risk_update`
 is held fixed during the comparison. Use a stateless callback and
-draw randomness only from its supplied generator. The joint risk and
-substitution proposal is unavailable with this option. For one-pass
-random walks, `event_batches` fixes the number of shuffled date batches
-throughout the comparison and in the selected plan. It does not affect
-the SIR Gibbs candidates.
+draw randomness only from its supplied generator.
 
 Each pilot adapts Gaussian proposals during `warmup`. The averaged
 covariances are frozen before timing. The comparison uses batch-mean
@@ -667,6 +551,28 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
   chains > 0 || throw(ArgumentError("Start the fit before comparing samplers"))
   warmup >= 0 && 2 <= batches <= div(sweeps,2) ||
     throw(ArgumentError("Use nonnegative warmup and at least two batches of at least two sweeps"))
+  plans, skipped = _sampler_candidates(fit,qs;strategies=strategies,max_grid=max_grid,
+    risk_update=risk_update,event_batches=event_batches,path_attempts=path_attempts,
+    source_proposals=source_proposals)
+  seeds = [rand(rng, UInt64) for _ in 1:chains]
+  measured = []
+  for plan in plans
+    trial = try
+      _benchmark_plan(fit,plan,seeds,warmup,sweeps)
+    catch err
+      unsupported_table = plan.strategy in (:sir,:sir_dates) &&
+                          err isa ArgumentError && err.msg == _SIR_RATE_ERROR
+      _grid_capacity_error(err) || unsupported_table || rethrow()
+      push!(skipped,(plan.strategy,plan.path_attempts,err.msg))
+      continue
+    end
+    push!(measured,(plan,trial))
+  end
+  return _rank_pilots(fit,qs,measured,skipped,batches,sweeps)
+end
+
+function _sampler_candidates(fit,qs;strategies=nothing,max_grid=100000,risk_update=nothing,
+                             event_batches=nothing,path_attempts=nothing,source_proposals=nothing)
   options = strategies === nothing ? _pilot_strategies(fit,qs,risk_update) : strategies
   plans = SamplingPlan[]
   skipped = DataFrame(strategy=Symbol[],path_attempts=Int[],reason=String[])
@@ -685,7 +591,11 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
   end
   isempty(plans) && throw(ArgumentError("Choose a compatible pilot strategy or increase max_grid"))
   isempty(first(plans).moves) && throw(ArgumentError("No unknown paths, sources or parameters"))
-  seeds = [rand(rng,UInt64) for _ in 1:chains]
+  return plans, skipped
+end
+
+function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
+  chains = length(fit.markov_chains)
   results = DataFrame(candidate=Int[],strategy=Symbol[],path_attempts=Int[],
                       question=String[],estimator=Symbol[],
                       estimate=Union{Missing,Float64}[],occurrence=Float64[],
@@ -698,16 +608,7 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
                      preparation=Float64[],sampling=Float64[],hidden_attempts_per_person=Float64[],
                      expected_unattempted_fraction=Union{Missing,Float64}[])
   best, best_loss, best_cost, index, selected = nothing, Inf, Inf, 0, 0
-  for plan in plans
-    trial = try
-      _benchmark_plan(fit,plan,seeds,warmup,sweeps)
-    catch err
-      unsupported_table = plan.strategy in (:sir,:sir_dates) &&
-                          err isa ArgumentError && err.msg == _SIR_RATE_ERROR
-      _grid_capacity_error(err) || unsupported_table || rethrow()
-      push!(skipped,(plan.strategy,plan.path_attempts,err.msg))
-      continue
-    end
+  for (plan,trial) in measured
     for row in eachrow(trial.stats)
       push!(diagnostics,(plan.strategy,plan.path_attempts,row.chain,row.move,row.kind,row.attempts,
                          row.accepted,row.changed,row.infeasible,row.seconds))
@@ -717,7 +618,7 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
     untouched = attempts > 0 ? _untouched(length(fit.problem.hidden),attempts) : missing
     push!(timing,(plan.strategy,plan.path_attempts,trial.warmup,trial.preparation,
                   trial.seconds,coverage,untouched))
-    for bundle in _estimator_choices(fit,plan,trial,batches)
+    for bundle in _estimator_choices(fit,plan,trial,batches,scales)
       index += 1
       loss,cost = _compare_pilot!(results,plan,bundle,index)
       if best === nothing || loss < best_loss || (isfinite(loss) && loss == best_loss && cost < best_cost)
@@ -725,7 +626,7 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
         notes = copy(plan.notes)
         methods = Symbol[x.method for x in bundle]
         if !any(j -> methods[j] === :conditional &&
-                     plan.questions[j].kind in (:ever,:infectious),eachindex(methods))
+                     plan.questions[j] isa Union{EverInfected,InfectiousAt},eachindex(methods))
           filter!(s -> !startswith(s,"Status probabilities"),notes)
         end
         best = SamplingPlan(plan.problem,plan.strategy,plan.path_attempts,trial.moves,plan.options,

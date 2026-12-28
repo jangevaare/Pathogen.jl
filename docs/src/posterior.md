@@ -1,0 +1,141 @@
+# Reading a posterior answer
+
+A second episode can have three distinct explanations. Another person in the
+study infected the recipient, infection came from outside, or there was no
+second episode. The last possibility changes which histories can answer a
+question about the source.
+
+This example deliberately chooses three histories and gives them equal
+weight. They form a small arithmetic check. They do not estimate a real
+outbreak. We keep the starts with `burnin=0` here so you can count each
+case by hand. In a fitted study use the saved draws after warmup.
+
+| History | Day 1 | Day 2 | Day 3 | Later |
+|:--|:--|:--|:--|:--|
+| 1 | A acquires infection | A infects B | A recovers | B infects A on day 4 |
+| 2 | A acquires infection | A infects B | A recovers | A stays susceptible |
+| 3 | A acquires infection | A infects B | A recovers | A acquires infection from outside on day 4.5 |
+
+## Did B infect A in the second episode?
+
+Of the two histories with a second episode, one attributes it to B.
+The answer is one half given that episode. Across all three histories,
+the chance that A has a second episode and B is its source is one third.
+
+```@example answers
+using Pathogen, Random
+include(joinpath(@__DIR__, "..", "examples", "questions", "answers.jl"))
+fit = QuestionExamples.competing_histories()
+source = InfectedBy(1, 2; episode=2, estimator=:draw)
+result = posterior(fit, source; burnin=0)
+answer = summary(result)
+(answer.occurrence, answer.estimate, answer.joint_probability)
+```
+
+A missing answer keeps its place in the table. Replacing it by zero changes
+the denominator. A zero means the episode occurred and B was not its source.
+
+```@example answers
+result.draws[:, [:chain, :sweep, :defined, :value]]
+```
+
+## Check every question against the same examples
+
+A person can acquire infection repeatedly. Follow the **episode** through
+each link. In history 1 the route A₁ → B₁ → A₂ is possible because A
+recovered before the second acquisition. A person-level graph loses that
+order. Each route here is evaluated jointly on one history.
+
+| Question | Expected answer | Histories used |
+|:--|--:|--:|
+| Did A acquire infection? | 1 | 3 |
+| Was A infectious on day 5? | 2/3 | 3 |
+| How many episodes did A acquire? | 5/3 | 3 |
+| When did A acquire episode 2? | Day 4.25 on average | 2 |
+| Did B acquire infection before A's second episode? | 1 | 2 |
+| Did B cause A's second episode? | 1/2 | 2 |
+| How many introductions occurred? | 4/3 | 3 |
+| Did the full route A₁ → B₁ → A₂ occur? | 1/2 | 2 |
+| How many children per episode acquired by day 2? | 2/3 | 3 |
+| What outside rate was supplied? | 1 on average | 3 |
+| What molecular clock rate was supplied? | 0.3 on average | 3 |
+| How many changes of state occurred? | 11/3 | 3 |
+
+```@example answers
+checks = QuestionExamples.questions()
+questions = first.(checks)
+table = posterior_estimates(fit, questions; burnin=0)
+@assert table.estimate ≈ [check[2] for check in checks]
+@assert table.occurrence ≈ [check[3] for check in checks]
+table[:, [:question, :estimate, :used]]
+```
+
+The cohort contains A's first episode and B's first episode. They have
+two direct children in history 1 and one in each of histories 2 and 3.
+Average the three within-history ratios. Someone still infectious at the
+end of the study could have additional children after follow-up.
+
+## Keep alternative histories intact
+
+```@example answers
+examples = realizations(MersenneTwister(54), fit, result;
+                        n=3, strata=(true, false, :undefined))
+[(example.stratum, example.key.chain, example.probability) for example in examples]
+```
+
+Each example includes the parameters, dates and links for one complete
+outbreak. The sequence genealogy comes from those same links. Without
+a retained network, an ILM with decomposed rates can draw compatible links
+once for an entire example. `example.provenance` identifies that augmentation.
+Use `example.links` for every panel. Balancing the panels is a display
+choice. Read the actual stratum probabilities from the returned examples.
+
+## Distinguish the spread of the outbreak from the error of an estimate
+
+Consider two acquisitions. Each has a one-half probability of coming
+from outside given this history. The conditional mean is one. The chance
+of exactly one introduction is only one half.
+
+```@example answers
+marginal = QuestionExamples.two_introductions()
+introductions = posterior(marginal, IntroductionCount(); burnin=0)
+introductions.distribution
+```
+
+The probabilities at zero, one and two introductions are ¼, ½ and ¼.
+Averaging over an unknown source can improve precision. A distribution
+of these averages can hide uncertainty about how many introductions
+actually occurred. A result with `resolution=:mean_only` supports a mean
+alone. For dates and counts with full distribution support, read `lower`,
+`median`, `upper` and `level` as a conditional equal-tail interval and median.
+
+For an MCMC analysis, `mcse` estimates the simulation error of the mean.
+It uses non-overlapping batches on each chain's original saved time scale,
+with a check against variation between chains. Undefined dates contribute
+zero to the centred ratio calculation. Their absence still affects the
+occurrence estimate and its own `occurrence_mcse`. `effective_samples` uses
+the variance of that same series. `rhat` compares split chains on its
+original scale. A missing diagnostic can reflect short runs, sparse events
+or a flat trace. Read `diagnostic` and inspect the individual chains.
+See [Flegal and Jones (2010)](https://doi.org/10.1214/09-AOS735) on
+batch means and [Vehtari et al. (2021)](https://doi.org/10.1214/20-BA1221)
+on the limitations of conventional split-chain diagnostics.
+
+A tempered analysis uses only cold chains. For weighted particles,
+`effective_particles` and `effective_lineages` measure concentration within
+the event. Repeat the full particle analysis independently to assess
+simulation error. A finite `log_occurrence` can preserve evidence even
+when `occurrence` is too small to represent on the ordinary scale.
+
+## Repeat the measurement or repeat the outbreak
+
+```@example answers
+checks = posterior_predictive(MersenneTwister(55), fit, result;
+                              n=3, outbreak=:same)
+[check.observations.data for check in checks]
+```
+
+Here the epidemic histories stay fixed while the tests are repeated.
+Choose `outbreak=:new` to draw new paths from the same entry states and
+posterior parameters, then generate measurements for those paths. The
+original fixed paths and recorded tests do not constrain a new outbreak.

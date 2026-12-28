@@ -1,5 +1,7 @@
 # julia --project=. "docs/examples/attribution/attribution.jl"
 using Pathogen, Random
+using DataFrames, Statistics
+import Pathogen: DiseaseGraph, replay
 
 function attribution(rng=MersenneTwister(671); sweeps=5000)
     # C starts infectious. The two subsequent cases are exchangeable.

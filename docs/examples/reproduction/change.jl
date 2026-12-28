@@ -1,6 +1,8 @@
 module ChangingContacts
 
 using Pathogen, StableRNGs
+using DataFrames, Distributions
+import Pathogen: DiseaseGraph, simulate!
 
 const contacts = (0.42, 0.16)
 const recovery = 0.2

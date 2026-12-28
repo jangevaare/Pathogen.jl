@@ -67,19 +67,6 @@ function _clock_value(move, problem, p, priors::NamedTuple)
   return getproperty(p, name)
 end
 
-function _absolute_clock(model, priors)
-  return model isa JC69 && _builtin_substitution(model) &&
-         fieldnames(typeof(model)) == (:λ,) && length(priors.substitution_model_prior) == 1 &&
-         first(priors.substitution_model_prior) isa ContinuousUnivariateDistribution
-end
-
-function _clock_value(move, problem, p, priors::_CoursePriors)
-  model = p.substitution
-  move.clock === :clock && _absolute_clock(model, priors) ||
-    throw(ArgumentError("One-pass ClockShift requires :clock and an absolute JC69 rate with a continuous prior"))
-  return model.λ
-end
-
 function _clock_value(move, problem, p)
   problem.model isa EpidemicModel{PhyloILM} ||
     throw(ArgumentError("ClockShift requires a PhyloILM"))
@@ -89,7 +76,6 @@ end
 
 _clock_parameters(move, p, clock, ::NamedTuple) =
   _set_parameter(p, SetParameter(move.clock, clock))
-_clock_parameters(move, p, clock, ::_CoursePriors) = _set_parameter(p, SetParameter(:substitution, JC69(clock)))
 
 function _move_kind(move::ClockShift, problem)
   _clock_value(move, problem, problem.parameters) > 0 ||

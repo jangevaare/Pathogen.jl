@@ -139,7 +139,7 @@ end
   pop = Population(DataFrame(id=1:3))
   rate = RateFormula(:beta) * LocalRate((p,pop,i,s,k) -> k; parameters=(), states=false)
   m = EpidemicModel(ILM, g, pop, initial, window, (acquire=rate, recover=0.5);
-                    conditioning=:legacy, changes=[2.5,6.])
+                    conditioning=:first_event, changes=[2.5,6.])
   p, q = (beta=0.6,), (beta=1.4,)
   fit = MCMC(m; parameters=p)
   h = History(g, initial, window, [Event(1,2,:acquire,1.), Event(2,1,:recover,2.),
@@ -166,7 +166,7 @@ end
   pair = LocalRate((p,pop,i,j,s,k) -> j == 2 ? 1.0 : error("after follow-up"); parameters=())
   rates = (acquire=SourceRates(x,x*pair),recover=1.0)
   p, q = (x=1.,), (x=.4,)
-  for (clock,t) in ((:fixed,1.),(:legacy,.75))
+  for (clock,t) in ((:fixed,1.),(:first_event,.75))
     m = EpidemicModel(ILM,g,pop,init,window,rates; conditioning=clock)
     fit = MCMC(m; parameters=p)
     firstjump, lastjump = Event(1,2,:acquire,.25), Event(2,1,:acquire,t)

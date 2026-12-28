@@ -1,12 +1,17 @@
 # julia --project=docs "docs/examples/hagelloch/hagelloch_ilm.jl"
 # A short API and likelihood check. See the Hagelloch notebook for full runs.
 using CSV, DataFrames, Distances, Pathogen, Random
-using LinearAlgebra: Diagonal
+using Distributions
 
-function hagelloch_ilm(rng=MersenneTwister(4321); attempts=500, sweeps=100)
+function hagelloch_ilm(rng=MersenneTwister(4321); family=ILM, full=false, sweeps=100, chains=2)
     data = joinpath(@__DIR__, "data")
     risks = CSV.read(joinpath(data, "measles_hagelloch_1861_risk_factors.csv"), DataFrame)
     records = CSV.read(joinpath(data, "measles_hagelloch_1861_observations.csv"), DataFrame)
+    # A small subset keeps the teaching run fast. A subset changes who
+    # can infect whom. Use the entire roster for a scientific analysis.
+    if !full
+        risks, records = risks[1:16, :], records[1:16, :]
+    end
     removed = [isnan(d) ? r + 4 : min(r + 4, d) for (r, d) in zip(records.rash, records.death)]
     onset = Float64.(records.prodrome)
 
@@ -18,44 +23,28 @@ function hagelloch_ilm(rng=MersenneTwister(4321); attempts=500, sweeps=100)
     distance[same_household] .= Inf
     pop = Population(risks, tuple.(distance, same_class, same_household))
 
-    constant_risk(p, pop, i) = p[1]
-    unit_risk(p, pop, i) = 1.0
-    function pair_risk(p, pop, i, j)
-        d, classroom, household = pop.distances[j, i]
-        return p[1] * d^(-p[2]) + p[3] * classroom + p[4] * household
+    function contact_rate(p, people, recipient, source, states, period)
+        metres, classroom, household = people.distances[source, recipient]
+        return p.scale * metres^(-p.exponent) + p.classroom * classroom + p.household * household
     end
-    rf = RiskFunctions{SEIR}(constant_risk, unit_risk, pair_risk, unit_risk,
-                             constant_risk, constant_risk)
-    fixed = UnivariateDistribution[]
-    pair_priors = [Uniform(0.0, 7.0), Uniform(0.0, 7.0), Uniform(0.0, 1.0), Uniform(0.0, 1.0)]
-    priors = RiskPriors{SEIR}([Uniform(0.0, 0.1)], fixed, pair_priors, fixed,
-                              [Uniform(0.0, 1.0)], [Uniform(0.0, 1.0)])
-    extents = EventExtents{SEIR}((5.0, 14.0), 3.0, 2.0)
-
-    # The notebook uses EventObservations{SEIR}(onset, removed) for a TN fit.
-    # Use the same case roster and delay bounds with sources integrated out.
-    obs = EventObservations{SEIR}(ILM, onset, removed)
-    fit = MCMC(obs, extents, pop, rf, priors)
-    start!(rng, fit; attempts=attempts)
-    widths = [0.0005, 0.8, 0.12, 0.003, 0.03, 0.006, 0.006]
-    covariance = Matrix(Diagonal(widths .^ 2))
-    iterate!(rng, fit, sweeps, covariance, 1.0; event_batches=10, adapt_cov=0, progress=false)
-    chain = first(fit.markov_chains)
-    @assert chain.transmission_network === nothing
-    @assert sum(replay(fit, chain)) ≈ last(chain.log_posterior)
-    skip = 1 + sweeps ÷ 2
-    display(summary(fit; burnin=skip))
-
-    # Compute assignment probabilities only when requested. The average
-    # supports marginal questions. A cluster needs a complete sampled draw.
-    probabilities = source_probabilities(fit; burnin=skip)
-    network = sample_sources(rng, fit, chain)
-    @assert sum(probabilities) ≈ length(onset)
-    @assert sum(network) == length(onset)
-    println("Mean number of external acquisitions in this short run = ", sum(probabilities.external))
-    return (fit=fit, probabilities=probabilities, network=network)
+    rates = SourceRates(RateFormula(:outside), LocalRate(contact_rate; states=false, period=false))
+    disease = SEIR(rates, RateFormula(:progression), RateFormula(:recovery))
+    # The first acquisition defines the start of the outbreak. The lower
+    # bound accommodates the longest latent period and reporting delay.
+    model = family(pop, disease; initial=fill(:S, length(onset)),
+                   window=(minimum(onset) - 18, maximum(removed) + 1), conditioning=:first_event)
+    cases = CaseReports(onset; delay=(0, 3), latency=(5, 14),
+                        removals=removed, removal_delay=(0, 2))
+    priors = (outside=Uniform(0, 0.1), scale=Uniform(0, 7), exponent=Uniform(0, 7),
+              classroom=Uniform(), household=Uniform(), progression=Uniform(), recovery=Uniform())
+    parameters = (outside=0.002, scale=0.2, exponent=1.8, classroom=0.01, household=0.1,
+                  progression=0.1, recovery=0.12)
+    problem = InferenceProblem(model; constraints=cases, priors, parameters)
+    questions = (ParameterValue(:household), ParameterValue(:classroom), IntroductionCount())
+    fit = infer(rng, problem; questions, chains, warmup=sweeps ÷ 4, sweeps)
+    return (; fit, cases, people=pop)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    hagelloch_ilm()
+    display(posterior_estimates(hagelloch_ilm().fit))
 end

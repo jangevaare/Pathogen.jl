@@ -121,11 +121,11 @@ end
 _RateStatistics(n,k) = _RateStatistics(zeros(n), zeros(n), zeros(n,k), fill(:table,n))
 
 function _record_rates!(d, b, m, h, p)
-  m.conditioning === :legacy && isempty(h.events) && return
+  m.conditioning === :first_event && isempty(h.events) && return
   work = LikelihoodWorkspace(m)
   table = _configure!(work.updates, m)
   states = work.states
-  first_jump = m.conditioning === :legacy
+  first_jump = m.conditioning === :first_event
   period = first_jump ? _period(m, first(h.events).time) : 1
   _fill_table!(table, m, p, work, period)
   time, stop = m.window
@@ -328,7 +328,7 @@ function _compile_rates(m, h, spec, fixed, d, origins)
       push!(signs,sign)
     end
   end
-  if m.conditioning === :legacy && !isempty(h.events)
+  if m.conditioning === :first_event && !isempty(h.events)
     logterm(d.first,-1)
   end
   for (j,e) in enumerate(h)
@@ -520,7 +520,7 @@ function prepare_rates(m::EpidemicModel{M}, h::History, p=NamedTuple();
     throw(ArgumentError("Use :auto, :table, :events or :blocks"))
   blocksize > 0 && maxbytes >= 0 || throw(ArgumentError("Invalid blocksize or memory limit"))
   _check_history(m,h)
-  if h.ties !== :reject && m.conditioning !== :legacy &&
+  if h.ties !== :reject && m.conditioning !== :first_event &&
      any(k -> h.events[k].time == h.events[k-1].time, 2:length(h.events))
     throw(ArgumentError("Fixed follow-up requires distinct times"))
   end

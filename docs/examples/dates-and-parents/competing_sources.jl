@@ -1,6 +1,8 @@
 module CompetingSources
 
 using Pathogen, StableRNGs, SparseArrays
+using DataFrames, PhyloModels
+import Pathogen: replay
 
 # C and D are sampled 1.5 and 2 days after their lineages split if they
 # share a parent. Otherwise their ancestral bases are independent.
@@ -87,7 +89,7 @@ function contact(; rate=0.2, contacts::Int=0)
     fit = MCMC(model;hidden=[1])
     history = History(model.graph,model.initial,model.window,
                       [Event(2,2,:infection,1.5),Event(3,3,:infection,2.5)])
-    plan = sampling_plan(fit,(ConditionalPath(1),ResampleSources()),InferenceQuestion(:ever,1))
+    plan = sampling_plan(fit,(ConditionalPath(1),ResampleSources()),EverInfected(1))
     return (;fit,history,plan)
 end
 

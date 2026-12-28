@@ -131,7 +131,7 @@ end
 @testset "First-jump conditioning keeps the observed event set fixed" begin
   for T in (1.0,24.0)
     m = EpidemicModel(ILM, DiseaseGraph(SI), Population(DataFrame(id=[1])), [:S],
-                      (0,T), (infection=1/T,); conditioning=:legacy)
+                      (0,T), (infection=1/T,); conditioning=:first_event)
     fit = MCMC(m)
     empty = History(m.graph, m.initial, m.window)
     known = History(m.graph, m.initial, m.window, [Event(1,1,:infection,T/2)])

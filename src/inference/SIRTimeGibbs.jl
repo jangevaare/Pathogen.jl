@@ -1,10 +1,8 @@
 """
     SIRTimeGibbs(; link_rate=Inf, reversals=0)
 
-Pass in place of the event standard deviation in `iterate!` for an SIR
-TN-ILM with no network prior. Draw each finite infection and removal time
-conditional on the current parents. The risk step also conditions on these
-parents. The sweep ends with the usual full network redraw.
+Draw each infection and removal time conditional on the current
+parents. At the end of the sweep, sample all parents given the new dates.
 
 A finite `link_rate` adds a joint shift of infection dates in each group
 connected by parent edges with transmission rate at least `link_rate`
@@ -17,9 +15,9 @@ change which person was infected first when their windows overlap.
 
 Requires finite, nonnegative delay bounds and time-independent, finite,
 nonnegative rates for every possible source and recipient. The set of
-observed events stays fixed during the update. Omit `event_batches` for this update.
+observed events stays fixed during the update.
 
-For a graph fit use `moves=(SIRTimeGibbs(),)` in a TNILM or wrap the
+Use `moves=(SIRTimeGibbs(),)` in a TNILM or wrap the
 schedule in [`WithSources`](@ref) for an ILM with decomposed rates.
 The graph must be a susceptible → infectious → removed chain, with
 any state and transition names. Requires local, time-independent rates,
@@ -41,33 +39,6 @@ struct SIRTimeGibbs
     reversals >= 0 || throw(ArgumentError("The number of reversals must be nonnegative"))
     return new(Float64(link_rate), Int(reversals))
   end
-end
-
-function _sir_plan(rng, m, e, condition_on_network, event_batches)
-  condition_on_network || throw(ArgumentError("SIRTimeGibbs requires condition_on_network=true"))
-  event_batches === nothing || throw(ArgumentError("Omit event_batches with SIRTimeGibbs"))
-  m.transmission_network_prior === nothing ||
-    throw(ArgumentError("SIRTimeGibbs does not support a network prior"))
-  for bounds in (m.event_extents.infection, m.event_extents.removal)
-    0 <= bounds[1] <= bounds[2] && isfinite(bounds[2]) ||
-      throw(ArgumentError("SIRTimeGibbs requires finite nonnegative delay bounds"))
-  end
-  # Replay starts from the supplied states. The integrated hazard uses
-  # event dates, so the two descriptions of the initial risk set must agree.
-  for i in eachindex(m.starting_states)
-    initial = m.starting_states[i]
-    infected, removed = e.infection[i], e.removal[i]
-    valid = if initial == State_S
-      (isnan(infected) && isnan(removed)) ||
-        (isfinite(infected) && (isnan(removed) || (isfinite(removed) && infected <= removed)))
-    elseif initial == State_I
-      infected == -Inf && (isnan(removed) || isfinite(removed))
-    else
-      initial == State_R && infected == removed == -Inf
-    end
-    valid || throw(ArgumentError("SIR event dates do not match starting state for individual $i"))
-  end
-  return (findall(isfinite, e.infection), shuffle!(rng, findall(isfinite, e.removal)))
 end
 
 # Use only the fixed rates and parents to form the groups. Choosing them
@@ -107,25 +78,6 @@ function _sir_rate(x)
   x = Float64(x)
   isfinite(x) && x >= 0 || throw(ArgumentError(_SIR_RATE_ERROR))
   return x
-end
-
-# The replay cache stores only some pairs. An infection can move past
-# another infection, making a previously unused directed rate relevant.
-function _sir_rates(rf::RiskFunctions{SIR}, rp, pop, e::Events{SIR}, cache=nothing)
-  spark(i) = rf.sparks(rp.sparks, pop, i)
-  recover(i) = rf.removal(rp.removal, pop, i)
-  susceptibility(i) = rf.susceptibility(rp.susceptibility, pop, i)
-  candidates(i) = eachindex(e.infection)
-  function contribution(i, j, scale)
-    w = cache === nothing ? nothing : cache.internal[j, i]
-    if w === nothing
-      w = _sir_rate(scale * rf.infectivity(rp.infectivity, pop, i, j) *
-                    rf.transmissibility(rp.transmissibility, pop, j))
-      cache === nothing || (cache.internal[j, i] = w)
-    end
-    return w
-  end
-  return _sir_table(e, spark, recover, susceptibility, candidates, contribution, :legacy)
 end
 
 function _sir_table(e, spark, recover, susceptibility, candidates, contribution, conditioning)
@@ -374,14 +326,6 @@ function _set_sir_time!(e, line, group, draw)
   end
 end
 
-function _sir_times(rng, move, m, rp, events, network, cache, plan, mc)
-  infections, removals = plan
-  isempty(infections) && isempty(removals) && return events
-  e = copy(events)
-  rates = _sir_rates(m.risk_functions, rp, m.population, e, cache)
-  return _sir_sweep!(rng, move, m, e, network, rates, infections, removals, mc)
-end
-
 # A continuous draw can round exactly onto an existing jump. Check
 # actual dates too, since not all events cause a change of slope.
 _sir_collision(e, line, id::Int, t) = any(==(t), e.infection) || any(==(t), e.removal)
@@ -395,26 +339,21 @@ function _sir_collision(e, line, group, draw)
   return false
 end
 
-function _sir_sweep!(rng, move, m, e, network, rates, infections, removals, mc; strict=false)
+function _sir_sweep!(rng, move, m, e, network, rates, infections, removals; strict=false)
   children = _children(network)
   line = _SIRLine(individuals(e))
   groups = _infection_groups(infections, e, network, children, rates, move.link_rate)
   shuffle!(rng, groups)
   for steps in (removals, groups), step in steps
-    started = time_ns()
-    first_date = step isa Integer ? e.removal[step] : e.infection[first(step)]
     _sir_line!(line, rates, e, m.event_extents, m.event_observations, network, children, step)
     draw = _draw_sir_time(rng, line)
     if strict && draw !== nothing && _sir_collision(e, line, step, draw)
       draw = nothing
     end
     draw === nothing || _set_sir_time!(e, line, step, draw)
-    date = step isa Integer ? e.removal[step] : e.infection[first(step)]
-    label = step isa Integer ? "Removal" : length(step) == 1 ? "Infection" : "Linked shift"
-    mc === nothing || _tally!(mc, label, :gibbs, true, first_date != date, started; feasible=draw !== nothing)
   end
   if move.reversals > 0 && !isempty(infections)
-    _sir_reversals!(rng, m, e, network, rates, infections, move.reversals, mc)
+    _sir_reversals!(rng, m, e, network, rates, infections, move.reversals)
   end
   return e
 end

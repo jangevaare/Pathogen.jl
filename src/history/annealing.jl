@@ -259,7 +259,7 @@ The automatic power choice uses the conditional effective sample size of
 divided by the particle count. See [How the weights are calculated](@ref).
 
 A fit need not be started. For a graph with fixed people, provide their
-paths in `history`. For legacy graph conditioning include all event marks.
+paths in `history`. For first-event conditioning include all event marks.
 If omitted these inputs come from the first chain. Estimated parameters
 and uncertain dates are always proposed afresh. Graph proposals draw
 required [`EventWindow`](@ref) dates, then simulate all remaining exits

@@ -7,8 +7,8 @@ for generating observations.
 """
 function Simulation(m::EpidemicModel{M}, p=NamedTuple()) where M
   links = M === ILM ? nothing : Transmission[]
-  return Simulation{DiseaseGraph,M,typeof(m),typeof(p),Union{Nothing,History},typeof(links),Nothing}(
-    m, EpidemicState{Union{Nothing,History},typeof(links),typeof(p)}(nothing, links, p), nothing)
+  return Simulation{DiseaseGraph,M,typeof(m),typeof(p),Union{Nothing,History},typeof(links)}(
+    m, EpidemicState{Union{Nothing,History},typeof(links),typeof(p)}(nothing, links, p))
 end
 
 # Exponential competition, restarting only at an actual change of hazard.
@@ -22,9 +22,7 @@ function _next_exit(rng, work, total)
   return lastindex(work.rates)
 end
 
-# Sample a marked jump before the next fixed change in risk. The
-# one-pass sampler draws the mark first to preserve old simulation
-# streams. Both storage formats use the same rates and state updates.
+# Sample a marked jump before the next fixed change in risk.
 function _arrival(rng, events::Vector{Event}, work, table, m, p, time, boundary, period, person, id)
   total = table === nothing ? _rates!(work, m, p, period, person) : _table_total(table)
   total > 0 || return nothing
@@ -47,22 +45,21 @@ _record_jump!(events::Vector{Event}, event, link) = push!(events, event)
 # only the chosen person's jumps. Other jumps are fixed changes to that
 # person's environment. Simulation from a prefix keeps the original IDs.
 function _run_process!(rng, output, work, table, m, p, time, stop, nmax;
-                       person=0, fixed=nothing, fitting=false, deadline=Inf, guide=nothing)
+                       person=0, fixed=nothing, fitting=false, guide=nothing)
   period = 1 + count(t -> t <= time, m.changes)
-  continuing = output isa Simulation
-  if !continuing && table !== nothing
+  if table !== nothing
     _fill_table!(table, m, p, work, period)
   end
   fixed isa History && (fixed = fixed.events)
   reserved = if fixed !== nothing
     Set(e.id for e in fixed if e.individual != person)
-  elseif !continuing && !isempty(output)
+  elseif !isempty(output)
     Set(e.id for e in output)
   else
     nothing
   end
   counts = fitting && person == 0 && nmax < typemax(Int) ? zeros(Int, length(m.initial)) : nothing
-  proposed = continuing ? output.iterations : length(output)
+  proposed = length(output)
   nextid, j = 1, 1
   while time < stop
     while fixed !== nothing && j <= length(fixed) && fixed[j].individual == person
@@ -112,11 +109,7 @@ function _run_process!(rng, output, work, table, m, p, time, stop, nmax;
     _record_jump!(output, event, link)
     nextid += 1
     time = event.time
-    if continuing && (proposed == nmax || (isfinite(deadline) && Base.time() >= deadline))
-      break
-    end
   end
-  continuing && (output.course.time = time)
   return output
 end
 
@@ -231,3 +224,19 @@ function observe(rng::AbstractRNG, sim::Simulation{DiseaseGraph})
 end
 observe(sim::Simulation{DiseaseGraph}, args...) = observe(_default_rng(), sim, args...)
 observe(h::History, law, p=NamedTuple()) = observe(_default_rng(), h, law, p)
+
+simulate!(sim::Simulation; kwargs...) = simulate!(_default_rng(), sim; kwargs...)
+"""
+    InferenceProblem(records; fixed_paths=nothing, constraints=[], parameters=(;), priors=(;), ...)
+    InferenceProblem(model; data=nothing, ...)
+
+Bind the evidence and parameters of one study before starting any chains.
+Use `fixed_paths=Dict(2 => [Event(2, :S => :I, 1.5)])` to specify the
+complete history of person 2. An empty list means the person had no jumps.
+For partial information use [`EventWindow`](@ref), [`EventOccurrence`](@ref)
+or [`DurationConstraint`](@ref). People omitted from the dictionary can
+have unobserved episodes. Fixed parameters have no entry in `priors`.
+"""
+InferenceProblem(records::HistoryObservations; kwargs...) = MCMC(records; kwargs...).problem
+InferenceProblem(model::EpidemicModel; kwargs...) = MCMC(model; kwargs...).problem
+MCMC(problem::InferenceProblem) = _graph_fit(problem)

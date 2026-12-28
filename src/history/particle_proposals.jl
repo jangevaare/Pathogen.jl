@@ -4,29 +4,20 @@
 function _particle_template(fit::MCMC{DiseaseGraph}, history)
   problem = fit.problem
   m = problem.model
-  required = m.conditioning === :legacy || length(problem.hidden) != length(m.initial)
+  _has_case_roster(problem) && history === nothing && return problem.evidence.fixed_paths
+  history === nothing && (history = problem.evidence.fixed_paths)
+  required = m.conditioning === :first_event || length(problem.hidden) != length(m.initial)
   if history === nothing && required && !isempty(fit.markov_chains)
     history = first(fit.markov_chains).current.history
   end
   if history === nothing
-    required && throw(ArgumentError("Supply the fixed paths or legacy event roster with history"))
+    required && throw(ArgumentError("Supply the fixed paths or known event roster with history"))
   else
     _check_history(m, history)
     _same_fixed_paths(fit,history) ||
-      throw(ArgumentError("The fixed paths or legacy events differ from those in fit"))
+      throw(ArgumentError("The fixed paths or known events differ from those in fit"))
   end
   return history
-end
-
-function _particle_template(fit::MCMC{S}, history) where S<:DiseaseStateSequence
-  history === nothing || throw(ArgumentError("One-pass dates are proposed from the reports"))
-  ext = fit.event_extents
-  for b in (ext.infection, ext.exposure, ext.removal)
-    b === nothing && continue
-    0 <= first(b) <= last(b) < Inf ||
-      throw(ArgumentError("Use finite nonnegative delay bounds for a one-pass particle fit"))
-  end
-  return nothing
 end
 
 # A continuous interval supplies one density factor. A pinned date
@@ -45,7 +36,7 @@ end
 # Under first-jump conditioning the marks (including the person's
 # episode order) are data. Each proposed date belongs to a specific
 # occurrence. Reject an inversion before sorting the population.
-function _legacy_dates(rng, problem, reference)
+function _fixed_membership_dates(rng, problem, reference)
   logq = 0.0
   events = Event[]
   for i in eachindex(reference.initial)
@@ -69,27 +60,6 @@ function _legacy_dates(rng, problem, reference)
     any(k -> events[k].time == events[k-1].time, 2:length(events)) && return nothing
   end
   return (history=_with_events(reference,events), logdensity=logq)
-end
-
-# Reuse the one-pass date generator. Onset delay, latency and removal
-# delay are uniform in the proposal only. The removal bound uses the
-# reported onset. A zero latency ties two dates to one coordinate.
-function _reported_dates(rng, fit::MCMC{S}) where S
-  ext, obs = fit.event_extents, fit.event_observations
-  events = generate(rng,Events,fit)
-  logq = 0.0
-  for i in eachindex(obs.infection)
-    if isfinite(events.infection[i])
-      logq += _date_logdensity(_onset_bounds(i,ext,obs))
-      if State_E in S && isfinite(events.exposure[i])
-        logq += _date_logdensity(_bounds(i,State_E,ext,obs,events))
-      end
-    end
-    if State_R in S && isfinite(events.removal[i])
-      logq += _date_logdensity(_removal_report_bounds(i,ext,obs))
-    end
-  end
-  return (history=events, logdensity=logq)
 end
 
 # The proposal draws constrained jump times first. Keep other exits of
@@ -162,6 +132,13 @@ function _partial_dates(rng, work, problem, p, reference)
   logq, id = 0.0, 1
   for w in problem.constraints
     hidden[w.individual] || continue
+    if w.transition isa AllCauses
+      # Do not force a particular cause when the data leave it open.
+      # For a nonzero interval the forward path can generate any cause.
+      w.lower == w.upper && throw(ArgumentError(
+        "Give a particle proposal that selects a cause at each exactly dated acquisition."))
+      continue
+    end
     while id in reserved
       id += 1
     end
@@ -191,14 +168,16 @@ function _particle_dates(rng, fit::MCMC{DiseaseGraph}, p, reference, proposal, w
     isfinite(draw.logdensity) || throw(ArgumentError("Supply the finite log density of each proposed path"))
     _check_history(m,draw.history)
     if reference !== nothing && !_matches_template(problem,reference,draw.history)
-      throw(ArgumentError("The proposal changed fixed paths or legacy marks"))
+      throw(ArgumentError("The proposal changed fixed paths or known events"))
     end
     q = draw.logdensity
     return (history=copy(draw.history),logdensity=_wide_replay(q) ? _ExactRate(q) : Float64(q))
+  elseif _has_case_roster(problem)
+    return _case_proposal(rng, problem)
   elseif isempty(problem.hidden)
     return (history=copy(reference),logdensity=0.0)
-  elseif m.conditioning === :legacy
-    return _legacy_dates(rng,problem,reference)
+  elseif m.conditioning === :first_event
+    return _fixed_membership_dates(rng,problem,reference)
   elseif isempty(problem.constraints) && length(problem.hidden) == length(m.initial)
     # The entire process was generated forwards. Its exact contribution
     # cancels the corresponding part of replay, including final survival.
@@ -208,17 +187,8 @@ function _particle_dates(rng, fit::MCMC{DiseaseGraph}, p, reference, proposal, w
   return _partial_dates(rng,work,problem,p,reference)
 end
 
-_particle_dates(rng, fit::MCMC{S}, p, reference, ::Nothing, work) where S<:DiseaseStateSequence =
-  _reported_dates(rng,fit)
-
 _particle_parameters(rng, fit::MCMC{DiseaseGraph}) =
   _start_parameters(rng,fit.problem,nothing,true)
-function _particle_parameters(rng, fit::MCMC{S}) where S<:DiseaseStateSequence
-  risk = generate(rng,RiskParameters,fit)
-  sm = _prior_substitution(rng,fit)
-  return sm === nothing ? nothing : (risk=risk,substitution=sm)
-end
-
 # Draw independently for each acquisition before adding sequences.
 # Mixing in a uniform component can expose rare parents. Use the
 # probability under the entire mixture, regardless of which parent wins.
@@ -266,15 +236,14 @@ function _initial_particle(rng, fit, reference, proposal, mix, work, block=nothi
   p === nothing && return nothing
   dates = _particle_dates(rng,fit,p,reference,proposal,work)
   dates === nothing && return nothing
-  path = dates.history
-  h = path isa Events ? History(path) : path
+  h = dates.history
   m = _draw_model(fit, h)
   origins = _particle_origins(rng,m,h,p,mix)
   origins === nothing && return nothing
   links, logq = origins
-  z = path isa Events ? TransmissionNetwork(h,links) : links
-  score = replay(fit,HistoryDraw(path,p,z,HistoryScore(0,0,0,0,0)); workspace=work)
-  state = HistoryDraw(path,p,z,score)
+  proposed = EpidemicState(h,links,p)
+  score = replay(fit,proposed; workspace=work)
+  state = HistoryDraw(proposed,score)
   correction = score.source - logq
   table = nothing
   if block !== nothing && all(isfinite,(score.epidemic,score.prior,score.observation,score.source))
@@ -310,7 +279,7 @@ function _initial_particle(rng, fit, reference, proposal, mix, work, block=nothi
 end
 
 function _initial_particles(rng, fit, reference, proposal, mix, n, block)
-  work = fit isa MCMC{DiseaseGraph} ? LikelihoodWorkspace(fit.problem.model) : nothing
+  work = LikelihoodWorkspace(fit.problem.model)
   particles, summed, pooled = nothing, 0, 0
   logweights, ancestors = Union{Float64,_ExactRate}[], Int[]
   for i in 1:n

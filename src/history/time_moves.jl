@@ -14,13 +14,14 @@ struct EventTimeGibbs end
 
 _move_kind(::EventTimeGibbs, problem) =
   problem.model isa EpidemicModel{PhyloILM} ||
-  any(!(law isa Union{VisitSchedule,EventExtents}) for (law, _) in _observations(problem.law, problem.data)) ?
+  any(!(law isa VisitSchedule) for (law, _) in _observations(problem.law, problem.data)) ?
   :mh : :gibbs
 
 _date_support(law, data, h, e, limits) = limits
 
 function _conditional_time_bounds(problem, h, e)
   lower, upper = _date_support(problem.law, problem.data, h, e, _event_time_bounds(problem, h, e))
+  lower, upper = _duration_bounds(problem, h, e, lower, upper)
   for other in events_for(h, e.individual)
     other.id == e.id && continue
     if other.time < e.time
@@ -89,7 +90,7 @@ function _time_jump(work, m, p, e, active, parents, period, first_jump)
 end
 
 # Only exits involving i can change in a local model. At either end
-# of legacy follow-up just one side contributes survival, so include
+# of follow-up conditioned on the first event just one side contributes survival, so include
 # the entire roster there and for callbacks with unknown dependencies.
 # Keep pair and external terms separate until after taking differences.
 function _time_exits(slope, m, p, states, period, i, table, sign)
@@ -107,7 +108,7 @@ function _time_exits(slope, m, p, states, period, i, table, sign)
   return slope
 end
 
-# A change of order can change which end of legacy follow-up has a
+# A change of order can change which end of follow-up conditioned on the first event has a
 # waiting-time contribution. Evaluate both sides on the same interval.
 function _time_slope!(states, m, p, period, i, edge, table, first_jump, last_jump, width)
   affected = first_jump || last_jump ? nothing : table
@@ -175,8 +176,8 @@ function _time_pieces(problem, draw, work, e, lower, upper)
     # Under first-jump conditioning, neither the wait to the first
     # jump nor survival after the last belongs to the target. The
     # normalization follows whichever jump is first in this ordering.
-    first_jump = m.conditioning === :legacy && crossed == 0
-    last_jump = m.conditioning === :legacy && crossed == length(h) - 1
+    first_jump = m.conditioning === :first_event && crossed == 0
+    last_jump = m.conditioning === :first_event && crossed == length(h) - 1
     states[i], active[i] = edge.from, original_episode
     jump = _time_jump(work, m, p, e, active, parents, period, first_jump)
     before = _time_jump(work, m, p, fixed_event, active, parents, next_period, first_jump)

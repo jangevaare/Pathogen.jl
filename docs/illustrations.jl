@@ -1,6 +1,8 @@
 module Illustrations
 
 using Pathogen, StableRNGs, JSON
+using DataFrames, PhyloModels
+import Pathogen: DiseaseGraph, replay, LikelihoodWorkspace
 
 include("examples/reproduction/change.jl")
 include("examples/notifications/counts.jl")

@@ -118,7 +118,7 @@ function _edit_delta(m, p, current, proposed, table, edited, record=nothing)
   delta = _RateSum()
   slope = _RateSum()
   updates = 0
-  stop = m.conditioning === :legacy ? last(old).time : m.window[2]
+  stop = m.conditioning === :first_event ? last(old).time : m.window[2]
   while time < stop
     t_old = a > length(old) ? Inf : old[a].time
     t_new = b > length(new) ? Inf : new[b].time

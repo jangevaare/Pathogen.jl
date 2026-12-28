@@ -220,7 +220,7 @@ end
   start!(StableRNG(1), base; history=h)
   d = first(base.markov_chains).current
   callback = CallbackObservation((rng,h,p) -> true, (h,d,p) -> 0.0)
-  legacy = EpidemicModel(ILM, g, pop, m.initial, m.window, m.rates; conditioning=:legacy)
+  legacy = EpidemicModel(ILM, g, pop, m.initial, m.window, m.rates; conditioning=:first_event)
   phylo = EpidemicModel(PhyloILM, g, pop, [:I], (0, 1),
                        (acquire=SourceRates(1.0, zeros(1, 1)), recover=1.0);
                        genetics=GeneticData(JC69(0.25), [SequenceSample(20, 1, 0.5, RNASeq("A"))]))
@@ -327,7 +327,7 @@ end
   d = first(fit.markov_chains).current
   mid = BigFloat(1) + eps(1.)/2
   @test conditional_status(fit,d,1,mid).ever ≈ -expm1(-0.5)
-  plan = sampling_plan(fit,InferenceQuestion(:ever,1;time=mid);strategy=:forward)
+  plan = sampling_plan(fit,EverInfected(1;time=mid);strategy=:forward)
   @test posterior_estimates(fit,plan;burnin=0).estimate[1] ≈ -expm1(-0.5)
 end
 
@@ -342,7 +342,7 @@ end
   fixed = MCMC(m;hidden=Int[])
   rng = StableRNG(721)
   start!(rng,fixed;history=History(g,m.initial,m.window,[Event(8,1,:infection,1.)]))
-  q = InferenceQuestion(:ever,1;time=before,estimator=:draw)
+  q = EverInfected(1;time=before,estimator=:draw)
   @test q.time == before < 1
   @test posterior_estimates(fixed,sampling_plan(fixed,q);burnin=0).estimate == [0.0]
   later = EpidemicModel(ILM,g,pop,[:S],(1.,2.),(infection=1.,))

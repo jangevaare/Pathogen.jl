@@ -1,6 +1,9 @@
 module HistoryEquivalenceTests
 
 using Pathogen, Random, Test
+using DataFrames, Distributions, PhyloModels, Statistics
+import Pathogen: simulate!, DiseaseGraph, Transition, LikelihoodWorkspace, HistoryScore, replay
+
 
 const sparks = (0.25, 0.5, 0.125, 0.125)
 const susceptibility = (2.0, 1.0, 0.5, 0.25)

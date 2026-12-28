@@ -419,8 +419,8 @@ acquiring infection.
 ```julia
 using Pathogen
 fit = PanelStudy.initialize(x.records; seed=815401)
-questions = (InferenceQuestion(:parameter, :beta),
-             InferenceQuestion(:ever, 7; estimator=:draw))
+questions = (ParameterValue(:beta),
+             EverInfected(7; estimator=:draw))
 plan = sampling_plan(fit, questions...; strategy=:conditional, path_attempts=6)
 iterate!(fit, 100, plan; save_every=0)
 iterate!(fit, 500, plan)

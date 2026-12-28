@@ -15,6 +15,10 @@ Base.propertynames(plan::SamplingPlan,private::Bool=false) =
 
 function Base.show(io::IO, plan::SamplingPlan)
   print(io, "Sampling plan (",plan.strategy,plan.frozen ? ", frozen)" : ")")
+  if plan.assessment !== nothing && haskey(plan.assessment, :status)
+    print(io, "\n  Recommendation: ", plan.assessment.status)
+    plan.starts === nothing || print(io, " with ", length(plan.starts), " checked starting states")
+  end
   _show_schedule(io,plan.schedule)
   for (q,estimator) in zip(plan.questions,plan.estimators)
     print(io, "\n  ",_question_label(q),"  ",estimator)
@@ -25,7 +29,7 @@ function Base.show(io::IO, plan::SamplingPlan)
 end
 
 function _check_plan(fit,plan)
-  fit.problem === plan.problem || throw(ArgumentError("Make a plan for this fitted problem"))
+  fit.problem.analysis_id == plan.problem.analysis_id || throw(ArgumentError("Make a plan for this fitted problem"))
 end
 
 function _decomposed(m)
@@ -183,8 +187,14 @@ function _plan_parameters(problem,notes,risk_update)
     move isa RateGibbs && append!(estimated,move.block)
   end
   keys_left = [k for k in keys(problem.priors) if !(k in estimated)]
-  sub = Tuple(k for k in keys_left if k in substitution)
-  risk = Tuple(k for k in keys_left if !(k in substitution))
+  # A random walk almost surely misses a discrete support point. Keep the
+  # original prior order within each block and leave point masses alone.
+  discrete = Tuple(k for k in keys_left if problem.priors[k] isa DiscreteUnivariateDistribution &&
+                   !_point_prior(problem.priors[k]) && (risk_update === nothing || k in substitution))
+  isempty(discrete) || (steps = (steps..., UpdateParameters(; block=discrete)))
+  remaining = filter(k -> !(k in discrete) && !_point_prior(problem.priors[k]), keys_left)
+  sub = Tuple(k for k in remaining if k in substitution)
+  risk = Tuple(k for k in remaining if !(k in substitution))
   isempty(sub) || (steps = (steps...,_generic_update(problem.priors,sub)))
   if risk_update !== nothing
     isempty(risk) && throw(ArgumentError("A risk update needs a nonsubstitution prior"))
@@ -198,13 +208,13 @@ end
 # Choose the people once from the questions and fixed study inputs.
 # Choosing only among currently present or linked cases would change
 # the probability of selecting the pair after a path edit.
-_direction_question(q) = q.kind in (:order,:source,:route)
+_direction_question(q) = q isa Union{Before,InfectedBy,TransmissionRoute}
 
 function _question_pair(qs, eligible)
   pair = nothing
   for q in qs
     _direction_question(q) || continue
-    people = q.kind === :route ? first.(first(q.detail)) : (q.person,q.other)
+    people = q isa TransmissionRoute ? first.(q.route) : (q.person,q.other)
     for j in 2:length(people)
       a,b = people[j-1],people[j]
       a > 0 && b > 0 && eligible(a) && eligible(b) || continue
@@ -217,9 +227,6 @@ function _question_pair(qs, eligible)
 end
 
 _graph_focus(problem,qs) = _question_pair(qs,i -> i in problem.hidden)
-_course_focus(fit,qs) = _question_pair(qs,i -> fit.starting_states[i] === State_S &&
-                                              isfinite(fit.event_observations.infection[i]))
-
 function _focused_steps(pair,linked,notes; width=Inf)
   pair === nothing && throw(ArgumentError(
     "Use :focused for order or source questions about one pair of people with movable dates."))
@@ -233,6 +240,7 @@ end
 # the path update when episode counts can change.
 function _path_attempts(problem,requested)
   available = problem isa InferenceProblem && problem.model.conditioning === :fixed &&
+              !_has_case_roster(problem) &&
               !isempty(problem.hidden)
   requested === nothing && return Int(available)
   available || throw(ArgumentError("path_attempts requires hidden paths on a fixed window"))
@@ -252,7 +260,7 @@ function _fixed_grid_exceeds(problem, limit)
   available = limit - length(m.changes) - 1
   laws = _observations(problem.law,problem.data)
   g = m.genetics
-  use_samples = g !== nothing && g.root !== :legacy
+  use_samples = g !== nothing && g.root !== :first_jump_reports
   possible = 2 * length(problem.constraints) + (use_samples ? length(g.samples) : 0)
   for (law, _) in laws
     law isa VisitSchedule && (possible += length(law.visits))
@@ -284,7 +292,7 @@ end
 function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
   m = problem.model
   n = length(problem.hidden)
-  fixed = m.conditioning === :fixed
+  fixed = m.conditioning === :fixed && !_has_case_roster(problem)
   pin = _hidden_pins(problem)
   order = any(_direction_question,questions)
   paired = n >= 2 && any(t -> t.acquisition,m.graph.transitions)
@@ -293,6 +301,11 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
   if strategy === :auto
     if n == 0
       strategy = :fixed
+    elseif !fixed && _has_case_roster(problem) && _can_use_sir(problem) &&
+           _sir_table_bytes(problem) <= 64 * 1024^2
+      strategy = :sir
+    elseif !fixed && any(rule -> rule.lower == rule.upper, _durations(problem.constraints))
+      strategy = :dates
     elseif fixed && crowded && !pin
       strategy = :forward
       push!(notes,"The fixed dates alone would exceed max_grid for a conditional path.")
@@ -301,7 +314,7 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
     elseif !fixed
       strategy = :dates
     elseif pin || problem.law !== nothing || !isempty(problem.constraints) ||
-           m isa EpidemicModel{PhyloILM} || any(q -> q.kind in (:ever,:infectious),questions)
+           m isa EpidemicModel{PhyloILM} || any(q -> q isa Union{EverInfected,InfectiousAt},questions)
       strategy = :conditional
     else
       strategy = :forward
@@ -311,6 +324,14 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
     strategy === :fixed || throw(ArgumentError("There are no hidden paths to move"))
     push!(notes,"Every history is fixed. Status estimates describe the supplied histories.")
     return strategy,()
+  end
+  if strategy === :sir
+    fixed && throw(ArgumentError("A date sweep alone cannot recover the unknown case count"))
+    reason = _sir_exclusion(problem)
+    reason === nothing || throw(ArgumentError(reason))
+    step = SIRTimeGibbs(reversals=order ? min(n,100) : 0)
+    push!(notes, "The case roster is known. Draw each SIR date given the current parents, then refresh the parents.")
+    return :sir, (m isa EpidemicModel{ILM} ? WithSources(step) : step,)
   end
   strategy in (:dates,:conditional,:forward,:paired,:linked,:focused) ||
     throw(ArgumentError("Unknown strategy for hidden histories"))
@@ -332,10 +353,10 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
     push!(notes,"Each sweep makes $count. $roster")
   else
     strategy in (:paired,:linked,:focused,:dates) ||
-      throw(ArgumentError("Legacy follow-up conditions on a fixed event set"))
+      throw(ArgumentError("Choose a date update for a known case series"))
     width = max((m.window[2]-m.window[1])/20,nextfloat(0.0))
     steps = (ShiftEventTime(width),)
-    push!(notes,"Legacy follow-up keeps the event count and case roster fixed.")
+    push!(notes,"The records fix which events occurred. Move their dates while preserving exact durations.")
   end
   if strategy in (:paired,:linked,:focused)
     paired || throw(ArgumentError("Pair moves need at least two hidden people and an acquisition transition"))
@@ -362,14 +383,14 @@ end
 
 function _plan_estimates(fit,questions,notes;prefer_draw=false)
   methods = Symbol[_estimator(fit,q,prefer_draw) for q in questions]
-  if any(j -> methods[j] === :conditional && questions[j].kind in (:ever,:infectious),
+  if any(j -> methods[j] === :conditional && questions[j] isa Union{EverInfected,InfectiousAt},
          eachindex(methods))
     push!(notes,"Status probabilities average over the person's compatible paths using all visits.")
   end
-  if any(q -> q.kind in (:date,:order,:source,:route),questions)
+  if any(q -> q isa Union{InfectionDate,Before,InfectedBy,TransmissionRoute},questions)
     push!(notes,"Check occurrence separately. Dates, order, sources and routes condition on the requested episodes.")
   end
-  any(q -> q.kind === :reproduction,questions) &&
+  any(q -> q isa ReproductionNumber,questions) &&
     push!(notes,"Realized offspring per episode condition on a nonempty cohort. Check the cutoff for incomplete follow-up.")
   return methods
 end
@@ -379,17 +400,13 @@ end
                   max_grid=100000, path_attempts=nothing, source_proposals=nothing)
     sampling_plan(fit, schedule::Schedule, questions...)
     sampling_plan(fit, moves::Tuple, questions...)
-    sampling_plan(one_pass_fit, questions...; strategy=:auto, event_batches=nothing,
-                  link_rate=nothing, reversals=nothing, risk_update=nothing)
     iterate!([rng,] fit, n, plan; kwargs...)
 
 Choose a complete sweep and estimators for [`InferenceQuestion`](@ref)s.
 Inspect the returned plan before running it. A recommendation uses the
 model, evidence and questions. It makes no claim about convergence.
 Plans keep proposal covariances fixed by default. For an untuned plan,
-set `adapt_until` to the number of warmup sweeps if desired. The one-pass
-default initializes from the prior variance or, for a heavy-tailed prior,
-its interquartile range.
+set `adapt_until` to the number of warmup sweeps if desired.
 
 For a graph with sequences, `source_proposals=k` uses the corrected
 parent update with at most `k` alternative draws. Zero scores every parent.
@@ -409,8 +426,8 @@ plan to `iterate!`. Its `moves` tuple lists the path move just once.
 `:paired` adds paired translations and gap changes. `:linked` uses parents
 to pick groups and attempt reversals. Linked ILM moves temporarily draw
 sources and require a decomposition. All automatic schedules for hidden paths
-on a fixed window include an event-count update. `:dates` applies to the legacy
-fixed event set. With an empty hidden roster use `:fixed`. The safety limit
+with unknown counts include an event-count update. `:dates` applies when
+the set of events is known. With an empty hidden roster use `:fixed`. The safety limit
 `max_grid` counts fixed boundaries, path events and auxiliary points. The
 planner checks rate changes, the end of follow-up, visits, sample dates and
 event windows. Current paths and random opportunities can still exceed the
@@ -419,29 +436,17 @@ For an automatically chosen rate block the event tables have an estimated
 64 MiB budget. For a larger history a prior proposal with Metropolis
 correction replaces the rate draw. Inspect [`move_diagnostics`](@ref).
 
-One-pass fits use `:course` for the conventional date proposal or `:sir`
-for [`SIRTimeGibbs`](@ref) under its documented assumptions. These fits
-condition on the recorded cases. Override the SIR `link_rate` (default
-reciprocal of the delay width) and `reversals` (one attempt per case up to
-100 for order or source questions, zero otherwise). Use `:sir_dates` for
-individual conditional dates alone. Try `:narrow` or `:wide` for half or
-twice the default random walk scale. Random walks split the finite dates
-into shuffled batches of about ten to limit simultaneous proposals. Pass
-a positive `event_batches` to choose the number of batches. The SIR Gibbs
-updates handle individual dates and do not use batches.
+When [`CaseReports`](@ref) identifies every event and the assumptions of
+[`SIRTimeGibbs`](@ref) hold, the planner can select `:sir`. It uses this
+dense table automatically up to 64 MiB per chain. Choose `:dates` to
+use a random walk instead. An exact latent period moves as a single
+time coordinate, including when exposure and onset coincide.
 
 For a single pair of people in order or source questions, `:focused`
 keeps the broad moves and adds two attempts on that pair each sweep.
 Both people need movable paths. For recurrent disease, the extra moves
 choose an acquisition per person uniformly across follow-up episodes.
-One-pass fits with at least two follow-up acquisitions and finite bounds
-can add `:paired` or `:linked` to the random walk by selecting that
-strategy. These extra moves need distinct dates and a nonzero range of
-onset delays. An exactly zero latent period needs the batch moves alone.
-PhyloILM fits can use `:joint` for a joint parameter proposal in place of
-the default split. Choose `:coupled` to propose dates with their sources,
-keeping parameter updates split. [`tune_sampler`](@ref) compares schedules
-on private pilots before sampling.
+[`tune_sampler`](@ref) compares schedules on private pilots before sampling.
 """
 function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
                        strategy::Symbol=:auto, risk_update=nothing, max_grid::Integer=100000,
@@ -465,7 +470,7 @@ function sampling_plan(fit::MCMC{DiseaseGraph,M}, qs::InferenceQuestion...;
   elseif M === TNILM
     # Marginal path and risk updates already draw every link before
     # returning. Date-only fits can require an explicit source update.
-    refresh = any(x -> x isa Union{ResamplePath,ConditionalPath,UpdateParameters,RateGibbs,RateScale},steps)
+    refresh = any(x -> x isa Union{ResamplePath,ConditionalPath,UpdateParameters,RateGibbs,RateScale,SIRTimeGibbs},steps)
     refresh || (steps = (steps...,ResampleSources()))
   end
   isempty(steps) && push!(notes,"No quantities require sampling. Summarize initialization with burnin=0.")
@@ -485,116 +490,6 @@ function sampling_plan(fit::MCMC{DiseaseGraph}, moves::Tuple, qs::InferenceQuest
   return sampling_plan(fit,Schedule(moves...),qs...)
 end
 
-function _course_pairs(fit)
-  obs, ext = fit.event_observations, fit.event_extents
-  ext.exposure == (0.0,0.0) && return false
-  ext.infection[1] < ext.infection[2] || return false
-  all(b -> b === nothing || 0 <= b[1] <= b[2] < Inf,
-      (ext.infection,ext.exposure,ext.removal)) || return false
-  # Graph moves need distinct dates. The compact course can condition
-  # on ties, including two exact removals that no date batch can separate.
-  if obs.removal !== nothing
-    fixed = Set{Float64}()
-    for i in eachindex(obs.removal)
-      isfinite(obs.removal[i]) || continue
-      a,b = _removal_report_bounds(i,ext,obs)
-      a == b || continue
-      a in fixed && return false
-      push!(fixed,a)
-    end
-  end
-  all(mc -> allunique([e.time for e in mc.current.history]),fit.markov_chains) || return false
-  return count(i -> isfinite(obs.infection[i]) && fit.starting_states[i] === State_S,
-               eachindex(obs.infection)) >= 2
-end
-
-# Count the dates in the one-pass proposal without drawing a starting history.
-# An initially exposed person has no finite acquisition time to propose.
-function _course_batches(fit::MCMC{S}) where S
-  obs = fit.event_observations
-  n = count(isfinite,obs.infection)
-  obs.removal === nothing || (n += count(isfinite,obs.removal))
-  if State_E in S && fit.event_extents.exposure != (0.0,0.0)
-    n += count(i -> isfinite(obs.infection[i]) && fit.starting_states[i] === State_S,
-               eachindex(obs.infection))
-  end
-  return max(1,cld(n,10))
-end
-
-function sampling_plan(fit::MCMC{S,M}, qs::InferenceQuestion...;
-                       strategy::Symbol=:auto, risk_update=nothing, reversals=nothing,
-                       link_rate=nothing, event_batches=nothing,
-                       path_attempts=nothing) where {S<:DiseaseStateSequence,M}
-  attempts = _path_attempts(fit.problem,path_attempts)
-  questions = InferenceQuestion[qs...]
-  notes = String["A one-pass fit fixes the case roster and uses hard delay bounds."]
-  estimators = _plan_estimates(fit,questions,notes)
-  ext = fit.event_extents
-  bounds = [b for b in (ext.infection,ext.exposure,ext.removal) if b !== nothing]
-  sir = S === SIR && M === TNILM && fit.transmission_network_prior === nothing &&
-        all(b -> 0 <= b[1] <= b[2] < Inf,bounds)
-  # Limit the extra dense rate table to 64 MiB for automatic selection.
-  small = length(fit.starting_states) <= isqrt(div(64*1024^2,sizeof(Float64)))
-  choice = strategy === :auto ? (sir && small ? :sir : :course) : strategy
-  strategy === :auto && sir && !small &&
-    push!(notes,"The dense SIR rate table would exceed 64 MiB. Request :sir explicitly if memory permits.")
-  choice in (:sir,:sir_dates,:course,:narrow,:wide,:joint,:coupled,:paired,:linked,:focused) ||
-    throw(ArgumentError("Unknown one-pass strategy"))
-  choice === :joint && (M !== PhyloILM || risk_update !== nothing) &&
-    throw(ArgumentError("Use :joint only in a genetic fit with a joint parameter proposal"))
-  choice === :coupled && M !== PhyloILM &&
-    throw(ArgumentError("Use :coupled only for dates and parents in a genetic fit"))
-  options = (risk_update=risk_update,)
-  if choice in (:sir,:sir_dates)
-    event_batches === nothing || throw(ArgumentError("Use :course for date batches"))
-    sir || throw(ArgumentError("Use SIR TNILM with finite nonnegative bounds and no network prior"))
-    if choice === :sir_dates
-      reversals === nothing && link_rate === nothing ||
-        throw(ArgumentError("Specify :sir to configure the linked shifts and reversals"))
-      reversals, link_rate = 0, Inf
-    end
-    n = count(isfinite,fit.event_observations.infection)
-    order = any(_direction_question,questions)
-    width = ext.infection[2]-ext.infection[1]
-    rate = link_rate === nothing ? (width > 0 ? inv(width) : Inf) : link_rate
-    swaps = reversals === nothing ? (order ? min(n,100) : 0) : reversals
-    proposal = SIRTimeGibbs(link_rate=rate,reversals=swaps)
-    push!(notes,"Use a dense table and $swaps reversal attempts per sweep. Check all potential rates are static and finite.")
-  else
-    link_rate === nothing && reversals === nothing ||
-      throw(ArgumentError("Only :sir accepts link_rate and reversals"))
-    widths = Float64[b[2]-b[1] for b in bounds if 0 < b[2]-b[1] < Inf]
-    factor = choice === :narrow ? 0.5 : choice === :wide ? 2.0 : 1.0
-    proposal = max(nextfloat(0.0),factor*(isempty(widths) ? 1.0 : median(widths)/5))
-    batches = event_batches === nothing ? _course_batches(fit) : event_batches
-    batches isa Integer && batches > 0 || throw(ArgumentError("Use a positive integer for event_batches"))
-    options = merge(options,(event_batches=Int(batches),))
-    push!(notes,"Propose dates in up to $batches shuffled batches. Check the scale in your model's time units.")
-    if M === PhyloILM
-      options = merge(options,(split_parameters=choice !== :joint,DA_couple=choice === :coupled))
-    end
-    if choice in (:linked,:paired,:focused)
-      _course_pairs(fit) || throw(ArgumentError(
-        "Use finite, nonnegative report bounds and two movable acquisitions. Exact ties need batch proposals."))
-      if choice in (:linked,:focused)
-        # The general linked shifts already explore the whole interval.
-        # For this pair, try a local shift on a smaller fixed scale.
-        pair = choice === :focused ?
-          _focused_steps(_course_focus(fit,questions),true,notes; width=max(nextfloat(0.),proposal/5)) : ()
-        extra = (LinkedShift(),PairTimeMove(:gap;linked=true),ReverseTransmission(),pair...)
-        M === ILM && (extra = map(WithSources,extra))
-        push!(notes,"Add a linked shift, signed gap and transmission reversal after the date batches.")
-        M === ILM && push!(notes,"Each linked move uses temporary parents.")
-      else
-        extra = (PairTimeMove(:translate),PairTimeMove(:gap))
-        push!(notes,"Move two acquisitions together, then attempt a change in order.")
-      end
-      options = merge(options,(extra_moves=extra,))
-    end
-  end
-  return SamplingPlan(fit.problem,choice,attempts,(proposal,),options,questions,estimators,notes,false)
-end
-
 function _plan_options(fit,plan,kwargs)
   _check_plan(fit,plan)
   given = (;kwargs...)
@@ -604,29 +499,14 @@ function _plan_options(fit,plan,kwargs)
     k === :regularization && !plan.frozen && continue
     throw(ArgumentError("Use a new schedule to change $k"))
   end
-  defaults = plan.frozen ? (adapt_cov=0,adapt_until=0) : (adapt_until=0,)
+  defaults = plan.frozen ? (adapt_cov=0,adapt_until=0) : NamedTuple()
   return merge(defaults,given)
 end
 
 function _run_plan!(rng,fit,n,plan,kwargs)
   options = _plan_options(fit,plan,kwargs)
-  if _reported(plan.schedule)
-    defaults = (progress=true,distributed=length(fit.markov_chains)>1)
-    options = merge(defaults,options)
-  end
   return _run_scheduled!(rng,fit,n,plan.schedule;options...)
 end
-
-function iterate!(rng::AbstractRNG,mc::MarkovChain{S,M},fit::MCMC{S,M},n::Integer,
-                  plan::SamplingPlan;kwargs...) where {S<:DiseaseStateSequence,M}
-  options = _plan_options(fit,plan,kwargs)
-  sweep = _ready_schedule(fit,plan.schedule)
-  return _run_chain!(rng,mc,fit,Int(n),first(sweep.moves).covariance,
-                          first(sweep.moves).dates;_schedule_options(sweep)...,options...)
-end
-iterate!(rng::AbstractRNG,mc::MarkovChain{S,M},fit::MCMC{S,M},n::Integer,
-         s::Schedule;kwargs...) where {S<:DiseaseStateSequence,M} =
-  iterate!(rng,mc,fit,n,sampling_plan(fit,s);kwargs...)
 
 iterate!(rng::Union{Nothing,AbstractRNG},fit::MCMC,n::Integer,plan::SamplingPlan;kwargs...) =
   _run_plan!(rng,fit,n,plan,kwargs)

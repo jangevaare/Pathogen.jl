@@ -79,3 +79,27 @@ end
     end
   end
 end
+function _epidemic_curve_distribution(
+  x::AbstractVector,
+  state::Symbol,
+  times;
+  credibleinterval::Float64=0.95)
+  !(0.0 <= credibleinterval <= 1.0) && error("`credibleinterval` must be between 0 and 1")
+  ci = (1-credibleinterval)/2
+  probabilities = [ci, 1-ci]
+  q = similar(probabilities)
+  # Only the counts are reordered. Reuse them at each time, leaving the
+  # saved histories untouched and tracing the upper boundary backwards.
+  counts = Vector{Int}(undef, length(x))
+  band = Vector{Tuple{Float64,Float64}}(undef, 2 * length(times))
+  for (t, time) in enumerate(times)
+    @simd for i in eachindex(x)
+      counts[i] = _count_by_state(x[i], state, time)
+    end
+    Statistics.quantile!(q, counts, probabilities)
+    band[t] = (time, q[1])
+    band[end-t+1] = (time, q[2])
+  end
+  return band
+end
+

@@ -1,5 +1,7 @@
 # Run from the repository root with the documentation project.
 using Pathogen, StableRNGs, Test
+using DataFrames
+import Pathogen: DiseaseGraph, HistoryScore
 include("question_diagnostics.jl")
 import .QuestionDiagnostics as QD
 

@@ -315,9 +315,9 @@ fit = HouseholdPCR.individual_fit(; scale=0.02, seed=801)
 moves = HouseholdPCR.moves()
 iterate!(fit, 1600; moves, save_every=0)
 iterate!(fit, 8000; moves, save_every=8)
-questions = (InferenceQuestion(:ever, 60),
-             InferenceQuestion(:infectious, 60; time=4),
-             InferenceQuestion(:source, 60, 59))
+questions = (EverInfected(60),
+             InfectiousAt(60; time=4),
+             InfectedBy(60, 59))
 plan = sampling_plan(fit, questions...)
 answers = posterior_estimates(fit, plan)
 source = answers[3, :]
