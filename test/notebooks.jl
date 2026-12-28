@@ -20,6 +20,7 @@ function check_notebook(slug)
             continue
         end
         @assert !occursin(r"\binclude\s*\(", source) "$slug must run without companion scripts"
+        @assert !occursin(r"\brealizations\s*\(|\bexamples\s*=", source) "Use the full posterior in $slug"
         @assert isempty(cell["outputs"]) && isnothing(cell["execution_count"]) "Clear $slug outputs"
         @assert !("skip-execution" in get(cell["metadata"], "tags", []))
         if "data" in get(cell["metadata"], "tags", [])
