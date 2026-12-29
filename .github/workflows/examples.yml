@@ -58,7 +58,9 @@ jobs:
       - name: Check the numerical studies
         run: julia --project=docs test/examples.jl
       - name: Build the manual and check the examples in its pages
-        run: julia --project=docs docs/make.jl
+        run: |
+          julia --project=docs docs/make.jl
+          julia --project=docs test/notebooks.jl --check-pages
       - name: Open every lesson without a network or a Julia server
         run: |
           source "$RUNNER_TEMP/notebooks/bin/activate"
