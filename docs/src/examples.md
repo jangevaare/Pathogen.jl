@@ -80,6 +80,69 @@ chains agree. Check [diagnostics](diagnostics.md) for each quantity you
 plan to report. Keep the Julia version, `docs/Manifest.toml`, random seeds
 and selected plan with your results.
 
+## Do the full chains agree?
+
+These checks accompany the figures in [Hagelloch](../examples/hagelloch/hagelloch.ipynb)
+and the [greenhouse](../examples/tomato/tomato.ipynb). Both runs used Julia
+1.13.5 with one Julia thread and one BLAS thread. Each pilot used four
+chains, 64 warmup sweeps and 128 measured sweeps in eight batches.
+Every candidate visited every free date in each sweep.
+
+- Hagelloch used seeds 4320 and 4321 for planning and fitting. The pilot
+  chose `:case_sources` and counted sampled links.
+- The greenhouse used seeds 620 and 621. The pilot chose `:case_pass`
+  and averaged over possible sources.
+
+The table covers the **40,000 retained draws** per study. Each row gives
+the smallest bulk effective sample size (ESS), smallest tail ESS for
+continuous quantities and largest rank-normalized split R̂ in that group.
+These extremes can belong to different quantities.
+
+| Study | Group | Count | Min bulk ESS | Min tail ESS | Max R̂ |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Hagelloch | Questions | 11 | 5,653 | 3,851 | 1.00119 |
+| Hagelloch | Dates | 564 | 989 | 1,190 | 1.00473 |
+| Hagelloch | Midpoint states | 188 | 1,521 | — | 1.00377 |
+| Hagelloch | Common links | 700 | 865 | — | 1.00590 |
+| Greenhouse | Questions | 5 | 11,836 | 15,421 | 1.00018 |
+| Greenhouse | Dates | 314 | 13,615 | 9,499 | 1.00051 |
+| Greenhouse | Midpoint states | 314 | 18,984 | — | 1.00043 |
+
+The questions include every fitted parameter. Midpoint states record
+whether each case was infectious halfway through its onset window.
+Common links appeared in 5% to 95% of sampled networks. For 185 children,
+each chain changed the assigned source at least once. The other three
+had to be introductions. The greenhouse model averages over sources
+without retaining a network.
+
+The full runner flags ESS below 400 or R̂ at or above 1.01. Passing
+these checks does not establish convergence for rare links or justify
+the assumptions about case detection and reporting delays.
+
+### Does the date update change the answer?
+
+We repeated each full fit with the other date update, keeping the proposal
+width, link estimator and chain lengths fixed. The first row for each study
+uses the pilot's choice. For the second row the planning and fitting seeds
+were 4490 and 4491 for Hagelloch, 732 and 733 for the greenhouse.
+
+- For **child 3**, read the mean acquisition day, probability of being
+  infectious on day 27.5 and probability that child 1 was the source.
+- For **plant 1**, read the same quantities for day 63 and plant 2.
+
+| Study | Date update | Mean day | Infectious | Source | Min bulk ESS across questions |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Hagelloch | Hold links fixed | 21.38 | 30.58% | 68.03% | 5,653 |
+| Hagelloch | Average over sources | 21.41 | 30.55% | 68.38% | 4,114 |
+| Greenhouse | Average over sources | 62.94 | 50.60% | 15.26% | 11,836 |
+| Greenhouse | Hold links fixed | 62.95 | 50.76% | 15.25% | 12,484 |
+
+Both updates gave similar answers. Across all 16 questions, the largest
+difference between posterior means was 1.13 times the combined Monte Carlo
+standard error. For independent fits, combine those errors by taking the
+square root of the sum of their squares. A pilot considers computing time
+as well as precision, so its choice can vary between machines.
+
 ## Build a local copy of this manual
 
 ```sh
