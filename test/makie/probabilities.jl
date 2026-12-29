@@ -72,3 +72,12 @@ end
   @test_throws ArgumentError posteriorplot(x,y;bins=0)
   @test_throws ArgumentError posteriorplot(x,y;bins=1.5)
 end
+
+@testset "A rounded upper colour limit keeps its percentage label" begin
+  ext = Base.get_extension(Pathogen,:PathogenMakieExt)
+  fig = Figure()
+  ext._probability_map!(fig[1,1], 0:5, 0:5, fill(0.04,5,5); label="Probability")
+  bar = only(filter(x -> x isa Colorbar, fig.content))
+  @test last(bar.axis.tickvalues[]) == 0.04f0
+  @test last(bar.axis.ticklabels[]) == "4%"
+end

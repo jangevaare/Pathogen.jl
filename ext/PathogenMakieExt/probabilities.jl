@@ -16,13 +16,16 @@ function _probability_map!(panel, x, y, mass; label, axis=(;), options...)
   target = isnothing(layout) ? panel : layout[1,1]
   ax = _plot_axis(target, (; xgridvisible=false, ygridvisible=false, options...); axis)
   top = min(1., round(maximum(mass), RoundUp; sigdigits=1))
-  marks = heatmap!(ax, x, y, mass; colorrange=(0.,top), colorscale=sqrt,
+  marks = heatmap!(ax, x, y, mass; colorrange=(0f0,Float32(top)), colorscale=sqrt,
                    colormap=[:white, "#ADD6EB", "#569CC8", "#116098", "#082F58"])
   limits!(ax, first(x), last(x), first(y), last(y))
   if !isnothing(layout)
     ticks = top .* [0., .01, .05, .1, .25, .5, .75, 1.]
     labels = [string(replace(string(round(100p; sigdigits=3)), r"\.0$"=>""), "%") for p in ticks]
-    Colorbar(layout[1,2], marks; label, ticks=(ticks,labels), ticklabelsize=12, labelsize=14)
+    # Makie stores colour limits in Float32. Match that precision so a
+    # rounded upper limit such as 0.04 cannot exclude its own tick.
+    Colorbar(layout[1,2], marks; label, ticks=(Float32.(ticks),labels),
+             ticklabelsize=12, labelsize=14)
   end
   return (; axis=ax, marks)
 end
