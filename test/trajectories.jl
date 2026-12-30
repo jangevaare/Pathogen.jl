@@ -147,6 +147,10 @@ end
   unweighted = epidemic_trajectory(fit;times=grid,burnin=0,distribution=true)
   @test unweighted.distribution.count == [0,0,1,0,2,0,2]
   @test unweighted.distribution.probability == [1.,fill(.5,6)...]
+  paths = epidemic_trajectory(fit;times=grid,burnin=0,examples=12,rng=MersenneTwister(3)).paths
+  for path in paths
+    @test path.counts == epidemic_trajectory(path.history;times=grid).table.count
+  end
   absent, present = [chain.current for chain in fit.markov_chains]
   q = InfectionDate(1)
   weights = [.125,.5,.375]

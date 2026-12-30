@@ -47,7 +47,7 @@ function _sampled_sources(visit,state,episode,recipient,reader)
     isnothing(e) && return
     child = EpisodeID(recipient,e.id)
     parent = _recorded_source(state.transmissions,child)
-    visit(child,(parent => 0.,),ordinal)
+    visit(child,(_SourceLog(parent,0.),),ordinal)
     return
   end
   # Stored transmissions can be in any order. At a given ordinal there
@@ -66,7 +66,7 @@ function _sampled_sources(visit,state,episode,recipient,reader)
   for link in state.transmissions
     i = link.child.individual
     selected[i] == link.child.id || continue
-    visit(link.child,(link.source => 0.,),ordinal)
+    visit(link.child,(_SourceLog(link.source,0.),),ordinal)
     selected[i] = 0
     remaining -= 1
   end

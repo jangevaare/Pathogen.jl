@@ -13,8 +13,14 @@ function selected_histories(fit::MCMC; burnin=1, thin=1)
   retained = _retained(fit, burnin, thin)
   n = _retained_count(fit,burnin,thin)
   weight, logweight = inv(n), -log(n)
-  return [(; key=(; chain, sweep), weight, logweight, state=draw.state)
-          for (chain, sweep, draw) in retained]
+  row(chain,sweep,draw) = (; key=(; chain, sweep), weight, logweight, state=draw.state)
+  # A flattened stream of chain draws does not expose its length.
+  # Allocate once, without growing and copying whole states as it fills.
+  rows = Vector{typeof(row(first(retained)...))}(undef,n)
+  for (i,entry) in enumerate(retained)
+    rows[i] = row(entry...)
+  end
+  return rows
 end
 selected_histories(fit::TemperedMCMC; kwargs...) = selected_histories(fit.cold; kwargs...)
 
@@ -203,11 +209,16 @@ function state_probabilities(source;people=nothing,times=nothing,selection...)
 end
 
 function _trajectory_values(history, quantity, state, grid)
+  counts = Vector{Int}(undef,length(grid) - (quantity === :incidence))
+  return _trajectory_values!(counts,history,quantity,state,grid)
+end
+
+function _trajectory_values!(counts, history, quantity, state, grid)
   if quantity === :incidence
     # Count every acquisition, regardless of its origin. There is no need
     # to augment an ILM with transmission links just to count new episodes.
     _check_followup(history,grid,false)
-    counts = zeros(Int,length(grid)-1)
+    fill!(counts,0)
     k = 1
     for event in acquisitions(history)
       event.time <= first(grid) && continue
@@ -222,14 +233,15 @@ function _trajectory_values(history, quantity, state, grid)
   quantity === :prevalence || throw(ArgumentError("Specify :prevalence or :incidence"))
   state === nothing || state in history.graph.states || throw(ArgumentError("Unknown state $state"))
   active = state === nothing ? _infectious_filter(history.graph.infectious) : state
-  included(x) = _is_infectious(active,x)
-  count_now = count(included, history.initial)
-  counts = Vector{Int}(undef,length(grid))
+  count_now = 0
+  for x in history.initial
+    count_now += _is_infectious(active,x)
+  end
   cursor = 1
   for (k,time) in enumerate(grid)
     while cursor <= length(history) && history.events[cursor].time <= time
       edge = transition(history.graph, history.events[cursor].transition)
-      count_now += included(edge.to) - included(edge.from)
+      count_now += _is_infectious(active,edge.to) - _is_infectious(active,edge.from)
       cursor += 1
     end
     counts[k] = count_now
@@ -257,7 +269,7 @@ function _trajectory_examples(source,examples,rng,rows,counts,quantity,state,gri
   choices = _supported_choices([row.weight for row in rows])
   return map(1:examples) do _
     i = _choose_supported(rng,choices)
-    (; key=rows[i].key,history=rows[i].state.history,counts=counts[i],stratum=:all,basis=:all,probability=1.,log_probability=0.)
+    (; key=rows[i].key,history=rows[i].state.history,counts=counts[i,:],stratum=:all,basis=:all,probability=1.,log_probability=0.)
   end
 end
 
@@ -330,26 +342,40 @@ function epidemic_trajectory(source; quantity=:prevalence, state=nothing, times=
   grid = times === nothing ? collect(range(start, stop; length=101)) : _bin_edges(times)
   start <= first(grid) && last(grid) <= stop || throw(ArgumentError("Use times within follow-up"))
   weights = [row.weight for row in rows]
-  counts = [_trajectory_values(row.state.history, quantity, state, grid) for row in rows]
+  # The summaries consume a whole column at a time. Store each time slice
+  # contiguously, avoiding a separate array per history.
+  counts = Matrix{Int}(undef,length(rows),length(grid) - (quantity === :incidence))
+  for (i,row) in enumerate(rows)
+    _trajectory_values!(view(counts,i,:),row.state.history,quantity,state,grid)
+  end
   table = quantity === :incidence ? DataFrame(left=grid[1:end-1], right=grid[2:end]) :
                                     DataFrame(time=grid)
   if distribution
     masses = (index=Int[], count=Int[], probability=Float64[], log_probability=Float64[])
   end
   averages, lower, upper = Float64[], Int[], Int[]
-  values, order = similar(weights,Int), similar(weights,Int)
-  weighted, sorted_weights, cumulative = similar(weights), similar(weights), similar(weights)
-  for k in eachindex(first(counts))
-    for i in eachindex(counts)
-      values[i] = counts[i][k]
-    end
-    sortperm!(order,values)
-    sorted_weights .= view(weights,order)
-    distribution && _count_masses!(masses,k,values,order,sorted_weights,rows)
+  equal = first(weights) >= floatmin(Float64) && all(==(first(weights)),weights)
+  values = similar(weights,Int)
+  order = equal ? eachindex(values) : similar(values)
+  sorted_weights = equal ? weights : similar(weights)
+  weighted, cumulative = similar(weights), similar(weights)
+  for k in axes(counts,2)
+    copyto!(values,view(counts,:,k))
     weighted .= values .* weights
     push!(averages,sum(weighted))
-    cumsum!(cumulative,sorted_weights)
-    cumulative[end] = 1.0
+    # With equal weights the order within each count is immaterial,
+    # and the same two ranks delimit the interval at every time.
+    if equal
+      sort!(values)
+    else
+      sortperm!(order,values)
+      sorted_weights .= view(weights,order)
+    end
+    distribution && _count_masses!(masses,k,values,order,sorted_weights,rows)
+    if !equal || k == 1
+      cumsum!(cumulative,sorted_weights)
+      cumulative[end] = 1.0
+    end
     push!(lower, values[order[searchsortedfirst(cumulative, tail)]])
     push!(upper, values[order[searchsortedfirst(cumulative, 1-tail)]])
   end
