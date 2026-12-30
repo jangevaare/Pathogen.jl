@@ -21,14 +21,14 @@ function _source_method(source,recipient,episode,estimator)
   return _estimator(fit,q)
 end
 
-function _add_source_masses!(totals::AbstractMatrix,i,logs,ordinal,logweight)
+function _add_source_masses!(totals::AbstractMatrix,i,logs,logweight)
   for (parent,logp) in logs
     j = isnothing(parent) ? 0 : parent.individual
     totals[j+1,i] = _report_logadd(totals[j+1,i],logweight+logp)
   end
 end
 
-function _add_source_masses!(totals::AbstractDict,i,logs,ordinal,logweight)
+function _add_source_masses!(totals::AbstractDict,i,logs,logweight,ordinal)
   for (parent,logp) in logs
     key = isnothing(parent) ? nothing : (parent.individual,ordinal(parent))
     totals[key] = _report_logadd(get(totals,key,-Inf),logweight+logp)
@@ -57,7 +57,7 @@ function _source_accumulator(run,model,method,recipient,n,draws)
   return joint
 end
 
-function _add_source_masses!(totals::_MeanSources,i,rates,ordinal,logweight)
+function _add_source_masses!(totals::_MeanSources,i,rates,logweight)
   scale,total = _rate_scale(rates)
   for (parent,rate) in rates
     j = isnothing(parent) ? 1 : parent.individual+1
@@ -114,7 +114,14 @@ function _collect_sources!(totals,used,particles,fit,rows,method,episode,recipie
     _episode_sources(fit,row.state,method,episode,recipient,reader,weights) do child,terms,ordinal
       i = child.individual
       used[i] += 1
-      _add_source_masses!(totals,i,terms,ordinal,_source_weight!(particles,i,row))
+      weight = _source_weight!(particles,i,row)
+      # Roster tables group by person. Passing the unused ordinal
+      # function can allocate a copy of the reader for every acquisition.
+      if isnothing(recipient)
+        _add_source_masses!(totals,i,terms,weight)
+      else
+        _add_source_masses!(totals,i,terms,weight,ordinal)
+      end
     end
   end
 end

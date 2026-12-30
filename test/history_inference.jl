@@ -176,8 +176,9 @@ end
     @test isempty(calls)
     @test_throws BoundsError source_probabilities(fit, 4; burnin=0)
 
-    # Include multiple equal-weight draws of each history. Compare the
-    # roster estimator with per-episode probabilities and grouped questions.
+    # Compare the log sums on three draws with the roster calculation on
+    # nine draws. The ILM can now use compensated sums of ordinary rates.
+    small = transmission_probabilities(fit; episode=2, estimator=:conditional, burnin=0)
     for _ in 1:2, h in paths
       start!(rng,fit;history=h)
     end
@@ -186,6 +187,11 @@ end
     # questions and the table must also reset eligibility after a gap.
     for method in (family == TNILM ? (:draw,:conditional) : (:conditional,))
       pairs = transmission_probabilities(fit; episode=2, estimator=method, burnin=0)
+      if method === :conditional
+        @test pairs.occurrence == small.occurrence
+        @test pairs.joint_probability ≈ small.joint_probability
+        @test pairs.probability[1:8] ≈ small.probability[1:8]
+      end
       @test pairs.recipient == repeat(1:3; inner=4)
       @test pairs.source == repeat(0:3; outer=3)
       @test all(ismissing, pairs.probability[9:12])
