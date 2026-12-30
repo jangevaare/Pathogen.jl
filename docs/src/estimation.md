@@ -345,8 +345,16 @@ calculation. Questions about possible parents of the same acquisition also
 share a calculation for each method. If two questions use different
 methods, the pilot charges once to read saved links and once to average
 over possible parents. Use the same method for every parent in a ranking.
-If only one path
-is unknown and every parameter is fixed, integrating over that path gives
+
+For `IntroductionCount()`, `TransmissionRoute` and `ReproductionNumber` a
+TNILM pilot also compares the recorded parents with averaging over all
+their possible assignments. Without a pilot these questions use the saved
+network. When the pilot chooses to average, `posterior` still returns the
+full count distribution. The extra pass to compute that distribution is
+outside the pilot timing. Use `estimator=:draw` to keep the realized count
+or route together with other answers from the same network.
+
+If only one path is unknown and every parameter is fixed, integrating over that path gives
 the same status probabilities on every draw.
 
 ### When two particular people matter

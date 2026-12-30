@@ -257,7 +257,11 @@ Pathogen compares complete schedules for specified questions. See
 [Let the computer try several strategies](@ref).
 
 The pilot compares sampled and conditional estimators on the same draws.
-It can choose a different method per question. For random path updates,
+It can choose a different method per question. For a TNILM this includes
+introductions, routes and realized reproduction numbers. The pilot times
+the mean or probability requested. Constructing a full count distribution
+in [`posterior`](@ref) takes an additional pass for a conditional count.
+For random path updates,
 pass `path_attempts=6` or compare counts with `path_attempts=(1,6)`.
 Each schedule has the same number of sweeps. With six attempts
 each sweep starts by selecting six people independently with

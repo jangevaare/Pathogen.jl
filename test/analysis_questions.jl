@@ -75,6 +75,27 @@
   @test estimates.estimate ≈ [1/8,1/8,1.5,0.5]
   @test estimates.estimator == fill(:conditional,4)
 
+  # Untuned TNILM counts and routes still use retained parents. Pilot
+  # alternatives must preserve explicit choices and skip absent episodes.
+  targets = (IntroductionCount(),route,cohort,IntroductionCount(estimator=:draw),
+             IntroductionCount(estimator=:conditional))
+  base = sampling_plan(fit,targets...)
+  limits = (sweeps=4,warmup=0)
+  cursor = Pathogen._pilot_cursor(rng,fit,base,limits)
+  @test base.estimators == [:draw,:draw,:draw,:draw,:conditional]
+  integrated,sampled = cursor.traces
+  @test integrated.methods == [:conditional,:conditional,:conditional,:draw,:conditional]
+  @test sampled.methods == base.estimators
+  for (monitor,draw) in zip(cursor.monitors,draws)
+    monitor(draw)
+  end
+  @test integrated.values[1,1,:] ≈ [1.5,1/8,.5,0.,1.5]
+  @test sampled.values[1,1,1:3] == [0.,1.,1.]
+  @test ismissing(integrated.values[1,2,2]) && ismissing(sampled.values[1,2,2])
+  plan_ilm = sampling_plan(marginal,targets[1:3]...)
+  @test only(Pathogen._pilot_cursor(rng,marginal,plan_ilm,limits).traces).methods ==
+        fill(:conditional,3)
+
   # The same recurrent route with dense or sparse occurrence IDs. Each
   # acquisition has one eligible parent and a three-to-one prior. Both
   # unnormalized products would underflow if formed in linear space.

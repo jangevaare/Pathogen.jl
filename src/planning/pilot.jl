@@ -243,9 +243,18 @@ end
 function _pilot_cursor(rng, fit, plan, limits)
   chains = _pilot_copy.(fit.markov_chains)
   seeds = rand(rng, UInt64, length(chains))
-  traces = [_pilot_trace(fit,plan,plan.estimators,limits.sweeps)]
+  # Counts and routes normally reuse the saved network. With no
+  # sequence evidence we can also integrate over parents for every
+  # child, and compare both estimates on exactly the same histories.
+  primary = copy(plan.estimators)
+  if fit.model isa EpidemicModel{TNILM}
+    for (j,q) in enumerate(plan.questions)
+      q isa _MultipleSources && q.estimator === :auto && (primary[j] = :conditional)
+    end
+  end
+  traces = [_pilot_trace(fit,plan,primary,limits.sweeps)]
   sampled = _plan_estimates(fit,plan.questions,String[];prefer_draw=true)
-  sampled == plan.estimators || push!(traces,_pilot_trace(fit,plan,sampled,limits.sweeps))
+  sampled == primary || push!(traces,_pilot_trace(fit,plan,sampled,limits.sweeps))
   monitors = Function[_pilot_monitor(traces,i) for i in eachindex(chains)]
   return _PilotCursor(plan,chains,seeds,MersenneTwister.(seeds),plan.moves,traces,
                       monitors,0.,0.,0.,0,limits.warmup,nothing)
