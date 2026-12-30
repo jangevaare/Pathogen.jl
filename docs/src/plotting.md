@@ -66,10 +66,10 @@ a negative test, a filled circle a positive test and a small grey circle
 a missed visit. A negative test can occur during an infectious episode.
 
 In the lower panel the thickness of each band gives the probability of
-one state for A. These bands add to one. The probability that A acquired infection is about 52%.
-The probability that A was still infectious is about 28%. The difference
-is the probability that A had been infected and was susceptible again
-at the last visit.
+one state for A. These bands add to one. A had about a 52% chance of
+acquiring infection and a 28% chance of still being infectious at the
+last visit. The difference, about 24%, is the probability that A had
+been infected and was susceptible again.
 
 ```julia
 states = state_probabilities(answer; people=1, times=[0.0, known_time, last_visit])

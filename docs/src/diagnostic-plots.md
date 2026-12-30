@@ -74,8 +74,8 @@ compare both estimates on all 96 saved draws.
 ```
 
 Running means start over for each chain. The reported error and
-effective sample size use the original draws. Averaging can hide long stretches with the same source,
-so inspect the raw trace too.
+effective sample size use the original draws. Averaging can hide long
+stretches with the same source, so inspect the raw trace too.
 
 In a recurrent outbreak an episode can be missing in some histories.
 An undefined source breaks the trace and contributes nothing to the

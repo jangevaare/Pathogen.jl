@@ -73,13 +73,13 @@ posteriorplot(answers[8]; group_from=20,
 
 ![Posterior distribution of the number of introductions in Hagelloch, including the first infection.](assets/hagelloch-introductions.png)
 
-The last bar includes counts of 20 or more. Grouping changes only
-the display. Use the individual probabilities to ask about another
-threshold, even one that falls inside the last bar.
+The last bar groups counts of 20 or more. To find the chance of at
+least ten introductions, include the whole right tail. The table
+retains the probability of each individual count.
 
 ```julia
 mass = answers[8].distribution
-sum(mass.probabilities[mass.values .>= 25])
+sum(mass.probabilities[mass.values .>= 10])
 ```
 
 A sampled network supplies one count. When the calculation averages
