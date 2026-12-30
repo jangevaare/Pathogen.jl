@@ -382,6 +382,7 @@ end
 
 """
     LocalRate(f; parameters=nothing, states=true, period=true, cache=0)
+    LocalRate(f, values::Matrix; parameters)
 
 An individual rate reads at most `states[i]`. A pair rate can also read
 `states[j]`. Use a bare callback for dependencies on other people.
@@ -392,7 +393,18 @@ The callback receives only the listed parameters. Specify `parameters=()`
 for fixed inputs. Disabled arguments are passed as `nothing`. Without a
 declaration the original callback signature and arguments are unchanged.
 
-A positive `cache` bounds the number of stored values per rate, per chain.
+For a pair covariate with many repeated values, use the matrix form,
+for example `LocalRate((p,d) -> exp(-p.decay*d), distances; parameters=:decay)`.
+It takes a snapshot of a square matrix of immutable scalar values.
+For source `j` and recipient `i`, the callback receives the declared
+parameters and `values[j,i]`. It must depend only on these arguments.
+A chain computes a weight once per distinct value it encounters, until
+the declared parameters change. This requires one index per pair and
+one cached weight per distinct value. For sparse or mostly unique data,
+consider the ordinary pair callback.
+
+For the ordinary callback, a positive `cache` bounds the number of
+stored values per rate, per chain.
 The key includes the roster indices, declared parameters, endpoint states
 and period. The population and captured data must stay fixed during a run.
 Simulation and each call to `iterate!` start with fresh caches.

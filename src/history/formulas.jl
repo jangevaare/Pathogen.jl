@@ -106,7 +106,10 @@ end
 function _validate_formula(r, n, pair)
   for t in r.terms
     x = t.coefficient
-    x isa LocalRate && continue
+    if x isa LocalRate
+      pair ? _validate_pair(x,n) : _validate_rate(x,n)
+      continue
+    end
     x isa Real && continue
     if pair
       x isa AbstractMatrix && size(x) == (n,n) ||
@@ -173,3 +176,7 @@ end
   value = length(r.terms) == 1 ? combine(0.0,only(r.terms)) : foldl(combine,r.terms;init=0.0)
   return _checked_rate(value)
 end
+
+@inline _bind_term(t::_RateTerm{T,K,Powers},p) where {T,K,Powers} =
+  _RateTerm(Powers,t.scale,_bind_pair(t.coefficient,p))
+@inline _bind_pair(r::RateFormula,p) = RateFormula(map(t -> _bind_term(t,p),r.terms))

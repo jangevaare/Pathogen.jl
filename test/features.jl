@@ -149,3 +149,75 @@ end
   end
   @test rate.f.cache === nothing
 end
+
+@testset "Repeated pair covariates are evaluated lazily by value" begin
+  # Vary the source and recipient independently. A diagonal entry is
+  # outside the support and must never be sent to the callback.
+  values = [Inf 0.0 0.0; -0.0 Inf 0.0; 2.0 -0.0 Inf]
+  calls = Ref(0)
+  function weight(p,d)
+    calls[] += 1
+    keys(p) == (:x,) && isfinite(d) || error("Unexpected arguments")
+    return p.x + abs(d) + signbit(d)
+  end
+  rate = LocalRate(weight,values;parameters=:x)
+  cached = Pathogen._cache_rate(rate)
+  pop = Population(DataFrame(id=1:3))
+  states = [:I,:S,:S]
+  p = (x=0.5,other=1.0)
+  pair(i,j,q=p) = cached(q,pop,i,j,states,1)
+  values[1,2] = 100
+  @test pair(2,1) == pair(3,1) == pair(3,2,merge(p,(other=2.,))) == 0.5
+  @test calls[] == 1
+  @test pair(2,3) == pair(1,2) == 1.5
+  @test pair(1,3) == 2.5
+  @test calls[] == 3
+  @test pair(2,1,(x=2.,)) == pair(3,1,(x=2.,)) == 2.
+  # Returning from a rejected parameter probe, then starting a new chain.
+  @test pair(2,1) == 0.5
+  @test Pathogen._cache_rate(rate)(p,pop,2,1,states,1) == 0.5
+  @test calls[] == 6
+  @test rate.f.cache === nothing
+  @test_throws ArgumentError pair(2,1,(x=[1.0],))
+  @test_throws DimensionMismatch LocalRate(weight,zeros(2,3);parameters=:x)
+  @test_throws DimensionMismatch LocalRate(weight,zeros(0,0);parameters=:x)
+  @test_throws ArgumentError LocalRate(weight,values;parameters=nothing)
+  @test_throws ArgumentError LocalRate(weight,fill([1.],3,3);parameters=:x)
+  fixed = LocalRate((p,x) -> x,zeros(2,2);parameters=())
+  @test Pathogen._cache_rate(fixed)(p,pop,2,1,states,1) == 0.
+  model(r) = EpidemicModel(ILM,DiseaseGraph(SI),pop,states,(0.,4.),(infection=r,))
+  @test_throws DimensionMismatch model(SourceRates(0.1,fixed))
+  @test_throws DimensionMismatch model(SourceRates(0.1,RateFormula(:b)*fixed))
+  @test_throws ArgumentError model(SourceRates(rate,zeros(3,3)))
+  @test_throws ArgumentError model(RateFormula(:b)*rate)
+  m = model(SourceRates(0.1,RateFormula(:other)*rate))
+  h = History(m,[Event(1,2,:infection,1.),Event(2,3,:infection,2.)])
+  calls[] = 0
+  score = replay(m,h,p;incremental=true)
+  @test calls[] == 1
+  @test score ≈ replay(m,h,p)
+  @test calls[] > 1
+  invalid = Pathogen._cache_rate(LocalRate((p,x)->NaN,values;parameters=()))
+  @test_throws DomainError invalid(p,pop,2,1,states,1)
+end
+
+@testset "Pair covariates agree with the uncached model in independent chains" begin
+  pop = Population(DataFrame(id=1:4))
+  x = [Inf 1. 2. 1.; 1. Inf 1. 2.; 2. 1. Inf 1.; 1. 2. 1. Inf]
+  function run(feature,threaded)
+    rates = SourceRates(0.05,RateFormula(:b)*feature)
+    model = ILM(pop,SI(rates);initial=[:I,:S,:S,:S],window=(0.,6.))
+    records = CaseReports([nothing,2.,3.,4.];delay=(0.,1.5))
+    problem = InferenceProblem(model;constraints=records,parameters=(b=.1,x=.2),
+      priors=(b=Gamma(1.,.1),x=Gamma(1.,.2)))
+    plan = sampling_plan(problem,ParameterValue(:x);strategy=:case_sources)
+    fit = infer(StableRNG(77),problem,plan;chains=2,warmup=4,sweeps=12,threaded)
+    return [map(mc.draws) do d
+      @test d.components ≈ logtarget(problem,d.state;components=true).components
+      (d.history.events,d.parameters)
+    end for mc in fit.markov_chains]
+  end
+  direct = LocalRate((p,pop,i,j,s,k) -> exp(-p.x*x[j,i]);parameters=:x,states=false,period=false)
+  repeated = LocalRate((p,d) -> exp(-p.x*d),x;parameters=:x)
+  @test run(direct,false) == run(repeated,false) == run(repeated,true)
+end

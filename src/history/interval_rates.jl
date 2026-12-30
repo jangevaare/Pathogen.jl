@@ -56,6 +56,7 @@ function _case_rates(m,p,d,roles,pair,rates::SourceRates,bounds)
   # Roster membership is fixed, but every rate may depend on parameters.
   fill!(pair,0.)
   sources = _case_sources(d)
+  kernel = _bind_pair(rates.pair,p)
   for i in 1:n
     d.acquired[i] == -Inf && continue
     states[i] = roles.acquisition.from
@@ -68,7 +69,7 @@ function _case_rates(m,p,d,roles,pair,rates::SourceRates,bounds)
       if bounds !== nothing && d.onset[j] != -Inf && bounds.earliest[j] >= latest
         continue
       end
-      pair[j,i] = _pair_rate(rates.pair,p,pop,i,j,states,1)
+      pair[j,i] = _pair_rate(kernel,p,pop,i,j,states,1)
     end
     states[i] = roles.onset.to
   end
@@ -149,6 +150,7 @@ function _case_pressure!(d,b,m,h,p,roles,path,r::SourceRates)
   start,stop = _risk_interval(m,h)
   states = fill(roles.onset.to,individuals(h))
   exposure = _RateSum()
+  kernel = _bind_pair(r.pair,p)
   for i in eachindex(states)
     t = dates.acquired[i]
     until = min(t,stop)
@@ -166,7 +168,7 @@ function _case_pressure!(d,b,m,h,p,roles,path,r::SourceRates)
         right = removed < until ? removed : until
         right > left || continue
       end
-      rate = _pair_rate(r.pair,p,m.population,i,j,states,1)
+      rate = _pair_rate(kernel,p,m.population,i,j,states,1)
       exposure = _add_rate(exposure,rate*(right-left))
       t == right && (hazard = _add_rate(hazard,rate))
     end
