@@ -458,13 +458,38 @@ function _fixed_rate_inputs(spec,p)
   return q
 end
 
+# Dense Float64 matrices can use BLAS. Factorized rates may be pooled.
+# For local callbacks and sparse support an interval pass avoids building
+# the reverse index and updating every susceptible exit after each jump.
+_interval_candidate(r) = r isa SourceRates && !(r.pair isa FactorizedRates) &&
+                         (r.candidates !== nothing || !(r.pair isa Matrix{Float64}))
+
+function _interval_basis(models,h)
+  length(h.initial) >= 32 && !isempty(models) || return nothing
+  first_model = first(models)
+  isempty(first_model.changes) || return nothing
+  any(m -> any(_interval_candidate,values(m.rates)),models) || return nothing
+  roles = _one_pass_edges(h.graph)
+  roles === nothing && return nothing
+  if first_model.conditioning === :first_event
+    all(==(roles.acquisition.from),h.initial) || return nothing
+  end
+  path = _case_intervals(h,roles)
+  return path === nothing ? nothing : (;roles,path)
+end
+
 function _prepare_statistics(models, h, p, backend=:auto, blocksize=192, maxbytes=64*1024^2)
   d = _RateStatistics(length(models), length(h.events))
   n = length(h.initial)
   # For short paths the two initial matrix products can dominate. Try
   # batching only when there are enough events to amortize that work.
   batch = backend === :auto && n >= 256 && length(h.events) >= cld(n,4)
+  intervals = backend === :auto ? _interval_basis(models,h) : nothing
   for b in eachindex(models)
+    if intervals !== nothing && any(_interval_candidate,values(models[b].rates))
+      _case_statistics!(d,b,models[b],h,p,intervals.roles,intervals.path)
+      continue
+    end
     if batch && any(r -> r isa SourceRates,values(models[b].rates))
       _static_rates!(d,b,models[b],h,:blocks,blocksize,maxbytes) && continue
       # A correction can lose precision partway through a block. The
@@ -495,8 +520,11 @@ them out. Supply links for PhyloILM. Add any genetic, observation and
 parameter-prior terms separately. [`logtarget`](@ref) computes the full target.
 
 Use `backend=:table` for the general event table. The default `:auto`
-uses durations for static individual rates. For static dense Float64
-matrices it tries `:blocks` when there are at least 256 people and one
+uses durations for static individual rates. For one-pass courses with
+distinct dates and no rate changes it can integrate local or sparse pair
+rates directly over each shared interval at risk (`:intervals`). This
+requires fixed follow-up or entirely susceptible entry. For static dense
+Float64 matrices it tries `:blocks` when there are at least 256 people and one
 event per four people. This heuristic can be overridden. A zero diagonal
 allows matrix products followed by exact corrections within blocks of up
 to `blocksize` events. No event time is rounded. Otherwise `:auto` tries
