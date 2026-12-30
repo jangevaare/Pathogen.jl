@@ -41,24 +41,51 @@ function _draw_origin(rng, logs)
   return fallback
 end
 
-# Scale positive rates by their largest entry before summing. This keeps
-# the threshold finite even when the original rates would overflow.
+# Direct, positive rates need only one pass to find the total in
+# ordinary units. Rescale to sample a subnormal total or an overflow.
 function _rate_scale(rates)
+  total = sum(last,rates)
+  floatmin(Float64) <= total < Inf && return 1.0,total
   peak = maximum(last,rates)
   return peak,sum(value/peak for (_,value) in rates)
 end
-_rate_logprob(value,peak,total) = (log(value) - log(peak)) - log(total)
+
+# An origin with positive support can have a probability too small
+# to represent outside log space.
+function _rate_logprob(value,scale,total)
+  mass = (value/scale)/total
+  return mass >= floatmin(Float64) ? log(mass) : (log(value)-log(scale))-log(total)
+end
+
+# Resolving a rounded threshold must use the original variate. Converting
+# the already summed rates would lose the small alternatives a second time.
+@noinline function _exact_rate_origin(rates,u)
+  target = _ExactRate(u) * sum(row -> _ExactRate(last(row)),rates)
+  for option in rates
+    target -= _ExactRate(last(option))
+    target < 0 && return option
+  end
+  throw(ArgumentError("Expected positive rates and a uniform draw in [0, 1)"))
+end
+
+function _rate_origin(rates,u,scale,total)
+  target = u * total
+  for option in rates
+    mass = scale == 1.0 ? last(option) : last(option)/scale
+    remaining = target - mass
+    if remaining < 0
+      # Allow for rounding the sum, scaling, multiplying by u and
+      # subtracting up to one term per source. Check both endpoints.
+      min(target,-remaining) > 8length(rates)*eps(total) && return option
+      break
+    end
+    target = remaining
+  end
+  return _exact_rate_origin(rates,u)
+end
 
 function _draw_rate_origin(rng, rates)
-  peak,total = _rate_scale(rates)
-  u = rand(rng)*total
-  selected = first(rates)
-  for option in rates
-    mass = last(option)/peak
-    iszero(mass) && continue
-    selected = option
-    u -= mass
-    u < 0 && break
-  end
-  return first(selected) => _rate_logprob(last(selected),peak,total)
+  scale,total = _rate_scale(rates)
+  selected = _rate_origin(rates,rand(rng),scale,total)
+  return first(selected) => _rate_logprob(last(selected),scale,total)
 end

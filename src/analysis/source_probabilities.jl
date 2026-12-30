@@ -58,14 +58,14 @@ function _source_accumulator(run,model,method,recipient,n,draws)
 end
 
 function _add_source_masses!(totals::_MeanSources,i,rates,ordinal,logweight)
-  peak,scaled = _rate_scale(rates)
+  scale,total = _rate_scale(rates)
   for (parent,rate) in rates
     j = isnothing(parent) ? 1 : parent.individual+1
-    value = (rate/peak)/scaled
+    value = (rate/scale)/total
     if value >= floatmin(Float64)
       totals.ordinary[j,i] = _add_rate(totals.ordinary[j,i],value)
     else
-      x = _rate_logprob(rate,peak,scaled)
+      x = _rate_logprob(rate,scale,total)
       totals.tiny[j,i] = _report_logadd(totals.tiny[j,i],x)
     end
   end
