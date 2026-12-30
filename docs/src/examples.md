@@ -169,6 +169,29 @@ standard error. For independent fits, combine those errors by taking the
 square root of the sum of their squares. A pilot considers computing time
 as well as precision, so its choice can vary between machines.
 
+### Do the six disputed Hagelloch dates matter?
+
+The [original tables](datasets.md#Six-conflicting-symptom-dates) disagree
+about six prodromes. We repeated the full fit with `use_chronology = true`,
+holding the priors, date update, rate passes and estimators fixed. We
+used seeds 4650 and 4651 for planning and fitting.
+
+| Quantity | Family tables | Chronological table |
+| --- | ---: | ---: |
+| Probability that child 1 infected child 3 | 68.31% | 68.57% |
+| Mean acquisition day of child 3 | 21.33 | 21.41 |
+| Mean acquisition day of child 19 | 11.28 | 13.04 |
+| Probability that child 184 infected child 19 | 39.81% | 22.67% |
+| Probability that child 181 infected child 19 | 31.09% | 35.95% |
+
+The change in the first probability was 0.26 percentage points. The
+combined Monte Carlo standard error was 0.55 percentage points.
+Child 19 had the largest shift in mean acquisition day among all 188
+children. Both 95% credible intervals for that date were about ten days
+wide. The two most likely sources for child 19 also switched places.
+The notebook shows how to inspect the date distributions and rank all
+possible sources using the sampled links in each fit.
+
 ## Build a local copy of this manual
 
 ```sh
