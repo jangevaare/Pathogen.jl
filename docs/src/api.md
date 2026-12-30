@@ -34,7 +34,7 @@ a name with `?VisitSchedule` at the prompt after `using Pathogen`.
 
 Supply a random generator to `start!` or `infer` for reproducible starts.
 Each chain has its own stream. `iterate!(fit, n, plan)` continues those
-streams. An explicit generator drives one serial chain, including the
+streams. An explicit generator drives one local chain, including the
 overload that takes a particular chain. Reuse the same advancing
 generator when continuing that run. Use the generator received by a
 stochastic callback. See [computation](computation.md) for details.

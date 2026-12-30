@@ -14,6 +14,14 @@
   @test saved.links === nothing && saved.provenance === :unavailable
   @test [s.key.sweep for s in selected] == result.draws.sweep
   @test [s.weight for s in selected] == [0.5, 0.5]
+  @test selected == selected_histories(fit;thin=2)
+  for column in (:chain,:sweep,:weight,:logweight)
+    values = result.draws[!,column]
+    original = last(values)
+    values[end] += 1
+    @test_throws ArgumentError selected_histories(result)
+    values[end] = original
+  end
   # The same chain and sweep numbers can occur in unrelated fits.
   other = deepcopy(fit)
   @test_throws ArgumentError saved_outbreak(other, first(selected))
@@ -40,6 +48,13 @@
   @test epidemic_trajectory(fit; state=:S, times=0:4).table.mean == [2,1,1,1,0]
   incidence = epidemic_trajectory(fit; quantity=:incidence, times=0:4)
   @test incidence.table.mean == [1, 1, 0, 1]
+  # Interior bins exclude the first edge, include the right edge and
+  # do not bring later acquisitions back into the selected window.
+  cuts = [1.,1.25,1.5,2.75,3.]
+  history = first(selected).state.history
+  reference = episode_incidence(history,cuts;external=:local).local_cases
+  @test epidemic_trajectory(history;quantity=:incidence,times=cuts).table.count == reference
+  @test epidemic_trajectory(result;quantity=:incidence,times=cuts).table.mean == reference
   full = epidemic_trajectory(result; times=0:4,distribution=true)
   @test full.table == prevalence.table
   @test full.distribution.count == [0,1,1,1,2]
@@ -54,6 +69,9 @@
   @test incidence.table.left == [0, 1, 2, 3]
   @test_throws ArgumentError epidemic_trajectory(fit; times=-1:4)
   states = state_probabilities(result;people=1,times=0:4)
+  reordered = state_probabilities(fit;people=[2,1],times=0:4,thin=2)
+  @test filter(row -> row.person == 1,reordered) == states
+  @test unique(reordered.person) == [2,1]
   @test states.with_episode + states.without_episode ≈ states.probability
   @test all(states.estimator .== :draw)
   @test all(sum(g.probability) ≈ 1 for g in groupby(states,[:person,:time]))
@@ -129,6 +147,10 @@ end
   unweighted = epidemic_trajectory(fit;times=grid,burnin=0,distribution=true)
   @test unweighted.distribution.count == [0,0,1,0,2,0,2]
   @test unweighted.distribution.probability == [1.,fill(.5,6)...]
+  paths = epidemic_trajectory(fit;times=grid,burnin=0,examples=12,rng=MersenneTwister(3)).paths
+  for path in paths
+    @test path.counts == epidemic_trajectory(path.history;times=grid).table.count
+  end
   absent, present = [chain.current for chain in fit.markov_chains]
   q = InfectionDate(1)
   weights = [.125,.5,.375]
@@ -151,4 +173,34 @@ end
     @test susceptible.distribution.count == [2,1,2,0,2,0,2]
     @test susceptible.distribution.probability ≈ [1.,.125,.875,.125,.875,.125,.875]
   end
+end
+
+@testset "Selected trajectories agree with the full roster on centered dates" begin
+  people = Population(DataFrame(id=1:9))
+  model = ILM(people,SIS(0.4,0.2);initial=[:I;fill(:S,8)],window=(-2.,3.))
+  fit = MCMC(model)
+  for date in (0.,0.5)
+    events = [Event(1,:I=>:S,-1.),Event(9,:S=>:I,date),
+              Event(1,:S=>:I,1.),Event(9,:I=>:S,2.)]
+    start!(MersenneTwister(57),fit;history=History(model,events))
+  end
+  times = [-2.,-1.,-0.,0.75,1.,2.,3.]
+  roster = state_probabilities(fit;times,burnin=0)
+  selected = state_probabilities(fit;times,people=[9,1],burnin=0)
+  @test selected == vcat(roster[roster.person .== 9,:],roster[roster.person .== 1,:])
+  active = selected[selected.state .== :I,:]
+  @test active.infectious[active.person .== 9] == [0.,0.,0.5,1.,1.,0.,0.]
+  @test all(isone,active.ever_infected[active.person .== 1])
+end
+
+@testset "Incidence bins must be representable within follow-up" begin
+  window = (1.,nextfloat(1.))
+  m = ILM(Population(DataFrame(id=[1])),SI(0.5);initial=[:S],window)
+  h = History(m)
+  fit = MCMC(m;fixed_paths=Dict(1=>Event[]))
+  start!(StableRNG(741),fit;history=h)
+  @test_throws ArgumentError epidemic_trajectory(h;quantity=:incidence)
+  @test_throws ArgumentError epidemic_trajectory(fit;quantity=:incidence,burnin=0)
+  @test epidemic_trajectory(h;quantity=:incidence,times=window).table.count == [0]
+  @test epidemic_trajectory(fit;quantity=:incidence,burnin=0,times=window).table.mean == [0.]
 end

@@ -81,3 +81,64 @@ end
   @test d.history.events == h.events
   @test d.score ≈ replay(fit, d)
 end
+
+@testset "Complete SIR reports compare full passes with conditional rate draws" begin
+  n = 20
+  roster = Population(DataFrame(id=1:n))
+  kernel = LocalRate((p,pop,i,j,s,k) -> exp(-p.x*abs(j-i)/n);
+                     parameters=:x,states=false,period=false)
+  risk = SourceRates(RateFormula(:outside),RateFormula(:beta)*kernel)
+  m = TNILM(roster,SIR(risk,RateFormula(:gamma));initial=fill(:S,n),
+            window=(0.,22.),conditioning=:first_event)
+  days = range(2.,16.;length=n)
+  cases = CaseReports(days;delay=(0.,1.8),removals=days.+4.,removal_delay=(0.,2.))
+  parameters = (outside=.05,beta=.04,gamma=.3,x=2.)
+  priors = (outside=Gamma(2.,.05),beta=Gamma(1.,.03),gamma=Gamma(2.,.2))
+  p = InferenceProblem(m;constraints=cases,parameters,priors)
+  qs = (ParameterValue(:outside),ParameterValue(:gamma),InfectionDate(5))
+  base = sampling_plan(p,qs...)
+  @test base.strategy === :sir
+  @test first(base.moves) isa SIRTimeGibbs
+  for strategy in (:sir,:case_pass,:case_sources)
+    auto = sampling_plan(p,qs...;strategy)
+    @test last(auto.moves) == RateAllocation(passes=16)
+    custom = sampling_plan(p,qs...;strategy,risk_update=identity)
+    @test !any(m -> m isa RateAllocation,custom.moves)
+  end
+  supplied = Schedule(SIRTimeGibbs(),RateAllocation(passes=3))
+  @test sampling_plan(p,supplied,qs...).moves == supplied.moves
+  # An estimated feature can require new exposures at each pass. A
+  # fixed coefficient with the same declared input can reuse them.
+  nonlinear = InferenceProblem(m;constraints=cases,parameters,priors=merge(priors,(x=Gamma(2.,1.),)))
+  @test last(sampling_plan(nonlinear,qs...).moves) == RateAllocation(passes=2)
+  # An empty support or a structural zero cannot compete with the
+  # outside rate, regardless of the size of the case roster.
+  for r in (SourceRates(RateFormula(:outside),zeros(n,n)),
+            SourceRates(RateFormula(:outside),RateFormula(:beta);candidates=[[i] for i in 1:n]))
+    simple = TNILM(roster,SIR(r,RateFormula(:gamma));initial=m.initial,
+                   window=m.window,conditioning=:first_event)
+    fixed = InferenceProblem(simple;constraints=cases,parameters,
+      priors=r.candidates !== nothing ? priors :
+             (outside=priors.outside,gamma=priors.gamma))
+    @test last(sampling_plan(fixed,qs...).moves) == RateAllocation(passes=2)
+  end
+
+  plan = recommend(StableRNG(62),p,qs...;chains=2,pilot=(refine=1,warmup=2,sweeps=8,batches=2))
+  timing = plan.assessment.sampler.timing
+  @test timing.strategy == [:sir,:case_pass,:case_sources]
+  @test all(==(2n),timing.date_groups)
+  @test all(==(2n),timing.dates_per_sweep)
+  @test all(==(2n*8*2),timing.date_attempts)
+  @test ismissing(first(timing.date_changes))
+  @test all(iszero,timing.untouched_dates)
+  @test all(iszero,timing.expected_untouched_dates)
+  @test any(note -> occursin("3200 bytes per active chain",note),plan.notes)
+  manual = recommend(StableRNG(66),p,qs...;schedule=supplied,chains=2,
+                     pilot=(refine=1,warmup=2,sweeps=8,batches=2))
+  @test only(manual.assessment.sampler.timing.date_attempts) == 2n*8*2
+  @test Pathogen._sir_step(WithSources(SIRTimeGibbs()))
+  fit = infer(StableRNG(63),p,base;chains=1,warmup=3,sweeps=8)
+  for d in only(fit.markov_chains).draws
+    @test d.components ≈ logtarget(p,d.state;components=true).components
+  end
+end

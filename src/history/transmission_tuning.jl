@@ -37,8 +37,8 @@ function _clock_pilot(problem, clock, people)
   if clock === :auto
     problem.model isa EpidemicModel{PhyloILM} || return nothing
     priors = problem.priors
-      haskey(priors,:clock) && !(problem.model.genetics.substitution isa NASM) &&
-        _positive_clock(priors.clock) && 0 < problem.parameters.clock < Inf || return nothing
+    haskey(priors,:clock) && !(problem.model.genetics.substitution isa NASM) &&
+      _positive_clock(priors.clock) && 0 < problem.parameters.clock < Inf || return nothing
     clock = :clock
   end
   # Reuse the validation and episode selection of the eventual proposal.
@@ -188,13 +188,9 @@ function _shared_moves(fit, pilots, rows, threshold, max_pairs, max_assignments,
   return Tuple(steps)
 end
 
-_pilot_problem(p::InferenceProblem, pilots) = p
-
 function _transmission_plan(plan, steps, extras, notes)
-  options = plan.options
-  steps = (steps..., extras...)
-  return SamplingPlan(plan.problem,plan.strategy,plan.path_attempts,steps,options,
-                      plan.questions,plan.estimators,notes,true)
+  schedule = _with_moves(plan.schedule,(steps...,extras...);frozen=true)
+  return SamplingPlan(plan.problem,plan.strategy,schedule,plan.questions,plan.estimators,notes,nothing)
 end
 
 # A rate callback may return zero for every outside exposure. Check the
@@ -265,8 +261,8 @@ joint shift if the within-chain correlation between the log clock and the
 mean movable acquisition date reaches `min_correlation` in magnitude.
 Specify another positive clock parameter by name or use `clock=nothing`
 to disable this. Optionally restrict clock shifts to selected `people`.
-For tied one-pass dates or unbounded report windows the pilot reports
-diagnostics and keeps the one-pass moves without adding graph proposals.
+Check the proposed moves and their support on the observation windows
+before using the fitted plan for production.
 """
 function tune_transmission(rng::AbstractRNG, fit::MCMC{M}, plan::SamplingPlan=sampling_plan(fit);
                            warmup::Integer=64, sweeps::Integer=128, max_pairs::Integer=2,
@@ -284,31 +280,28 @@ function tune_transmission(rng::AbstractRNG, fit::MCMC{M}, plan::SamplingPlan=sa
   min(max_cases,max_pairs,max_sources,max_assignments,source_proposals) >= 0 &&
     1 <= min_present <= sweeps ||
     throw(ArgumentError("Check the screening limits and minimum number of draws"))
-  model = _model_only(fit)
+  problem = _model_only(fit)
   pilots = _pilot_copy.(fit.markov_chains)
-  problem = _pilot_problem(model, pilots)
-  problem === nothing && !(clock in (:auto,nothing)) &&
-    throw(ArgumentError("Clock shifts require finite report windows and distinct dates"))
-  pilot = problem === nothing ? nothing : _clock_pilot(problem, clock, people)
+  pilot = _clock_pilot(problem, clock, people)
   people !== nothing && pilot === nothing && throw(ArgumentError("Selecting people requires an estimated clock"))
-  initial = plan.frozen ? plan.moves : _pilot_steps(model, plan)
+  initial = plan.moves
   seeds = [rand(rng, UInt64) for _ in pilots]
   streams = MersenneTwister.(seeds)
   adapt = !plan.frozen && warmup > 0
   function advance!(stream,chain,count,moves,learning,monitor)
     if check_budget === nothing
-      return _pilot_sweep!(stream,chain,model,count,plan,moves,learning,monitor)
+      return _pilot_sweep!(stream,chain,problem,count,plan,moves,learning,monitor)
     end
     for _ in 1:count
       check_budget()
-      _pilot_sweep!(stream,chain,model,1,plan,moves,learning,monitor;horizon=count)
+      _pilot_sweep!(stream,chain,problem,1,plan,moves,learning,monitor;horizon=count)
     end
   end
   for (stream, mc) in zip(streams,pilots)
     advance!(stream,mc,warmup,initial,adapt,nothing)
     empty!(mc.stats)
   end
-  steps = adapt ? _freeze_steps(model, plan, initial, pilots) : initial
+  steps = adapt ? _freeze_steps(problem, plan, initial, pilots) : initial
   traces = [_TransmissionTrace() for _ in pilots]
   moments = [_ClockMoments() for _ in pilots]
   for i in eachindex(pilots)
@@ -321,27 +314,22 @@ function tune_transmission(rng::AbstractRNG, fit::MCMC{M}, plan::SamplingPlan=sa
   tables = _link_tables(traces, max_cases, min_present)
   notes = copy(plan.notes)
   length(pilots) == 1 && push!(notes,"One pilot chain cannot identify disagreements between starts.")
-  extra = ()
-  if problem === nothing
-    push!(notes,"Keep one-pass updates. Graph moves require finite report windows and distinct dates.")
-  else
-    extra = _direction_moves(tables.directions, problem.hidden, threshold, max_pairs, notes)
-    if M === PhyloILM
-      groups = _shared_moves(fit, pilots, tables.shared_parents, threshold, max_pairs,
-                             max_assignments, notes, traces, min_present)
-      targets = _targeted_links(tables, threshold, max_pairs, max_sources, groups,
-                                steps, source_proposals)
-      extra = (extra..., targets..., groups...)
-      if maximum(tables.trace.acquisitions) >= 2
-        if any(mc -> _possible_introductions(fit,mc.current),pilots)
-          extra = (JointIntroductions(), extra...)
-        else
-          push!(notes,"No final pilot history supported both a shared parent and two outside sources for the same pair.")
-        end
+  extra = _direction_moves(tables.directions, problem.hidden, threshold, max_pairs, notes)
+  if M === PhyloILM
+    groups = _shared_moves(fit, pilots, tables.shared_parents, threshold, max_pairs,
+                           max_assignments, notes, traces, min_present)
+    targets = _targeted_links(tables, threshold, max_pairs, max_sources, groups,
+                              steps, source_proposals)
+    extra = (extra..., targets..., groups...)
+    if maximum(tables.trace.acquisitions) >= 2
+      if any(mc -> _possible_introductions(fit,mc.current),pilots)
+        extra = (JointIntroductions(), extra...)
+      else
+        push!(notes,"No final pilot history supported both a shared parent and two outside sources for the same pair.")
       end
-    else
-      push!(notes,"With no sequences a full source draw already samples all parents given the history.")
     end
+  else
+    push!(notes,"With no sequences a full source draw already samples all parents given the history.")
   end
   clock_fit = pilot === nothing ? nothing : _learn_clock(moments, pilot, min_correlation)
   if clock_fit !== nothing

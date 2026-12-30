@@ -42,11 +42,10 @@ function Schedule(first_move, rest...; path_attempts=nothing)
   return Schedule{typeof(moves)}(moves,Int(k),false,false)
 end
 
-_schedule_arguments(s::Schedule) = s.moves
-_schedule_options(s::Schedule) = NamedTuple()
-_ready_schedule(fit, schedule::Schedule) = schedule
-_schedule(problem, moves, options, attempts, automatic, frozen) =
-  Schedule{typeof(moves)}(moves, attempts, automatic, frozen)
+# A pilot changes the moves, keeping the original traversal and the
+# distinction between automatic and explicitly supplied rate updates.
+_with_moves(s::Schedule,moves;frozen) =
+  Schedule{typeof(moves)}(moves,s.path_attempts,s.automatic_rates,frozen)
 
 function _show_schedule(io,s)
   for move in s.moves
@@ -98,6 +97,7 @@ function _run_block!(rng,mc,problem::InferenceProblem,s::Schedule,target,n,save_
 end
 
 function _run_scheduled!(rng,fit,n,s::Schedule; progress::Bool=false,distributed::Bool=false,
+                         threaded::Bool=false,
                          save_every::Integer=1,adapt_cov::Union{Int,Nothing}=nothing,
                          adapt_until::Union{Int,Nothing}=nothing,
                          regularization::Union{Real,Nothing}=nothing,_recorder=nothing)
@@ -106,9 +106,10 @@ function _run_scheduled!(rng,fit,n,s::Schedule; progress::Bool=false,distributed
   adapt_cov === nothing || adapt_cov >= 0 || throw(ArgumentError("Invalid adaptation interval"))
   regularization === nothing || (isfinite(Float64(regularization)) && regularization >= 0) ||
     throw(ArgumentError("Invalid regularization"))
-  model, sweep = _model_only(fit), _ready_schedule(fit,s)
-  return _advance_chains!(rng,fit,n,distributed,progress,_recorder) do stream, mc, show, channel, monitor
-    _run_block!(stream,mc,model,sweep,model.target,n,save_every;
+  model = _model_only(fit)
+  scheduler = _chain_scheduler(distributed,threaded)
+  return _advance_chains!(rng,fit,n,scheduler,progress,_recorder) do stream, mc, show, channel, monitor
+    _run_block!(stream,mc,model,s,model.target,n,save_every;
                 adapt_cov=something(adapt_cov,mc.adaptation_interval),
                 adapt_until=something(adapt_until,mc.adaptation_until),
                 regularization=something(regularization,mc.adaptation_regularization),

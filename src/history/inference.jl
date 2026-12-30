@@ -95,12 +95,14 @@ end
 # Revisit every event, observation, parent and sequence from the initial
 # conditions, without using any proposal workspace. For large static data
 # an event table avoids scanning the entire pair matrix after every jump.
-# Check callbacks with the unmodified, direct evaluation even if declared.
-_checked_incremental(m,h) = length(m.initial) >= 128 && length(h.events) >= 64 &&
-                              all(r -> _declared_feature(r,false),values(m.rates))
-function _fresh_history_score(problem,draw)
+# Check callbacks directly at initialization. At the periodic reset a fresh
+# table also handles declared local rates, independently of any move cache.
+_checked_incremental(m,h; checkpoint=false) =
+  length(m.initial) >= 128 && length(h.events) >= 64 &&
+  all(r -> _declared_feature(r,checkpoint),values(m.rates))
+function _fresh_history_score(problem,draw; checkpoint=false)
   m, h = problem.model, draw.history
-  table = _checked_incremental(m,h)
+  table = _checked_incremental(m,h;checkpoint)
   return replay(m,h,draw.parameters; sources=draw.sources,law=problem.law,
                 data=problem.data,priors=problem.priors,incremental=table)
 end
@@ -214,7 +216,7 @@ end
 
 """
     start!([rng,] fit, chains=1; history=nothing, parameters=nothing,
-           attempts=1000, distributed=false, initializer=:auto, sources=nothing)
+           attempts=1000, distributed=false, threaded=false, initializer=:auto, sources=nothing)
 
 Start independent chains. Supply a supported history and optionally
 its transmission links, or use forward simulation. With no history,
@@ -223,9 +225,12 @@ constraints, observations and fixed paths when feasible. With no such
 evidence it uses forward simulation. A supplied history must agree with
 the study evidence. Give independently movable dates distinct starting
 times. Bind known simultaneous events as evidence. The first row is initialization.
+Use `threaded=true` for independent starts on Julia threads when your
+callbacks are thread-safe, or `distributed=true` for worker processes.
 """
 function start!(rng::AbstractRNG, fit::MCMC, chains::Integer=1;
-                history=nothing, distributed::Bool=false, kwargs...)
+                history=nothing, distributed::Bool=false, threaded::Bool=false, kwargs...)
+  scheduler = _chain_scheduler(distributed,threaded)
   chains > 0 || throw(ArgumentError("chains must be positive"))
   problem = _model_only(fit)
   options = _start_options(problem, history, 100000, (;kwargs...))
@@ -237,7 +242,7 @@ function start!(rng::AbstractRNG, fit::MCMC, chains::Integer=1;
   seeds = rand(rng, UInt64, chains)
   initialize_one(seed) = _start_history(MersenneTwister(seed), problem, history, options.parameters,
                                          options.attempts, options.initializer, options.sources)
-  results = _chain_jobs(seeds, distributed, false, 1, "Initialization progress") do seed, channel
+  results = _chain_jobs(seeds, scheduler, false, 1, "Initialization progress") do seed, channel
     initialize_one(seed)
   end
   append!(fit.markov_chains, results)
@@ -337,6 +342,12 @@ function _history_step(mc, problem, step, index, history, limit)
   return step
 end
 
+function _prepare_steps(mc,problem,moves)
+  return map(enumerate(moves)) do pair
+    _prepare_move(mc,problem,last(pair),first(pair))
+  end
+end
+
 function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, until,
                           regularization, progress=false, channel=nothing, monitor=nothing,
                           automatic=false, path_attempts=1)
@@ -352,9 +363,7 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
   accepted_parameters = any(r -> r.f.cache isa _ProposalFeatureCache,values(caches.rates)) ?
                         caches.accepted : nothing
   work = LikelihoodWorkspace(problem.model)
-  steps = map(enumerate(moves)) do pair
-    _prepare_move(mc, problem, last(pair), first(pair))
-  end
+  steps = _prepare_steps(mc,problem,moves)
   limit = automatic && any(x -> x isa Union{RateGibbs,RateScale},moves) ?
           _profile_capacity(_rate_basis(problem.model)) : typemax(Int)
   function transition()
@@ -375,7 +384,7 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
     # observed history parameter updates use absolute scores throughout.
     if (mc.iterations + 1) % 256 == 0 && !isempty(problem.hidden) && _has_local_rates(problem.model)
       work.profile = nothing
-      score = _fresh_history_score(original,state)
+      score = _fresh_history_score(original,state;checkpoint=true)
       isfinite(sum(score)) || error("The current history has no support under full replay")
       state = HistoryDraw(state.history, state.parameters, state.sources, score)
     end
@@ -443,7 +452,8 @@ end
 
 """
     iterate!([rng,] fit::MCMC, n; moves=nothing,
-             risk_update=nothing, distributed=false, progress=false, save_every=1,
+             risk_update=nothing, distributed=false, threaded=false, progress=false,
+             save_every=1,
              split_parameters=false, adapt_cov=100, adapt_until=0, regularization=1e-6)
 
 Run `n` complete sweeps of each chain. Retain initialization and every
@@ -468,9 +478,11 @@ On continuation, omitted warmup settings keep the previous cutoff,
 refresh interval and regularization. Supply a value to change that
 setting from the next sweep onward. See [`move_diagnostics`](@ref).
 
-For one serial chain an explicit RNG drives the sweeps. Otherwise each
-chain continues its own stream from initialization, independent of worker
-placement. Load Pathogen and any named callbacks on all workers.
+With one local chain an explicit RNG drives the sweeps. Otherwise each
+chain continues its own stream from initialization. Use `threaded=true`
+to run independent chains on Julia threads. Callbacks and custom moves
+must be thread-safe and treat shared inputs as read-only. Alternatively,
+use `distributed=true` and load Pathogen and named callbacks on all workers.
 """
 iterate!(rng::AbstractRNG, fit::MCMC, n::Integer; kwargs...) =
   _iterate_history!(rng, fit, n; kwargs...)

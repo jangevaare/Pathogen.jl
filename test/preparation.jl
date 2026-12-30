@@ -155,3 +155,37 @@ end
   @test rate_gradient(joint,p).gradient.beta ≈ -2.
   @test joint(p) ≈ sum(replay(m,h,p;sources=links))
 end
+
+@testset "Preparing one-pass pair rates from shared intervals" begin
+  n = 40
+  pop = Population(DataFrame(id=1:n))
+  coefficient = LocalRate((p,pop,i,j,s,k) ->
+    s[i] == :S && s[j] == :I ? p.scale*(i+j)/n : error("invalid endpoints");
+    parameters=:scale,period=false)
+  W = sparse([1,1,2,3],[2,3,3,4],[0.6,0.4,0.2,0.9],n,n)
+  p = (contact=0.3,scale=0.25)
+  for weight in (coefficient,W)
+    risk = SourceRates(0.2,RateFormula(:contact)*weight)
+    for conditioning in (:fixed,:first_event), start in (:S,:I)
+      initial = [start;fill(:S,n-1)]
+      m = ILM(pop,SIR(risk,0.5);initial,window=(0.,6.),conditioning)
+      events = [Event(2,:S=>:I,1.),Event(3,:S=>:I,2.),Event(2,:I=>:R,3.),
+                Event(4,:S=>:I,5.)]
+      h = History(m,events)
+      prepared = prepare_rates(m,h,p)
+      table = prepare_rates(m,h,p;backend=:table)
+      @test (:intervals in prepared.backends) == (conditioning === :fixed || start === :S)
+      @test prepared.exposure ≈ table.exposure
+      @test prepared(p) ≈ table(p) ≈ replay(m,h,p).epidemic
+      if conditioning === :first_event && start === :S
+        tied = History(m,[Event(2,:S=>:I,1.),Event(3,:S=>:I,1.)];ties=:course)
+        @test :intervals ∉ prepare_rates(m,tied,p).backends
+        @test prepare_rates(m,tied,p)(p) ≈ replay(m,tied,p).epidemic
+      end
+    end
+    changing = ILM(pop,SI(risk);initial=fill(:S,n),window=(0.,6.),changes=[2.])
+    h = History(changing,[Event(1,:S=>:I,1.),Event(2,:S=>:I,4.)])
+    @test :intervals ∉ prepare_rates(changing,h,p).backends
+    @test prepare_rates(changing,h,p)(p) ≈ replay(changing,h,p).epidemic
+  end
+end

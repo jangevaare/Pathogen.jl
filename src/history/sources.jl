@@ -6,11 +6,15 @@ const _SourceLog = Pair{_Source,Float64}
 _mixed_origin(value,choices,mix) = _report_logadd(log(mix)-log(choices),log1p(-mix)+value)
 
 function _require_sources(m)
+  count, single = 0, nothing
   for (edge, rate) in zip(m.graph.transitions, values(m.rates))
-    if edge.acquisition && !(rate isa SourceRates)
+    edge.acquisition || continue
+    rate isa SourceRates ||
       throw(ArgumentError("Cannot attribute $(edge.name) without a source decomposition"))
-    end
+    count += 1
+    single = rate
   end
+  return count == 1 ? single : nothing
 end
 
 function _check_history(m, h; prefix=false)
@@ -37,32 +41,68 @@ function _check_history(m, h; prefix=false)
   end
 end
 
-function _source_logs(m, r::SourceRates, p, states, active, i, period)
+function _source_terms(add!,m,r::SourceRates,p,states,active,i,period,buffer,indices)
   # Keep external pressure first, then use the supplied candidate order.
   # Hash table order depends on occurrence IDs and can change after recompilation.
-  weights = _SourceLog[]
+  weights = buffer === nothing ? _SourceLog[] : empty!(buffer)
   prior = m.tnprior
   spark = _individual_rate(r.external, p, m.population, i, states, period)
   weight = prior === nothing ? 1.0 : prior.external[i]
-  _origin_log!(weights, nothing, spark, weight)
-  for j in _candidates(r, i, states)
-    _eligible(m, states, i, j) || continue
-    value = _pair_rate(r.pair, p, m.population, i, j, states, period)
+  add!(weights, nothing, spark, weight)
+  infectious = _infectious_filter(m.graph.infectious)
+  pair = _bind_pair(r.pair,p)
+  for j in (indices === nothing ? _candidates(r,i,states) : indices)
+    i != j && (indices !== nothing || _is_infectious(infectious,states[j])) || continue
+    value = _pair_rate(pair, p, m.population, i, j, states, period)
     weight = prior === nothing ? 1.0 : prior.internal[j, i]
-    _origin_log!(weights, EpisodeID(j, active[j]), value, weight)
+    add!(weights, EpisodeID(j, active[j]), value, weight)
   end
-  return _normalize_origins!(weights)
+  return weights
 end
+
+function _source_logs(m,r,p,states,active,i,period,buffer=nothing,indices=nothing)
+  logs = _source_terms(_origin_log!,m,r,p,states,active,i,period,buffer,indices)
+  return _normalize_origins!(logs)
+end
+
+# Without prior weights we can keep rates in their original units
+# when only the chosen parent needs a log probability.
+function _source_rates(m,r,p,states,active,i,period,buffer,indices=nothing)
+  add!(rows,source,value,_) = value > 0 && push!(rows,source => value)
+  return _source_terms(add!,m,r,p,states,active,i,period,buffer,indices)
+end
+
+# One scratch space per traversal. No history, saved link or probability
+# table retains these mutable rows.
+_source_buffer(n) = (states=Vector{Symbol}(undef, n), active=Vector{Int}(undef, n),
+                     logs=_SourceLog[], infectious=n >= 64 ? BitSet() : nothing)
 
 # Follow the path once, always using the episode and eligibility on the left
 # of the acquisition. For a single posterior query, count earlier episodes
 # but only evaluate weights for the requested child. Saved paths already
 # have source support. A group can supply selected acquisition IDs.
 # Joint scoring still checks every acquisition.
-function _each_source(f, m, h, p, request=nothing; ids=nothing)
-  _require_sources(m)
-  states = copy(h.initial)
-  active = zeros(Int, length(states))
+# Only consumers which finish with one child's weights before visiting the
+# next may supply a reusable buffer. Joint parent proposals retain the rows.
+function _each_source(f, m, h, p, request=nothing; ids=nothing, buffer=nothing, weights=_source_logs)
+  # Specialize the traversal on the concrete source rate when every
+  # acquisition uses the same transition.
+  return _walk_sources(f,m,h,p,request,ids,buffer,_require_sources(m),weights)
+end
+
+function _walk_sources(f,m,h,p,request,ids,buffer,single,weights)
+  states = buffer === nothing ? copy(h.initial) : copyto!(buffer.states, h.initial)
+  active = buffer === nothing ? zeros(Int, length(states)) : fill!(buffer.active, 0)
+  scratch = buffer === nothing ? nothing : buffer.logs
+  # A full dense pass can follow the infectious roster in index order.
+  # A selected child, sparse matrix or explicit candidate list keeps
+  # its original traversal and order.
+  infectious = _infectious_filter(m.graph.infectious)
+  indices = if buffer !== nothing && buffer.infectious !== nothing &&
+               (request === nothing || request.person === nothing) && ids === nothing &&
+               single !== nothing && single.candidates === nothing && _sparse_pairs(single.pair) === nothing
+    _infectious_indices!(buffer.infectious,states,m.graph.infectious)
+  end
   request === nothing || fill!(request.ordinals, 0)
   for e in h
     edge = transition(m.graph, e.transition)
@@ -70,15 +110,23 @@ function _each_source(f, m, h, p, request=nothing; ids=nothing)
     if edge.acquisition
       request === nothing || (request.ordinals[i] += 1)
       if (ids === nothing || e.id in ids) &&
-         (request === nothing || (i == request.person && request.ordinals[i] == request.episode))
-        r = getproperty(m.rates, e.transition)
+         (request === nothing || ((isnothing(request.person) || i == request.person) &&
+                                  request.ordinals[i] == request.episode))
+        r = single === nothing ? getproperty(m.rates, e.transition) : single
         period = _period(m, e.time)
-        logs = _source_logs(m, r, p, states, active, i, period)
-        isempty(logs) && return false
-        f(EpisodeID(i, e.id), logs) || return false
-        request === nothing || return true
+        rows = weights(m, r, p, states, active, i, period, scratch, indices)
+        isempty(rows) && return false
+        f(EpisodeID(i, e.id), rows) || return false
+        request === nothing || isnothing(request.person) || return true
       end
       active[i] = e.id
+    end
+    if indices !== nothing
+      if _is_infectious(infectious,edge.to)
+        push!(indices,i)
+      elseif _is_infectious(infectious,edge.from)
+        delete!(indices,i)
+      end
     end
     states[i] = edge.to
   end
@@ -95,7 +143,7 @@ hazards and no additional source-dependent evidence.
 function source_probabilities(m::EpidemicModel, h::History, p=NamedTuple())
   _check_history(m, h)
   probabilities = Dict{EpisodeID,_SourceWeights}()
-  supported = _each_source(m, h, p) do child, logs
+  supported = _each_source(m, h, p; buffer=_source_buffer(individuals(h))) do child, logs
     probabilities[child] = _SourceWeights(source => exp(value) for (source, value) in logs)
     return true
   end
@@ -107,23 +155,29 @@ function _try_draw_sources(rng, m, h, p, retained=nothing)
   fixed = retained === nothing ? nothing : Dict(l.child => l.source for l in retained)
   fixed === nothing || length(fixed) == length(retained) || return nothing
   links = Transmission[]
-  term, retained_term = 0.0, 0.0
-  supported = _each_source(m, h, p) do child, logs
+  sizehint!(links, min(length(h), individuals(h)))
+  term, retained_term = Ref(0.0), Ref(0.0)
+  direct = fixed === nothing && m.tnprior === nothing
+  weights = direct ? _source_rates : _source_logs
+  buffer = _source_buffer(individuals(h))
+  supported = _each_source(m, h, p; buffer, weights) do child, options
     if fixed !== nothing && haskey(fixed, child)
       source = pop!(fixed, child)
-      k = findfirst(pair -> first(pair) === source, logs)
+      k = findfirst(pair -> first(pair) === source, options)
       k === nothing && return false
-      selected = logs[k]
-      retained_term += last(selected)
+      selected = options[k]
+      retained_term[] += last(selected)
+    elseif direct
+      selected = _draw_rate_origin(rng, options)
     else
-      selected = _draw_origin(rng, logs)
+      selected = _draw_origin(rng, options)
     end
     push!(links, Transmission(child, first(selected)))
-    term += last(selected)
+    term[] += last(selected)
     return true
   end
   supported && (fixed === nothing || isempty(fixed)) || return nothing
-  return (links=links, term=term, retained_term=retained_term)
+  return (links=links, term=term[], retained_term=retained_term[])
 end
 
 function _draw_sources(rng, m, h, p, retained=nothing)
@@ -155,31 +209,36 @@ function _source_score(m, h, p, links, by_person=nothing; integrate=nothing)
     haskey(assignments, link.child) && return -Inf
     assignments[link.child] = link.source
   end
-  total = 0.0
-  supported = _each_source(m, h, p) do child, logs
-    if integrate !== nothing && integrate(child, logs)
+  total = Ref(0.0)
+  # Joint genetic sums keep alternatives from several children simultaneously.
+  buffer = integrate === nothing ? _source_buffer(individuals(h)) : nothing
+  direct = integrate === nothing && m.tnprior === nothing
+  weights = direct ? _source_rates : _source_logs
+  supported = _each_source(m, h, p; buffer, weights) do child, options
+    if integrate !== nothing && integrate(child, options)
       pop!(assignments, child, nothing)
       return true
     end
     haskey(assignments, child) || return false
     source = pop!(assignments, child)
-    for (candidate, value) in logs
+    for (candidate, value) in options
       if candidate === source
-        by_person === nothing || (by_person[child.individual] = value)
-        total += value
+        lp = direct ? _rate_logprob(value,_rate_scale(options)...) : value
+        by_person === nothing || (by_person[child.individual] = lp)
+        total[] += lp
         return true
       end
     end
     return false
   end
-  return supported && isempty(assignments) ? total : -Inf
+  return supported && isempty(assignments) ? total[] : -Inf
 end
 
 function _has_support(m, h, p)
   # Normalized conditional probabilities integrate to one unless a prior
   # removes every source at some acquisition. This check is unnecessary for
   # a finite epidemic score with no prior.
-  return m.tnprior === nothing || _each_source((child, logs) -> true, m, h, p)
+  return m.tnprior === nothing || _each_source((child, logs) -> true, m, h, p; buffer=_source_buffer(individuals(h)))
 end
 
 function _initial_sources(h)

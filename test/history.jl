@@ -35,6 +35,11 @@ end
   @test transition(other, :local).to == :severe
   @test transition(graph, :local).to == :infected
   @test !transition(other, :local).acquisition
+  for g in (other,DiseaseGraph(:SIS),DiseaseGraph(:SIRS),DiseaseGraph(:SEIRS),graph)
+    @test all(transition(g,t.name) === t for t in g.transitions)
+    @test_throws KeyError transition(g,:absent)
+    @test_throws ArgumentError History(g,[first(g.states)],(0,1),[Event(1,:absent,0.5)])
+  end
   @test [e.id for e in retime(h, 5, 0.1)] == [5, 12, 2, 1, 3]
   @test first(h).id == 12
   @test_throws ArgumentError retime(h, 5, 0.2)
@@ -83,6 +88,10 @@ end
                  [Event(1,1,:infection,1.), Event(2,2,:infection,1.),
                   Event(3,3,:removal,1.)]; ties=:course)
   @test [e.individual for e in tied] == [1, 2, 3]
+  @test History(tied.graph,tied.initial,tied.window,reverse(tied.events);
+                ties=:course).events == tied.events
+  @test_throws ArgumentError History(tied.graph,tied.initial,tied.window,
+    [Event(typemax(Int),1,:infection,0.5), Event(typemax(Int),2,:infection,1.)])
   @test state_at(tied, 1, 1; side=:left) === :S
   @test state_at(tied, 1, 1) === :I
   pressure = SourceRates(0.0, [0.0 2 0; 7 0 0; 1 1 0])

@@ -44,8 +44,8 @@ end
 # Use only the fixed rates and parents to form the groups. Choosing them
 # by current gaps or slack would also change the reverse proposal.
 function _infection_groups(infections, events, network, children, rates, threshold)
+  isfinite(threshold) || return tuple.(infections)
   groups = [[i] for i in infections]
-  isfinite(threshold) || return groups
   for id in infections
     source = _source(id, network)
     if source !== nothing && isfinite(events.infection[source]) &&
@@ -72,43 +72,6 @@ end
 # Thus only the integrated total hazard from the first to the last finite
 # event varies. Its negative is piecewise linear in a date displacement.
 
-const _SIR_RATE_ERROR = "SIR time updates need finite nonnegative rates"
-
-function _sir_rate(x)
-  x = Float64(x)
-  isfinite(x) && x >= 0 || throw(ArgumentError(_SIR_RATE_ERROR))
-  return x
-end
-
-function _sir_table(e, spark, recover, susceptibility, candidates, contribution, conditioning)
-  n = individuals(e)
-  sparks, removal, pair = zeros(n), zeros(n), zeros(n, n)
-  initial, final = _RateSum(), _RateSum()
-  for j in 1:n
-    if !isnan(e.infection[j]) && e.removal[j] != -Inf
-      removal[j] = _sir_rate(recover(j))
-      e.infection[j] == -Inf && (initial = _add_rate(initial, removal[j]))
-      isnan(e.removal[j]) && (final = _add_rate(final, removal[j]))
-    end
-  end
-  for i in 1:n
-    e.infection[i] == -Inf && continue
-    sparks[i] = _sir_rate(spark(i))
-    initial = _add_rate(initial, sparks[i])
-    isnan(e.infection[i]) && (final = _add_rate(final, sparks[i]))
-    scale = susceptibility(i)
-    for j in candidates(i)
-      (j == i || isnan(e.infection[j]) || e.removal[j] == -Inf) && continue
-      w = pair[j, i] = _sir_rate(contribution(i, j, scale))
-      e.infection[j] == -Inf && (initial = _add_rate(initial, w))
-      if isnan(e.infection[i]) && isnan(e.removal[j])
-        final = _add_rate(final, w)
-      end
-    end
-  end
-  return (sparks=sparks, removal=removal, pair=pair, initial=initial, final=final, conditioning=conditioning)
-end
-
 # Draw a single date in absolute time. Subtracting a very distant
 # current date and adding it back could erase a short waiting time.
 # Multiple infections instead share a single displacement.
@@ -118,12 +81,13 @@ mutable struct _SIRLine
   slope::_RateSum
   knots::Vector{Tuple{Float64,Float64}}
   segments::Vector{_TimeSegment}
+  weights::Vector{Float64}
   moving::BitVector
   bounds::Vector{Tuple{Float64,Float64}}
   translation_rate::Float64
 end
 _SIRLine(n) = _SIRLine(-Inf, Inf, _RateSum(), Tuple{Float64,Float64}[],
-                       _TimeSegment[], falses(n), fill((-Inf, Inf), n), 0.0)
+                       _TimeSegment[], Float64[], falses(n), fill((-Inf, Inf), n), 0.0)
 
 function _reset_line!(line, lo, hi, current)
   isfinite(lo) && isfinite(hi) && lo <= current <= hi ||
@@ -183,7 +147,7 @@ function _sir_line!(l, rates, e, extents, obs, network, children, id::Int)
     lower = max(lower, e.infection[child])
   end
   _reset_line!(l, lower, upper, e.removal[id])
-  l.slope = _add_rate(l.slope, -rates.removal[id])
+  l.slope = _add_rate(l.slope, -rates.recovery[id])
   a, b = Inf, -Inf
   for k in eachindex(e.infection)
     i, r = e.infection[k], e.removal[k]
@@ -239,8 +203,8 @@ function _sir_line!(l, rates, e, extents, obs, network, children, group)
   end
   for j in group
     ij = e.infection[j] - current
-    l.slope = _add_rate(_add_rate(l.slope, rates.removal[j]), -rates.sparks[j])
-    l.translation_rate += rates.removal[j] + rates.sparks[j]
+    l.slope = _add_rate(_add_rate(l.slope, rates.recovery[j]), -rates.outside[j])
+    l.translation_rate += rates.recovery[j] + rates.outside[j]
     for k in eachindex(e.infection)
       j == k && continue
       ik = _until_time(e.infection[k])
@@ -277,7 +241,11 @@ function _wide_sir_segments!(line)
 end
 
 function _segments!(line)
-  sort!(line.knots; by=first)
+  if length(line.knots) < 32
+    sort!(line.knots; by=first,alg=Base.Sort.InsertionSort)
+  else
+    sort!(line.knots; by=first)
+  end
   left, slope, f = line.lower, line.slope, _RateSum()
   for (right, change) in line.knots
     f = _add_segment!(line.segments, left, right, slope, f)
@@ -290,7 +258,7 @@ function _segments!(line)
   return line
 end
 
-_draw_sir_time(rng, line) = _draw_conditional_time(rng, line.segments, (line.lower, line.upper))
+_draw_sir_time(rng, line) = _draw_conditional_time(rng,line.segments,(line.lower,line.upper),line.weights)
 
 _set_sir_time!(e, line, id::Int, date) = (e.removal[id] = date)
 

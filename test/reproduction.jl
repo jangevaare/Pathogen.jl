@@ -64,6 +64,11 @@ end
   @test estimate_Rt(h,0:4,Uniform(.5,1.1);sources=links).status[1] === :incompatible
   @test_throws ArgumentError estimate_Rt(h,0:4,Normal();sources=links)
   offspring = cohort_reproduction(h,links,0:4)
+  unordered = reverse(links)
+  @test isequal(offspring,cohort_reproduction(h,unordered,0:4))
+  @test isequal(counts,episode_incidence(h,0:4;sources=unordered))
+  @test unordered == reverse(links)
+  @test_throws ArgumentError cohort_reproduction(h,[links[1:3];Transmission(d,a)],0:4)
   @test offspring.episodes == [2,1,1,0]
   @test offspring.offspring == [2,1,0,0]
   @test offspring.realized_R[1:3] == [1.,1.,0.]
@@ -235,6 +240,19 @@ end
   @test isinf(Pathogen._rt_quantile(pair,0.99))
 end
 
+@testset "Mixture intervals retain the multiplicity of each history" begin
+  unique_laws = [Gamma(2.,1/i) for i in 1:200]
+  @test Pathogen._rt_groups(unique_laws) === nothing
+  repeated = repeat([Gamma(2.,1.),Gamma(2.,1.),Gamma(3.,0.2),Gamma(2.,0.2)],50)
+  groups = Pathogen._rt_groups(repeated)
+  @test groups.distinct[groups.rows] == repeated
+  for laws in (repeated,unique_laws), p in (0.025,0.25,0.75,0.975)
+    x = Pathogen._rt_quantile(laws,p)
+    @test x == Pathogen._rt_quantile(laws,p,nothing)
+    @test mean(d -> cdf(d,x),laws) ≈ p rtol=1e-12
+  end
+end
+
 @testset "An interval endpoint between two groups of histories" begin
   # At the 25th percentile, the upper tail of the first component
   # balances three lower tails. Check the integer shapes with independent
@@ -243,6 +261,7 @@ end
                           (100000,1.3862677861009581,1.3863117268861373))
     x,y = Gamma(a,1/a),Gamma(a,2/a)
     @test Pathogen._rt_quantile([x,y,y,y],0.25) ≈ lower
+    @test Pathogen._rt_quantile(repeat([x,y,y,y],8),0.25) ≈ lower
     @test Pathogen._rt_quantile([x,y,x,x],0.75) ≈ upper
     @test Pathogen._rt_quantile([x,x,y,y],0.25) ≈ quantile(x,0.5)
   end

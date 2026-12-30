@@ -97,8 +97,24 @@ struct DiseaseGraph
   end
 end
 
+# A short scan avoids hashing the name at every jump in common graphs.
+# Select the index without branching on a random sequence of jumps.
+@inline function _transition_index(g, name::Symbol)
+  edges = g.transitions
+  length(edges) > 4 && return get(g.index,name,0)
+  index = 0
+  @inbounds for k in eachindex(edges)
+    index = ifelse(edges[k].name === name,k,index)
+  end
+  return index
+end
+
 """Return the transition definition with the given local name."""
-transition(g::DiseaseGraph, name::Symbol) = g.transitions[g.index[name]]
+@inline function transition(g::DiseaseGraph, name::Symbol)
+  index = _transition_index(g,name)
+  iszero(index) && throw(KeyError(name))
+  return g.transitions[index]
+end
 
 function DiseaseGraph(name::Symbol)
   acquire = Transition(:acquire, :S, :I; acquisition=true)

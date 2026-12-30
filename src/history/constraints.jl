@@ -19,7 +19,7 @@ struct EventWindow
     lo, hi = Float64(lower), Float64(upper)
     isfinite(lo) && isfinite(hi) && lo <= hi ||
       throw(ArgumentError("Invalid $transition window for individual $individual"))
-    return new(individual, transition, lo, hi, occurrence)
+    return new(individual, transition, _time_key(lo), _time_key(hi), occurrence)
   end
 end
 
@@ -128,7 +128,15 @@ _forbidden(c) = ()
 _durations(c::_BoundConstraints) = c.durations
 _durations(c) = ()
 _has_case_roster(problem) = problem.constraints isa _BoundConstraints && problem.constraints.case_roster
-_has_constraint(c, i) = any(w -> w.individual == i, c.windows) || any(w -> w.individual == i, _forbidden(c))
+# Binding sorts windows by person, then transition and occurrence. Restrict
+# a local proposal to that person's rows without indexing the whole roster.
+_window_person(w::EventWindow) = w.individual
+_window_person(i::Integer) = i
+_window_rows(c,i) = 1:length(c.windows)
+_window_rows(c::_BoundConstraints,i) =
+  iszero(i) ? (1:length(c.windows)) : searchsorted(c.windows,i;by=_window_person)
+_has_constraint(c, i) = any(k -> c.windows[k].individual == i, _window_rows(c,i)) ||
+                        any(w -> w.individual == i, _forbidden(c))
 _is_acquisition(g, selector) = all(name -> transition(g, name).acquisition, _edge_names(g, selector))
 
 function _bound_selector(g, selector)
@@ -237,21 +245,32 @@ _hidden_pins(problem) = any(w -> w.lower == w.upper && w.individual in problem.h
 _matches_edge(graph, event, name::Symbol) = event.transition === name
 _matches_edge(graph, event, selector) = event.transition in _edge_names(graph, selector)
 
-function _occurrence_event(h, person, selector, ordinal)
+# Most constraints only inspect the date. An index keeps the full event
+# out of the return value, including when an occurrence is absent.
+function _occurrence_index(h, person, selector, ordinal)
+  checkbounds(h.initial, person)
   count = 0
-  for event in events_for(h, person)
-    _matches_edge(h.graph, event, selector) || continue
+  for k in h.offsets[person]+1:h.offsets[person+1]
+    index = h.order[k]
+    _matches_edge(h.graph, h.events[index], selector) || continue
     count += 1
-    count == ordinal && return event
+    count == ordinal && return index
   end
-  return nothing
+  return 0
 end
-_occurrence_event(h, rule) = _occurrence_event(h, rule.individual, rule.transition, rule.occurrence)
+_occurrence_index(h, rule) = _occurrence_index(h, rule.individual, rule.transition, rule.occurrence)
+_event_at(h, index) = iszero(index) ? nothing : h.events[index]
+_occurrence_event(h, args...) = _event_at(h,_occurrence_index(h,args...))
+
+function _duration_indices(h, rule)
+  start = _occurrence_index(h, rule.individual, rule.first, rule.first_occurrence)
+  stop = _occurrence_index(h, rule.individual, rule.second, rule.second_occurrence)
+  return start, stop
+end
 
 function _duration_events(h, rule)
-  start = _occurrence_event(h, rule.individual, rule.first, rule.first_occurrence)
-  stop = _occurrence_event(h, rule.individual, rule.second, rule.second_occurrence)
-  return start, stop
+  a,b = _duration_indices(h,rule)
+  return _event_at(h,a), _event_at(h,b)
 end
 
 function _satisfies(h, constraints, person=0)
@@ -262,34 +281,38 @@ function _satisfies(h, constraints, person=0)
     length(h) == length(dates) || return false
     all(k -> h.events[k].time == dates[k], eachindex(dates)) || return false
   end
-  for w in constraints.windows
+  for k in _window_rows(constraints,person)
+    w = constraints.windows[k]
     person == 0 || w.individual == person || continue
-    event = _occurrence_event(h, w)
-    event !== nothing && w.lower <= event.time <= w.upper || return false
+    index = _occurrence_index(h, w)
+    index > 0 && w.lower <= h.events[index].time <= w.upper || return false
   end
   for rule in _forbidden(constraints)
     person == 0 || rule.individual == person || continue
-    _occurrence_event(h, rule) === nothing || return false
+    iszero(_occurrence_index(h, rule)) || return false
   end
   for rule in _durations(constraints)
     person == 0 || rule.individual == person || continue
-    start, stop = _duration_events(h, rule)
-    (start === nothing || stop === nothing) && return false
+    a,b = _duration_indices(h, rule)
+    (iszero(a) || iszero(b)) && return false
+    start, stop = h.events[a].time, h.events[b].time
     # Evaluating the bound in date coordinates also recognizes a date
     # computed as onset minus a fixed duration in floating-point arithmetic.
-    rule.lower <= stop.time-start.time <= rule.upper ||
-      stop.time-rule.upper <= start.time <= stop.time-rule.lower ||
-      start.time+rule.lower <= stop.time <= start.time+rule.upper || return false
+    rule.lower <= stop-start <= rule.upper ||
+      stop-rule.upper <= start <= stop-rule.lower ||
+      start+rule.lower <= stop <= start+rule.upper || return false
   end
   return true
 end
 
 function _event_time_bounds(problem, h, event)
   lower, upper = h.window
-  for w in problem.constraints.windows
-    w.individual == event.individual && _matches_edge(h.graph, event, w.transition) || continue
-    match = _occurrence_event(h, w)
-    match !== nothing && match.id == event.id || continue
+  constraints = problem.constraints
+  for k in _window_rows(constraints,event.individual)
+    w = constraints.windows[k]
+    w.individual == event.individual && _matches_edge(h.graph,event,w.transition) || continue
+    index = _occurrence_index(h,w)
+    index > 0 && h.events[index].id == event.id || continue
     lower = max(lower, w.lower)
     upper = min(upper, w.upper)
   end

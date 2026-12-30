@@ -1,3 +1,12 @@
+@testset "Rate checks retain the full finite nonnegative range" begin
+  for rate in (-0.0,0.0,nextfloat(0.),floatmin(Float64),floatmax(Float64))
+    @test Pathogen._checked_rate(rate) === rate
+  end
+  for rate in (-Inf,Inf,NaN,-nextfloat(0.),big"1e-500")
+    @test_throws DomainError Pathogen._checked_rate(rate)
+  end
+end
+
 @testset "Rate formulas use the same rates as direct callbacks" begin
   rng = StableRNG(1021)
   pop = Population(DataFrame(id=1:3))
@@ -103,5 +112,25 @@ end
     iterate!(rng,fit,2;moves=(UpdateParameters(probe),UpdateParameters()))
     @test all(d -> d.parameters.beta >= 0 && d.score ≈ replay(fit,d),
               first(fit.markov_chains).draws)
+  end
+end
+
+@testset "Formula terms keep their order across short and long sums" begin
+  pop = Population(DataFrame(id=1:2))
+  s = [:I,:S]
+  p = (a=2.0^54,b=1.,c=3.)
+  x,y,z = RateFormula(:a),RateFormula(:b),RateFormula(:c)
+  # Adding the smaller terms first would change the rounded sum.
+  individual = x + y*[1.,1.] + z + y
+  pair = x + y*[1. 1.; 1. 1.] + z + y
+  for extra in (0,1,4)
+    f,g = individual,pair
+    for _ in 1:extra
+      f += y
+      g += y
+    end
+    target = foldl(+,[p.a,p.b,p.c,p.b,fill(1.,extra)...];init=0.)
+    @test f(p,pop,2,s,1) == target
+    @test g(p,pop,2,1,s,1) == target
   end
 end

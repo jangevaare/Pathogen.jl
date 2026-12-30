@@ -25,23 +25,36 @@ struct _SIRDates
 end
 individuals(dates::_SIRDates) = length(dates.infection)
 
-# Local callbacks are evaluated with the recipient susceptible and the
-# donor infectious, including pairs inactive at the current dates.
-function _sir_rates(m::EpidemicModel, e::_SIRDates, p, acquisition, removal)
-  r = getproperty(m.rates, acquisition.name)
-  exit = getproperty(m.rates, removal.name)
-  states = fill(acquisition.from, individuals(e))
-  infectious = fill(acquisition.to, length(states))
-  spark(i) = _individual_rate(r.external, p, m.population, i, states, 1)
-  recover(i) = _individual_rate(exit, p, m.population, i, infectious, 1)
-  candidates(i) = _candidates(r, i, states)
-  function contribution(i, j, scale)
-    states[j] = acquisition.to
-    value = _pair_rate(r.pair, p, m.population, i, j, states, 1)
-    states[j] = acquisition.from
-    return value
+# Use the same endpoint states and pair table for both date updates.
+# A missing date is NaN in the SIR conditional and Inf in the intervals.
+function _sir_rates(m::EpidemicModel,e::_SIRDates,p,acquisition,removal,
+                    pair=Matrix{Float64}(undef,individuals(e),individuals(e)))
+  a = _until_time.(e.infection)
+  dates = _CaseDates(a,a,_until_time.(e.removal))
+  roles = (;acquisition,onset=acquisition,removal)
+  table = _case_rates(m,p,dates,roles,pair)
+  # Moving an endpoint can add or remove time before the first or after
+  # the last jump. The initial and final rosters do not change in a sweep.
+  initial, final = _RateSum(), _RateSum()
+  for j in eachindex(a)
+    a[j] == -Inf && (initial = _add_rate(initial,table.recovery[j]))
+    dates.removed[j] == Inf && (final = _add_rate(final,table.recovery[j]))
   end
-  return _sir_table(e, spark, recover, i -> nothing, candidates, contribution, m.conditioning)
+  at_entry = any(==(-Inf),a)
+  r = getproperty(m.rates,acquisition.name)
+  for i in eachindex(a)
+    a[i] == -Inf && continue
+    initial = _add_rate(initial,table.outside[i])
+    a[i] == Inf && (final = _add_rate(final,table.outside[i]))
+    at_entry || a[i] == Inf || continue
+    for j in _candidates(r,i,m.initial)
+      a[j] == -Inf && (initial = _add_rate(initial,table.pair[j,i]))
+      if a[i] == Inf && dates.removed[j] == Inf
+        final = _add_rate(final,table.pair[j,i])
+      end
+    end
+  end
+  return merge(table,(;initial,final,conditioning=m.conditioning))
 end
 
 struct _SIRBounds
@@ -85,7 +98,7 @@ function apply_move(rng, move::SIRTimeGibbs, problem, draw, work)
   allunique(e.time for e in h) || throw(ArgumentError("Use distinct event dates with SIRTimeGibbs"))
   acquire, remove = _sir_edges(m.graph)
   dates, limits = _sir_dates(problem, h, acquire)
-  rates = _sir_rates(m, dates, p, acquire, remove)
+  rates = _sir_rates(m, dates, p, acquire, remove, _date_pairs!(work,individuals(h)))
   # Only an infectious entry can transmit before a dated acquisition.
   network = TransmissionNetwork(h, draw.sources; initial=h.initial .== acquire.to)
   infections = findall(isfinite, dates.infection)
@@ -99,9 +112,17 @@ function apply_move(rng, move::SIRTimeGibbs, problem, draw, work)
   next = History(m.graph, h.initial, h.window, jumps)
   # Reversals use the incident parents internally. Refresh all assignments
   # conditional on the final dates before returning the complete state.
-  score = _candidate(work, problem, next, p)
+  roles = (acquisition=acquire,onset=acquire,removal=remove)
+  fixed = _case_model(m,roles,rates)
+  # Infectious entry cases can contribute to the first-event normalizer.
+  # Ordinary table replay includes those pairs.
+  score = if m.conditioning === :fixed || all(==(acquire.from),m.initial)
+    _case_score(problem,fixed,next,p,roles,_case_dates(next,roles))
+  else
+    _candidate(work,_problem_with(problem;model=fixed),next,p)
+  end
   score === nothing && error("SIR date conditional produced a history outside support")
-  return _accepted(work, _restore_sources(rng, m, next, p, score))
+  return _accepted(work, _restore_sources(rng, fixed, next, p, score))
 end
 
 # Report the first scientific assumption that prevents this shortcut.
@@ -122,5 +143,9 @@ function _sir_exclusion(problem)
   return nothing
 end
 
-_sir_table_bytes(problem) = sizeof(Float64) * length(problem.model.initial)^2
+# Both the exact SIR and the general case-date passes use one dense
+# Float64 pair table per chain. Explicit schedules can opt into larger ones.
+_date_table_bytes(problem) = sizeof(Float64) * length(problem.model.initial)^2
+_date_table_fits(problem) = _date_table_bytes(problem) <= 64 * 1024^2
+_sir_step(move) = move isa Union{SIRTimeGibbs,WithSources{SIRTimeGibbs}}
 _can_use_sir(problem) = _sir_exclusion(problem) === nothing

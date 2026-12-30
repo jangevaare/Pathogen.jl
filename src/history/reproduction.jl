@@ -26,14 +26,27 @@ function _check_followup(h,cuts,complete)
   end
 end
 
-function _episode_parents(h,links)
-  links isa AbstractVector{Transmission} ||
-    throw(ArgumentError("Provide episode links or explicitly count all acquisitions as local"))
-  parents = Dict{EpisodeID,_Source}()
+# Drawn links are usually in acquisition order. Resolve arbitrary input
+# order by ID only on a mismatch, without rearranging the caller's links.
+function _acquisition_links(h,links)
+  parents = sizehint!(Dict{EpisodeID,_Source}(),length(links))
   for item in links
     haskey(parents,item.child) && throw(ArgumentError("Duplicate child episode"))
     parents[item.child] = item.source
   end
+  ordered = sizehint!(Transmission[],length(links))
+  for e in acquisitions(h)
+    child = EpisodeID(e.individual,e.id)
+    haskey(parents,child) || throw(ArgumentError("Missing parent of $child"))
+    push!(ordered,Transmission(child,parents[child]))
+  end
+  return ordered
+end
+
+function _ordered_parents(h,links)
+  links isa AbstractVector{Transmission} ||
+    throw(ArgumentError("Provide episode links or explicitly count all acquisitions as local"))
+  ordered = firstindex(links) == 1 ? links : collect(links)
   states = copy(h.initial)
   active = zeros(Int,length(states))
   n = 0
@@ -42,8 +55,9 @@ function _episode_parents(h,links)
     if edge.acquisition
       n += 1
       child = EpisodeID(e.individual,e.id)
-      haskey(parents,child) || throw(ArgumentError("Missing parent of $child"))
-      src = parents[child]
+      n <= length(links) || throw(ArgumentError("Missing parent of $child"))
+      ordered[n].child === child || (ordered = _acquisition_links(h,links))
+      src = ordered[n].source
       if src !== nothing
         j = src.individual
         1 <= j <= length(states) && active[j] == src.id && j != e.individual &&
@@ -53,21 +67,23 @@ function _episode_parents(h,links)
     end
     states[e.individual] = edge.to
   end
-  n == length(parents) || throw(ArgumentError("Unexpected child episode"))
-  return parents
+  n == length(links) || throw(ArgumentError("Unexpected child episode"))
+  return ordered
 end
+
+_episode_parents(h,links) = Dict(item.child => item.source for item in _ordered_parents(h,links))
 
 function _incidence(h,cuts,links,external,complete)
   _check_followup(h,cuts,complete)
   external in (:imported,:local) || throw(ArgumentError("Use external=:imported or :local"))
-  parents = external === :imported ? _episode_parents(h,links) : nothing
+  parents = external === :imported ? _ordered_parents(h,links) : nothing
   n = length(cuts)-1
   local_cases, imports = zeros(Int,n), zeros(Int,n)
   imported = Bool[]
   times = Float64[]
-  for e in acquisitions(h)
+  for (j,e) in enumerate(acquisitions(h))
     e.time > last(cuts) && break
-    outside = parents !== nothing && parents[EpisodeID(e.individual,e.id)] === nothing
+    outside = parents !== nothing && parents[j].source === nothing
     push!(times,e.time)
     push!(imported,outside)
     k = searchsortedfirst(cuts,e.time)-1
@@ -323,85 +339,6 @@ function _renewal_prior(prior)
   return Float64(a), Float64(b)
 end
 
-# A percentile can fall in the gap between two groups of histories.
-# Keep small tails separate from whole units of probability so that
-# 1 - a small tail cannot round to 1 before the comparison.
-function _rt_below(laws, p, x)
-  units = 0
-  tails = _RateSum()
-  for d in laws
-    t = _rt_tail(d,x,false)
-    if t > 0.5
-      units += 1
-      t = -_rt_tail(d,x,true)
-    end
-    tails = _add_rate(tails,t)
-  end
-  gap = fma(p, Float64(length(laws)), -Float64(units))
-  if gap == 0 && abs(_value(tails)) < floatmin(Float64)
-    # Even the smaller tails can underflow. Compare their sums on a
-    # log scale, counting each distribution on the same side as above.
-    left = right = -Inf
-    for d in laws
-      if _rt_tail(d,x,false) > 0.5
-        right = _report_logadd(right, _rt_logtail(d,x,true))
-      else
-        left = _report_logadd(left, _rt_logtail(d,x,false))
-      end
-    end
-    return left < right
-  end
-  return _value(tails) < gap
-end
-
-function _rt_tail(d, x, upper)
-  # With a small shape the lower tail may be substantial even when
-  # dividing x by the scale gives zero.
-  if x/last(Distributions.params(d)) < floatmin(Float64)
-    logF = _rt_logtail(d,x,false)
-    return upper ? -expm1(logF) : exp(logF)
-  end
-  return upper ? ccdf(d,x) : cdf(d,x)
-end
-
-# Some versions of logccdf for Gamma throw for an extreme upper tail
-# at large shape. Ask Rmath for the log probability directly.
-function _rt_logtail(d, x, upper)
-  a,scale = Distributions.params(d)
-  if x/scale < floatmin(Float64)
-    # When even x/scale underflows, the lower tail is (x/scale)^a
-    # divided by Gamma(a+1), with a relative error at most x/scale.
-    logF = a*(log(x)-log(scale)) + (1 + logpdf(Gamma(a+1,1.0),1.0))
-    return upper ? log(-expm1(logF)) : logF
-  end
-  return Rmath.pgamma(x,a,scale,!upper,true)
-end
-
-function _rt_quantile(laws,p)
-  length(laws) == 1 && return quantile(first(laws),p)
-  # Invert the average CDF. Averaging the component quantiles would
-  # miss uncertainty in the underlying incidence and classifications.
-  lo,hi = 0.0,maximum(d -> quantile(d,p),laws)
-  below(x) = _rt_below(laws,p,x)
-  # A single component can overflow before the mixture's percentile.
-  if isinf(hi)
-    hi = floatmax(Float64)
-    below(hi) && return Inf
-  end
-  while true
-    # Component scales can be many orders of magnitude apart. Stop when
-    # the bracket reaches machine precision, including close to zero.
-    mid = lo+(hi-lo)/2
-    (lo == mid || mid == hi) && break
-    if below(mid)
-      lo = mid
-    else
-      hi = mid
-    end
-  end
-  return lo+(hi-lo)/2
-end
-
 function _rt_frame(by_draw)
   values = Union{Float64,Missing}
   data = DataFrame(left=Float64[],right=Float64[],local_cases=Float64[],imported=Float64[],
@@ -419,20 +356,6 @@ function _renewal_law(a,b,w)
   # Use the rate form when exposure times scale would overflow.
   scale = b*w.pressure <= 1 ? b/(1+b*w.pressure) : inv(inv(b)+w.pressure)
   return Gamma(a+w.cases,scale)
-end
-
-function _rt_moments(laws,::Type{T}=Float64) where T
-  n = length(laws)
-  mu(d) = T(first(Distributions.params(d))) * last(Distributions.params(d))
-  center = sum(d -> mu(d)/n,laws)
-  # A component mean can overflow even with a representable SD.
-  !isfinite(center) && T === Float64 && return _rt_moments(laws,BigFloat)
-  sd = zero(T)
-  for d in laws
-    shape, scale = Distributions.params(d)
-    sd = hypot(hypot(sd,sqrt(T(shape)/n)*scale),(mu(d)-center)/sqrt(T(n)))
-  end
-  return Float64(center),Float64(sd)
 end
 
 function _rt_row(left,right,windows,a,b,tail)
@@ -453,8 +376,9 @@ function _rt_row(left,right,windows,a,b,tail)
   mle = prior_only > 0 ? missing : sum(w -> w.cases/w.pressure,windows)/n
   laws = [_renewal_law(a,b,w) for w in windows]
   center,sd = _rt_moments(laws)
-  return (left,right,cases,imports,pressure,mle,center,sd,_rt_quantile(laws,tail),
-          _rt_quantile(laws,1-tail),status,n,bad,prior_only)
+  groups = _rt_groups(laws)
+  return (left,right,cases,imports,pressure,mle,center,sd,_rt_quantile(laws,tail,groups),
+          _rt_quantile(laws,1-tail,groups),status,n,bad,prior_only)
 end
 
 function _rt_table(windows,cuts,width,prior,level)
@@ -605,8 +529,8 @@ function _offspring(h,links,cuts,cutoff,complete)
   _check_followup(h,cuts,complete)
   last(cuts) <= cutoff < Inf && (h.inferred_window || cutoff <= h.window[2]) ||
     throw(ArgumentError("Follow each cohort through a common cutoff within follow-up"))
-  parents = _episode_parents(h,links)
-  bins = Dict{EpisodeID,Int}()
+  parents = _ordered_parents(h,links)
+  j = 0
   active = zeros(Int,length(h.initial))
   sizes = zeros(Int,length(cuts)-1)
   children = zeros(Int,length(sizes))
@@ -615,15 +539,17 @@ function _offspring(h,links,cuts,cutoff,complete)
     i = e.individual
     tr = transition(h.graph,e.transition)
     if tr.acquisition
-      child = EpisodeID(i,e.id)
-      parent = parents[child]
-      if parent !== nothing && haskey(bins,parent)
-        children[bins[parent]] += 1
+      j += 1
+      parent = parents[j].source
+      # Validation above guarantees that a parent is still in this
+      # episode. Entry episodes and out-of-range cohorts have bin zero.
+      if parent !== nothing
+        bin = active[parent.individual]
+        bin > 0 && (children[bin] += 1)
       end
       k = searchsortedfirst(cuts,e.time)-1
       active[i] = 0
       if 1 <= k <= length(sizes)
-        bins[child] = k
         sizes[k] += 1
         active[i] = k
       end

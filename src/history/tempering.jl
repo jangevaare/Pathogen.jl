@@ -18,7 +18,7 @@ supports_tempering(s::Schedule) = !isempty(s.moves) && all(supports_tempering,s.
 
 function _powered_schedule(fit, plan)
   _check_plan(fit,plan)
-  s = _ready_schedule(fit,plan.schedule)
+  s = plan.schedule
   isempty(s.moves) && throw(ArgumentError("The schedule needs at least one complete move"))
   for move in s.moves
     supports_tempering(move) || throw(ArgumentError(
@@ -252,16 +252,18 @@ function _check_ladders(run)
 end
 
 """
-    iterate!(run::TemperedMCMC, n; save_every=1, distributed=false, progress=false)
+    iterate!(run::TemperedMCMC, n; save_every=1, distributed=false, threaded=false, progress=false)
 
 Advance each replica by `n` sweeps. Alternate disjoint pairs of neighbours
 at multiples of `swap_every`. At a recording time, the cold chain saves
 its state after any exchange. Give `save_every=0` for unrecorded warmup.
-Every group keeps its own random streams across serial or distributed
-continuation. Load Pathogen and any callbacks on the workers.
+Every group keeps its own random streams. Run independent groups with
+`threaded=true` for thread-safe callbacks and moves, or `distributed=true`
+with Pathogen and the callbacks loaded on all workers.
 """
 function iterate!(run::TemperedMCMC, n::Integer; save_every::Integer=1,
-                  distributed::Bool=false, progress::Bool=false)
+                  distributed::Bool=false, threaded::Bool=false, progress::Bool=false)
+  scheduler = _chain_scheduler(distributed,threaded)
   n >= 0 || throw(ArgumentError("Use a nonnegative number of sweeps"))
   save_every >= 0 || throw(ArgumentError("Use a nonnegative save_every"))
   _check_ladders(run)
@@ -271,7 +273,7 @@ function iterate!(run::TemperedMCMC, n::Integer; save_every::Integer=1,
   schedule = _powered_schedule(run.cold, run.plan)
   powers, every = run.powers, run.swap_every
   jobs = _ladder_checkpoint.(run.ladders)
-  chunks = _chain_jobs(jobs,distributed,progress,n,"Tempered sweeps") do ladder, channel
+  chunks = _chain_jobs(jobs,scheduler,progress,n,"Tempered sweeps") do ladder, channel
     _run_ladder!(ladder,schedule,powers,every,n,save_every,channel)
   end
   foreach(_resume_ladder!,run.ladders,chunks)

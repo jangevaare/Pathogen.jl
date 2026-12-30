@@ -127,7 +127,7 @@ else's path fixed.
 | A small outbreak has several plausible transmission routes and samples for only some cases | Try [weighted histories](annealing.md) and count complete routes through unsampled people. | A rare route can disappear early. Repeat the fit and vary the way you propose sources. |
 | Many people infectious at once | Compare averaging over sources with a network fit if both answer your question. | Many possible parents can each have low probability. For groups of related cases, reconstruct whole networks on each draw. |
 | A latent stage or different courses for mild and severe illness | Keep a whole-path update. Try shifting acquisition and infectious onset together if changing one makes transmission impossible. | A date move alone preserves the number of episodes and the branch taken. Detection can differ between branches. |
-| One known episode per case with bounded dates | For a one-pass SIR network fit with no network prior, finite static rates and finite nonnegative delay bounds, try `strategy=:sir` for `SIRTimeGibbs`. For other eligible case series compare the two full date passes below. | A fixed case list gives no estimate of hidden cases. The one-pass time convention changes the likelihood. |
+| One known episode per case with bounded dates | For a one-pass SIR network fit with no network prior, finite static rates and finite nonnegative delay bounds, try `strategy=:sir` for `SIRTimeGibbs`. Compare eligible full date passes below with a pilot. | A fixed case list gives no estimate of hidden cases. The one-pass time convention changes the likelihood. |
 | Sequences sampled on different dates | Compare separate risk and substitution updates with a joint update. Try a timed subtree change if a group is hard to reattach. | Changing a date or a parent can change the sequence likelihood. Monitor the clock rate, dates and source indicators independently. |
 
 ### A complete roster with uncertain dates
@@ -144,17 +144,33 @@ two shuffled passes through all free dates.
   acquisition must stay inside its parent's infectious period. An ILM draws
   temporary parents. A TNILM restores the conditional network after the pass.
 
-Each proposed date is uniform within its current report, stage and latency
-bounds. Every pass has a separate Metropolis decision for each free date.
+Both passes propose uniformly within the current report, stage and
+latency bounds, with a separate Metropolis decision for each free date.
+For an eligible SIR course, the static plan selects `strategy=:sir`.
+With a pilot, the planner also compares this conditional sweep with the
+two shuffled passes when all three apply. The conditional sweep visits
+every free date. Its diagnostics count complete sweeps, so the number
+of individual date changes is `missing` in the timing table.
+
+The default comparison then covers full passes, including for questions
+about the order of two events. To try a targeted reversal as well,
+supply `pilot=(sampler=(strategies=(:sir, :case_pass, :case_sources, :focused),),)`
+with a question such as `Before(2, 3)` and two movable paths.
+
 A fixed case list makes infectious status at a particular time a question
 about the sampled dates. Missing case membership needs an update that can
 also change which events occurred.
 
-The automatic choice allows up to 64 MiB for the table of pair rates and
-keeps the existing SIR conditional update where available. Exact durations,
-a reporting likelihood, a network prior or genetic evidence require other
-moves. Under first-event conditioning a case pass needs everyone susceptible
-at entry and removed at the end. See [`CaseTimeSweep`](@ref).
+Automatic full date passes allow up to 64 MiB per active chain for the
+table of pair rates. A marginal pass can also use the fixed report windows
+to identify which acquisitions a moving date could cross. This takes
+up to 6 MiB of extra indices per active chain. The calculation still
+checks the current dates for every possible overlap.
+
+Exact durations, a reporting likelihood, a network prior or genetic
+evidence require other moves. Under first-event conditioning a case
+pass needs everyone susceptible at entry and removed at the end.
+See [`CaseTimeSweep`](@ref).
 
 For compatible additive [`RateFormula`](@ref) models, [`RateAllocation`](@ref)
 temporarily assigns each jump to a rate component in proportion to its
@@ -163,9 +179,27 @@ can then be drawn conditionally. For an input such as a distance exponent,
 the proposal integrates out those rates before drawing them again. The
 component assignments are discarded. They describe terms in a hazard,
 whereas retained transmission links describe which episode supplied a case.
-By default the move does this twice per sweep. Each pass uses the new
-rates from the preceding pass and can update the exponent. Use
-`RateAllocation(passes=1)` to make just one pass.
+
+`RateAllocation()` makes two passes. Each uses the new rates from the
+preceding pass and can update the exponent. In an automatic schedule
+with only linear rates to estimate, the same exposure and jump tables
+can serve several conditional draws. The planner counts the events that
+could switch rate terms and uses that many passes, with a minimum of
+two and a maximum of 16. If a coefficient depends on another unknown,
+changing that input requires fresh calculations. The static plan then
+uses two passes.
+
+When you ask for that input, for example with `ParameterValue(:exponent)`,
+the automatic pilot compares two and six rate passes for each eligible
+date update. Extra passes give the exponent more chances to move while
+the dates are fixed. The pilot checks whether that saves time for your
+least precise answer. It spends more time and stores more traces to do
+so. With two eligible date updates, one complete comparison round runs
+four schedules and 16 rate passes per chain. All four share any time
+budget. For a short fit the extra planning can cost more than it saves.
+To compare just those date updates at the static pass count, set
+`pilot=(sampler=(strategies=(:case_pass, :case_sources),),)`. Supply a
+`Schedule` with `RateAllocation(passes=1)` to make just one pass.
 
 When there is one such input, the pilot uses its Gaussian walk acceptance
 during warmup to choose a width for each candidate. It pools the chains,

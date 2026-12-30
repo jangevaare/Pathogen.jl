@@ -221,7 +221,7 @@ _period(m, t) = 1 + searchsortedlast(m.changes, _time_key(t))
 @noinline _rate_error(x,message) = throw(DomainError(x,message))
 @inline function _checked_rate(x::Real)::Float64
   r = Float64(x)
-  0.0 <= r < Inf || _rate_error(x, "Rates must be finite and nonnegative")
+  (r >= 0.0) & isfinite(r) || _rate_error(x, "Rates must be finite and nonnegative")
   iszero(r) && !iszero(x) && _rate_error(x, "Rate rounds to zero. Rescale the units.")
   return r
 end
@@ -254,8 +254,9 @@ function _add_exit(total, m, p, states, period, r, i, sign, indices=nothing)
   total = _add_individual_exit(total, local_rate, p, m.population, i, states, period, sign)
   r isa SourceRates || return total
   use_active = indices !== nothing && r.candidates === nothing && _sparse_pairs(r.pair) === nothing
+  infectious = _infectious_filter(m.graph.infectious)
   for j in (use_active ? indices : _candidates(r, i, states))
-    _eligible(m, states, i, j) || continue
+    i != j && (use_active || _is_infectious(infectious,states[j])) || continue
     total = _add_pair_exit(total, r.pair, p, m.population, i, j, states, period, sign)
   end
   return total
@@ -271,11 +272,18 @@ function _candidates(r, i, states)
 end
 _eligible(m, states, i, j) = i != j && states[j] in m.graph.infectious
 
+# Most processes have one infectious state. Hoist that check out of
+# candidate loops, retaining set membership for more general graphs.
+_infectious_filter(states) = length(states) == 1 ? only(states) : states
+_is_infectious(infectious::Symbol,state) = infectious === state
+_is_infectious(infectious,state) = state in infectious
+
 _source_sum(r, m, p, states, period) = nothing
 function _source_sum(r::SourceRates{E,P,Nothing}, m, p, states, period) where {E,P<:FactorizedRates}
   total, smallest = 0.0, Inf
+  infectious = _infectious_filter(m.graph.infectious)
   for j in eachindex(states)
-    if states[j] in m.graph.infectious
+    if _is_infectious(infectious,states[j])
       w = _individual_rate(r.pair.source, p, m.population, j, states, period)
       total += w
       w > 0 && (smallest = min(smallest,w))
@@ -313,8 +321,9 @@ function _hazard(r::SourceRates, m, p, i, states, period, mass, indices)
   else
     # Exclude self explicitly even when an infectious state has an acquisition
     # exit. Subtracting a dominant self weight can erase small positive rates.
+    infectious = _infectious_filter(m.graph.infectious)
     for j in _candidates(r, i, states)
-      if _eligible(m, states, i, j)
+      if i != j && _is_infectious(infectious,states[j])
         value += _pair_rate(r.pair, p, pop, i, j, states, period)
       end
     end
@@ -347,8 +356,9 @@ end
 
 function _infectious_indices!(indices, states, infectious)
   empty!(indices)
+  active = _infectious_filter(infectious)
   for j in eachindex(states)
-    states[j] in infectious && push!(indices, j)
+    _is_infectious(active,states[j]) && push!(indices, j)
   end
   return indices
 end
@@ -372,6 +382,7 @@ end
 
 """
     LocalRate(f; parameters=nothing, states=true, period=true, cache=0)
+    LocalRate(f, values::Matrix; parameters)
 
 An individual rate reads at most `states[i]`. A pair rate can also read
 `states[j]`. Use a bare callback for dependencies on other people.
@@ -382,7 +393,18 @@ The callback receives only the listed parameters. Specify `parameters=()`
 for fixed inputs. Disabled arguments are passed as `nothing`. Without a
 declaration the original callback signature and arguments are unchanged.
 
-A positive `cache` bounds the number of stored values per rate, per chain.
+For a pair covariate with many repeated values, use the matrix form,
+for example `LocalRate((p,d) -> exp(-p.decay*d), distances; parameters=:decay)`.
+It takes a snapshot of a square matrix of immutable scalar values.
+For source `j` and recipient `i`, the callback receives the declared
+parameters and `values[j,i]`. It must depend only on these arguments.
+A chain computes a weight once per distinct value it encounters, until
+the declared parameters change. This requires one index per pair and
+one cached weight per distinct value. For sparse or mostly unique data,
+consider the ordinary pair callback.
+
+For the ordinary callback, a positive `cache` bounds the number of
+stored values per rate, per chain.
 The key includes the roster indices, declared parameters, endpoint states
 and period. The population and captured data must stay fixed during a run.
 Simulation and each call to `iterate!` start with fresh caches.

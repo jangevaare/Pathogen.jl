@@ -74,6 +74,46 @@
   estimates = posterior_estimates(marginal,(route,introduced,IntroductionCount(),cohort);burnin=0)
   @test estimates.estimate ≈ [1/8,1/8,1.5,0.5]
   @test estimates.estimator == fill(:conditional,4)
+
+  # Untuned TNILM counts and routes still use retained parents. Pilot
+  # alternatives must preserve explicit choices and skip absent episodes.
+  targets = (IntroductionCount(),route,cohort,IntroductionCount(estimator=:draw),
+             IntroductionCount(estimator=:conditional))
+  base = sampling_plan(fit,targets...)
+  limits = (sweeps=4,warmup=0)
+  cursor = Pathogen._pilot_cursor(rng,fit,base,limits)
+  @test base.estimators == [:draw,:draw,:draw,:draw,:conditional]
+  integrated,sampled = cursor.traces
+  @test integrated.methods == [:conditional,:conditional,:conditional,:draw,:conditional]
+  @test sampled.methods == base.estimators
+  for (monitor,draw) in zip(cursor.monitors,draws)
+    monitor(draw)
+  end
+  @test integrated.values[1,1,:] ≈ [1.5,1/8,.5,0.,1.5]
+  @test sampled.values[1,1,1:3] == [0.,1.,1.]
+  @test ismissing(integrated.values[1,2,2]) && ismissing(sampled.values[1,2,2])
+  plan_ilm = sampling_plan(marginal,targets[1:3]...)
+  @test only(Pathogen._pilot_cursor(rng,marginal,plan_ilm,limits).traces).methods ==
+        fill(:conditional,3)
+
+  # The same recurrent route with dense or sparse occurrence IDs. Each
+  # acquisition has one eligible parent and a three-to-one prior. Both
+  # unnormalized products would underflow if formed in linear space.
+  tiny = (acquire=SourceRates(1e-100,fill(1e-100,3,3)),recover=1.)
+  prior = TransmissionNetworkPrior(fill(1e-260,3),fill(3e-260,3,3))
+  weighted_fit = MCMC(EpidemicModel(TNILM,g,pop,initial,window,tiny;tnprior=prior))
+  start!(rng,weighted_fit;history=h,sources=links)
+  compact = History(g,initial,window,[Event(e.individual,e.transition,e.time) for e in h])
+  start!(rng,weighted_fit;history=compact)
+  qs = (ReproductionNumber(to=1.,estimator=:conditional),IntroductionCount(estimator=:conditional),
+        TransmissionRoute((1,0),2,3,(2,2);estimator=:conditional))
+  offspring,imports,path = posterior(weighted_fit,qs;burnin=0)
+  @test offspring.draws.value ≈ [.75,.75]
+  @test offspring.distribution.probabilities ≈ [.25,.75]
+  @test imports.distribution.values == collect(0.:3.)
+  @test imports.distribution.probabilities ≈ pdf.(Binomial(3,.25),0:3)
+  @test path.draws.value ≈ fill(.75^3,2)
+
   total = MCMC(EpidemicModel(ILM,g,pop,initial,window,(acquire=1.,recover=1.)))
   @test_throws ArgumentError sampling_plan(total,route)
 end

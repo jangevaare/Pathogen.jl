@@ -36,7 +36,10 @@ end
   problem = InferenceProblem(model; constraints=rules)
   events = [Event(1, (:S, :I, :community), 1), Event(1, :I => :S, 2),
             Event(1, (:S, :I, :household), 3)]
-  @test isfinite(logtarget(problem, EpidemicState(History(model, events))))
+  h = History(model,events)
+  @test isfinite(logtarget(problem,EpidemicState(h)))
+  @test Pathogen._event_time_bounds(problem,h,first(h)) == h.window
+  @test Pathogen._event_time_bounds(problem,h,last(h.events)) == (3.,3.)
   @test logtarget(problem, EpidemicState(History(model,
     [events; Event(1, :I => :S, 4); Event(1, (:S, :I, :community), 4.5)]))) == -Inf
   fit = infer(MersenneTwister(15), problem; chains=1, sweeps=8, warmup=0)
@@ -269,4 +272,15 @@ end
   @test Set(Tuple(e.individual for e in d.history) for d in draws) ==
         Set([(1,2,3),(3,1,2)])
   @test all(d -> logtarget(problem,d) ≈ sum(d.components),draws)
+end
+
+@testset "Signed zeros represent the same event date" begin
+  @test EventWindow(1,:infection,-0.0).lower === 0.0
+  roster = Population(DataFrame(id=1:3))
+  m = TNILM(roster,SIR(SourceRates(.1,ones(3,3)),.2);
+            initial=fill(:S,3),window=(-1.,8.),conditioning=:first_event)
+  reports = CaseReports([-0.,0.,2.];removals=[4.,5.,6.],removal_delay=(0.,1.))
+  p = InferenceProblem(m;constraints=reports)
+  @test !model_capabilities(p).case_sweep
+  @test !model_capabilities(p).exact_sir_dates
 end

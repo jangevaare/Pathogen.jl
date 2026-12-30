@@ -71,8 +71,8 @@ function question_draws(source::Union{MCMC,TemperedMCMC},request=_stored_plan(so
   chain,sweep,index = Int[],Int[],Int[]
   values = Union{Missing,Float64}[]
   answers = _answer_reader(fit,questions,estimators)
-  for (c,s,d) in _retained(fit,burnin,thin)
-    for (j,value) in enumerate(answers(d))
+  _each_answer(_retained(fit,burnin,thin),answers) do _,c,s,row
+    for (j,value) in enumerate(row)
       push!(chain,c)
       push!(sweep,s)
       push!(index,j)
@@ -298,8 +298,8 @@ function posterior_estimates(source::Union{MCMC,TemperedMCMC},request=_stored_pl
   clock = _answer_clock(fit,burnin,thin)
   accumulators = [_answer_accumulator(clock) for q in questions]
   answers = _answer_reader(fit,questions,methods)
-  for (chain,_,draw) in retained
-    for (stats,value) in zip(accumulators,answers(draw))
+  _each_answer(retained,answers) do _,chain,_,row
+    for (stats,value) in zip(accumulators,row)
       _accumulate_answer!(stats,clock,chain,value)
     end
   end

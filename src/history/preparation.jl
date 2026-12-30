@@ -315,8 +315,8 @@ function _compile_rates(m, h, spec, fixed, d, origins)
   vars = spec.variables
   powers = Int[count(y -> y == x, row) for x in vars, row in spec.powers]
   counts = zeros(Int,length(vars))
-  constant = origins === nothing ? 0.0 : origins.constant
-  mixed = Vector{Float64}[]
+  constant = Ref(origins === nothing ? 0.0 : origins.constant)
+  mixed = Float64[]
   signs = Int[]
   function logterm(row, sign)
     all(x -> isfinite(x) && x >= 0, row) || throw(_UnstableRates())
@@ -326,9 +326,9 @@ function _compile_rates(m, h, spec, fixed, d, origins)
       for j in eachindex(counts)
         counts[j] += sign * powers[j,first]
       end
-      constant += sign * log(row[first])
+      constant[] += sign * log(row[first])
     else
-      push!(mixed,collect(row))
+      append!(mixed,row)
       push!(signs,sign)
     end
   end
@@ -349,11 +349,8 @@ function _compile_rates(m, h, spec, fixed, d, origins)
       end
     end
   end
-  matrix = Matrix{Float64}(undef,length(spec.powers),length(mixed))
-  for j in eachindex(mixed)
-    matrix[:,j] = mixed[j]
-  end
-  return PreparedRates(vars, fixed, powers, counts, constant, d.exposure, matrix, signs, d.backends)
+  matrix = reshape(mixed,length(spec.powers),length(signs))
+  return PreparedRates(vars, fixed, powers, counts, constant[], d.exposure, matrix, signs, d.backends)
 end
 
 function _rate_input(plan, p; allowzero=false)
@@ -467,7 +464,12 @@ function _prepare_statistics(models, h, p, backend=:auto, blocksize=192, maxbyte
   # For short paths the two initial matrix products can dominate. Try
   # batching only when there are enough events to amortize that work.
   batch = backend === :auto && n >= 256 && length(h.events) >= cld(n,4)
+  intervals = backend === :auto ? _interval_basis(models,h) : nothing
   for b in eachindex(models)
+    if intervals !== nothing && any(_interval_candidate,values(models[b].rates))
+      _case_statistics!(d,b,models[b],h,p,intervals.roles,intervals.path)
+      continue
+    end
     if batch && any(r -> r isa SourceRates,values(models[b].rates))
       _static_rates!(d,b,models[b],h,:blocks,blocksize,maxbytes) && continue
       # A correction can lose precision partway through a block. The
@@ -498,8 +500,11 @@ them out. Supply links for PhyloILM. Add any genetic, observation and
 parameter-prior terms separately. [`logtarget`](@ref) computes the full target.
 
 Use `backend=:table` for the general event table. The default `:auto`
-uses durations for static individual rates. For static dense Float64
-matrices it tries `:blocks` when there are at least 256 people and one
+uses durations for static individual rates. For one-pass courses with
+distinct dates and no rate changes it can integrate local or sparse pair
+rates directly over each shared interval at risk (`:intervals`). This
+requires fixed follow-up or entirely susceptible entry. For static dense
+Float64 matrices it tries `:blocks` when there are at least 256 people and one
 event per four people. This heuristic can be overridden. A zero diagonal
 allows matrix products followed by exact corrections within blocks of up
 to `blocksize` events. No event time is rounded. Otherwise `:auto` tries

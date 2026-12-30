@@ -45,8 +45,8 @@ function _planning_notes(cap,profile,plan)
     push!(notes,"Sequences cover $(records.people) of $(obs.roster) people. " *
                 "Recheck dates, parents and clock parameters together.")
   end
-  if plan.strategy in (:sir,:sir_dates)
-    push!(notes,"The dense SIR rate table uses $(cap.exact_sir_table_bytes) bytes per active chain.")
+  if any(m -> m isa CaseTimeSweep || _sir_step(m),plan.moves)
+    push!(notes,"The dense pair table for date updates uses $(_date_table_bytes(plan.problem)) bytes per active chain.")
   end
   if !ismissing(profile.pilot)
     p = profile.pilot
@@ -113,12 +113,11 @@ function _recommend(rng,study,qs; schedule=nothing,strategy::Symbol=:auto,
   plan, notes = _preliminary(problem,qs,cap,profile,schedule,strategy,max_grid,risk_update,
                              path_attempts,event_batches,source_proposals,link_rate,reversals)
   _check_coverage(problem,plan)
-  append!(notes,_planning_notes(cap,profile,plan))
   assessment = (status=:static, capabilities=cap, outbreak=profile, sampler=nothing,
                 transmission=nothing, tempering=nothing, rounds=0)
   if static
     return SamplingPlan(plan.problem,plan.strategy,plan.schedule,plan.questions,plan.estimators,
-                        unique([plan.notes;notes]),assessment,nothing,chains)
+                        unique([plan.notes;notes;_planning_notes(cap,profile,plan)]),assessment,nothing,chains)
   end
   pilot isa NamedTuple || throw(ArgumentError("Supply pilot settings as a named tuple"))
   if haskey(initialization,:attempts)
@@ -188,7 +187,7 @@ function _recommend(rng,study,qs; schedule=nothing,strategy::Symbol=:auto,
                  tempering,overrun=max(0.,elapsed-limits.seconds),scales,
                  covariance=plan.frozen && status === :ranked ? :pilot : :schedule))
   return SamplingPlan(plan.problem,plan.strategy,plan.schedule,plan.questions,plan.estimators,
-                      unique([plan.notes;notes]),report,states,count)
+                      unique([plan.notes;notes;_planning_notes(cap,profile,plan)]),report,states,count)
 end
 
 """
@@ -235,7 +234,13 @@ matrix has a row per complete round and a column per chain. A missing
 answer stays on the original sweep clock. The first question that uses
 a shared calculation carries its elapsed time.
 
-Each candidate uses independent streams from the same complete starting
+If a question asks for an unknown input to a rate coefficient, the
+default pilot tries two and six [`RateAllocation`](@ref) passes where
+eligible. Supply `pilot.sampler.strategies` to compare date strategies at
+their static pass counts. Use `schedule_id` to match timings, moves and
+traces to `sampler.seeds`. Estimator choices can share those draws.
+
+Each schedule uses independent streams from the same complete starting
 states. Only complete rounds contribute to the ranking. The loss is
 elapsed time times the largest squared Monte Carlo error scaled by the
 question's units. Occurrence errors enter separately. Supply `scales`

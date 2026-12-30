@@ -37,6 +37,19 @@ using Serialization
   ready = recommend(rng,problem,questions...;chains=2,pilot=(refine=1,sweeps=0))
   @test ready.assessment.status === :starts_only
   @test ready.assessment.starts.refined == [1,1]
+  # Replaying on every refinement or just the final pass must give the
+  # same starts when the deadline permits all of the requested work.
+  function refined(settings)
+    recommend(MersenneTwister(57),problem,questions...;chains=2,
+              pilot=merge((refine=3,sweeps=0),settings),_clock=() -> 0.)
+  end
+  checked, ordinary = refined((seconds=1.,)), refined((;))
+  @test checked.assessment.starts.refined == ordinary.assessment.starts.refined == [3,3]
+  for (a,b) in zip(checked.starts,ordinary.starts)
+    @test a.history.events == b.history.events
+    @test isfinite(logtarget(problem,b))
+    @test a.parameters == b.parameters && a.transmissions == b.transmissions
+  end
   @test all(state -> isfinite(logtarget(problem,state)),ready.starts)
   @test_throws ArgumentError infer(rng,problem,ready;chains=1)
   @test_throws ArgumentError infer(rng,InferenceProblem(records),ready)
@@ -150,6 +163,35 @@ end
   @test partial.values == reference.values
   @test pieces.tuning[1].moments.n == moments.n
   @test pieces.tuning[1].moments.scatter == moments.scatter
+
+  # A grid overflow part way through a later round excludes the whole
+  # schedule. Report costs and estimates for the same complete prefix.
+  cursor = Pathogen._pilot_cursor(MersenneTwister(109),fit,plan,(sweeps=3,warmup=0))
+  budget = Pathogen._PilotBudget(() -> 0.,0.,Inf)
+  run_round(n) = Pathogen._balanced_round!([cursor],problem,budget,n,1,false,nothing)
+  @test run_round(1)
+  trace = only(cursor.traces)
+  saved = copy(trace.cost)
+  cursor.monitors[1] = function (draw)
+    trace.cost[1] += 1000
+    throw(ArgumentError(Pathogen._GRID_CAPACITY))
+  end
+  @test run_round(2)
+  @test cursor.exclusion == Pathogen._GRID_CAPACITY
+  @test cursor.measured == 1
+  @test trace.cost == saved
+  # A later schedule keeps its original index even when the first
+  # was dropped. Its own stream and complete prefix remain intact.
+  later = Pathogen._pilot_cursor(MersenneTwister(110),fit,plan,(sweeps=3,warmup=0))
+  chain = copy(later.seeds)
+  @test Pathogen._balanced_round!([cursor,later],problem,budget,1,3,false,nothing)
+  records = Pathogen._pilot_records([cursor,later])
+  @test records.traces.schedule_id == records.effort.schedule_id == [1,2]
+  @test records.effort.included == [1,3]
+  @test records.traces.seconds[1] == only(saved) / 1e9
+  @test size.(records.traces.values) == [(1,1),(3,1)]
+  @test [cursor.seeds,later.seeds][last(records.traces.schedule_id)] == chain
+  @test Pathogen._measured_trial(later,2).schedule_id == 2
 end
 
 

@@ -24,6 +24,8 @@ function _course_positions(graph)
   return order
 end
 
+_compact_ids(events) = all(e -> e.id <= length(events),events)
+
 """
     History(model, events=Event[])
 
@@ -73,27 +75,36 @@ struct History
         ordered[k] = Event(id, event.individual, name, event.time)
       end
     end
-    if ties === :course
+    sort!(ordered, by=e -> e.time)
+    # Continuous dates rarely tie. Avoid a stage lookup per comparison
+    # unless we actually have to order simultaneous events.
+    if ties === :course && any(k -> ordered[k-1].time == ordered[k].time,2:length(ordered))
       positions = _course_positions(graph)
       sort!(ordered, by=e -> (e.time, get(positions, e.transition, 0), e.individual))
-    else
-      sort!(ordered, by=e -> e.time)
     end
     current = copy(states)
     # Index each person's chronological events without storing a second
     # set of dates, or allocating an array for every person.
     offsets = zeros(Int, length(states)+1)
-    ids = Set{Int}()
+    # Compact consecutive IDs are common in simulated and retimed histories.
+    ids = _compact_ids(ordered) ? falses(length(ordered)) :
+          sizehint!(Set{Int}(),length(ordered))
     last = start
     for e in ordered
-      e.id in ids && throw(ArgumentError("Duplicate occurrence ID $(e.id)"))
-      push!(ids, e.id)
+      if ids isa BitVector
+        ids[e.id] && throw(ArgumentError("Duplicate occurrence ID $(e.id)"))
+        ids[e.id] = true
+      else
+        e.id in ids && throw(ArgumentError("Duplicate occurrence ID $(e.id)"))
+        push!(ids, e.id)
+      end
       start < e.time <= stop && (last < e.time || ties === :course) ||
         throw(ArgumentError("Tied event or time outside (start, stop]"))
       i = e.individual
       i <= length(states) || throw(ArgumentError("Unknown individual $i"))
-      haskey(graph.index, e.transition) || throw(ArgumentError("Unknown transition $(e.transition)"))
-      edge = transition(graph, e.transition)
+      index = _transition_index(graph,e.transition)
+      iszero(index) && throw(ArgumentError("Unknown transition $(e.transition)"))
+      edge = graph.transitions[index]
       current[i] === edge.from || throw(ArgumentError("Illegal transition $(edge.name) for person $i"))
       offsets[i+1] += 1
       current[i] = edge.to

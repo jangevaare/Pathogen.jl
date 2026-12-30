@@ -225,6 +225,10 @@ end
                             strategies=[:conditional,:forward],max_grid=2)
   @test comparison.skipped.strategy == [:conditional]
   @test comparison.skipped.path_attempts == [1]
+  @test ismissing(only(comparison.skipped.schedule_id))
+  @test ismissing(only(comparison.skipped.rate_passes))
+  @test comparison.timing.schedule_id == [1]
+  @test comparison.timing.rate_passes == [0]
   @test comparison.plan.strategy === :forward
   @test first(fit.markov_chains).iterations == 0
   @test_throws ArgumentError tune_sampler(rng,fit,q;strategies=[:conditional],max_grid=1)
@@ -384,4 +388,20 @@ end
   b.cost .= [0,300_000_000]
   paired = Pathogen._estimator_choices(fit,explicit,trial,2)
   @test [sum(x.seconds for x in bundle) for bundle in paired] ≈ [1.5,1.3]
+
+  # A pilot may integrate introductions, use both methods for one
+  # child and have an explicit request for a recorded source. The
+  # explicit request already paid for reading that source.
+  combined = sampling_plan(fit,IntroductionCount(),InfectedBy(3,1),
+                           InfectedBy(3,2),InfectedBy(3,0;estimator=:draw))
+  cursor = Pathogen._pilot_cursor(MersenneTwister(172),fit,combined,(sweeps=4,warmup=0))
+  a,b = cursor.traces
+  a.values[:,1,:] .= [.1 .1 .2 1.; .1 .1 .2 1.; .3 .3 .2 0.; .3 .3 .2 0.]
+  b.values[:,1,1:3] .= [0. 0. 0.; 0. 0. 0.; 0. 0. 1.; 0. 0. 1.]
+  a.cost .= [400_000_000,200_000_000,0,300_000_000]
+  b.cost .= [20_000_000,300_000_000,0,0]
+  bundles = Pathogen._estimator_choices(fit,combined,(;traces=cursor.traces,seconds=1.),2)
+  winner = only(filter(row -> all(x -> isfinite(x.error),row),bundles))
+  @test [x.method for x in winner] == [:conditional,:conditional,:draw,:draw]
+  @test sum(x.seconds for x in winner) ≈ 1.9
 end

@@ -21,7 +21,7 @@ end
 
 # Never reuse a pilot chain's adaptation, counters or saved draws in a
 # production fit. An explicitly started fit supplies one state per chain.
-function _fresh_starts(rng,base,chains,history,initialization,distributed,progress,max_grid)
+function _fresh_starts(rng,base,chains,history,initialization,distributed,threaded,max_grid)
   fit = _empty_fit(base)
   previous = base.markov_chains
   if !isempty(previous)
@@ -35,7 +35,7 @@ function _fresh_starts(rng,base,chains,history,initialization,distributed,progre
   n = something(chains,4)
   _check_count(:chains,n,1)
   options = _start_options(fit.problem,history,max_grid,initialization)
-  return start!(rng,fit,n; history=history,distributed=distributed,options...)
+  return start!(rng,fit,n;history,distributed,threaded,options...)
 end
 
 _check_coverage(fit::MCMC,plan) = _check_coverage(fit.problem,plan)
@@ -51,12 +51,11 @@ function _check_coverage(p::InferenceProblem,plan)
   end
 end
 
-function _production(rng,fit,plan,algorithm,options,warmup,sweeps,save_every,distributed,progress)
+function _production(rng,fit,plan,algorithm,options,warmup,sweeps,save_every,run)
   n = Int(something(sweeps,1000))
   w = Int(something(warmup,min(250,div(n,2))))
   n > 0 && w >= 0 || throw(ArgumentError("Use positive sweeps and nonnegative warmup"))
   save_every >= 0 || throw(ArgumentError("save_every must be nonnegative"))
-  run = (distributed=distributed,progress=progress)
   if algorithm === :tempering
     result = TemperedMCMC(rng,fit,plan;options...)
     iterate!(result,w;save_every=0,run...)
@@ -74,7 +73,7 @@ end
 """
     infer([rng,] input, [plan]; questions=(), algorithm=:mcmc, chains=4,
           warmup=nothing, sweeps=nothing, save_every=1, history=nothing,
-          initialization=(;), options=(;), distributed=false, progress=false, ...)
+          initialization=(;), options=(;), distributed=false, threaded=false, progress=false, ...)
 
 Fit an epidemic model, observations or an [`MCMC`](@ref) specification.
 Pass an inspected [`recommend`](@ref) plan or give questions, priors, data
@@ -88,6 +87,14 @@ across chains and precision for the questions that matter. Only row one
 `burnin=1` removes initialization. Thinning uses absolute sweep numbers,
 including warmup. Ordinary MCMC adapts only during warmup unless a pilot
 already froze the settings. To continue, use `iterate!(fit,n,fit.plan)`.
+
+For several chains, start Julia with e.g. `julia --threads=4` and set
+`threaded=true` to share the study data in one process. This setting
+applies to independent chains or temperature ladders during fitting.
+It leaves pilot selection unchanged. Use thread-safe callbacks and
+moves, keep shared inputs read-only and use each supplied RNG. For
+worker processes use `distributed=true` and load Pathogen and any named
+callbacks on all workers.
 
 Supply `history` for fixed people or a known starting history. Extra
 `initialization` keywords go to [`start!`](@ref). For a fixed window with
@@ -106,7 +113,10 @@ function infer(rng::AbstractRNG,input::_Study,plan::Union{Nothing,SamplingPlan}=
                questions=nothing,algorithm::Symbol=:mcmc,chains=nothing,
                warmup::Union{Nothing,Integer}=nothing,sweeps::Union{Nothing,Integer}=nothing,
                save_every::Integer=1,history=nothing,initialization::NamedTuple=NamedTuple(),
-               options::NamedTuple=NamedTuple(),distributed::Bool=false,progress::Bool=false,kwargs...)
+               options::NamedTuple=NamedTuple(),distributed::Bool=false,threaded::Bool=false,
+               progress::Bool=false,kwargs...)
+  _chain_scheduler(distributed,threaded)
+  run = (;distributed,threaded,progress)
   algorithm in (:mcmc,:tempering,:smc) || throw(ArgumentError("Choose :mcmc, :tempering or :smc"))
   if plan === nothing
     study,settings = _setup(input;kwargs...)
@@ -122,7 +132,7 @@ function infer(rng::AbstractRNG,input::_Study,plan::Union{Nothing,SamplingPlan}=
     any(k -> k in (:history,:sweeps),keys(options)) &&
       throw(ArgumentError("Pass history and sweeps directly to infer"))
     chains === nothing && warmup === nothing && save_every == 1 && isempty(initialization) &&
-      !distributed && !progress ||
+      !distributed && !threaded && !progress ||
       throw(ArgumentError("Use particle options for SMC. Chain controls apply only to MCMC runs."))
     if get(settings,:pilot,nothing) !== nothing && !isempty(settings.pilot) && isempty(base.markov_chains)
       throw(ArgumentError("For SMC, run recommend on a separately started pilot fit and pass its plan to infer"))
@@ -148,7 +158,7 @@ function infer(rng::AbstractRNG,input::_Study,plan::Union{Nothing,SamplingPlan}=
   end
   if plan.starts === nothing
     max_grid = plan.assessment === nothing ? 100000 : plan.assessment.capabilities.conditional_grid_limit
-    fit = _fresh_starts(rng,base,chains,history,initialization,distributed,progress,max_grid)
+    fit = _fresh_starts(rng,base,chains,history,initialization,distributed,threaded,max_grid)
   else
     history === nothing && isempty(initialization) ||
       throw(ArgumentError("The plan already supplies complete starting states"))
@@ -157,6 +167,6 @@ function infer(rng::AbstractRNG,input::_Study,plan::Union{Nothing,SamplingPlan}=
       start!(rng,fit,state)
     end
   end
-  return _production(rng,fit,plan,algorithm,options,warmup,sweeps,save_every,distributed,progress)
+  return _production(rng,fit,plan,algorithm,options,warmup,sweeps,save_every,run)
 end
 infer(input::_Study,args...;kwargs...) = infer(_default_rng(),input,args...;kwargs...)

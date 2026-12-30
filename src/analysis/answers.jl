@@ -1,4 +1,4 @@
-function _acquired_event(h, i, episode)
+@inline function _acquired_event(h, i, episode)
   k = 0
   for e in acquisitions(h,i)
     k += 1
@@ -7,69 +7,120 @@ function _acquired_event(h, i, episode)
   return nothing
 end
 
-function _sampled_parent(d,e)
-  child = EpisodeID(e.individual,e.id)
-  for link in d.sources
-    if link.child === child
-      return link.source === nothing ? 0 : link.source.individual
-    end
+function _recorded_source(links,child)
+  for link in links
+    link.child === child && return link.source
   end
   throw(ArgumentError("No recorded source for this acquisition"))
+end
+
+function _sampled_parent(d,e)
+  parent = _recorded_source(d.sources,EpisodeID(e.individual,e.id))
+  return isnothing(parent) ? 0 : parent.individual
 end
 
 # Event IDs identify episodes within a history. Across histories we
 # compare the first, second, ... acquisition by each person instead.
 # Entry episodes have ordinal zero and an outside source has no episode.
-function _episode_sources(visit,fit,state,method,episode,recipient=nothing)
-  h = state.history
-  ordinals = zeros(Int,length(h.initial))
-  numbers = Dict{EpisodeID,Int}()
-  selected = Set{Int}()
-  for event in acquisitions(h)
-    person = event.individual
-    ordinals[person] += 1
-    numbers[EpisodeID(person,event.id)] = ordinals[person]
-    if ordinals[person] == episode && (isnothing(recipient) || person == recipient)
-      push!(selected,event.id)
-      isnothing(recipient) || break
-    end
+function _parent_ordinal(h,parent)
+  iszero(parent.id) && return 0
+  for (index,e) in enumerate(acquisitions(h,parent.individual))
+    e.id == parent.id && return index
   end
-  isempty(selected) && return
-  ordinal(parent) = iszero(parent.id) ? 0 : numbers[parent]
-  if method === :draw
-    for link in state.transmissions
-      link.child.id in selected || continue
-      visit(link.child,(link.source => 0.,),ordinal)
-      delete!(selected,link.child.id)
-      isempty(selected) && return
-    end
-    throw(ArgumentError("No recorded source for a selected acquisition"))
-  end
+  throw(KeyError(parent))
+end
 
-  model = _draw_model(fit,h)
-  supported = _each_source(model,h,state.parameters;ids=selected) do child,logs
+# A reader owns its scratch space. In particular, do not share it between
+# parallel chains or retain any of it in a posterior result.
+function _source_reader(fit,method=:conditional;roster=false)
+  model = fit.problem.model
+  # At roster scale, many eligible pairs can share a feature value
+  # within one draw. A single recipient rarely amortizes a cache.
+  roster && method === :conditional && (model = _with_rate_cache(model))
+  n = length(model.initial)
+  single = method === :conditional ? _require_sources(model) : nothing
+  return (;model,single,buffer=_source_buffer(n),ordinals=zeros(Int,n))
+end
+
+function _sampled_sources(visit,state,episode,recipient,reader)
+  h = state.history
+  ordinal(parent) = _parent_ordinal(h,parent)
+  if !isnothing(recipient)
+    e = _acquired_event(h,recipient,episode)
+    isnothing(e) && return
+    child = EpisodeID(recipient,e.id)
+    parent = _recorded_source(state.transmissions,child)
+    visit(child,(_SourceLog(parent,0.),),ordinal)
+    return
+  end
+  # Stored transmissions can be in any order. At a given ordinal there
+  # is at most one child ID per person, irrespective of reinfections.
+  selected = fill!(reader.buffer.active,0)
+  counts = fill!(reader.ordinals,0)
+  remaining = 0
+  for e in acquisitions(h)
+    i = e.individual
+    counts[i] += 1
+    if counts[i] == episode
+      selected[i] = e.id
+      remaining += 1
+    end
+  end
+  for link in state.transmissions
+    i = link.child.individual
+    selected[i] == link.child.id || continue
+    visit(link.child,(_SourceLog(link.source,0.),),ordinal)
+    selected[i] = 0
+    remaining -= 1
+  end
+  iszero(remaining) || throw(ArgumentError("No recorded source for a selected acquisition"))
+  return
+end
+
+function _episode_sources(visit,fit,state,method,episode,recipient,reader,weights=_source_logs)
+  method === :draw && return _sampled_sources(visit,state,episode,recipient,reader)
+  h = state.history
+  model = reader.model
+  request = (person=recipient,episode=episode,ordinals=reader.ordinals)
+  # A currently eligible parent is always in its most recent episode.
+  ordinal(parent) = iszero(parent.id) ? 0 : reader.ordinals[parent.individual]
+  supported = _walk_sources(model,h,state.parameters,request,nothing,reader.buffer,
+                            reader.single,weights) do child,terms
     if model isa EpidemicModel{PhyloILM}
       # Compare replacement parents holding the other links fixed.
       # Impossible trees remain excluded even at sequence power zero.
-      logs = _genetic_source_logs(model,h,state.parameters,state.transmissions,
-                                  child,logs,nothing,fit.problem.target)
+      terms = _genetic_source_logs(model,h,state.parameters,state.transmissions,
+                                   child,terms,nothing,fit.problem.target)
     end
-    visit(child,logs,ordinal)
+    visit(child,terms,ordinal)
     return true
   end
   supported || throw(ArgumentError("No supported source for a selected acquisition"))
   return
 end
 
-function _parent_shares(fit,draw,q,method)
-  shares = Dict{Int,Float64}()
-  _episode_sources(fit,draw.state,method,q.episode,q.person) do child,logs,ordinal
+function _source_answers!(out,fit,draw,questions,group,q,method,reader)
+  if method === :draw
+    event = _acquired_event(draw.history,q.person,q.episode)
+    parent = isnothing(event) ? nothing : _sampled_parent(draw,event)
+    for k in group
+      other = (questions[k]::InfectedBy).other
+      out[k] = isnothing(parent) ? missing : Float64(parent == other)
+    end
+    return
+  end
+  shares = fill!(reader.shares,0.)
+  _episode_sources(fit,draw.state,method,q.episode,q.person,reader) do _,logs,ordinal
     for (origin,logprob) in logs
       person = isnothing(origin) ? 0 : origin.individual
-      shares[person] = get(shares,person,0.) + exp(logprob)
+      shares[person+1] += exp(logprob)
     end
   end
-  return isempty(shares) ? nothing : shares
+  acquired = reader.ordinals[q.person] >= q.episode
+  for k in group
+    other = (questions[k]::InfectedBy).other
+    out[k] = acquired ? shares[other+1] : missing
+  end
 end
 
 function _route_links(h,q)
@@ -90,7 +141,14 @@ function _route_links(h,q)
   return incoming
 end
 
-function _route_answer(fit,d,q,method)
+# Consume the rows for one child before reusing the buffer for the next.
+function _read_sources(visit,reader,d,ids,weights=_source_logs)
+  supported = _walk_sources(visit,reader.model,d.history,d.parameters,nothing,ids,
+                            reader.buffer,reader.single,weights)
+  supported || throw(ArgumentError("No supported source for an acquisition"))
+end
+
+function _multi_source_answer(fit,d,q::TransmissionRoute,method,reader)
   h = d.history
   incoming = _route_links(h,q)
   incoming === nothing && return missing
@@ -100,17 +158,15 @@ function _route_answer(fit,d,q,method)
   end
   # Without genetic evidence, source assignments factor by child within
   # this history. The route is the intersection of its required links.
-  m = _draw_model(fit, h)
   ids = Set(child.id for child in keys(incoming))
-  logprobability = 0.0
-  supported = _each_source(m,h,d.parameters;ids=ids) do child,logs
+  logprobability = Ref(0.)
+  _read_sources(reader,d,ids) do child,logs
     expected = incoming[child]
     slot = findfirst(row -> first(row) === expected,logs)
-    logprobability += slot === nothing ? -Inf : last(logs[slot])
+    logprobability[] += slot === nothing ? -Inf : last(logs[slot])
     return true
   end
-  supported || throw(ArgumentError("No supported source for an acquisition"))
-  return exp(logprobability)
+  return exp(logprobability[])
 end
 
 function _cohort_question_limits(fit,q)
@@ -125,50 +181,68 @@ end
 # Which children can be counted, which origins qualify, and how many
 # episodes share the count? Entry episodes may be parents but are never
 # in a cohort of follow-up acquisitions.
-_count_definition(fit,h,q::IntroductionCount) = (origins=(nothing,),ids=nothing,denominator=1)
+_count_definition(fit,h,q::IntroductionCount) = (origins=nothing,ids=nothing,denominator=1)
+_in_cohort(::Nothing,origin) = origin === nothing
+_in_cohort(cohort,origin) = origin !== nothing && origin.id in cohort
 function _count_definition(fit,h,q::ReproductionNumber)
   from,to,cutoff = _cohort_question_limits(fit,q)
-  cohort = Set{EpisodeID}()
-  children = Set{Int}()
+  # Occurrence IDs are unique across the entire history. Zero identifies
+  # entry episodes and is never among the dated acquisitions.
+  cohort = _compact_ids(h.events) ? BitSet() : Set{Int}()
+  children = empty(cohort)
   for event in acquisitions(h)
     event.time > cutoff && break
     push!(children,event.id)
     if (isnothing(from) || from < event.time) && event.time <= to
-      push!(cohort,EpisodeID(event.individual,event.id))
+      push!(cohort,event.id)
     end
   end
   return (origins=cohort,ids=children,denominator=length(cohort))
 end
 
-function _each_child_probability(visit,fit,d,definition)
-  model = _draw_model(fit,d.history)
-  supported = _each_source(model,d.history,d.parameters;ids=definition.ids) do _,logs
-    probability = 0.
-    for (source,logp) in logs
-      source in definition.origins && (probability += exp(logp))
-    end
-    visit(min(1.,probability))
-    return true
+# Scaling first keeps the denominator finite. Without an origin prior
+# these counts require no per-pair logarithms or exponentials.
+function _cohort_probability(rates,origins,::typeof(_source_rates))
+  peak = maximum(last,rates)
+  part = total = 0.
+  for (source,value) in rates
+    weight = value/peak
+    total += weight
+    _in_cohort(origins,source) && (part += weight)
   end
-  supported || throw(ArgumentError("No supported source for an acquisition"))
+  return part/total
+end
+function _cohort_probability(logs,origins,::typeof(_source_logs))
+  probability = 0.
+  for (source,logp) in logs
+    _in_cohort(origins,source) && (probability += exp(logp))
+  end
+  return min(1.,probability)
 end
 
-_multi_source_answer(fit,d,q::TransmissionRoute,method) = _route_answer(fit,d,q,method)
-function _multi_source_answer(fit,d,q::Union{ReproductionNumber,IntroductionCount},method)
+function _each_child_probability(visit,reader,d,definition)
+  weights = reader.model.tnprior === nothing ? _source_rates : _source_logs
+  _read_sources(reader,d,definition.ids,weights) do _,rows
+    visit(_cohort_probability(rows,definition.origins,weights))
+    return true
+  end
+end
+
+function _multi_source_answer(fit,d,q::Union{ReproductionNumber,IntroductionCount},method,reader)
   definition = _count_definition(fit,d.history,q)
   iszero(definition.denominator) && return missing
   if method === :draw
     children = count(d.sources) do link
       (isnothing(definition.ids) || link.child.id in definition.ids) &&
-        link.source in definition.origins
+        _in_cohort(definition.origins,link.source)
     end
     return children/definition.denominator
   end
-  total = 0.
-  _each_child_probability(fit,d,definition) do probability
-    total += probability
+  total = Ref(0.)
+  _each_child_probability(reader,d,definition) do probability
+    total[] += probability
   end
-  return total/definition.denominator
+  return total[]/definition.denominator
 end
 
 function _sampled_answer(fit,d,q::CustomQuestion)
@@ -187,8 +261,7 @@ function _sampled_answer(fit,d,q::CustomQuestion)
 end
 
 function _sampled_answer(fit,d,q::ParameterValue)
-  j = findfirst(==(q.parameter),_draw_names(fit,d.parameters))
-  return _draw_values(fit,d.parameters)[j]
+  return Float64(getproperty(d.parameters,q.parameter))
 end
 
 _read_status(status, ::EverInfected) = status.acquired
@@ -216,7 +289,7 @@ function _sampled_answer(fit,d,q::Before)
   (isnothing(first) || isnothing(other)) && return missing
   return Float64(first.time < other.time)
 end
-_sampled_answer(fit,d,q::_MultipleSources) = _multi_source_answer(fit,d,q,:draw)
+_sampled_answer(fit,d,q::_MultipleSources) = _multi_source_answer(fit,d,q,:draw,nothing)
 
 # These checks depend only on the study design and the evidence. Planning
 # can perform them before any chain exists.
@@ -319,21 +392,18 @@ function _question_groups(fit,questions,methods,skip=nothing)
   return groups
 end
 
-function _answer_group!(out,fit,d,questions,methods,group)
+function _answer_group!(out,fit,d,questions,step,reader,read_status)
+  (;q,method,group) = step
   j = first(group)
-  q = questions[j]
   if _multi_source_question(q)
-    out[j] = _multi_source_answer(fit,d,q,methods[j])
+    out[j] = _multi_source_answer(fit,d,q,method,reader)
   elseif q isa InfectedBy
-    probabilities = _parent_shares(fit,d,q,methods[j])
-    for k in group
-      out[k] = probabilities === nothing ? missing : get(probabilities,questions[k].other,0.0)
-    end
-  elseif methods[j] === :draw
+    _source_answers!(out,fit,d,questions,group,q,method,reader)
+  elseif method === :draw
     out[j] = _sampled_answer(fit,d,q)
   else
     t = q.time === nothing ? _summary_end(fit) : q.time
-    status = _conditional_status(fit.problem,d,q.person,t)
+    status = read_status(d,q.person,t)
     for k in group
       out[k] = questions[k] isa EverInfected ? status.ever : status.infectious
     end
@@ -345,26 +415,42 @@ end
 function _answer_reader(fit,questions,methods; skip=nothing)
   # Freeze the reader inputs once. In particular, a live recorder must not
   # follow later changes to the plan's vectors midway through a chain.
-  questions = Tuple(questions)
-  methods = Tuple(methods)
-  groups = Tuple(_question_groups(fit,questions,methods,skip))
-  fixed = map(groups) do group
-    # A positive visit can settle whether infection ever occurred while
-    # the chance of still being infectious depends on the recovery rate.
-    all(j -> !_multi_source_question(questions[j]) && methods[j] === :conditional &&
-             _known_constant(fit.problem,questions[j],methods[j]), group)
-  end
+  questions = collect(InferenceQuestion,questions)
+  groups = _question_groups(fit,questions,methods,skip)
+  # Resolve the representative question once. Repeated run-time indexing
+  # into a heterogeneous tuple can box the entire request at each draw.
+  steps = Tuple(map(groups) do group
+    fixed = all(j -> !_multi_source_question(questions[j]) && methods[j] === :conditional &&
+                     _known_constant(fit.problem,questions[j],methods[j]), group)
+    j = first(group)
+    (;q=questions[j],method=methods[j],group,fixed)
+  end)
   out = fill!(Vector{Union{Missing,Float64}}(undef,length(questions)),missing)
-  first_draw = true
+  needs_status = any(s -> s.q isa _StatusQuestion && s.method === :conditional,steps)
+  read_status = needs_status ? _status_reader(fit.problem) : nothing
+  needs_sources = any(step -> step.q isa _SourceQuestion && step.method === :conditional,steps)
+  roster = any(s -> s.q isa Union{IntroductionCount,ReproductionNumber} &&
+                    s.method === :conditional,steps)
+  reader = needs_sources ? (;_source_reader(fit;roster)...,shares=zeros(length(fit.model.initial)+1)) : nothing
+  first_draw = Ref(true)
   return function (draw,cost=nothing)
-    for (i,group) in enumerate(groups)
-      fixed[i] && !first_draw && continue
+    map(steps) do step
+      step.fixed && !first_draw[] && return
       start = cost === nothing ? zero(UInt64) : time_ns()
-      _answer_group!(out,fit,draw,questions,methods,group)
-      cost === nothing || (cost[first(group)] += time_ns()-start)
+      _answer_group!(out,fit,draw,questions,step,reader,read_status)
+      cost === nothing || (cost[first(step.group)] += time_ns()-start)
+      return nothing
     end
-    first_draw = false
+    first_draw[] = false
     return out
+  end
+end
+
+# Specialize once on the reader selected for this batch of questions.
+# Passing a large HistoryDraw through dynamic dispatch boxes every draw.
+function _each_answer(visit,retained,reader)
+  for (i,(chain,sweep,draw)) in enumerate(retained)
+    visit(i,chain,sweep,reader(draw))
   end
 end
 
@@ -429,7 +515,7 @@ fails, the fit keeps its earlier checkpoint. A caller-supplied random
 stream or a callback with side effects may already have advanced.
 By default no new histories are saved. Set `save_every` to a positive interval to also keep complete
 draws for new questions, cluster summaries or retrospective attribution.
-Pass the same plan and settings when resuming. For one serial chain,
+Pass the same plan and settings when resuming. For one local chain,
 keep any explicitly supplied RNG and reuse its advancing state. Without
 one, the chain resumes its own checkpointed stream. Other keywords go to
 [`iterate!`](@ref).

@@ -94,5 +94,6 @@ end
   end
   @test first(fit.markov_chains).iterations == 0
   @test_throws ArgumentError infer(fit,plan;algorithm=:smc,chains=2)
+  @test_throws ArgumentError infer(fit,plan;algorithm=:smc,threaded=true)
   @test_throws ArgumentError infer(fit,plan;algorithm=:unknown)
 end

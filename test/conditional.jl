@@ -24,6 +24,17 @@
   @test exp.(at_jump.emission) ≈ [0.4 * 0.9, 1.4 * 0.2]
   @test last(steps).other_exit ≈ [0.0, 2.0]
 
+  # A boundary with no transition marks can only be crossed by holding
+  # the previous state. Backward sampling still advances one draw per step.
+  @test all(isempty,at_jump.kernel.edges)
+  rng, stream = StableRNG(73), StableRNG(73)
+  path = Pathogen._filter_trajectory(rng,graph,steps,indices[:S],indices,())
+  @test all(event -> first(event) != date,path)
+  for _ in 1:length(steps)+1
+    rand(stream)
+  end
+  @test rand(rng) == rand(stream)
+
   # A free starting date at a change point uses the new rate. The
   # observation sees the post-jump state, even when the old rate is zero.
   focal = History(graph, model.initial, model.window, [Event(20, 1, :acquire, date)])

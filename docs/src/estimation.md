@@ -127,6 +127,21 @@ and the other people's paths. Multiply these weights and normalize to
 obtain a probability. The [trajectory example](trajectories.md) explains
 how people who stay susceptible contribute to the calculation.
 
+With a complete SI roster, a first positive inspection might tell you
+that a plant acquired infection between days 56 and 70. For
+`InfectiousAt(1,63)`, Pathogen integrates the density of that plant's
+acquisition date on each side of day 63. The result can differ from
+one half. The rate of infection changes when another plant becomes
+infectious, and the selected plant may itself have infected later cases.
+The calculation averages over all possible parents even on a TNILM draw.
+
+This option needs a nonzero `CaseReports` window, fixed follow-up and
+separate local, time-independent source rates. It supports hard report
+bounds alone, distinct event dates, no fixed paths and no network prior.
+For other bounded paths use the sampled status. An explicit
+`estimator=:draw` also keeps the answer paired with that draw's dates
+and network.
+
 !!! note "Why a very small probability can matter"
     Suppose reaching infectiousness requires seven successive transitions,
     all at rate 0.001. Nobody recovers. Given that a perfect test finds
@@ -313,6 +328,16 @@ and bytes used by the measured traces. With a single random attempt,
 For a fixed number ``k`` of distinct groups per sweep, a given date is
 missed over ``s`` sweeps with probability ``(1-k/n)^s``.
 
+A date strategy can appear more than once. When you ask about an
+estimated input to a rate coefficient, the automatic pilot can try
+both two and six `RateAllocation` passes per sweep. A `rate_passes`
+value of zero means the schedule has no such move. Use `schedule_id`
+to join each timing row to its moves, traces and comparisons, or to
+look up the chain seeds in `pilot.seeds`. A strategy excluded before
+it gets seeds has a missing ID in `pilot.skipped`. Each `candidate`
+in `pilot.comparisons` pairs a schedule with a choice of estimators.
+Several candidates can use the same draws.
+
 For a compatible SIR case series, the planner can also compare a
 conditional update of the dates given parents. For an SI series with
 unassigned dates, use `UnorderedCaseDates` to bind the evidence. Only
@@ -328,8 +353,16 @@ calculation. Questions about possible parents of the same acquisition also
 share a calculation for each method. If two questions use different
 methods, the pilot charges once to read saved links and once to average
 over possible parents. Use the same method for every parent in a ranking.
-If only one path
-is unknown and every parameter is fixed, integrating over that path gives
+
+For `IntroductionCount()`, `TransmissionRoute` and `ReproductionNumber` a
+TNILM pilot also compares the recorded parents with averaging over all
+their possible assignments. Without a pilot these questions use the saved
+network. When the pilot chooses to average, `posterior` still returns the
+full count distribution. The extra pass to compute that distribution is
+outside the pilot timing. Use `estimator=:draw` to keep the realized count
+or route together with other answers from the same network.
+
+If only one path is unknown and every parameter is fixed, integrating over that path gives
 the same status probabilities on every draw.
 
 ### When two particular people matter
@@ -375,7 +408,7 @@ keeps its earlier checkpoint. A supplied random generator or callback
 can have advanced. Keep the plan and recording settings with the
 analysis so you can continue it.
 
-For one serial chain, keep the [random number generator](computation.md)
+For one local chain, keep the [random number generator](computation.md)
 with the fit if you supply one. Pass it again as the first argument to
 `question_draws!`. Recreating it with the original seed would repeat the
 beginning of its stream. If you omit the generator, both one-pass

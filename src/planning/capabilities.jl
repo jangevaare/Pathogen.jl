@@ -33,6 +33,9 @@ _rate_declarations(x::SourceRates) =
 function _planning_conditional_status(problem)
   bounded = Set(w.individual for w in problem.constraints.windows)
   union!(bounded, (rule.individual for rule in _forbidden(problem.constraints)))
+  if _si_status_roster(problem)
+    return count(i -> !(i in bounded) || _si_status_window(problem.constraints,i),problem.hidden)
+  end
   eligible = filter(i -> !(i in bounded),problem.hidden)
   isempty(eligible) && return 0
   return _conditional_status_issue(problem,first(eligible)) === nothing ? length(eligible) : 0
@@ -84,7 +87,7 @@ function model_capabilities(p::InferenceProblem{<:EpidemicModel{M}};max_grid::In
           rate_notes=rate_notes, exact_sir_dates=reason === nothing, sir_exclusion=reason,
           case_sweep=case_reason === nothing, case_exclusion=case_reason,
           rate_allocation=_allocation_basis(p) !== nothing,
-          exact_sir_table_bytes=reason === nothing ? _sir_table_bytes(p) : missing,
+          exact_sir_table_bytes=reason === nothing ? _date_table_bytes(p) : missing,
           conditional_grid_limit=max_grid,
           conditional_path=fixed && has_paths && !full_grid,
           fixed_boundaries_exceed_grid=full_grid, pinned_hidden_dates=_hidden_pins(p))

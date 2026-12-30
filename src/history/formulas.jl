@@ -106,7 +106,10 @@ end
 function _validate_formula(r, n, pair)
   for t in r.terms
     x = t.coefficient
-    x isa LocalRate && continue
+    if x isa LocalRate
+      pair ? _validate_pair(x,n) : _validate_rate(x,n)
+      continue
+    end
     x isa Real && continue
     if pair
       x isa AbstractMatrix && size(x) == (n,n) ||
@@ -155,11 +158,25 @@ end
   return rate
 end
 
+# Keep short, heterogeneous coefficient tuples in the inner loop.
+# Preserve the declared order of the additions for every formula.
+@inline function _formula_sum(f,terms)
+  n = length(terms)
+  n > 4 && return foldl(f,terms;init=0.0)
+  v = f(0.0,terms[1])
+  n == 1 && return v
+  v = f(v,terms[2])
+  n == 2 && return v
+  v = f(v,terms[3])
+  n == 3 && return v
+  return f(v,terms[4])
+end
+
 @inline function (r::RateFormula)(p, pop, i, states, period)
   @inline function combine(total,t)
     total + _term_value(t, p, _individual_rate(t.coefficient, p, pop, i, states, period))
   end
-  value = length(r.terms) == 1 ? combine(0.0,only(r.terms)) : foldl(combine,r.terms;init=0.0)
+  value = _formula_sum(combine,r.terms)
   return _checked_rate(value)
 end
 @inline function (r::RateFormula)(p, pop, i, j, states, period)
@@ -170,6 +187,10 @@ end
     feature = c isa Real ? c : _pair_rate(c, p, pop, i, j, states, period)
     total + _term_value(t, p, feature)
   end
-  value = length(r.terms) == 1 ? combine(0.0,only(r.terms)) : foldl(combine,r.terms;init=0.0)
+  value = _formula_sum(combine,r.terms)
   return _checked_rate(value)
 end
+
+@inline _bind_term(t::_RateTerm{T,K,Powers},p) where {T,K,Powers} =
+  _RateTerm(Powers,t.scale,_bind_pair(t.coefficient,p))
+@inline _bind_pair(r::RateFormula,p) = RateFormula(map(t -> _bind_term(t,p),r.terms))

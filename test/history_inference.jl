@@ -175,6 +175,31 @@ end
     @test source_probabilities(fit, 1; episode=3, burnin=0).probabilities === missing
     @test isempty(calls)
     @test_throws BoundsError source_probabilities(fit, 4; burnin=0)
+
+    # Include multiple equal-weight draws of each history. Compare the
+    # roster estimator with per-episode probabilities and grouped questions.
+    for _ in 1:2, h in paths
+      start!(rng,fit;history=h)
+    end
+
+    # The full table combines both possible episodes of person 2. Grouped
+    # questions and the table must also reset eligibility after a gap.
+    for method in (family == TNILM ? (:draw,:conditional) : (:conditional,))
+      pairs = transmission_probabilities(fit; episode=2, estimator=method, burnin=0)
+      @test pairs.recipient == repeat(1:3; inner=4)
+      @test pairs.source == repeat(0:3; outer=3)
+      @test all(ismissing, pairs.probability[9:12])
+      @test all(==(-Inf), pairs.log_joint_probability[9:12])
+      q = [InfectedBy(1,j; episode=2, estimator=method) for j in (0,2,3)]
+      batch = posterior(fit, q; burnin=0)
+      for (j,answer) in zip((0,2,3),batch)
+        @test ismissing(last(answer.draws.value))
+        @test pairs.probability[j+1] ≈ summary(answer).estimate
+        @test pairs.joint_probability[j+1] ≈ summary(answer).joint_probability
+      end
+      by_episode = source_probabilities(fit, 1; episode=2, estimator=method, burnin=0)
+      @test pairs.probability[3] ≈ sum(get(by_episode.probabilities,(2,k),0.) for k in 1:2)
+    end
   end
 end
 
@@ -210,4 +235,76 @@ end
   @test band.mean ≈ [mean(counts(t)) for t in times]
   @test band.lower == [minimum(counts(t)) for t in times]
   @test band.upper == [maximum(counts(t)) for t in times]
+end
+
+@testset "Averaging conditional source tables preserves rare origins" begin
+  # One very small outside rate competes with two sources of very
+  # different strengths. A third of the histories have no acquisition.
+  pop = Population(DataFrame(id=1:3))
+  rates = zeros(3,3)
+  rates[1,2], rates[3,2] = 1.e100, 1.e-210
+  m = ILM(pop,SI(SourceRates(1.e-300,rates)); initial=[:I,:S,:I],window=(0.,1.e-100))
+  fit = MCMC(m)
+  events = History(m,[Event(2,:S=>:I,5.e-101)])
+  rng = MersenneTwister(33)
+  for k in 1:12
+    start!(rng,fit;history=iszero(k % 3) ? History(m) : events)
+  end
+  bycase = source_probabilities(fit,2;burnin=0)
+  rows = transmission_probabilities(fit;burnin=0)
+  @test all(ismissing,rows.probability[rows.recipient .!= 2])
+  child = rows[rows.recipient .== 2,:]
+  @test child.source == 0:3
+  @test all(==(2/3),child.occurrence)
+  @test child.probability[1] == 0.0
+  @test child.log_joint_probability[1] ≈ log(2/3) + log(1.e-300) - log(1.e100)
+  @test child.log_joint_probability[1] ≈ bycase.log_joint_probabilities[nothing]
+  @test child.log_joint_probability[4] ≈ bycase.log_joint_probabilities[(3,0)]
+  @test child.probability[4] ≈ 1.e-310
+  @test child.log_joint_probability[3] == -Inf
+  @test sum(child.probability) ≈ 1.
+  @test sum(child.joint_probability) ≈ 2/3
+end
+
+@testset "An infectious roster follows recoveries and repeat acquisitions" begin
+  rng = StableRNG(8058)
+  for n in (63,64,70)
+    pop = Population(DataFrame(id=1:n))
+    initial = [i in (1,n) ? :I : :S for i in 1:n]
+    events = [Event(2,:acquire,1.),Event(1,:recover,2.),Event(n,:recover,3.),
+              Event(1,:acquire,4.),Event(n-1,:acquire,4.),Event(2,:recover,6.),
+              Event(2,:acquire,7.)]
+    pair = rand(rng,n,n)
+    masked = sparse(pair .* (pair .> 0.4))
+    prior = TransmissionNetworkPrior(fill(1.e-220,n),fill(3.e-220,n,n))
+    prior.internal[1,2] = 0.
+    for risk in (SourceRates(1.,pair),SourceRates(1.,masked),
+                 SourceRates(1.,pair;candidates=[[n,1,2] for _ in 1:n]))
+      rates = (acquire=risk,recover=.5)
+      m = EpidemicModel(TNILM,DiseaseGraph(:SIS),pop,initial,(0.,8.),rates;tnprior=prior)
+      h = History(m,events;ties=:course)
+      shorter = History(m,events[1:4])
+      # Check the left state at a tied jump and reuse the same
+      # buffer across histories with different final infectious sets.
+      buffer = Pathogen._source_buffer(n)
+      function rows(history,scratch,weights)
+        terms = []
+        ok = Pathogen._each_source(m,history,(;);buffer=scratch,weights) do child,options
+          push!(terms,child=>copy(options))
+          true
+        end
+        @test ok
+        return terms
+      end
+      for history in (h,shorter,h), weights in (Pathogen._source_rates,Pathogen._source_logs)
+        @test rows(history,buffer,weights) == rows(history,nothing,weights)
+      end
+      a = StableRNG(4488)
+      expected = [Transmission(child,first(Pathogen._draw_origin(a,logs)))
+                  for (child,logs) in rows(h,nothing,Pathogen._source_logs)]
+      b = StableRNG(4488)
+      @test sample_sources(b,m,h) == expected
+      @test rand(a) == rand(b)
+    end
+  end
 end

@@ -28,14 +28,14 @@ function _sir_reversal_logratio(e, parents, obs, extents, rates, c)
   end
   h = parents[p]
   w = rates.pair
-  ep, ec = rates.sparks[p], rates.sparks[c]
+  ep, ec = rates.outside[p], rates.outside[c]
   old = h == 0 ? ep : w[h, p]
   new = h == 0 ? ec : w[h, c]
   new > 0 && w[c, p] > 0 || return -Inf
   logratio = log(new) - log(old) + log(w[c, p]) - log(w[p, c])
 
   gap = b - a
-  delta = _exposure_difference(_RateSum(), rates.removal[p], rates.removal[c], gap)
+  delta = _exposure_difference(_RateSum(), rates.recovery[p], rates.recovery[c], gap)
   delta = _exposure_difference(delta, ec, ep, gap)
   delta = _exposure_difference(delta, w[p, c], w[c, p], gap)
   for k in eachindex(parents)

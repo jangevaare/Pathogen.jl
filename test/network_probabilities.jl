@@ -26,3 +26,66 @@ end
   @test !(frequencies isa TransmissionNetworkPrior)
   @test_throws ArgumentError link_frequencies(TransmissionNetwork[])
 end
+
+@testset "Source weights belong to the current acquisition" begin
+  g = DiseaseGraph([:S, :early, :late],
+    [Transition(:acquire, :S, :early; acquisition=true),
+     Transition(:progress, :early, :late),
+     Transition(:recover, :late, :S)]; infectious=[:early, :late])
+  prior = TransmissionNetworkPrior([1., 0., 1.], [0 2 0; 1 0 1; 0 1 0])
+  m = EpidemicModel(TNILM, g, Population(DataFrame(id=1:3)), [:late, :S, :S], (0, 6),
+    (acquire=SourceRates(1., ones(3,3)), progress=1., recover=1.); tnprior=prior)
+  h = History(g, m.initial, m.window, [Event(8,2,:acquire,1), Event(4,3,:acquire,2),
+              Event(9,1,:recover,3), Event(3,2,:progress,4), Event(2,1,:acquire,5)])
+  a, b, c = EpisodeID(2,8), EpisodeID(3,4), EpisodeID(1,2)
+  probabilities = source_probabilities(m, h)
+  @test probabilities[a] == Dict(EpisodeID(1,0) => 1.0)
+  @test probabilities[b] == probabilities[c] == Dict(nothing => 0.5, a => 0.5)
+  @test probabilities[b] !== probabilities[c]
+  links = sample_sources(StableRNG(42), m, h)
+  @test first(links).source == EpisodeID(1,0)
+  @test Pathogen._source_score(m, h, (;), links) ≈ -2log(2)
+  fixed = Pathogen._try_draw_sources(StableRNG(17), m, h, (;), links)
+  @test fixed.links == links
+  @test fixed.term == fixed.retained_term ≈ -2log(2)
+  # A joint sum may still need every alternative after traversal.
+  alternatives = []
+  save(child, logs) = (push!(alternatives, logs); true)
+  @test Pathogen._source_score(m, h, (;), Transmission[]; integrate=save) == 0
+  @test length.(alternatives) == [1, 2, 2]
+  @test alternatives[2] !== alternatives[3]
+end
+
+@testset "Direct origin draws preserve very small and very large competing rates" begin
+  pop = Population(DataFrame(id=1:3))
+  rng, reference = StableRNG(711), StableRNG(711)
+  for scale in (nextfloat(0.), 1., floatmax(Float64))
+    # Both the sum at the upper limit and a threshold computed directly
+    # at the lower limit would lose information.
+    m = TNILM(pop, SI(SourceRates(scale,fill(scale,3,3)));
+              initial=[:I,:I,:S], window=(0.,1.))
+    h = History(m,[Event(17,3,:S=>:I,0.25)])
+    expected = (nothing, EpisodeID(1,0), EpisodeID(2,0))
+    for _ in 1:25
+      draw = Pathogen._try_draw_sources(rng,m,h,(;))
+      @test only(draw.links).source === expected[1+floor(Int,3 * rand(reference))]
+      @test draw.term ≈ -log(3)
+      @test draw.term ≈ Pathogen._source_score(m,h,(;),draw.links)
+    end
+  end
+  @test rand(rng) == rand(reference)
+end
+
+@testset "A retained rare source keeps a finite log score" begin
+  lo,hi = nextfloat(0.),floatmax(Float64)
+  pop = Population(DataFrame(id=1:2))
+  m = TNILM(pop,SI(SourceRates(lo,[0. hi; 0. 0.]));initial=[:I,:S],window=(0.,1.))
+  h = History(m,[Event(19,2,:S=>:I,0.5)])
+  child = EpisodeID(2,19)
+  links = [Transmission(child,nothing)]
+  by_person = zeros(2)
+  @test Pathogen._source_score(m,h,(;),links,by_person) ≈ log(lo)-log(hi)
+  @test by_person[2] ≈ log(lo)-log(hi)
+  @test Pathogen._source_score(m,h,(;),[Transmission(child,EpisodeID(1,0))]) == 0.
+  @test Pathogen._source_score(m,h,(;),[Transmission(child,EpisodeID(1,1))]) == -Inf
+end

@@ -7,6 +7,9 @@ function _retained(fit, burnin, thin)
           for j in (1+burnin):thin:length(mc.draws))
 end
 
+_retained_count(fit,burnin,thin) =
+  sum(length(1+burnin:thin:length(mc.draws)) for mc in fit.markov_chains)
+
 function _person_draw(h, i, time)
   _check_time(h, time, :right)
   state = h.initial[i]

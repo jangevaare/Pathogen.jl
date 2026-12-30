@@ -97,9 +97,15 @@ A dense calculation can group events for a matrix multiplication and
 then correct the contributions of jumps inside each block. Events
 retain their original continuous dates and order.
 
-- `backend=:auto` uses a heuristic. For static dense `Float64` matrices
-  it tries blocks at 256 people or more and at least one event per four
-  people. A zero diagonal permits the block calculation.
+- With `backend=:auto`, a one-pass course can use `:intervals` for
+  sparse or local pair rates from 32 people up. Each source and
+  recipient share at most one interval at risk. Its length gives
+  the exposure and the same rate can contribute at acquisition. This
+  requires distinct dates, no scheduled rate changes and either fixed
+  follow-up or an entirely susceptible roster at entry.
+- For static dense `Float64` matrices, `:auto` tries blocks at 256 people
+  or more and at least one event per four people. A zero diagonal
+  permits the block calculation.
 - Try `backend=:events` for incremental pressure updates, `:blocks` for
   blocks or `:table` for the general calculation. Inspect `prepared.backends`
   to see which calculation ran. Ineligible terms and unsafe arithmetic
@@ -147,6 +153,38 @@ may leave little to reuse. For a tight loop over pairs, consider
 capturing a fixed vector such as `x = spatial.risks[!, :x]` once.
 Check the result against a fresh score before measuring time saved.
 
+### Repeated distances
+
+On a regular grid many pairs are the same distance apart. If only
+distance and range matter, give `LocalRate` the matrix once. Row `j`
+is the source and column `i` the recipient.
+
+```@example speed
+x = spatial.risks.x
+distances = [abs(a - b) for a in x, b in x]
+by_distance = LocalRate((p, d) -> exp(-d / p.range), distances; parameters=:range)
+grid_contact = SourceRates(0.1, RateFormula(:beta) * by_distance)
+grid_model = ILM(spatial, SIR(grid_contact, 0.5); initial=m.initial, window=m.window)
+grid_rates = prepare_rates(grid_model, h, given_range)
+@assert grid_rates(given_range) ≈ direct
+grid_rates(given_range)
+```
+
+The matrix version takes a snapshot. Each chain stores a weight for
+each distinct value, computed on first use. A new range invalidates the
+weights. A change to `beta` leaves them valid because the callback sees
+only `range` and one distance. This saves work when many pairs can share
+a weight. It costs one index per pair. For sparse contacts or nearly
+unique distances, the ordinary callback can use less memory.
+
+When a `RateAllocation` move tries several values of a distance parameter
+on the same dates, it can add up the time at risk at each distance once.
+The next proposal only needs new weights and the sources present at each
+acquisition. Each change of dates rebuilds these sums. This optimization
+uses up to 8 MiB of extra array storage per prepared move per chain, in
+addition to the pair table for date updates. Larger tables fall back to
+summing each pair's contribution directly.
+
 ## Verify a changed history
 
 Each saved draw has five log contributions in `draw.components` for
@@ -156,13 +194,16 @@ probability enters the acceptance calculation separately. Call
 `logtarget(fit, draw.state; components=true)` for an independent check
 of both the sum and its parts.
 
-Starting a chain checks the full history in a fresh workspace. A chain with
-local updates to hidden paths also repeats this check every 256 sweeps to
-limit accumulated rounding error. For at least 128 people and 64 jumps with
-only numerical inputs, including formulas built from arrays and numbers,
-these checks use a fresh event table. Callbacks receive the direct check.
-A fixed history needs no periodic reset because parameter updates compute
-absolute scores. `logtarget` always uses the direct calculation.
+A chain checks its full history in a fresh workspace at initialization.
+Local updates to hidden paths repeat the check every 256 sweeps to limit
+rounding error. A fixed history needs no periodic reset because parameter
+updates compute absolute scores.
+
+For at least 128 people and 64 jumps, these checks can build a fresh
+event table for numerical inputs and formulas made from arrays and numbers.
+The initial check evaluates callbacks directly. Periodic checks can also
+use a fresh table for local rates with declared inputs. Neither check
+reuses a proposal's cache. `logtarget` always uses the direct calculation.
 
 For local rates, a proposed path is compared with the accepted path over
 the union of their event times. A change in one person's infectious period
@@ -192,13 +233,24 @@ methods on the same data, keep the actual records alongside the seeds.
 - For both one-pass and fixed-window fits, `start!(rng, fit, 4)` seeds
   a private stream for each chain. Both `iterate!(fit, n, plan)` and
   `question_draws!(fit, n, plan)` continue those streams.
-- For one serial chain, supplying an RNG to either call overrides the
-  chain's private stream. Keep that generator and pass it again for
-  continuation. Multiple chains and distributed runs always use the
-  streams stored with the chains.
-- For `distributed=true`, load Pathogen and any callbacks on the
-  workers. Give each concurrent evaluation its own `LikelihoodWorkspace`.
-  Include the memory used by each worker's copy of the population.
+- With one local chain, supplying an RNG to either call overrides the
+  chain's private stream, even with `threaded=true`. Keep that generator
+  and pass it again for continuation. Multiple chains and distributed
+  runs use the streams stored with the chains.
+- Start Julia with `julia --threads=4` to run four independent chains on
+  four threads. Use `infer(rng, problem, plan; chains=4, threaded=true)`
+  and continue with `iterate!(fit, n, plan; threaded=true)`. Threading
+  parallelizes independent chains or temperature ladders. It leaves
+  pilot selection unchanged. A temperature pilot can separately request
+  worker processes with `distributed=true`.
+  Each active chain has its own workspace, stream and rate cache. The
+  chains share study data. Keep these inputs read-only and make
+  callbacks thread-safe. Use the supplied RNG in custom moves.
+  Move timings are per chain, so their sum can exceed elapsed time.
+- To use worker processes, leave `threaded=false`, set `distributed=true`
+  and load Pathogen and any callbacks on the workers. Give each
+  concurrent evaluation its own `LikelihoodWorkspace`. Include the memory
+  used by each worker's copy of the population.
 
 Use [StableRNGs.jl](https://github.com/JuliaRandom/StableRNGs.jl) for
 repeatable input streams. Julia and package versions can change how many

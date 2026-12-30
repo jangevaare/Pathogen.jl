@@ -278,10 +278,14 @@ Each chain adapts Gaussian blocks separately up to the absolute sweep
 Keep the move schedule and adaptation settings when continuing. In the example,
 `burnin=11` discards the starting row and the ten saved warmup rows.
 `save_every=0` continues from each chain's current state and saves no
-additional draws. Load Pathogen and named callbacks on all workers before
-using `distributed=true` for initialization or continuation. Each chain
-keeps its own random stream across calls and workers. A supplied RNG to
-`iterate!` drives a single serial chain.
+additional draws.
+
+Use `threaded=true` for independent chains with thread-safe callbacks,
+or load Pathogen and named callbacks on all workers before using
+`distributed=true`. Choose one option for initialization or continuation.
+Each chain keeps its own random stream across calls and workers. With
+one local chain a supplied RNG to `iterate!` drives that chain. See
+[computation](computation.md) for details.
 
 `move_diagnostics(fit)` reports attempts, actual changes, infeasibility,
 elapsed time and Metropolis acceptances. Reordering an unchanged list of

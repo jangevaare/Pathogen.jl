@@ -151,6 +151,12 @@ end
 (r::_DeclaredRate)(p, pop, i, states, period) = _feature(r, p, pop, i, nothing, states, period)
 (r::_DeclaredRate)(p, pop, i, j, states, period) = _feature(r, p, pop, i, j, states, period)
 
+function _feature_cache(x,accepted)
+  frame = _FeatureCache()
+  return accepted === nothing || isempty(x.parameters) ? frame :
+         _ProposalFeatureCache(frame,nothing,accepted)
+end
+
 _cache_rate(r) = _cache_rate(r, _FeatureCaches())
 _cache_rate(r, caches) = r
 function _cache_rate(r::LocalRate{<:_DeclaredRate}, caches)
@@ -159,9 +165,7 @@ function _cache_rate(r::LocalRate{<:_DeclaredRate}, caches)
   # One declaration may appear in several formula terms or transitions.
   # Its capacity and values belong to the declaration within this invocation.
   return get!(caches.rates,r) do
-    frame = _FeatureCache()
-    cache = caches.accepted === nothing || isempty(x.parameters) ? frame :
-            _ProposalFeatureCache(frame,nothing,caches.accepted)
+    cache = _feature_cache(x,caches.accepted)
     LocalRate(_DeclaredRate(x.f, x.parameters, x.states, x.period, x.capacity, cache))
   end
 end
@@ -174,3 +178,78 @@ function _with_rate_cache(m::EpidemicModel, caches=_FeatureCaches())
   rates = NamedTuple{keys(m.rates)}(map(r -> _cache_rate(r, caches), values(m.rates)))
   return _model_with(m; rates=rates)
 end
+
+# A dense pair covariate may have far fewer distinct values than pairs.
+# Snapshot the data, preserving exact identity (including signed zeros).
+# This callback receives only the projected parameters and a single value.
+struct _PairLevels{F,T}
+  f::F
+  indices::Matrix{Int}
+  levels::Vector{T}
+end
+(r::_PairLevels)(p,pop,i,j,states,period) = r.f(p,r.levels[r.indices[j,i]])
+
+function LocalRate(f,x::Matrix{T};parameters) where T
+  parameters === nothing && throw(ArgumentError("List the parameters used by a pair covariate"))
+  isbitstype(T) || throw(ArgumentError("Use a matrix of immutable scalar values"))
+  !isempty(x) && size(x,1) == size(x,2) ||
+    throw(DimensionMismatch("Use a nonempty square matrix of pair covariates"))
+  slots,levels = IdDict{T,Int}(),T[]
+  indices = map(x) do value
+    get!(slots,value) do
+      push!(levels,value)
+      length(levels)
+    end
+  end
+  return LocalRate(_PairLevels(f,indices,levels);parameters,states=false,period=false,
+                   cache=length(levels))
+end
+
+_validate_pair(r::LocalRate{<:_DeclaredRate{<:_PairLevels}},n) = _validate_pair(r.f.f.indices,n)
+_validate_rate(::LocalRate{<:_DeclaredRate{<:_PairLevels}},n) =
+  throw(ArgumentError("Use a pair covariate for a source-recipient rate"))
+
+# Evaluate only levels reached by eligible pairs. The cache is private to
+# a chain and resets when any declared input changes.
+mutable struct _LevelCache
+  parameters::Any
+  weights::Vector{Float64}
+end
+_feature_cache(r::_DeclaredRate{<:_PairLevels},accepted) =
+  _LevelCache(nothing,fill(NaN,r.capacity))
+
+@inline function _level_input(r,p)
+  q = _feature_input(r,p)
+  current = r.cache.parameters
+  if !(current isa typeof(q) && current === q)
+    isbits(q) || throw(ArgumentError("Use immutable scalar parameters for a cached rate"))
+    fill!(r.cache.weights,NaN)
+    r.cache.parameters = q
+  end
+  return q
+end
+
+@noinline function _level_miss(r,q,k)
+  return r.cache.weights[k] = _checked_rate(r.f.f(q,r.f.levels[k]))
+end
+@inline function _level_value(r,q,i,j)
+  return _level_weight(r,q,r.f.indices[j,i])
+end
+@inline function _level_weight(r,q,k)
+  value = r.cache.weights[k]
+  return isnan(value) ? _level_miss(r,q,k) : value
+end
+@inline _feature(r::_DeclaredRate{F,K,_LevelCache},p,pop,i,j,states,period) where {F,K} =
+  _level_value(r,_level_input(r,p),i,j)
+
+# A full pair pass has one fixed parameter vector. Resolve it outside the
+# inner loop. The temporary callable does not escape this pass.
+struct _BoundLevels{R,Q}
+  rate::R
+  parameters::Q
+end
+_bind_pair(r,p) = r
+@inline _bind_pair(x::LocalRate{<:_DeclaredRate{F,K,_LevelCache}},p) where {F,K} =
+  _BoundLevels(x.f,_level_input(x.f,p))
+@inline _pair_rate(x::_BoundLevels,p,pop,i,j,states,period) =
+  _level_value(x.rate,x.parameters,i,j)

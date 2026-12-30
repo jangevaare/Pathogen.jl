@@ -85,6 +85,23 @@ function _start_options(problem, history, max_grid, initialization)
           sources=get(initialization,:sources,nothing))
 end
 
+# Generated starts already have an independent score. Between validation
+# points we still check the path constraints and target power. A change to
+# fixed parameters requires a fresh score under the receiving study.
+function _pilot_supported(fit,draw; full=_checked_incremental(fit.problem.model,draw.history),
+                          checkpoint=false)
+  problem = fit.problem
+  if full || _fit_parameters(problem,draw) !== draw.parameters
+    # After an initial independent check, validate built-in refinement
+    # like any other checkpoint. Rebuild from the initial conditions.
+    if checkpoint && _checked_incremental(problem.model,draw.history;checkpoint=true)
+      return isfinite(logtarget(fit,replay(fit,draw;incremental=true)))
+    end
+    return isfinite(logtarget(fit,draw.state))
+  end
+  return _fit_support(problem,draw.history) === nothing && isfinite(logtarget(fit,draw.components))
+end
+
 # Try one chain at a time and go back to a failed chain on the next pass.
 # The search cannot spend its whole budget polishing the first success.
 function _prepare_starts(rng, base, chains, budget, limits, supplied, history, options)
@@ -108,9 +125,8 @@ function _prepare_starts(rng, base, chains, budget, limits, supplied, history, o
         else
           initial = _checked_chain(base, supplied[chain], stream)
         end
-        # A supplied state can carry a score from another computation.
-        # Check the actual history, parameters and links from scratch.
-        isfinite(logtarget(base,initial.current.state)) ||
+        full = supplied !== nothing || _checked_incremental(base.problem.model,initial.current.history)
+        _pilot_supported(base,initial.current;full) ||
           throw(ArgumentError("The initial state has zero probability under the fitted problem"))
         fit.markov_chains[chain] = initial
         pending[chain] = false
@@ -126,10 +142,6 @@ function _prepare_starts(rng, base, chains, budget, limits, supplied, history, o
     ready = count(!,pending)
     reason = "Found $ready of $chains supported starting states. The search ended before all chains were ready."
     throw(StartExhausted(reason, attempts, failed, _elapsed(budget)))
-  end
-  for chain in fit.markov_chains
-    _matches_evidence(fit.problem,chain.current.history) ||
-      throw(ArgumentError("All starting states must describe the same fixed paths and known events"))
   end
   alternatives = zeros(Int,chains)
   replaced = falses(chains)
@@ -184,8 +196,7 @@ function _separate_starts!(fit,streams,budget,limits,options,attempts,alternativ
       continue
     end
     separation(candidate.current) > current || continue
-    _matches_evidence(problem,candidate.current.history) || continue
-    isfinite(logtarget(fit,candidate.current.state)) || continue
+    _pilot_supported(fit,candidate.current) || continue
     chains[i] = candidate
     replaced[i] = true
   end
@@ -194,10 +205,15 @@ end
 function _refine_starts!(fit, plan, limits, budget)
   model = _model_only(fit)
   counts = zeros(Int, length(fit.markov_chains))
+  # With a deadline any sweep can be the last one. Otherwise check the
+  # independent replay once at the end of built-in refinement, retaining
+  # a full check after each sweep of a user-supplied schedule.
+  every = isfinite(budget.seconds) || plan.strategy === :manual
   for pass in 1:limits.refine, (index,chain) in enumerate(fit.markov_chains)
     _expired(budget) && return counts
     _pilot_sweep!(chain.chain_rng,chain,model,1,plan,plan.moves,false,nothing)
-    isfinite(logtarget(fit,chain.current.state)) ||
+    _pilot_supported(fit,chain.current;full=every || pass == limits.refine,
+                     checkpoint=plan.strategy !== :manual) ||
       error("A refinement sweep returned a state outside the posterior support")
     counts[index] += 1
   end
@@ -234,9 +250,18 @@ end
 function _pilot_cursor(rng, fit, plan, limits)
   chains = _pilot_copy.(fit.markov_chains)
   seeds = rand(rng, UInt64, length(chains))
-  traces = [_pilot_trace(fit,plan,plan.estimators,limits.sweeps)]
+  # Counts and routes normally reuse the saved network. With no
+  # sequence evidence we can also integrate over parents for every
+  # child, and compare both estimates on exactly the same histories.
+  primary = copy(plan.estimators)
+  if fit.model isa EpidemicModel{TNILM}
+    for (j,q) in enumerate(plan.questions)
+      q isa _MultipleSources && q.estimator === :auto && (primary[j] = :conditional)
+    end
+  end
+  traces = [_pilot_trace(fit,plan,primary,limits.sweeps)]
   sampled = _plan_estimates(fit,plan.questions,String[];prefer_draw=true)
-  sampled == plan.estimators || push!(traces,_pilot_trace(fit,plan,sampled,limits.sweeps))
+  sampled == primary || push!(traces,_pilot_trace(fit,plan,sampled,limits.sweeps))
   monitors = Function[_pilot_monitor(traces,i) for i in eachindex(chains)]
   return _PilotCursor(plan,chains,seeds,MersenneTwister.(seeds),plan.moves,traces,
                       monitors,0.,0.,0.,0,limits.warmup,nothing)
@@ -249,11 +274,14 @@ function _prepare_measurement!(cursor, model)
   end
   # Compile on a disposable copy. The first measured value will overwrite
   # the preparation row and will be charged exactly once to the estimator.
-  cursor.preparation = @elapsed _pilot_sweep!(deepcopy(first(cursor.streams)),
-    _checkpoint(first(cursor.chains)),model,1,cursor.plan,cursor.moves,false,
-    _pilot_monitor(cursor.traces,1))
-  for trace in cursor.traces
-    fill!(trace.cost,zero(UInt64))
+  try
+    cursor.preparation = @elapsed _pilot_sweep!(deepcopy(first(cursor.streams)),
+      _checkpoint(first(cursor.chains)),model,1,cursor.plan,cursor.moves,false,
+      _pilot_monitor(cursor.traces,1))
+  finally
+    for trace in cursor.traces
+      fill!(trace.cost,zero(UInt64))
+    end
   end
 end
 
@@ -264,16 +292,22 @@ function _try_trial(f,cursor)
   try
     return f()
   catch err
-    table = cursor.plan.strategy === :sir && err isa ArgumentError && err.msg == _SIR_RATE_ERROR
+    table = cursor.plan.strategy in (:sir,:case_pass,:case_sources) &&
+            err isa ArgumentError && err.msg == _DATE_RATE_ERROR
     table || _grid_capacity_error(err) || rethrow()
     cursor.exclusion = err.msg
     return nothing
   end
 end
 
-# A round is complete only when all candidates have advanced every chain.
-# Preserve the costs of the last common prefix if a deadline interrupts a
-# round. The extra transitions still count against the wall-clock budget.
+function _restore_costs!(cursor,previous)
+  for (trace,times) in zip(cursor.traces,previous)
+    copyto!(trace.cost,times)
+  end
+end
+
+# Keep the costs of the last complete prefix on interruption or exclusion.
+# Extra transitions still count against the wall-clock budget.
 function _balanced_round!(cursors, model, budget, round, steps, warmup, cost)
   stats = isfinite(budget.seconds) ? [[deepcopy(c.stats) for c in x.chains] for x in cursors] : nothing
   costs = [[copy(t.cost) for t in cursor.traces] for cursor in cursors]
@@ -284,9 +318,7 @@ function _balanced_round!(cursors, model, budget, round, steps, warmup, cost)
     cursor.exclusion === nothing || continue
     for chain in eachindex(cursor.chains)
       if _expired(budget)
-        for (candidate,previous) in zip(cursors,costs), (trace,times) in zip(candidate.traces,previous)
-          copyto!(trace.cost,times)
-        end
+        foreach(_restore_costs!,cursors,costs)
         for (candidate,previous) in zip(cursors,stats), (mc,saved) in zip(candidate.chains,previous)
           mc.stats = saved
         end
@@ -297,7 +329,10 @@ function _balanced_round!(cursors, model, budget, round, steps, warmup, cost)
         @elapsed _pilot_sweep!(cursor.streams[chain],cursor.chains[chain],model,steps,
           cursor.plan,cursor.moves,warmup && !cursor.plan.frozen,monitor; horizon=cursor.horizon)
       end
-      seconds === nothing && break
+      if seconds === nothing
+        _restore_costs!(cursor,costs[index])
+        break
+      end
       elapsed[index] += cost === nothing ? seconds : cost(cursor.plan.strategy,chain,steps,warmup)
     end
   end
@@ -331,7 +366,7 @@ function _run_balanced!(cursors, model, budget, total, warmup, cost)
   return completed
 end
 
-function _measured_trial(cursor)
+function _measured_trial(cursor,schedule_id)
   traces = [_PilotTrace(t.fit,t.questions,t.methods,t.values[1:cursor.measured,:,:],t.cost)
             for t in cursor.traces]
   seconds = max(eps(Float64),cursor.sampling - sum(t -> sum(t.cost)/1e9,traces))
@@ -342,7 +377,7 @@ function _measured_trial(cursor)
     end
     length(dates)
   end
-  return (moves=cursor.moves,touched=touched,stats=move_diagnostics((markov_chains=cursor.chains,)),
+  return (schedule_id=schedule_id,moves=cursor.moves,touched=touched,stats=move_diagnostics((markov_chains=cursor.chains,)),
           seconds=seconds,warmup=cursor.warmup,preparation=cursor.preparation,traces=traces)
 end
 
@@ -350,16 +385,17 @@ end
 # random streams, caches and closures must never travel with a plan.
 # Report extra work separately when a deadline interrupts a round.
 function _pilot_records(cursors)
-  effort = DataFrame(strategy=Symbol[],path_attempts=Int[],chain=Int[],
+  effort = DataFrame(;_pilot_columns()...,chain=Int[],
                      warmup=Int[],measured=Int[],included=Int[])
-  traces = DataFrame(strategy=Symbol[],path_attempts=Int[],index=Int[],
+  traces = DataFrame(;_pilot_columns()...,index=Int[],
                      question=String[],estimator=Symbol[],seconds=Float64[],
                      values=Matrix{Union{Missing,Float64}}[])
-  for cursor in cursors
+  for (id,cursor) in enumerate(cursors)
     plan = cursor.plan
+    key = _pilot_key(plan,id)
     for (index,chain) in enumerate(cursor.chains)
       warmup = min(chain.iterations,cursor.horizon)
-      push!(effort,(plan.strategy,plan.path_attempts,index,warmup,
+      push!(effort,(key...,index,warmup,
                     chain.iterations-warmup,cursor.measured))
     end
     primary = first(cursor.traces)
@@ -367,7 +403,7 @@ function _pilot_records(cursors)
       method = trace.methods[index]
       trace !== primary && method === primary.methods[index] && continue
       values = trace.values[1:cursor.measured,:,index]
-      push!(traces,(plan.strategy,plan.path_attempts,index,
+      push!(traces,(key...,index,
                     _question_label(trace.questions[index]),method,trace.cost[index]/1e9,values))
     end
   end
@@ -388,7 +424,7 @@ function _distinct_work(fit,plans,skipped)
   for plan in plans
     key = (plan.path_attempts,plan.schedule.automatic_rates,plan.frozen,map(work,plan.moves))
     if key in seen
-      push!(skipped,(plan.strategy,plan.path_attempts,"Same updates on the $n movable date groups"))
+      push!(skipped,(_pilot_key(plan,missing)...,"Same updates on the $n movable date groups"))
     else
       push!(seen,key)
       push!(unique_plans,plan)
@@ -410,14 +446,15 @@ function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost
     end
     measured = _run_balanced!(cursors,model,budget,limits.sweeps,false,cost)
   end
-  for c in cursors
+  for (id,c) in enumerate(cursors)
     c.exclusion === nothing && continue
-    push!(skipped,(c.plan.strategy,c.plan.path_attempts,c.exclusion))
+    push!(skipped,(_pilot_key(c.plan,id)...,c.exclusion))
   end
-  valid = filter(c -> c.exclusion === nothing,cursors)
+  valid = findall(c -> c.exclusion === nothing,cursors)
   isempty(valid) && throw(ArgumentError("No schedule finished. Check the rates or increase max_grid."))
-  any(c -> isequal(base.schedule,c.plan.schedule),valid) || (base = first(valid).plan)
-  work = (;strategies=[p.strategy for p in plans],warmup=warmed,rounds=measured,
+  any(i -> isequal(base.schedule,cursors[i].plan.schedule),valid) || (base = cursors[first(valid)].plan)
+  work = (;strategies=[p.strategy for p in plans],rate_passes=_rate_pass_count.(plans),
+          warmup=warmed,rounds=measured,
           seeds=[c.seeds for c in cursors],scales,
           _pilot_records(cursors)...)
   if measured < 2 * limits.batches
@@ -425,7 +462,7 @@ function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost
          comparable=0,schedule_comparisons=0,estimator_comparisons=0,comparisons=DataFrame(),
          timing=DataFrame(),moves=DataFrame(),skipped=skipped))
   end
-  trials = [(cursor.plan,_measured_trial(cursor)) for cursor in valid]
+  trials = [(cursors[i].plan,_measured_trial(cursors[i],i)) for i in valid]
   result = _rank_pilots(fit,base.questions,trials,skipped,limits.batches,measured;scales=scales)
   report = merge(work,Base.structdiff(result,NamedTuple{(:plan,)}))
   if result.ranked || result.assessed
@@ -440,7 +477,7 @@ end
 
 function _comparison_plans(fit,plan,pilot,limits,explicit,max_grid,risk_update)
   settings = get(pilot,:sampler,NamedTuple())
-  skipped = DataFrame(strategy=Symbol[],path_attempts=Int[],reason=String[])
+  skipped = _pilot_skips()
   if limits.sweeps == 0 || isempty(plan.questions) || isempty(plan.moves)
     return SamplingPlan[], skipped
   end
@@ -456,10 +493,10 @@ function _comparison_plans(fit,plan,pilot,limits,explicit,max_grid,risk_update)
     strategies=get(settings,:strategies,nothing))
   if get(settings,:strategies,nothing) === nothing && _has_case_roster(fit.problem)
     reason = _sir_exclusion(fit.problem)
-    if reason === nothing && _sir_table_bytes(fit.problem) > 64 * 1024^2
+    if reason === nothing && !_date_table_fits(fit.problem)
       reason = "The SIR rate table would exceed 64 MiB per chain."
     end
-    reason === nothing || push!(skipped,(:sir,0,reason))
+    reason === nothing || push!(skipped,(:sir,0,missing,missing,reason))
   end
   return candidates,skipped
 end
