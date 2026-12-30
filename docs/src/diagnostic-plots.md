@@ -6,8 +6,8 @@ contribute 0.5. The chance that A infected B is **two thirds**. A saved
 outbreak can have either source, even though the probability stays the
 same across draws.
 
-This deliberately short run illustrates how to read the figures. Eight
-sweeps per chain cannot establish that an analysis has converged.
+Keeping the dates fixed gives us a way to check how well a short
+run recovers a known probability.
 
 ```@example diagnostic_plots
 using Pathogen, DataFrames, Distributions, Random, CairoMakie
@@ -32,50 +32,56 @@ plan
 Here the dates and rates are fixed. A **sampled link** can alternate
 between the two possible sources. An **averaged link** always gives A
 a share of two thirds. The latter has zero Monte Carlo error in this
-particular example. Compare the estimates for the same question.
+particular example. Compare the two estimates on the retained draws.
 
 ```@example diagnostic_plots
-select(plan.assessment.sampler.comparisons, :estimator, :estimate, :mcse, :trace)
-```
-
-```@example diagnostic_plots
-fit = infer(MersenneTwister(88), problem, plan; warmup=2, sweeps=8, save_every=2)
+fit = infer(MersenneTwister(88), problem, plan; warmup=16, sweeps=96, save_every=2)
 answer = posterior(fit, question)
 @assert only(posterior_estimates(fit).estimate) ≈ summary(answer).estimate
 summary(answer)
 ```
 
-## Compare a probability with an assigned source
+## Compare a running estimate with a known probability
 
-The first panel integrates over both possible sources. The second shows
-the source assigned to B in each saved outbreak. A value of 1 means A
-infected B and 0 means an outside source did. The first saved draw after
-warmup is at sweep 4, and the next is at sweep 6.
+The two chains each save every second sweep. After 16 warmup sweeps the
+first saved draw is at sweep 18, the next at sweep 20. A sampled link
+contributes 1 if A infected B and 0 if the source was outside. The
+running mean in each chain is the fraction of sampled links from A
+up to that sweep. The dotted line gives the exact probability.
 
 ```@example diagnostic_plots
 averaged = posterior(fit, InfectedBy(2, 1; estimator=:conditional))
 assignments = posterior(fit, InfectedBy(2, 1; estimator=:draw))
-figure = Figure(size=(760, 550))
-traceplot!(figure[1, 1], averaged; axis=(title="Probability that A infected B",))
-traceplot!(figure[2, 1], assignments; axis=(title="Did A infect B in this draw?",))
+@assert all(isapprox(2/3), averaged.draws.value)
+@assert assignments.draws.sweep == repeat(18:2:112, 2)
+figure = Figure(size=(760, 455))
+panel = precisionplot!(figure[1, 1], assignments; running=true, legend=false,
+                       title="How often was A the source of B's infection?")
+hlines!(panel.axis, [summary(averaged).estimate]; color=:black,
+        linestyle=:dot, label="Exact probability")
+Legend(figure[2, 1], panel.axis; orientation=:horizontal, framevisible=false)
 figure
 ```
 
-These two explicit estimator choices let us inspect the same draws both
-ways. Read the numbers in `averaged.draws` and `assignments.draws`.
-The original `answer` keeps the estimator chosen by the measured plan.
-If a recipient has no such episode in a draw, its source is undefined. The line breaks
-at that sweep. Use `traceplot(answer; occurrence=true)` to see when the
-question was defined. Use `traceplot(fit, ParameterValue(:rate))` for an
-estimated parameter named `rate`. [Makie](https://docs.makie.org/stable/reference/plots/lines)
-leaves a gap for a missing date. Connecting neighbouring observed dates
-across a gap could suggest that the episode persisted.
+The original `answer` keeps the estimator the pilot chose. Here we can
+compare both estimates on all 96 saved draws.
 
-For long runs, `precisionplot(assignments; running=true)` follows the
-estimate in each chain as draws accumulate. The running mean starts
-over for each chain and omits undefined answers. The reported error and
-effective sample size still use the original draws. Running means can
-hide long stretches with the same source, so inspect the raw trace too.
+```@example diagnostic_plots
+(; draws=length(assignments.draws.value),
+   links_from_A=sum(assignments.draws.value),
+   sampled=summary(assignments).estimate,
+   averaged=summary(averaged).estimate)
+```
+
+Running means start over for each chain. The reported error and
+effective sample size use the original draws. Averaging can hide long stretches with the same source,
+so inspect the raw trace too.
+
+In a recurrent outbreak an episode can be missing in some histories.
+An undefined source breaks the trace and contributes nothing to the
+running mean. Use `traceplot(answer; occurrence=true)` to see when the
+source was defined. Use `traceplot(fit, ParameterValue(:rate))` for an
+estimated parameter named `rate`.
 
 ## Check which part of the model changed
 
@@ -85,7 +91,7 @@ panel counts changes between saved draws, so it can miss a switch and a
 switch back in the intervening sweeps.
 
 ```@example diagnostic_plots
-figure = Figure(size=(760, 570))
+figure = Figure(size=(840, 570))
 traceplot!(figure[1, 1], fit; component=:source)
 diagnosticplot!(figure[2, 1], fit; kind=:parents)
 figure
