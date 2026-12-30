@@ -159,11 +159,12 @@ end
 end
 
 # Keep short, heterogeneous coefficient tuples in the inner loop.
+# An existing accumulator can also carry the residual or the exact sum.
 # Preserve the declared order of the additions for every formula.
-@inline function _formula_sum(f,terms)
+@inline function _formula_sum(f,terms,initial=0.0)
   n = length(terms)
-  n > 4 && return foldl(f,terms;init=0.0)
-  v = f(0.0,terms[1])
+  n > 4 && return foldl(f,terms;init=initial)
+  v = f(initial,terms[1])
   n == 1 && return v
   v = f(v,terms[2])
   n == 2 && return v

@@ -132,5 +132,16 @@ end
     target = foldl(+,[p.a,p.b,p.c,p.b,fill(1.,extra)...];init=0.)
     @test f(p,pop,2,s,1) == target
     @test g(p,pop,2,1,s,1) == target
+    # An exit can cancel a large term in the preceding accumulator.
+    # Carry both the small contributions and its original residual.
+    for sign in (-1.,1.)
+      expected = 0.25 + sign*(5 + extra)
+      sum0 = Pathogen._RateSum(-sign*p.a, 0.25)
+      exact0 = Pathogen._ExactRate(-sign*p.a) + 1//4
+      @test Pathogen._value(Pathogen._add_individual_exit(sum0,f,p,pop,2,s,1,sign)) == expected
+      @test Pathogen._value(Pathogen._add_pair_exit(sum0,g,p,pop,2,1,s,1,sign)) == expected
+      @test Pathogen._add_individual_exit(exact0,f,p,pop,2,s,1,sign) == expected
+      @test Pathogen._add_pair_exit(exact0,g,p,pop,2,1,s,1,sign) == expected
+    end
   end
 end

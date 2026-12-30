@@ -30,20 +30,20 @@ _add_term(total::_RateSum, sign, t, p, feature) =
   _add_rate(total, sign * _term_value(t,p,feature))
 
 function _add_individual_exit(total, r::RateFormula, p, pop, i, states, period, sign)
-  for t in r.terms
+  @inline function combine(s,t)
     value = _individual_rate(t.coefficient, p, pop, i, states, period)
-    total = _add_term(total, sign, t, p, value)
+    return _add_term(s, sign, t, p, value)
   end
-  return total
+  return _formula_sum(combine,r.terms,total)
 end
 
 function _add_pair_exit(total, w::RateFormula, p, pop, i, j, states, period, sign)
-  for t in w.terms
+  @inline function combine(s,t)
     c = t.coefficient
     value = c isa Real ? c : _pair_rate(c, p, pop, i, j, states, period)
-    total = _add_term(total, sign, t, p, value)
+    return _add_term(s, sign, t, p, value)
   end
-  return total
+  return _formula_sum(combine,w.terms,total)
 end
 
 # A factor made of several terms can lose an additive change. Otherwise
