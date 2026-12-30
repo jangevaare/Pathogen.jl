@@ -25,8 +25,6 @@ struct _SIRDates
 end
 individuals(dates::_SIRDates) = length(dates.infection)
 
-const _SIR_RATE_ERROR = "SIR time updates need finite nonnegative rates"
-
 # Use the same endpoint states and pair table for both date updates.
 # A missing date is NaN in the SIR conditional and Inf in the intervals.
 function _sir_rates(m::EpidemicModel,e::_SIRDates,p,acquisition,removal,
@@ -35,10 +33,6 @@ function _sir_rates(m::EpidemicModel,e::_SIRDates,p,acquisition,removal,
   dates = _CaseDates(a,a,_until_time.(e.removal))
   roles = (;acquisition,onset=acquisition,removal)
   table = _case_rates(m,p,dates,roles,pair)
-  r = getproperty(m.rates,acquisition.name)
-  if r.pair isa FactorizedRates && !all(isfinite,table.pair)
-    throw(ArgumentError(_SIR_RATE_ERROR))
-  end
   # Moving an endpoint can add or remove time before the first or after
   # the last jump. The initial and final rosters do not change in a sweep.
   initial, final = _RateSum(), _RateSum()
@@ -47,6 +41,7 @@ function _sir_rates(m::EpidemicModel,e::_SIRDates,p,acquisition,removal,
     dates.removed[j] == Inf && (final = _add_rate(final,table.recovery[j]))
   end
   at_entry = any(==(-Inf),a)
+  r = getproperty(m.rates,acquisition.name)
   for i in eachindex(a)
     a[i] == -Inf && continue
     initial = _add_rate(initial,table.outside[i])

@@ -35,6 +35,8 @@ function _case_candidates(r,i,states,sources)
   return _candidates(r,i,states)
 end
 
+const _DATE_RATE_ERROR = "Date updates need finite nonnegative pair rates"
+
 # Both full date passes use the same dense layout. Allocate it only for
 # those moves, once per chain. No retained history or link refers to it.
 function _date_pairs!(work,n)
@@ -69,7 +71,11 @@ function _case_rates(m,p,d,roles,pair,rates::SourceRates,bounds)
       if bounds !== nothing && d.onset[j] != -Inf && bounds.earliest[j] >= latest
         continue
       end
-      pair[j,i] = _pair_rate(kernel,p,pop,i,j,states,1)
+      rate = _pair_rate(kernel,p,pop,i,j,states,1)
+      # A product of two finite factors can overflow even for a pair
+      # that does not yet overlap. A zero duration would then give NaN.
+      isfinite(rate) || throw(ArgumentError(_DATE_RATE_ERROR))
+      pair[j,i] = rate
     end
     states[i] = roles.onset.to
   end

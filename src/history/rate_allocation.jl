@@ -26,7 +26,9 @@ Requires the assumptions of [`CaseTimeSweep`](@ref), independent Gamma or
 Uniform(0, upper) priors for all linear rates, and at most one rate factor
 per term. A coefficient input cannot also be a linear rate. Under
 first-event conditioning the initial total hazard must have a single
-term, so that its rate cancels from the first jump.
+term, so that its rate cancels from the first jump. The exposures and
+jump hazards for the unscaled coefficients must be representable as
+finite numbers. Rescale extreme units before fitting.
 """
 struct RateAllocation
   passes::Int
@@ -134,9 +136,19 @@ end
 
 _same_inputs(inputs,changed) = changed === nothing ? isempty(inputs) : !(changed in inputs)
 
+# A finite score for the scaled rates does not imply that an individual
+# exposure is representable before scaling. Reject unsafe arithmetic
+# before it can enter a conditional draw or a feature acceptance ratio.
+function _check_allocation(d)
+  for values in (d.first,d.exposure,d.hazard)
+    all(x -> 0 <= x < Inf,values) || throw(_UnstableRates())
+  end
+  return d
+end
+
 function _allocation_statistics(setup,h,p,path=_case_intervals(h,setup.roles),previous=nothing,
                                 scratch=nothing,changed=nothing)
-  path === nothing && return _prepare_statistics(setup.models,h,p)
+  path === nothing && return _check_allocation(_prepare_statistics(setup.models,h,p))
   if scratch === nothing
     d = _RateStatistics(length(setup.models),length(h))
   else
@@ -156,7 +168,7 @@ function _allocation_statistics(setup,h,p,path=_case_intervals(h,setup.roles),pr
       _case_statistics!(d,b,m,h,p,setup.roles,path)
     end
   end
-  return d
+  return _check_allocation(d)
 end
 
 function _prepare_move(mc,problem,move::RateAllocation,index)

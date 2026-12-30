@@ -407,3 +407,33 @@ end
     @test all(d -> logtarget(p,d.state) ≈ sum(d.components), chain.draws)
   end
 end
+
+@testset "A date pass rejects a potential pair with an overflowing rate" begin
+  # A later case could transmit to an earlier one if their order changes.
+  # This product is never used when replaying their present order.
+  pair = FactorizedRates([1.e200,0.],[0.,1.e200])
+  m = ILM(Population(DataFrame(id=1:2)),SIR(SourceRates(0.1,pair),0.2);
+          initial=[:S,:S],window=(0.,7.))
+  h = History(m,[Event(1,:S=>:I,1.),Event(2,:S=>:I,2.)])
+  @test isfinite(sum(replay(m,h)))
+  reports = CaseReports([2.,3.];delay=(0.,2.),removals=[nothing,nothing])
+  p = InferenceProblem(m;constraints=reports)
+  setup = Pathogen._case_setup(p)
+  dates = Pathogen._case_dates(h,setup.roles)
+  @test_throws ArgumentError Pathogen._case_rates(m,p.parameters,dates,setup.roles;bounds=setup.bounds)
+  acquire,remove = Pathogen._sir_edges(m.graph)
+  sir,limits = Pathogen._sir_dates(p,h,acquire)
+  @test_throws ArgumentError Pathogen._sir_rates(m,sir,p.parameters,acquire,remove)
+end
+
+@testset "The unscaled exposure must be representable for allocation" begin
+  weights = [0. 1.e308;0. 0.]
+  rates = SourceRates(0.,RateFormula(:b)*weights)
+  m = ILM(Population(DataFrame(id=1:2)),SIR(rates,.3);initial=[:I,:S],window=(0.,4.))
+  h = History(m,[Event(2,:S=>:I,2.),Event(1,:I=>:R,3.)])
+  reports = CaseReports([nothing,2.];delay=(0.,.1),removals=[3.,nothing])
+  p = InferenceProblem(m;constraints=reports,parameters=(b=.001,),priors=(b=Gamma(1.,.001),))
+  @test isfinite(sum(replay(m,h,p.parameters)))
+  setup = Pathogen._allocation_setup(p)
+  @test_throws Pathogen._UnstableRates Pathogen._allocation_statistics(setup,h,p.parameters)
+end

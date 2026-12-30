@@ -273,7 +273,8 @@ function _try_trial(f,cursor)
   try
     return f()
   catch err
-    table = cursor.plan.strategy === :sir && err isa ArgumentError && err.msg == _SIR_RATE_ERROR
+    table = cursor.plan.strategy in (:sir,:case_pass,:case_sources) &&
+            err isa ArgumentError && err.msg == _DATE_RATE_ERROR
     table || _grid_capacity_error(err) || rethrow()
     cursor.exclusion = err.msg
     return nothing
