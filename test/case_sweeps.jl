@@ -21,6 +21,15 @@
     m = TNILM(pop,process;initial,window=(0.,12.),conditioning)
     h = History(m,events)
     roles = Pathogen._one_pass_edges(m.graph)
+    # Each ordered pair contributes on a single interval, even when
+    # either endpoint enters or leaves the observation window censored.
+    setup = (;models=[m],roles,fixed=[false])
+    direct = Pathogen._allocation_statistics(setup,h,NamedTuple())
+    table = Pathogen._prepare_statistics([m],h,NamedTuple(),:table)
+    @test direct.backends == [:intervals]
+    @test direct.exposure ≈ table.exposure
+    @test direct.hazard ≈ table.hazard
+    @test direct.first ≈ table.first
     d = Pathogen._case_dates(h,roles)
     rates = Pathogen._case_rates(m,NamedTuple(),d,roles)
     hazards = [isfinite(t) ? Pathogen._case_hazard(d,rates,i,t) : 0.
@@ -130,6 +139,17 @@ end
     priors=(a=Gamma(1.,1.),b=Gamma(1.,1.),z=Uniform()))
   rng = MersenneTwister(681)
   fit = start!(rng,MCMC(p))
+  setup = Pathogen._allocation_setup(p)
+  h = only(fit.markov_chains).current.history
+  path = Pathogen._allocation_dates(h,setup.roles)
+  old = Pathogen._allocation_statistics(setup,h,p.parameters,path)
+  q = merge(p.parameters,(z=0.75,))
+  next = Pathogen._allocation_statistics(setup,h,q,path,old)
+  table = Pathogen._prepare_statistics(setup.models,h,q,:table)
+  @test old.exposure != next.exposure
+  @test next.exposure ≈ table.exposure
+  @test next.hazard ≈ table.hazard
+  @test old.hazard ≈ Pathogen._prepare_statistics(setup.models,h,p.parameters,:table).hazard
   iterate!(fit,5000,Schedule(RateAllocation()))
   draws = only(fit.markov_chains).draws[201:end]
   z = 0.0005:0.001:0.9995
