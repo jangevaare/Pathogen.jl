@@ -511,7 +511,7 @@ fails, the fit keeps its earlier checkpoint. A caller-supplied random
 stream or a callback with side effects may already have advanced.
 By default no new histories are saved. Set `save_every` to a positive interval to also keep complete
 draws for new questions, cluster summaries or retrospective attribution.
-Pass the same plan and settings when resuming. For one serial chain,
+Pass the same plan and settings when resuming. For one local chain,
 keep any explicitly supplied RNG and reuse its advancing state. Without
 one, the chain resumes its own checkpointed stream. Other keywords go to
 [`iterate!`](@ref).

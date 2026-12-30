@@ -377,7 +377,7 @@ keeps its earlier checkpoint. A supplied random generator or callback
 can have advanced. Keep the plan and recording settings with the
 analysis so you can continue it.
 
-For one serial chain, keep the [random number generator](computation.md)
+For one local chain, keep the [random number generator](computation.md)
 with the fit if you supply one. Pass it again as the first argument to
 `question_draws!`. Recreating it with the original seed would repeat the
 beginning of its stream. If you omit the generator, both one-pass

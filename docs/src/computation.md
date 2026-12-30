@@ -233,16 +233,19 @@ methods on the same data, keep the actual records alongside the seeds.
 - For both one-pass and fixed-window fits, `start!(rng, fit, 4)` seeds
   a private stream for each chain. Both `iterate!(fit, n, plan)` and
   `question_draws!(fit, n, plan)` continue those streams.
-- For one serial chain, supplying an RNG to either call overrides the
-  chain's private stream. Keep that generator and pass it again for
-  continuation. Multiple chains and distributed runs always use the
-  streams stored with the chains.
+- With one local chain, supplying an RNG to either call overrides the
+  chain's private stream, even with `threaded=true`. Keep that generator
+  and pass it again for continuation. Multiple chains and distributed
+  runs use the streams stored with the chains.
 - Start Julia with `julia --threads=4` to run four independent chains on
   four threads. Use `infer(rng, problem, plan; chains=4, threaded=true)`
-  and continue with `iterate!(fit, n, plan; threaded=true)`. The pilot
-  runs serially. Each active chain has its own workspace, stream and
-  rate cache. The chains share study data. Keep these inputs read-only
-  and make callbacks thread-safe. Use the supplied RNG in custom moves.
+  and continue with `iterate!(fit, n, plan; threaded=true)`. Threading
+  parallelizes independent chains or temperature ladders. It leaves
+  pilot selection unchanged. A temperature pilot can separately request
+  worker processes with `distributed=true`.
+  Each active chain has its own workspace, stream and rate cache. The
+  chains share study data. Keep these inputs read-only and make
+  callbacks thread-safe. Use the supplied RNG in custom moves.
   Move timings are per chain, so their sum can exceed elapsed time.
 - To use worker processes, leave `threaded=false`, set `distributed=true`
   and load Pathogen and any callbacks on the workers. Give each

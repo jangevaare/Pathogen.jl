@@ -89,10 +89,12 @@ including warmup. Ordinary MCMC adapts only during warmup unless a pilot
 already froze the settings. To continue, use `iterate!(fit,n,fit.plan)`.
 
 For several chains, start Julia with e.g. `julia --threads=4` and set
-`threaded=true` to share the study data in one process. The pilot remains
-serial. Use thread-safe callbacks and moves, keep shared inputs read-only
-and use each supplied RNG. For worker processes use `distributed=true`
-and load Pathogen and any named callbacks on all workers.
+`threaded=true` to share the study data in one process. This setting
+applies to independent chains or temperature ladders during fitting.
+It leaves pilot selection unchanged. Use thread-safe callbacks and
+moves, keep shared inputs read-only and use each supplied RNG. For
+worker processes use `distributed=true` and load Pathogen and any named
+callbacks on all workers.
 
 Supply `history` for fixed people or a known starting history. Extra
 `initialization` keywords go to [`start!`](@ref). For a fixed window with

@@ -54,8 +54,12 @@ end
 
   # Change execution mode in the middle of a thinned run.
   iterate!(fit,3,plan;save_every=2)
-  iterate!(fit,5,plan;save_every=2,threaded=true)
-  iterate!(reference,8,plan;save_every=2)
+  # More updates than the progress channel holds. The progress reader
+  # must drain the channel even with a single Julia compute thread.
+  redirect_stderr(devnull) do
+    iterate!(fit,12,plan;save_every=2,threaded=true,progress=true)
+  end
+  iterate!(reference,15,plan;save_every=2)
   lhs = question_draws!(fit,5,plan;every=2,threaded=true)
   rhs = question_draws!(reference,5,plan;every=2)
   @test isequal(lhs,rhs)
@@ -76,7 +80,6 @@ end
   @test_throws ArgumentError iterate!(fit,2,plan;distributed=true,threaded=true)
   @test_throws ArgumentError start!(StableRNG(549),MCMC(problem),2;distributed=true,threaded=true)
   @test_throws ArgumentError infer(StableRNG(550),problem,plan;distributed=true,threaded=true)
-  @test_throws ArgumentError infer(StableRNG(550),problem,plan;algorithm=:smc,threaded=true)
 
   # A single local chain still takes its RNG from the caller.
   one = start!(StableRNG(551),MCMC(problem))
