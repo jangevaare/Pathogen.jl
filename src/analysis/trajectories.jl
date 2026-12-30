@@ -10,10 +10,10 @@ Passing a result preserves its original selection, including draws in which
 the answer is undefined. No new dates or parents are drawn.
 """
 function selected_histories(fit::MCMC; burnin=1, thin=1)
-  retained = collect(_retained(fit, burnin, thin))
-  isempty(retained) && throw(ArgumentError("Retain complete histories before asking for trajectories."))
-  weight = inv(length(retained))
-  return [(; key=(; chain, sweep), weight, logweight=-log(length(retained)), state=draw.state)
+  retained = _retained(fit, burnin, thin)
+  n = _retained_count(fit,burnin,thin)
+  weight, logweight = inv(n), -log(n)
+  return [(; key=(; chain, sweep), weight, logweight, state=draw.state)
           for (chain, sweep, draw) in retained]
 end
 selected_histories(fit::TemperedMCMC; kwargs...) = selected_histories(fit.cold; kwargs...)
@@ -26,8 +26,17 @@ end
 
 function selected_histories(result::PosteriorResult)
   _check_result(result.fit,result)
-  return [(; key=_draw_key(result.fit, row), weight=row.weight, logweight=row.logweight,
-           state=_draw_at(result.fit, row).state) for row in eachrow(result.draws)]
+  rows = result.draws
+  return _selected_histories(result.fit,_draw_key(result.fit,rows),rows.weight,rows.logweight)
+end
+
+# Specialize on the columns once. Access through a DataFrameRow would
+# box the complete draw and leave downstream row types unknown.
+function _selected_histories(fit,columns,weights,logweights)
+  return map(eachindex(weights)) do i
+    key = map(col -> col[i],columns)
+    (; key, weight=weights[i], logweight=logweights[i], state=_draw_at(fit,key).state)
+  end
 end
 
 """
@@ -115,10 +124,7 @@ function state_probabilities(source;people=nothing,times=nothing,selection...)
   roster = isnothing(people) ? collect(eachindex(h.initial)) :
            people isa Integer ? [people] : collect(people)
   !isempty(roster) && allunique(roster) || throw(ArgumentError("Select distinct people."))
-  slots = zeros(Int,length(h.initial))
-  for (slot,person) in enumerate(roster)
-    slots[person] = slot
-  end
+  foreach(i -> checkbounds(h.initial,i),roster)
   start, stop = h.window
   grid = isnothing(times) ? collect(range(start,stop;length=101)) : collect(times)
   !isempty(grid) && issorted(grid) && allunique(grid) && start <= first(grid) && last(grid) <= stop ||
@@ -137,27 +143,27 @@ function state_probabilities(source;people=nothing,times=nothing,selection...)
     change[slot,1,first_state] = 1.
     known[slot,1,first_state] = h.initial[i] in graph.episode_states
   end
-  seen = falses(n)
+  # Use the existing per-person index. Small selections need not visit
+  # every event in a large outbreak to reconstruct a few trajectories.
   for row in rows
     w = row.weight
     iszero(w) && continue
-    fill!(seen,false)
-    for event in row.state.history
-      event.time > last(grid) && break
-      i = event.individual
-      slot = slots[i]
-      iszero(slot) && continue
-      k = searchsortedfirst(grid,event.time)
-      edge = transition(graph,event.transition)
-      before, after = graph.state_index[edge.from], graph.state_index[edge.to]
-      change[slot,k,before] -= w
-      change[slot,k,after] += w
-      previous = seen[slot] || h.initial[i] in graph.episode_states
-      previous && (known[slot,k,before] -= w)
-      (previous || edge.acquisition) && (known[slot,k,after] += w)
-      if edge.acquisition && !seen[slot]
-        acquired[slot,k] += w
-        seen[slot] = true
+    for (slot,i) in enumerate(roster)
+      seen = false
+      for event in events_for(row.state.history,i)
+        event.time > last(grid) && break
+        k = searchsortedfirst(grid,event.time)
+        edge = transition(graph,event.transition)
+        before, after = graph.state_index[edge.from], graph.state_index[edge.to]
+        change[slot,k,before] -= w
+        change[slot,k,after] += w
+        previous = seen || h.initial[i] in graph.episode_states
+        previous && (known[slot,k,before] -= w)
+        (previous || edge.acquisition) && (known[slot,k,after] += w)
+        if edge.acquisition && !seen
+          acquired[slot,k] += w
+          seen = true
+        end
       end
     end
   end
@@ -181,21 +187,32 @@ function _trajectory_values(history, quantity, state, grid)
   if quantity === :incidence
     # Count every acquisition, regardless of its origin. There is no need
     # to augment an ILM with transmission links just to count new episodes.
-    return episode_incidence(history, grid; external=:local).local_cases
+    _check_followup(history,grid,false)
+    counts = zeros(Int,length(grid)-1)
+    k = 1
+    for event in acquisitions(history)
+      event.time <= first(grid) && continue
+      event.time > last(grid) && break
+      while event.time > grid[k+1]
+        k += 1
+      end
+      counts[k] += 1
+    end
+    return counts
   end
   quantity === :prevalence || throw(ArgumentError("Specify :prevalence or :incidence"))
   state === nothing || state in history.graph.states || throw(ArgumentError("Unknown state $state"))
   included(x) = state === nothing ? x in history.graph.infectious : state === x
   count_now = count(included, history.initial)
-  counts = Int[]
+  counts = Vector{Int}(undef,length(grid))
   cursor = 1
-  for time in grid
+  for (k,time) in enumerate(grid)
     while cursor <= length(history) && history.events[cursor].time <= time
       edge = transition(history.graph, history.events[cursor].transition)
       count_now += included(edge.to) - included(edge.from)
       cursor += 1
     end
-    push!(counts, count_now)
+    counts[k] = count_now
   end
   return counts
 end

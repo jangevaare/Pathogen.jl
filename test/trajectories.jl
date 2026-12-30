@@ -40,6 +40,13 @@
   @test epidemic_trajectory(fit; state=:S, times=0:4).table.mean == [2,1,1,1,0]
   incidence = epidemic_trajectory(fit; quantity=:incidence, times=0:4)
   @test incidence.table.mean == [1, 1, 0, 1]
+  # Interior bins exclude the first edge, include the right edge and
+  # do not bring later acquisitions back into the selected window.
+  cuts = [1.,1.25,1.5,2.75,3.]
+  history = first(selected).state.history
+  reference = episode_incidence(history,cuts;external=:local).local_cases
+  @test epidemic_trajectory(history;quantity=:incidence,times=cuts).table.count == reference
+  @test epidemic_trajectory(result;quantity=:incidence,times=cuts).table.mean == reference
   full = epidemic_trajectory(result; times=0:4,distribution=true)
   @test full.table == prevalence.table
   @test full.distribution.count == [0,1,1,1,2]
@@ -54,6 +61,9 @@
   @test incidence.table.left == [0, 1, 2, 3]
   @test_throws ArgumentError epidemic_trajectory(fit; times=-1:4)
   states = state_probabilities(result;people=1,times=0:4)
+  reordered = state_probabilities(fit;people=[2,1],times=0:4,thin=2)
+  @test filter(row -> row.person == 1,reordered) == states
+  @test unique(reordered.person) == [2,1]
   @test states.with_episode + states.without_episode ≈ states.probability
   @test all(states.estimator .== :draw)
   @test all(sum(g.probability) ≈ 1 for g in groupby(states,[:person,:time]))

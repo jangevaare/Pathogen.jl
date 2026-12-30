@@ -230,8 +230,7 @@ function _sampled_answer(fit,d,q::CustomQuestion)
 end
 
 function _sampled_answer(fit,d,q::ParameterValue)
-  j = findfirst(==(q.parameter),_draw_names(fit,d.parameters))
-  return _draw_values(fit,d.parameters)[j]
+  return Float64(getproperty(d.parameters,q.parameter))
 end
 
 _read_status(status, ::EverInfected) = status.acquired
@@ -408,6 +407,14 @@ function _answer_reader(fit,questions,methods; skip=nothing)
     end
     first_draw = false
     return out
+  end
+end
+
+# Specialize once on the reader selected for this batch of questions.
+# Passing a large HistoryDraw through dynamic dispatch boxes every draw.
+function _each_answer(visit,retained,reader)
+  for (i,(chain,sweep,draw)) in enumerate(retained)
+    visit(i,chain,sweep,reader(draw))
   end
 end
 

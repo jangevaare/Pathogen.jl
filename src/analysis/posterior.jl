@@ -80,19 +80,18 @@ function _posterior_sample(source::Union{MCMC,TemperedMCMC},questions,methods,bu
   fit = _analysis_fit(source)
   retained = _retained(fit,burnin,thin)
   reader = _answer_reader(fit,questions,methods)
-  values = [Union{Missing,Float64}[] for _ in questions]
-  chain, sweep = Int[], Int[]
+  n = _retained_count(fit,burnin,thin)
+  values = [Vector{Union{Missing,Float64}}(undef,n) for _ in questions]
+  chain, sweep = Vector{Int}(undef,n), Vector{Int}(undef,n)
   clock = _answer_clock(fit,burnin,thin)
   stats = [_answer_accumulator(clock) for _ in questions]
-  for (c,s,draw) in retained
-    push!(chain,c)
-    push!(sweep,s)
-    for (j,value) in enumerate(reader(draw))
-      push!(values[j],value)
+  _each_answer(retained,reader) do i,c,s,answers
+    chain[i], sweep[i] = c, s
+    for (j,value) in enumerate(answers)
+      values[j][i] = value
       _accumulate_answer!(stats[j],clock,c,value)
     end
   end
-  n = length(chain)
   keys = (; chain, sweep, weight=fill(inv(n),n), logweight=fill(-log(n),n))
   method = source isa TemperedMCMC ? :cold : :chains
   selection = (; method,burnin,thin,analysis_id=fit.problem.analysis_id,
@@ -152,6 +151,14 @@ function _count_mass(fit,draw,q)
   return mass,definition.denominator
 end
 
+function _sample_masses!(masses,values,weights)
+  for (value,weight) in zip(values,weights)
+    ismissing(value) && continue
+    weight > 0 || continue
+    masses[value] = get(masses,value,0.) + weight
+  end
+end
+
 function _outcome_distribution(source,q,rows,answer,outcome,distribution)
   ismissing(answer.estimate) && return _resolution(:empty)
   distribution || return _resolution(:mean_only)
@@ -161,20 +168,20 @@ function _outcome_distribution(source,q,rows,answer,outcome,distribution)
   end
   integrated = first(rows.estimator) === :conditional
   masses = Dict{Float64,Float64}()
-  for row in eachrow(rows)
-    row.defined || continue
-    weight = row.conditional_weight
-    weight > 0 || continue
-    if integrated && q isa Union{IntroductionCount,ReproductionNumber}
+  if integrated && q isa Union{IntroductionCount,ReproductionNumber}
+    for row in eachrow(rows)
+      row.defined || continue
+      weight = row.conditional_weight
+      weight > 0 || continue
       mass,size = _count_mass(_analysis_fit(source),_draw_at(source,row),q)
       for (j,probability) in enumerate(mass)
         iszero(probability) && continue
         value = (j-1)/size
         masses[value] = get(masses,value,0.) + weight*probability
       end
-    else
-      masses[row.value] = get(masses,row.value,0.) + weight
     end
+  else
+    _sample_masses!(masses,rows.value,rows.conditional_weight)
   end
   support = sort!(collect(keys(masses)))
   probabilities = [masses[x] for x in support]
@@ -251,7 +258,7 @@ function posterior(source::Union{MCMC,TemperedMCMC,ParticleFit},request;
   sample = _posterior_sample(source,questions,methods,burnin,thin)
   results = map(eachindex(questions)) do j
     q, method, stats = questions[j], methods[j], sample.summaries[j]
-    value = collect(sample.values[j])
+    value = sample.values[j] isa Vector ? sample.values[j] : collect(sample.values[j])
     n = length(value)
     rows = DataFrame((; sample.keys...,index=fill(j,n),question=fill(_question_label(q),n),
                        estimator=fill(method,n),value);copycols=false)
