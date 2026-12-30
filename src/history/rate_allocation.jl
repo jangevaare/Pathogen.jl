@@ -119,7 +119,8 @@ function _allocation_setup(problem)
     row === nothing ? spec.inputs : row.inputs
   end
   roles = _one_pass_edges(problem.model.graph)
-  return (;spec,models,rows,dependencies,roles)
+  priors = map(k -> problem.priors[k],spec.variables)
+  return (;spec,models,rows,dependencies,roles,priors)
 end
 
 # Scratch belongs to a prepared move on one chain. Alternate between
@@ -297,11 +298,11 @@ function _allocation_start(setup,h,p,scratch=nothing,dates=_case_dates(h,setup.r
   end
   path = _case_intervals(h,setup.roles,dates)
   d = _allocation_statistics(setup,h,p,path,nothing,scratch)
+  _allocation_scale!(scratch.scale,setup,p)
   return (;path,d,scratch)
 end
 
-function _allocation_score(work,problem,h,p,setup,d,scratch)
-  scale = _allocation_scale!(scratch.scale,setup,p)
+function _allocation_score(work,problem,h,p,d,scale)
   score = try
     _linear_score(problem,h,p,d,scale)
   catch err
@@ -320,20 +321,23 @@ function _allocate_rates(rng,move,problem,draw,work,setup,stats=nothing,
   first_event = m.conditioning === :first_event
   spec = setup.spec
   (;path,d,scratch) = start
-  (;labels,counts) = scratch
+  (;labels,counts,scale) = scratch
+  # The declared features cannot read a linear rate. Carry the linear
+  # draws in row order until the last pass, then build the new parameters.
   for _ in 1:move.passes
-    scale = _allocation_scale!(scratch.scale,setup,p)
     _allocate_jumps!(rng,labels,counts,d,scale,first_event)
     if !isempty(spec.inputs)
       p,d = _allocation_feature(rng,problem,h,setup,path,p,d,scratch,first_event,move,stats)
     end
-    values = map(spec.variables,setup.rows) do k,b
-      _allocation_draw(rng,problem.priors[k],counts[b],d.exposure[b])
+    for (prior,b) in zip(setup.priors,setup.rows)
+      rate = Float64(_allocation_draw(rng,prior,counts[b],d.exposure[b]))
+      0 < rate < Inf || throw(_UnstableRates())
+      scale[b] = rate
     end
-    all(x -> 0 < x < Inf,values) || throw(_UnstableRates())
-    p = merge(p,NamedTuple{spec.variables}(values))
   end
-  score = _allocation_score(work,problem,h,p,setup,d,scratch)
+  values = map(b -> scale[b],setup.rows)
+  p = merge(p,NamedTuple{spec.variables}(values))
+  score = _allocation_score(work,problem,h,p,d,scale)
   return _accepted(work,_restore_sources(rng,m,h,p,score))
 end
 
@@ -364,7 +368,7 @@ function _apply_step(rng,moves::Tuple{CaseTimeSweep,RateAllocation},step,problem
   _allowed_path(problem,h) || error("A case sweep produced a history outside support")
   p = old.parameters
   start = _allocation_start(rates.setup,h,p,rates.scratch,times)
-  score = _allocation_score(work,problem,h,p,rates.setup,start.d,start.scratch)
+  score = _allocation_score(work,problem,h,p,start.d,start.scratch.scale)
   state = _restore_sources(rng,fixed,h,p,score)
   dates.stats.nanoseconds += time_ns()-started
   return _apply_step(rng,rates.move,rates,problem,state,work,interval,start)
