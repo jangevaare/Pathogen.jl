@@ -170,9 +170,17 @@ function _example_marks!(axis,examples)
   end
 end
 
-function mass_panel!(axis,result,color,prior)
+function mass_panel!(axis,result,color,prior;group_from=nothing)
   values = result.distribution.values
   probabilities = result.distribution.probabilities
+  # Integrated counts can have tiny but positive mass all the way
+  # to the size of the roster. Pool only for display, at a stated cut.
+  grouped = group_from !== nothing && maximum(values) > group_from
+  if grouped
+    k = searchsortedfirst(values,group_from)
+    values = [values[1:k-1]; Float64(group_from)]
+    probabilities = [probabilities[1:k-1]; sum(@view probabilities[k:end])]
+  end
   xlabel = isempty(result.units) ? "Outcome" : uppercasefirst(result.units)
   _plot_axis(axis,(;xlabel,ylabel="Posterior probability"))
   axis.xgridvisible[] = false
@@ -182,7 +190,16 @@ function mass_panel!(axis,result,color,prior)
   if result.outcome === :count
     upper = maximum(values)
     xlims!(axis,-0.65,upper+0.65)
-    upper <= 12 && (axis.xticks[] = collect(0:Int(upper)))
+    if grouped
+      stop = Int(group_from)
+      step = stop <= 12 ? 1 : cld(stop,4)
+      ticks = [collect(0:step:stop-step); stop]
+      labels = string.(ticks)
+      labels[end] = "≥$stop"
+      axis.xticks[] = (ticks,labels)
+    elseif upper <= 12
+      axis.xticks[] = collect(0:Int(upper))
+    end
   elseif length(values) <= 8
     axis.xticks[] = values
   end
@@ -274,8 +291,14 @@ end
 
 function Pathogen.posteriorplot!(axis::Axis,result::PosteriorResult;
                                  color=colour(1),title=result.label,wrap=48,prior=nothing,
-                                 logscale=false,examples=nothing,report_window=nothing)
+                                 logscale=false,examples=nothing,report_window=nothing,
+                                 group_from=nothing)
   kind = result.distribution.kind
+  if group_from !== nothing
+    kind === :count && group_from isa Integer && !(group_from isa Bool) &&
+      0 < group_from <= typemax(Int) ||
+      throw(ArgumentError("Set group_from to a positive integer for a count distribution"))
+  end
   if !isnothing(prior) && !(result.question isa ParameterValue && kind in (:continuous,:discrete))
     throw(ArgumentError("Use a prior overlay for an estimated parameter with a distribution"))
   end
@@ -307,7 +330,7 @@ function Pathogen.posteriorplot!(axis::Axis,result::PosteriorResult;
          isnothing(prior) && !logscale && isnothing(examples) && isnothing(report_window)
     explanation_panel!(axis,result,color)
   elseif kind in (:count,:discrete) || sparse
-    mass_panel!(axis,result,color,prior)
+    mass_panel!(axis,result,color,prior;group_from)
   elseif kind === :continuous
     panel, corner = cumulative_panel!(axis,result,color,prior,logscale)
     panel

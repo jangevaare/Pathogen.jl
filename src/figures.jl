@@ -2,7 +2,7 @@
 # interface. Loading Makie supplies their methods through the extension.
 
 """
-    posteriorplot(result; prior=nothing, logscale=false, examples=nothing)
+    posteriorplot(result; prior=nothing, logscale=false, examples=nothing, group_from=nothing)
     posteriorplot(sources; acquisition, cutpoints)
     posteriorplot(x, y; bins=40)
 
@@ -11,6 +11,10 @@ For an acquisition date, read the probability that the episode occurred
 before interpreting its conditional date distribution. For a parameter,
 supply its prior distribution to compare what the data added. A collection
 of compatible answers can compare people or trace infectiousness over time.
+
+For counts, use `group_from=20` to combine 20 and all higher counts
+in one bar labelled ≥20 if any mass lies above 20. This changes only
+the display. The returned panel's `series` still contains each count.
 
 Pass two continuous [`ParameterValue`](@ref) results from the same
 selected histories to see their joint distribution. Each cell shows the
@@ -30,7 +34,7 @@ Load a Makie backend such as CairoMakie. Return a new figure.
 function posteriorplot end
 
 """
-    posteriorplot!(panel, result; prior=nothing, logscale=false, examples=nothing)
+    posteriorplot!(panel, result; prior=nothing, logscale=false, examples=nothing, group_from=nothing)
 
 Add the view described by [`posteriorplot`](@ref) to a figure position or an
 existing axis. Keep the returned handles to inspect or label the panel.

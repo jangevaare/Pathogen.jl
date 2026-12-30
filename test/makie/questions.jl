@@ -42,12 +42,21 @@ end
   panel = posteriorplot!(figures[1,1],count)
   @test panel.series.values == [0.,1.,2.]
   @test panel.series.probabilities ≈ [0.25,0.50,0.25]
+  grouped = posteriorplot!(Figure()[1,1],count;group_from=1)
+  @test grouped.axis.xticks[] == ([0,1],["0","≥1"])
+  @test last.(grouped.layers.marks[1][]) ≈ [0.25,0.75]
+  @test grouped.series.probabilities ≈ [0.25,0.50,0.25]
+  @test last.(panel.layers.marks[1][]) ≈ [0.25,0.50,0.25]
+  for invalid in (0,-1,1.5,true)
+    @test_throws ArgumentError posteriorplot!(grouped.axis,count;group_from=invalid)
+  end
   @test_throws ArgumentError posterior(fit,InfectionDate(2;episode=2);burnin=0)
   absent = posterior(QuestionExamples.competing_histories(),InfectionDate(1;episode=3);burnin=0)
   empty = posteriorplot!(figures[1,2],absent)
   @test empty.series.kind === :empty && isempty(empty.series.values)
   average = posterior(fit,ReproductionNumber();burnin=0)
   @test average.distribution.values == [0.0,0.5]
+  @test_throws ArgumentError posteriorplot!(grouped.axis,average;group_from=2)
   @test average.distribution.probabilities ≈ [0.5,0.5]
   @test summary(average).estimate ≈ 0.25
   @test posteriorplot!(Figure()[1,1],average).layers.marks isa Makie.BarPlot
