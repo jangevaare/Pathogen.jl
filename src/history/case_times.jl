@@ -382,7 +382,12 @@ function _case_sweep(rng,move,problem,draw,work,stats,setup)
                                 for (i,t) in enumerate(dates.acquired)] : nothing
   peaks = hazards === nothing ? nothing : copy(hazards)
   pending = Tuple{Int,Float64,Float64}[]
-  times = Set(e.time for e in h)
+  # One deletion and insertion per accepted date otherwise repeatedly
+  # grows the hash table as the pass proceeds.
+  times = sizehint!(Set{Float64}(),2length(h))
+  for e in h
+    push!(times,e.time)
+  end
   length(times) == length(h) || throw(ArgumentError("A case sweep needs distinct dates."))
   events = copy(h.events)
   for k in shuffle!(rng,collect(eachindex(events)))

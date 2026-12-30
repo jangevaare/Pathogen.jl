@@ -315,8 +315,8 @@ function _compile_rates(m, h, spec, fixed, d, origins)
   vars = spec.variables
   powers = Int[count(y -> y == x, row) for x in vars, row in spec.powers]
   counts = zeros(Int,length(vars))
-  constant = origins === nothing ? 0.0 : origins.constant
-  mixed = Vector{Float64}[]
+  constant = Ref(origins === nothing ? 0.0 : origins.constant)
+  mixed = Float64[]
   signs = Int[]
   function logterm(row, sign)
     all(x -> isfinite(x) && x >= 0, row) || throw(_UnstableRates())
@@ -326,9 +326,9 @@ function _compile_rates(m, h, spec, fixed, d, origins)
       for j in eachindex(counts)
         counts[j] += sign * powers[j,first]
       end
-      constant += sign * log(row[first])
+      constant[] += sign * log(row[first])
     else
-      push!(mixed,collect(row))
+      append!(mixed,row)
       push!(signs,sign)
     end
   end
@@ -349,11 +349,8 @@ function _compile_rates(m, h, spec, fixed, d, origins)
       end
     end
   end
-  matrix = Matrix{Float64}(undef,length(spec.powers),length(mixed))
-  for j in eachindex(mixed)
-    matrix[:,j] = mixed[j]
-  end
-  return PreparedRates(vars, fixed, powers, counts, constant, d.exposure, matrix, signs, d.backends)
+  matrix = reshape(mixed,length(spec.powers),length(signs))
+  return PreparedRates(vars, fixed, powers, counts, constant[], d.exposure, matrix, signs, d.backends)
 end
 
 function _rate_input(plan, p; allowzero=false)
