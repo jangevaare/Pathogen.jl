@@ -465,7 +465,7 @@ function _comparison_plans(fit,plan,pilot,limits,explicit,max_grid,risk_update)
     strategies=get(settings,:strategies,nothing))
   if get(settings,:strategies,nothing) === nothing && _has_case_roster(fit.problem)
     reason = _sir_exclusion(fit.problem)
-    if reason === nothing && _sir_table_bytes(fit.problem) > 64 * 1024^2
+    if reason === nothing && !_date_table_fits(fit.problem)
       reason = "The SIR rate table would exceed 64 MiB per chain."
     end
     reason === nothing || push!(skipped,(:sir,0,reason))

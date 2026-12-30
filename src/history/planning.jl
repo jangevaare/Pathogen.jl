@@ -328,7 +328,7 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
     if n == 0
       strategy = :fixed
     elseif !fixed && _has_case_roster(problem) && _can_use_sir(problem) &&
-           _sir_table_bytes(problem) <= 64 * 1024^2
+           _date_table_fits(problem)
       strategy = :sir
     elseif _prefer_case_sweep(problem)
       strategy = :case_pass

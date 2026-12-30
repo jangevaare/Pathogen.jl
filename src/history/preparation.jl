@@ -458,26 +458,6 @@ function _fixed_rate_inputs(spec,p)
   return q
 end
 
-# Dense Float64 matrices can use BLAS. Factorized rates may be pooled.
-# For local callbacks and sparse support an interval pass avoids building
-# the reverse index and updating every susceptible exit after each jump.
-_interval_candidate(r) = r isa SourceRates && !(r.pair isa FactorizedRates) &&
-                         (r.candidates !== nothing || !(r.pair isa Matrix{Float64}))
-
-function _interval_basis(models,h)
-  length(h.initial) >= 32 && !isempty(models) || return nothing
-  first_model = first(models)
-  isempty(first_model.changes) || return nothing
-  any(m -> any(_interval_candidate,values(m.rates)),models) || return nothing
-  roles = _one_pass_edges(h.graph)
-  roles === nothing && return nothing
-  if first_model.conditioning === :first_event
-    all(==(roles.acquisition.from),h.initial) || return nothing
-  end
-  path = _case_intervals(h,roles)
-  return path === nothing ? nothing : (;roles,path)
-end
-
 function _prepare_statistics(models, h, p, backend=:auto, blocksize=192, maxbytes=64*1024^2)
   d = _RateStatistics(length(models), length(h.events))
   n = length(h.initial)

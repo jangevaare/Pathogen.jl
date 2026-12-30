@@ -47,40 +47,8 @@ function _case_exclusion(problem)
 end
 
 _prefer_case_sweep(problem) =
-  _case_exclusion(problem) === nothing && _sir_table_bytes(problem) <= 64 * 1024^2 &&
+  _case_exclusion(problem) === nothing && _date_table_fits(problem) &&
   !_can_use_sir(problem) && any(w -> w.lower < w.upper,problem.constraints.windows)
-
-# The course can be censored on either side. A date of -Inf means that
-# the transition has already happened at entry, Inf that it never happens.
-# SI and SIR share the same vector for acquisition and infectious onset.
-struct _CaseDates
-  acquired::Vector{Float64}
-  onset::Vector{Float64}
-  removed::Vector{Float64}
-end
-
-function _case_dates(h,roles)
-  a = [s === roles.acquisition.from ? Inf : -Inf for s in h.initial]
-  o = roles.acquisition === roles.onset ? a :
-      [s === roles.onset.from || s === roles.acquisition.from ? Inf : -Inf for s in h.initial]
-  r = [roles.removal !== nothing && s === roles.removal.to ? -Inf : Inf for s in h.initial]
-  dates = _CaseDates(a,o,r)
-  for e in h
-    _case_vector(dates,roles,e)[e.individual] = e.time
-  end
-  return dates
-end
-
-_case_vector(d,roles,e) = e.transition === roles.acquisition.name ? d.acquired :
-                          e.transition === roles.onset.name ? d.onset : d.removed
-
-# A right-censored onset never contributes to a pair. Keep roster order
-# when filtering a dense model and respect any more specific support.
-_case_sources(d) = all(t -> t < Inf,d.onset) ? eachindex(d.onset) : findall(t -> t < Inf,d.onset)
-function _case_candidates(r,i,states,sources)
-  r.candidates === nothing && _sparse_pairs(r.pair) === nothing && return sources
-  return _candidates(r,i,states)
-end
 
 _case_rates(m,p,d,roles,pair=zeros(length(m.initial),length(m.initial));bounds=nothing) =
   _case_rates(m,p,d,roles,pair,getproperty(m.rates,roles.acquisition.name),bounds)
@@ -283,72 +251,6 @@ function _case_jumps!(pending,hazards,peaks,d,rates,i,acquire,onset,old,new)
   return value
 end
 
-# All coefficient rows and proposals within a rate move use the same
-# dates and acquisition positions. Leave simultaneous events to the
-# ordinary event table, which knows the requested within-time order.
-function _case_intervals(h,roles,dates=_case_dates(h,roles))
-  positions = zeros(Int,individuals(h))
-  for (k,e) in enumerate(h)
-    k > 1 && h.events[k-1].time == e.time && return nothing
-    e.transition === roles.acquisition.name && (positions[e.individual] = k)
-  end
-  return (;dates,positions,sources=_case_sources(dates))
-end
-
-# A recipient and a potential source share at most one interval at risk.
-# Evaluate a local pair rate once on that interval. The same rate enters
-# the jump hazard if the source is still infectious at acquisition.
-function _case_pressure!(d,b,m,h,p,roles,path,r::SourceRates)
-  (;dates,positions) = path
-  start,stop = _risk_interval(m,h)
-  states = fill(roles.onset.to,individuals(h))
-  exposure = _RateSum()
-  for i in eachindex(states)
-    t = dates.acquired[i]
-    until = min(t,stop)
-    until > start || continue
-    states[i] = roles.acquisition.from
-    hazard = _RateSum()
-    for j in _case_candidates(r,i,states,path.sources)
-      j == i && continue
-      onset = dates.onset[j]
-      onset < until || continue
-      left = onset > start ? onset : start
-      right = until
-      if roles.removal !== nothing
-        removed = dates.removed[j]
-        right = removed < until ? removed : until
-        right > left || continue
-      end
-      rate = _pair_rate(r.pair,p,m.population,i,j,states,1)
-      exposure = _add_rate(exposure,rate*(right-left))
-      t == right && (hazard = _add_rate(hazard,rate))
-    end
-    states[i] = roles.onset.to
-    isfinite(t) && (d.hazard[b,positions[i]] += _value(hazard))
-  end
-  # At conditioned entry the roster is entirely susceptible, so the
-  # initial total has no pair component.
-  d.exposure[b] += _value(exposure)
-  d.backends[b] = :intervals
-end
-
-function _case_statistics!(d,b,m,h,p,roles,path)
-  individual(r) = r isa SourceRates ? r.external : r
-  # A pooled product already has a linear-time event calculation.
-  # Expanding its pairs would cost quadratic time on a dense roster.
-  source = getproperty(m.rates,roles.acquisition.name)
-  if _poolable(source,roles.acquisition,m.graph,length(m.initial)) ||
-     !all(r -> _static_coefficient(individual(r)),values(m.rates))
-    return _record_rates!(d,b,m,h,p)
-  end
-  d.backends[b] = :durations
-  for (edge,r) in zip(m.graph.transitions,values(m.rates))
-    _durations!(d,b,m,h,edge,individual(r))
-    r isa SourceRates && _case_pressure!(d,b,m,h,p,roles,path,r)
-  end
-end
-
 # Recompute the marginal score from the final dates. Neither a sequence
 # likelihood nor an observation density is present on a case sweep.
 function _case_score(problem,m,h,p,roles,dates)
@@ -358,32 +260,6 @@ function _case_score(problem,m,h,p,roles,dates)
   d = _RateStatistics(1,length(h))
   _case_statistics!(d,1,m,h,p,roles,path)
   return _linear_score(problem,h,p,d,(1.,))
-end
-
-# Only one evaluation is needed for a completed date or allocation pass.
-# Apply the linear multipliers in place of compiling a reusable polynomial.
-function _linear_total(row,scale)
-  total = _RateSum()
-  for i in eachindex(row)
-    total = _add_rate(total,_positive_product(row[i],scale[i]))
-  end
-  return _value(total)
-end
-
-function _linear_score(problem,h,p,d,scale)
-  value = -_linear_total(d.exposure,scale)
-  for k in axes(d.hazard,2)
-    rate = _linear_total(view(d.hazard,:,k),scale)
-    rate > 0 || return nothing
-    if k == 1 && problem.model.conditioning === :first_event
-      value += _first_jump(rate,_linear_total(d.first,scale))
-    else
-      value += log(rate)
-    end
-  end
-  prior = _parameter_prior(problem.model,p,problem.priors)
-  score = HistoryScore(value,0.,0.,prior,0.)
-  return _supported(problem,h,p,score) ? score : nothing
 end
 
 function _case_setup(problem)

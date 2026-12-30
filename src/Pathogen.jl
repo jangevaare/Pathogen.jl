@@ -74,6 +74,7 @@ module Pathogen
   include("history/replay.jl")
   include("history/preparation.jl")
   include("history/dense_rates.jl")
+  include("history/interval_rates.jl")
   include("history/edits.jl")
   include("history/profile.jl")
   include("likelihood/changes.jl")

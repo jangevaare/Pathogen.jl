@@ -122,5 +122,8 @@ function _sir_exclusion(problem)
   return nothing
 end
 
+# Both the exact SIR and the general case-date passes use one dense
+# Float64 pair table per chain. Explicit schedules can opt into larger ones.
 _sir_table_bytes(problem) = sizeof(Float64) * length(problem.model.initial)^2
+_date_table_fits(problem) = _sir_table_bytes(problem) <= 64 * 1024^2
 _can_use_sir(problem) = _sir_exclusion(problem) === nothing

@@ -301,7 +301,7 @@ function _pilot_strategies(fit::MCMC,qs,risk_update)
     _prefer_case_sweep(problem) && return [:case_pass,:case_sources]
     append!(choices,(:dates,:date_batch,:date_pass))
     _has_case_roster(problem) && _can_use_sir(problem) &&
-      _sir_table_bytes(problem) <= 64 * 1024^2 && push!(choices,:sir)
+      _date_table_fits(problem) && push!(choices,:sir)
     any(rule -> rule.lower == rule.upper, _durations(problem.constraints)) && return choices
   else
     _hidden_pins(problem) || push!(choices,:forward)
