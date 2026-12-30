@@ -34,6 +34,7 @@ The last column averages over acquisition dates.
 | Who infected whom? | [Compare sources](docs/examples/attribution/attribution.ipynb) and [check who was infectious](docs/examples/sir/sir.ipynb) |
 | What can dated sequences tell us? | [A phylodynamic fit](docs/examples/phylo/phylo.ipynb) |
 | Why do the chains disagree about a cluster? | [Compare sources](docs/src/transmission-pilots.md), [exchange whole histories](docs/src/tempering.md) or [weigh alternative routes](docs/src/annealing.md) |
+| Can a model reproduce both the peak and the quiet final day? | [Nine days of symptom onsets](docs/examples/onsets/onsets.ipynb) |
 | Could a child have been infected by a housemate? | [Hagelloch measles](docs/examples/hagelloch/hagelloch.ipynb) |
 | When did a plant acquire infection between inspections? | [Tomato spotted wilt virus](docs/examples/tomato/tomato.ipynb) |
 | Is transmission slowing? | [Estimate reproduction through an outbreak](docs/src/reproduction.md) |

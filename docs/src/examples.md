@@ -21,6 +21,7 @@ a calculation that considers every possible history.
 | [Source attribution](../examples/attribution/attribution.ipynb) | Which transmission routes remain plausible when the order of two cases is unknown? |
 | [Transmission networks](../examples/sir/sir.ipynb) | Do the symptom dates distinguish the two possible sources of the third case? |
 | [Dated specimens](../examples/phylo/phylo.ipynb) | How much does a matching sequence change the evidence for an unsampled intermediary? |
+| [Daily onset counts](../examples/onsets/onsets.ipynb) | Can the fitted model reproduce both a large peak and an empty final day? |
 | [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) | Could child 1 have infected child 3, given their symptom dates and the other possible sources? |
 | [Greenhouse inspections](../examples/tomato/tomato.ipynb) | When did plant 1 acquire tomato spotted wilt virus (TSWV), and how likely is plant 2 as its source? |
 
@@ -77,8 +78,8 @@ The optional final argument names a directory for the Makie figures. The
 second command writes PNG files to `figures/` using the same fit as the
 printed estimates. Each filename matches a notebook cell identifier.
 
-For the two real studies, the runner also checks every saved date against
-its bounds and every sampled parent against its infectious period. It
+For Hagelloch and the greenhouse, the runner also checks each saved date
+against its bounds and every sampled parent against its infectious period. It
 recomputes the log score at the first, middle and last retained draw of
 each chain. In full mode it reports effective sample sizes and agreement
 between chains for all free dates, midpoint infectious states and common

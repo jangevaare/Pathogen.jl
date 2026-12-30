@@ -52,6 +52,7 @@ phylo = run_notebook("phylo")
 reports = run_notebook("progression")
 sources = run_notebook("attribution")
 sir = run_notebook("sir")
+staff = run_notebook("onsets")
 tomato = run_notebook("tomato")
 hagelloch = run_notebook("hagelloch")
 
@@ -82,8 +83,34 @@ function check_embedded_data()
     @assert hagelloch.required_introductions(all_cases) == [141, 173, 184]
 end
 
+function check_staff_reports()
+    fit = check_decision(staff.fit)
+    @assert staff.daily == [1,0,4,2,3,3,10,5,0]
+    @assert count(isnothing, staff.onsets) == 61
+    @assert size(staff.replicated) == (9, staff.chains * staff.sweeps)
+    @assert all(staff.peak .>= staff.final_day)
+    @assert staff.both == ((staff.peak .>= 10) .& (staff.final_day .== 0))
+    @assert staff.rate.draws.value ≈ staff.baseline.draws.value .+ 10 .* staff.increment.draws.value
+
+    # On the artificial roster the rate for a specific onset and
+    # the rate of leaving the current count differ by the number at risk.
+    for row in selected_histories(fit)
+        times = [event.time for event in row.state.history]
+        @assert [count(t -> day-1 < t <= day, times) for day in 1:9] == staff.daily
+        p = row.state.parameters
+        rate = k -> p.baseline + k*p.increment
+        target = sum(logpdf(staff.priors[key], p[key]) for key in keys(p))
+        for (k,dt) in enumerate(diff([0.; times; 9.]))
+            target -= dt * (89-k+1) * rate(k-1)
+            k <= length(times) && (target += log(rate(k-1)))
+        end
+        @assert isapprox(logtarget(fit.problem, row.state), target; atol=1e-8)
+    end
+end
+
 function check_examples()
     check_embedded_data()
+    check_staff_reports()
     ExtensionLesson.cedar_court()
     foreach(check_decision, (sis.fit, sis.one, sis.interaction, sis.alternative))
     @assert sis.ever ≈ 0.5230703689981233

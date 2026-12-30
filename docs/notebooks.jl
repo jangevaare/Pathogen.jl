@@ -2,7 +2,7 @@ module NotebookPages
 
 using JSON, REPL
 
-const slugs = ("sis", "progression", "attribution", "sir", "phylo", "hagelloch", "tomato")
+const slugs = ("sis", "progression", "attribution", "sir", "phylo", "onsets", "hagelloch", "tomato")
 const examples = joinpath(@__DIR__, "examples")
 
 notebook(slug) = JSON.parsefile(joinpath(examples, slug, "$slug.ipynb"))

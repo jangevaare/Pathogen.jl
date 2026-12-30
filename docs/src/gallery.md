@@ -12,6 +12,7 @@ plotting methods available.
 | How many introductions occurred? | The probability of each integer count |
 | How does detection affect the result? | Two distributions on the same axes |
 | Which rates fit together? | The joint probability in each cell |
+| Can a new series reproduce the peak and final count? | The joint prediction for both counts |
 | When was someone infected, if at all? | The chance of infection and the distribution of dates given infection |
 
 ## Does the acquisition date change the possible sources?
@@ -160,6 +161,19 @@ precisionplot(particle_date; wrap=72)
 Read across at 75%. How many particles account for that much of the
 probability? How many distinct starting lineages? A much steeper
 lineage curve indicates that many particles have the same ancestors.
+
+## Can the model reproduce two features at once?
+
+In the [staff onset study](../examples/onsets/onsets.ipynb) the total
+number of reports looks fairly typical. Compare the largest daily count
+with the count on the final day **in the same simulated series**.
+
+![Joint distribution of simulated peaks and final counts. The circle marks the observed pair of ten and zero.](assets/onsets-paired.png)
+
+A peak of ten or more was plausible. So was a day without any reports
+at the end of follow-up. Fewer than one simulation in a thousand
+combined the two. The blank region is impossible because the final
+count cannot exceed the peak.
 
 See [questions about an outbreak](questions.md) for routes, recurrence
 and custom counts, [counts and states](plotting.md) for change over

@@ -18,8 +18,25 @@ explicit convention.
 | What can a published total tell us about individual covariates? | Two fictional contact lists with the same totals | [Flu Watch exercise](endpoints.md) |
 | Can we recover who infected whom? | Simulated sample dates and sequences, with hidden validation labels | [Reconstruct a 30-case outbreak](reconstruction.md) |
 | Can the treatment of introductions change the conclusion? | Daily COVID-19 notifications by likely source | [New South Wales](reproduction.md) |
+| Can the model reproduce the peak and the final count together? | Daily symptom onsets among hospital staff | [Nine days of reports](../examples/onsets/onsets.ipynb) |
 | What changes with school, household or distance? | Recorded measles cases | [Hagelloch](../examples/hagelloch/hagelloch.ipynb) |
 | What can inspections tell us about infection times? | Plant locations and reports | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) |
+
+### Gastroenteritis among hospital staff
+
+[Cáceres and colleagues](https://pubmed.ncbi.nlm.nih.gov/9552183/) reported
+28 cases among 89 staff members. The notebook uses the nine
+daily counts for 5–13 January 1996 from the series in Figure 2 of
+[Douwes-Schultz and colleagues](https://arxiv.org/abs/2602.15007).
+[O’Neill and Kypraios](https://arxiv.org/abs/1411.7888) give the same
+series through the last onset. We include the following day with zero
+onsets. Only the staff counts enter the calculation.
+
+The example assigns each report an anonymous row. The other 61 rows
+represent people with no reported onset during follow-up. All rows have
+identical rates given the number of earlier onsets. The series has no
+individual contact records. These artificial labels cannot support
+inferences about particular people or transmission pairs.
 
 ### Hagelloch measles records
 
