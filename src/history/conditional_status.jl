@@ -392,11 +392,7 @@ function conditional_status(fit::MCMC, draw::HistoryDraw, i::Integer,
     end
   end
   if _si_status_roster(problem) && _si_status_window(problem.constraints,i)
-    # A fixed jump outside the selected window can have zero hazard
-    # under this fit even if the supplied draw came from a valid chain.
-    m = problem.model
-    isfinite(_path_logdensity!(LikelihoodWorkspace(m),m,draw.history,p)) ||
-      throw(ArgumentError("The supplied case history lacks support under this fit"))
+    _check_si_support(problem,draw.history,p,i)
   end
   return _status_reader(problem)(draw,i,time)
 end

@@ -57,6 +57,25 @@ end
   h = History(valid,[Event(1,:S=>:I,.6),Event(2,:S=>:I,1.8)])
   draw = operator_draw(MCMC(valid;constraints=reports),h)
   @test_throws ArgumentError conditional_status(MCMC(wrong;constraints=reports),draw,1,.75)
+
+  # The supplied date for person 1 can have zero support under
+  # different rates, yet earlier dates still explain person 2's jump.
+  later = History(valid,[Event(1,:S=>:I,1.5),Event(2,:S=>:I,1.)])
+  other = operator_draw(MCMC(valid;constraints=cases),later)
+  strict = ILM(pop,SI(SourceRates([1.,0.],pair));initial=[:S,:S],window=(0.,2.))
+  fit = MCMC(strict;constraints=cases)
+  @test conditional_status(fit,other,1,.5).ever ≈ .5
+  @test conditional_status(fit,other,1,2.).ever == 1.
+  # A cycle with no outside pressure has no supported first jump.
+  cycle = ILM(pop,SI(SourceRates(0.,ones(2,2)));initial=[:S,:S],window=(0.,2.))
+  @test_throws ArgumentError conditional_status(MCMC(cycle;constraints=cases),other,1,0.)
+  # Here the source appears exactly at the upper endpoint. No positive
+  # duration inside the window has a possible parent.
+  early = CaseReports([1.,1.];delay=(0.,1.))
+  previous = History(valid,[Event(1,:S=>:I,.5),Event(2,:S=>:I,1.)])
+  only_late = ILM(pop,SI(SourceRates([0.,1.],ones(2,2)));initial=[:S,:S],window=(0.,2.))
+  foreign = operator_draw(MCMC(valid;constraints=early),previous)
+  @test_throws ArgumentError conditional_status(MCMC(only_late;constraints=early),foreign,1,.25)
 end
 
 @testset "Status keeps small differences and fractional query times" begin

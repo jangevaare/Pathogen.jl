@@ -27,6 +27,35 @@ function _status_reader(problem)
   return (draw,i,time) -> _conditional_status(problem,draw,i,time)
 end
 
+# A caller can supply a date sampled under another set of rates. Only
+# the other paths need support. Insert i as early as possible inside
+# its window. Under local SI rates this can only add potential parents
+# at later jumps, so failure rules out every placement.
+function _check_si_support(problem,h,p,i)
+  m = problem.model
+  edge = only(m.graph.transitions)
+  rates = only(values(m.rates))
+  lo,hi = _conditional_time_bounds(problem,h,only(events_for(h,i)))
+  states = copy(h.initial)
+  possible(j) = _hazard(rates,m,p,j,states,1,nothing,nothing) > 0
+  failure() = throw(ArgumentError("The other paths lack support for every date in this SI window"))
+  for e in h
+    j = e.individual
+    j == i && continue
+    if states[i] === edge.from && e.time > lo
+      if possible(i)
+        states[i] = edge.to
+      elseif e.time >= hi
+        failure()
+      end
+    end
+    possible(j) || failure()
+    states[j] = edge.to
+  end
+  states[i] === edge.to || possible(i) || failure()
+  return nothing
+end
+
 # Dense SI, local fixed rates. As a fixed event crosses the selected
 # time, its recipient becomes a possible source and stops being at risk.
 # Each outgoing rate disappears and each incoming rate enters once.
