@@ -88,6 +88,15 @@ the original schedule. Only rounds completed by every competing schedule
 and chain enter the comparison. Inspect `plan.assessment.sampler.effort`
 if measurement began. Production has its own random stream and work budget.
 
+For a fixed number of sweeps, try
+`pilot=(threaded=true, refine=4, warmup=64, sweeps=128, batches=8)`.
+Start Julia with several threads and use thread-safe callbacks. The
+planner can warm up and measure different schedules at the same time.
+Each schedule retains its own streams, workspaces and timing. Their
+times can add up to more than `plan.assessment.elapsed`. With a shared
+`seconds` limit, one schedule or one compute thread, the comparison runs
+serially. Check `plan.assessment.sampler.threaded` when a comparison ran.
+
 To repeat a decision, keep the complete plan with the study, production
 seed and package environment. For example, use Julia's `Serialization`
 in the same trusted environment with any custom callbacks loaded.

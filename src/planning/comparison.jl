@@ -259,7 +259,7 @@ end
 _untouched(n,sweeps) = n == 1 ? 0.0 : exp(sweeps*log1p(-1.0/n))
 
 """
-    tune_sampler([rng,] fit, questions...; warmup=64, sweeps=128, batches=8,
+    tune_sampler([rng,] fit, questions...; warmup=64, sweeps=128, batches=8, threaded=false,
                  strategies=nothing, max_grid=100000, risk_update=nothing,
                  event_batches=nothing, path_attempts=nothing, source_proposals=nothing)
 
@@ -270,6 +270,11 @@ pilot seeds. Run the chosen plan with `iterate!(rng,fit,n,result.plan)`.
 Pilot sweeps do not count as production warmup. A custom `risk_update`
 is held fixed during the comparison. Use a stateless callback and
 draw randomness only from its supplied generator.
+
+Set `threaded=true` to compare independent schedules on Julia threads.
+Keep shared data read-only and callbacks thread-safe. As in
+[`recommend`](@ref), timing and the selected plan can vary. Inspect
+`result.threaded` to check whether multiple schedules ran concurrently.
 
 When monitoring an input such as a distance exponent, the default pilot
 can compare two and six [`RateAllocation`](@ref) passes. An explicit
@@ -330,7 +335,7 @@ change the ranking. Short runs can underestimate uncertainty or all miss
 the same possibilities. Check mixing again on independent production draws.
 """
 function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
-                      warmup::Integer=64,sweeps::Integer=128,batches::Integer=8,
+                      warmup::Integer=64,sweeps::Integer=128,batches::Integer=8,threaded=false,
                       strategies=nothing,max_grid::Integer=100000,risk_update=nothing,
                       event_batches=nothing,path_attempts=nothing,source_proposals=nothing)
   isempty(qs) && throw(ArgumentError("Select quantities to monitor"))
@@ -341,7 +346,7 @@ function tune_sampler(rng::AbstractRNG,fit::MCMC,qs::InferenceQuestion...;
   path_attempts === nothing || (settings = merge(settings,(;path_attempts)))
   plan = recommend(rng,fit,qs...;max_grid=max_grid,risk_update=risk_update,
                    source_proposals=source_proposals,
-                   pilot=(;warmup,sweeps,batches,refine=0,sampler=settings))
+                   pilot=(;warmup,sweeps,batches,threaded,refine=0,sampler=settings))
   result = plan.assessment.sampler
   result === nothing && throw(ArgumentError("No unknown paths, sources or parameters"))
   return merge(result,(;plan))
