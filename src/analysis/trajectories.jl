@@ -362,27 +362,29 @@ function _source_method(source,recipient,episode,estimator)
   return _estimator(fit,q)
 end
 
-function _add_source_mass!(totals::AbstractMatrix,i,parent,ordinal,logp)
-  j = isnothing(parent) ? 0 : parent.individual
-  totals[j+1,i] = _report_logadd(totals[j+1,i],logp)
+function _add_source_masses!(totals::AbstractMatrix,i,logs,ordinal,logweight)
+  for (parent,logp) in logs
+    j = isnothing(parent) ? 0 : parent.individual
+    totals[j+1,i] = _report_logadd(totals[j+1,i],logweight+logp)
+  end
 end
 
-function _add_source_mass!(totals::AbstractDict,i,parent,ordinal,logp)
-  key = isnothing(parent) ? nothing : (parent.individual,ordinal(parent))
-  totals[key] = _report_logadd(get(totals,key,-Inf),logp)
+function _add_source_masses!(totals::AbstractDict,i,logs,ordinal,logweight)
+  for (parent,logp) in logs
+    key = isnothing(parent) ? nothing : (parent.individual,ordinal(parent))
+    totals[key] = _report_logadd(get(totals,key,-Inf),logweight+logp)
+  end
 end
 
-function _collect_sources!(totals,used,occurrence,fit,rows,method,episode,recipient)
-  reader = _source_reader(fit)
+function _collect_sources!(totals,used,occurrence,fit,rows,method,episode,recipient,
+                           reader=_source_reader(fit,method))
   for row in rows
     isfinite(row.logweight) || continue
     _episode_sources(fit,row.state,method,episode,recipient,reader) do child,logs,ordinal
       i = child.individual
       used[i] += 1
       occurrence[i] = _report_logadd(occurrence[i],row.logweight)
-      for (parent,logp) in logs
-        _add_source_mass!(totals,i,parent,ordinal,row.logweight+logp)
-      end
+      _add_source_masses!(totals,i,logs,ordinal,row.logweight)
     end
   end
 end

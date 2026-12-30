@@ -32,9 +32,11 @@ end
 
 # A reader owns its scratch space. In particular, do not share it between
 # parallel chains or retain any of it in a posterior result.
-function _source_reader(fit)
-  n = length(fit.model.initial)
-  return (;buffer=_source_buffer(n),ordinals=zeros(Int,n))
+function _source_reader(fit,method=:conditional)
+  model = fit.problem.model
+  n = length(model.initial)
+  single = method === :conditional ? _require_sources(model) : nothing
+  return (;model,single,buffer=_source_buffer(n),ordinals=zeros(Int,n))
 end
 
 function _sampled_sources(visit,state,episode,recipient,reader)
@@ -75,11 +77,12 @@ end
 function _episode_sources(visit,fit,state,method,episode,recipient,reader)
   method === :draw && return _sampled_sources(visit,state,episode,recipient,reader)
   h = state.history
-  model = _draw_model(fit,h)
+  model = reader.model
   request = (person=recipient,episode=episode,ordinals=reader.ordinals)
   # A currently eligible parent is always in its most recent episode.
   ordinal(parent) = iszero(parent.id) ? 0 : reader.ordinals[parent.individual]
-  supported = _each_source(model,h,state.parameters,request;buffer=reader.buffer) do child,logs
+  supported = _walk_sources(model,h,state.parameters,request,nothing,reader.buffer,
+                            reader.single,_source_logs) do child,logs
     if model isa EpidemicModel{PhyloILM}
       # Compare replacement parents holding the other links fixed.
       # Impossible trees remain excluded even at sequence power zero.
@@ -98,7 +101,8 @@ function _source_answers!(out,fit,draw,questions,group,q,method,reader)
     event = _acquired_event(draw.history,q.person,q.episode)
     parent = isnothing(event) ? nothing : _sampled_parent(draw,event)
     for k in group
-      out[k] = isnothing(parent) ? missing : Float64(parent == questions[k].other)
+      other = (questions[k]::InfectedBy).other
+      out[k] = isnothing(parent) ? missing : Float64(parent == other)
     end
     return
   end
@@ -111,7 +115,8 @@ function _source_answers!(out,fit,draw,questions,group,q,method,reader)
   end
   acquired = reader.ordinals[q.person] >= q.episode
   for k in group
-    out[k] = acquired ? shares[questions[k].other+1] : missing
+    other = (questions[k]::InfectedBy).other
+    out[k] = acquired ? shares[other+1] : missing
   end
 end
 
@@ -361,14 +366,14 @@ function _question_groups(fit,questions,methods,skip=nothing)
   return groups
 end
 
-function _answer_group!(out,fit,d,questions,methods,group,reader)
+function _answer_group!(out,fit,d,questions,step,reader)
+  (;q,method,group) = step
   j = first(group)
-  q = questions[j]
   if _multi_source_question(q)
-    out[j] = _multi_source_answer(fit,d,q,methods[j])
+    out[j] = _multi_source_answer(fit,d,q,method)
   elseif q isa InfectedBy
-    _source_answers!(out,fit,d,questions,group,q,methods[j],reader)
-  elseif methods[j] === :draw
+    _source_answers!(out,fit,d,questions,group,q,method,reader)
+  elseif method === :draw
     out[j] = _sampled_answer(fit,d,q)
   else
     t = q.time === nothing ? _summary_end(fit) : q.time
@@ -384,28 +389,29 @@ end
 function _answer_reader(fit,questions,methods; skip=nothing)
   # Freeze the reader inputs once. In particular, a live recorder must not
   # follow later changes to the plan's vectors midway through a chain.
-  questions = Tuple(questions)
-  methods = Tuple(methods)
-  groups = Tuple(_question_groups(fit,questions,methods,skip))
-  fixed = map(groups) do group
-    # A positive visit can settle whether infection ever occurred while
-    # the chance of still being infectious depends on the recovery rate.
-    all(j -> !_multi_source_question(questions[j]) && methods[j] === :conditional &&
-             _known_constant(fit.problem,questions[j],methods[j]), group)
-  end
+  questions = collect(InferenceQuestion,questions)
+  groups = _question_groups(fit,questions,methods,skip)
+  # Resolve the representative question once. Repeated run-time indexing
+  # into a heterogeneous tuple can box the entire request at each draw.
+  steps = Tuple(map(groups) do group
+    fixed = all(j -> !_multi_source_question(questions[j]) && methods[j] === :conditional &&
+                     _known_constant(fit.problem,questions[j],methods[j]), group)
+    j = first(group)
+    (;q=questions[j],method=methods[j],group,fixed)
+  end)
   out = fill!(Vector{Union{Missing,Float64}}(undef,length(questions)),missing)
-  needs_sources = any(j -> questions[j] isa InfectedBy && methods[j] === :conditional,
-                      eachindex(questions))
+  needs_sources = any(step -> step.q isa InfectedBy && step.method === :conditional,steps)
   reader = needs_sources ? (;_source_reader(fit)...,shares=zeros(length(fit.model.initial)+1)) : nothing
-  first_draw = true
+  first_draw = Ref(true)
   return function (draw,cost=nothing)
-    for (i,group) in enumerate(groups)
-      fixed[i] && !first_draw && continue
+    map(steps) do step
+      step.fixed && !first_draw[] && return
       start = cost === nothing ? zero(UInt64) : time_ns()
-      _answer_group!(out,fit,draw,questions,methods,group,reader)
-      cost === nothing || (cost[first(group)] += time_ns()-start)
+      _answer_group!(out,fit,draw,questions,step,reader)
+      cost === nothing || (cost[first(step.group)] += time_ns()-start)
+      return nothing
     end
-    first_draw = false
+    first_draw[] = false
     return out
   end
 end
