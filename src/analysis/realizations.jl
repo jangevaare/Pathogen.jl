@@ -194,13 +194,20 @@ end
 function _same_selection(source,selection,rows)
   chains = _analysis_fit(source).markov_chains
   selection.iterations == [mc.iterations for mc in chains] || return false
-  n = nrow(rows)
+  return _same_chain_rows(chains,selection,rows.chain,rows.sweep,rows.weight,rows.logweight)
+end
+
+# Resolve the DataFrame columns once. Each comparison checks every saved
+# key and weight, including when a plot combines several source results.
+function _same_chain_rows(chains,selection,ids,sweeps,weights,logweights)
+  n = length(ids)
+  weight, logweight = inv(n), -log(n)
   index = 0
   for (c,mc) in enumerate(chains)
     for j in (1+selection.burnin):selection.thin:length(mc.draws)
       index += 1
-      index <= n && rows.chain[index] == c && rows.sweep[index] == mc.saved_sweeps[j] &&
-        rows.weight[index] == inv(n) && rows.logweight[index] == -log(n) || return false
+      index <= n && ids[index] == c && sweeps[index] == mc.saved_sweeps[j] &&
+        weights[index] == weight && logweights[index] == logweight || return false
     end
   end
   return index == n

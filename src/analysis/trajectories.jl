@@ -26,17 +26,10 @@ end
 
 function selected_histories(result::PosteriorResult)
   _check_result(result.fit,result)
-  rows = result.draws
-  return _selected_histories(result.fit,_draw_key(result.fit,rows),rows.weight,rows.logweight)
-end
-
-# Specialize on the columns once. Access through a DataFrameRow would
-# box the complete draw and leave downstream row types unknown.
-function _selected_histories(fit,columns,weights,logweights)
-  return map(eachindex(weights)) do i
-    key = map(col -> col[i],columns)
-    (; key, weight=weights[i], logweight=logweights[i], state=_draw_at(fit,key).state)
-  end
+  # The verified sample is already in retention order. Walk it directly
+  # instead of looking each sweep up again by binary search.
+  result.fit isa ParticleFit && return selected_histories(result.fit)
+  return selected_histories(result.fit;result.selection.burnin,result.selection.thin)
 end
 
 """

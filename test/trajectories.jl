@@ -14,6 +14,14 @@
   @test saved.links === nothing && saved.provenance === :unavailable
   @test [s.key.sweep for s in selected] == result.draws.sweep
   @test [s.weight for s in selected] == [0.5, 0.5]
+  @test selected == selected_histories(fit;thin=2)
+  for column in (:chain,:sweep,:weight,:logweight)
+    values = result.draws[!,column]
+    original = last(values)
+    values[end] += 1
+    @test_throws ArgumentError selected_histories(result)
+    values[end] = original
+  end
   # The same chain and sweep numbers can occur in unrelated fits.
   other = deepcopy(fit)
   @test_throws ArgumentError saved_outbreak(other, first(selected))
