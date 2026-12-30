@@ -2,7 +2,7 @@
 # of j's infectious interval with i's susceptible interval. Only one
 # row and/or column changes. First-event conditioning omits the wait
 # to the earliest acquisition. The final removed state has no exits.
-function _case_survival(d,rates,i,acquire,onset,old,new)
+function _case_survival(d,rates,i,acquire,onset,old,new,targets=nothing)
   lo,hi = minmax(old,new)
   delta = new-old
   value = 0.0
@@ -32,7 +32,10 @@ function _case_survival(d,rates,i,acquire,onset,old,new)
   end
   if onset || !acquire
     outgoing = 0.0
-    @inbounds @simd for j in eachindex(d.acquired)
+    recipients = targets === nothing ? eachindex(d.acquired) :
+                  onset ? targets.onset[i] : targets.exit[i]
+    @inbounds @simd for k in recipients
+      j = Int(k)
       width = clamp(d.acquired[j],lo,hi)-lo
       outgoing += rates.pair[i,j]*width
     end
@@ -117,6 +120,42 @@ function _wide_case_survival(m,p,d,rates,roles,i,acquire,onset,old,new)
     end
   end
   return Float64(new > old ? total : -total)
+end
+
+# If the earliest possible onset of i is no earlier than j's latest
+# acquisition, their exposure is always zero. A complete roster fixes
+# membership, so these lists last as long as the report windows. Keep
+# roster order for the rate table. Sparse or named support stays intact.
+function _exposure_pairs(model,limits,roles,earliest,latest)
+  n = length(earliest)
+  128 <= n <= 1024 || return nothing,nothing
+  r = getproperty(model.rates,roles.acquisition.name)
+  r.candidates === nothing && _sparse_pairs(r.pair) === nothing || return nothing,nothing
+  count(isfinite,earliest) >= n÷3 || return nothing,nothing
+  # Limit each table to n²/2 entries. Without removals we keep
+  # only the incoming table. SI also has a separate window shortcut.
+  incoming = [UInt16[] for _ in 1:n]
+  endpoints = if roles.removal === nothing
+    nothing
+  else
+    (onset=[UInt16[] for _ in 1:n],exit=[UInt16[] for _ in 1:n])
+  end
+  remaining = n*n÷2
+  for i in 1:n
+    earliest[i] == Inf && continue
+    exit = endpoints === nothing ? Inf : first(get(limits,(i,roles.removal.name),(Inf,Inf)))
+    for j in 1:n
+      i != j && earliest[i] < latest[j] || continue
+      remaining == 0 && return nothing,nothing
+      remaining -= 1
+      push!(incoming[j],i)
+      if endpoints !== nothing
+        push!(endpoints.onset[i],j)
+        exit < latest[j] && push!(endpoints.exit[i],j)
+      end
+    end
+  end
+  return incoming,endpoints
 end
 
 # In SI the acquisition and infectious onset are the same date. Two

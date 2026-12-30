@@ -673,6 +673,8 @@ end
     rates = Pathogen._case_rates(m,(;),d,setup.roles;bounds=setup.bounds)
     windows = Pathogen._fixed_pressures!(setup.windows,rates.pair)
     @test windows !== nothing
+    @test setup.bounds.incoming !== nothing && setup.targets === nothing
+    conditional || @test setup.groups.incoming === setup.bounds.incoming
     for i in shuffle(rng,4:99)
       old,new = d.acquired[i],reports[i]-rand(rng)
       expected = Pathogen._case_survival(d,rates,i,true,true,old,new)
@@ -682,7 +684,83 @@ end
     @test Pathogen._fixed_pressures!(windows,fill(floatmax(),n,n)) === nothing
   end
   broad = CaseReports(reports;delay=(0.,9.))
-  @test Pathogen._case_setup(InferenceProblem(m;constraints=broad)).windows === nothing
+  fallback = Pathogen._case_setup(InferenceProblem(m;constraints=broad))
+  @test fallback.windows === fallback.bounds.incoming === nothing
+end
+
+@testset "Exposure lists cover entry, censoring and every movable endpoint" begin
+  rng = StableRNG(8910)
+  n = 132
+  initial = fill(:S,n)
+  initial[1:3] = [:I,:R,:E]
+  pop = Population(DataFrame(id=1:n))
+  model(r) = ILM(pop,SEIR(r,0.8,0.5);initial,window=(0.,32.))
+  pair = rand(rng,n,n)
+  m = model(SourceRates(0.1,pair))
+  onsets = [3 <= i <= 70 ? 4. + 3*mod(i,8) : nothing for i in 1:n]
+  removals = [i == 1 ? 5. : 3 <= i <= 70 && isodd(i) ? onsets[i]+4. : nothing for i in 1:n]
+  constraints = CaseReports(onsets;delay=(0.,0.8),latency=(1.,2.),removals,removal_delay=(0.,0.5))
+  problem = InferenceProblem(m;constraints)
+  setup = Pathogen._case_setup(problem)
+  (;roles,bounds,targets) = setup
+  @test all(issorted,bounds.incoming)
+  @test isempty(bounds.incoming[3]) # entered exposed
+  @test 1 in bounds.incoming[n]    # susceptible throughout
+  @test 2 ∉ bounds.incoming[n]    # entered removed
+  @test 5 in bounds.incoming[n]
+  @test n in targets.exit[5] && isempty(targets.exit[6])
+  events = [Event(1,:I=>:R,4.8)]
+  for i in 3:70
+    t = onsets[i]-i/200
+    i > 3 && push!(events,Event(i,:S=>:E,t-1.5))
+    push!(events,Event(i,:E=>:I,t))
+    isodd(i) && push!(events,Event(i,:I=>:R,t+4.))
+  end
+  h = History(m,events)
+  d = Pathogen._case_dates(h,roles)
+  rates = Pathogen._case_rates(m,(;),d,roles;bounds)
+  full = Pathogen._case_rates(m,(;),d,roles)
+  @test rates.pair[1,n] == full.pair[1,n] > 0.
+  @test rates.pair[7,8] == 0. < full.pair[7,8]
+  for e in h
+    i = e.individual
+    acquire = e.transition === roles.acquisition.name
+    onset = e.transition === roles.onset.name
+    lo,hi = Pathogen._case_bounds(d,nothing,i,acquire,onset,
+                                  setup.limits[i,e.transition]...,setup.latency)
+    new = lo + rand(rng)*(hi-lo)
+    ref = Pathogen._case_survival(d,full,i,acquire,onset,e.time,new)
+    @test Pathogen._case_survival(d,rates,i,acquire,onset,e.time,new,targets) ≈ ref atol=1.e-11
+  end
+  # The following rate pass sees exactly the same exposures and jumps.
+  basis = (;models=[m],roles)
+  path = Pathogen._case_intervals(h,roles,d,bounds.incoming)
+  actual = Pathogen._allocation_statistics(basis,h,(;),path)
+  direct = Pathogen._allocation_statistics(basis,h,(;))
+  @test actual.exposure == direct.exposure
+  @test actual.hazard == direct.hazard
+
+  # Also prepare repeated distance levels for a multi-term rate.
+  # A proposed change of shape must refresh just the affected weights.
+  grid = [Float64(mod(i+j,5)) for j in 1:n, i in 1:n]
+  weight = LocalRate((p,x) -> exp(-p.z*x),grid;parameters=:z)
+  terms = SourceRates(0.1,RateFormula(:a)*weight + RateFormula(:b)*pair)
+  p = (a=0.1,b=0.2,z=0.3)
+  trial = InferenceProblem(model(terms);constraints,parameters=p,
+                           priors=(a=Gamma(2.,0.1),b=Gamma(2.,0.1),z=Uniform()))
+  allocation = Pathogen._allocation_setup(Pathogen._with_rate_cache(trial))
+  start = Pathogen._allocation_start(allocation,h,p,nothing,d,bounds.incoming)
+  @test count(!isnothing,start.scratch.levels) == 1
+  q = merge(p,(z=0.7,))
+  proposed = Pathogen._allocation_statistics(allocation,h,q,start.path,start.d,start.scratch,:z)
+  reference = Pathogen._allocation_statistics(allocation,h,q)
+  @test proposed.exposure ≈ reference.exposure rtol=1.e-13
+  @test proposed.hazard == reference.hazard
+
+  for r in (SourceRates(0.1,sparse(pair)),SourceRates(0.1,pair;candidates=[Int[] for _ in 1:n]))
+    limited = Pathogen._case_setup(InferenceProblem(model(r);constraints))
+    @test limited.bounds.incoming === limited.targets === nothing
+  end
 end
 
 @testset "Many small rates beside a large pressure in an SI pass" begin

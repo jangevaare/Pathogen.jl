@@ -29,10 +29,15 @@ _case_vector(d,roles,e) = e.transition === roles.acquisition.name ? d.acquired :
 
 # A right-censored onset never contributes to a pair. Keep roster order
 # when filtering a dense model and respect any more specific support.
-_case_sources(d) = all(t -> t < Inf,d.onset) ? eachindex(d.onset) : findall(t -> t < Inf,d.onset)
+function _case_sources(d,incoming=nothing)
+  incoming === nothing || return incoming
+  return all(t -> t < Inf,d.onset) ? eachindex(d.onset) : findall(t -> t < Inf,d.onset)
+end
+
 function _case_candidates(r,i,states,sources)
-  r.candidates === nothing && _sparse_pairs(r.pair) === nothing && return sources
-  return _candidates(r,i,states)
+  r.candidates === nothing && _sparse_pairs(r.pair) === nothing || return _candidates(r,i,states)
+  # Widen only the packed indices of a prepared sweep for local callbacks.
+  return sources isa AbstractVector{<:AbstractVector} ? (Int(j) for j in sources[i]) : sources
 end
 
 const _DATE_RATE_ERROR = "Date updates need finite nonnegative pair rates"
@@ -57,19 +62,20 @@ function _case_rates(m,p,d,roles,pair,rates::SourceRates,bounds)
   outside, progression, recovery = zeros(n), zeros(n), zeros(n)
   # Roster membership is fixed, but every rate may depend on parameters.
   fill!(pair,0.)
-  sources = _case_sources(d)
+  listed = bounds === nothing ? nothing : bounds.incoming
+  sources = _case_sources(d,listed)
   kernel = _bind_pair(rates.pair,p)
   for i in 1:n
     d.acquired[i] == -Inf && continue
     states[i] = roles.acquisition.from
     outside[i] = _individual_rate(rates.external,p,pop,i,states,1)
-    latest = bounds === nothing || d.acquired[i] == Inf ? Inf : bounds.latest[i]
+    latest = bounds === nothing ? Inf : bounds.latest[i]
     for j in _case_candidates(rates,i,states,sources)
-      (j == i || d.onset[j] == Inf || d.removed[j] == -Inf) && continue
-      # A date can move anywhere inside its window during the pass.
-      # Skip a pair only when even the widest allowed overlap is empty.
-      if bounds !== nothing && d.onset[j] != -Inf && bounds.earliest[j] >= latest
-        continue
+      # Precomputed lists already exclude self, absent sources and
+      # windows that can never overlap, even after a date changes.
+      if listed === nothing
+        (j == i || d.onset[j] == Inf || d.removed[j] == -Inf) && continue
+        bounds !== nothing && bounds.earliest[j] >= latest && continue
       end
       rate = _pair_rate(kernel,p,pop,i,j,states,1)
       # A product of two finite factors can overflow even for a pair
@@ -139,13 +145,13 @@ end
 # All coefficient rows and proposals within a rate move use the same
 # dates and acquisition positions. Leave simultaneous events to the
 # ordinary event table, which knows the requested within-time order.
-function _case_intervals(h,roles,dates=_case_dates(h,roles))
+function _case_intervals(h,roles,dates=_case_dates(h,roles),incoming=nothing)
   positions = zeros(Int,individuals(h))
   for (k,e) in enumerate(h)
     k > 1 && h.events[k-1].time == e.time && return nothing
     e.transition === roles.acquisition.name && (positions[e.individual] = k)
   end
-  return (;dates,positions,sources=_case_sources(dates))
+  return (;dates,positions,sources=_case_sources(dates,incoming))
 end
 
 @inline function _case_overlap(dates,roles,j,start,until)
@@ -304,9 +310,9 @@ end
 
 # Recompute the marginal score from the final dates. Neither a sequence
 # likelihood nor an observation density is present on a case sweep.
-function _case_score(problem,m,h,p,roles,dates)
+function _case_score(problem,m,h,p,roles,dates,incoming=nothing)
   _allowed_path(problem,h) || return nothing
-  path = _case_intervals(h,roles,dates)
+  path = _case_intervals(h,roles,dates,incoming)
   path === nothing && return nothing
   d = _RateStatistics(1,length(h))
   _case_statistics!(d,1,m,h,p,roles,path)

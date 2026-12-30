@@ -89,3 +89,34 @@ end
   @test Pathogen._source_score(m,h,(;),[Transmission(child,EpisodeID(1,0))]) == 0.
   @test Pathogen._source_score(m,h,(;),[Transmission(child,EpisodeID(1,1))]) == -Inf
 end
+
+@testset "Direct source probabilities use the same units throughout a draw" begin
+  rng = StableRNG(812)
+  lo,hi = nextfloat(0.),floatmax()
+  for v in ([0.1,0.2,0.3], [lo,2lo,4lo], [hi,hi,hi/4],
+            [lo,hi], [lo,2.,3.], [1.e-300,1.e-300,3.e-300])
+    rates = [i => x for (i,x) in enumerate(v)]
+    scale,total = Pathogen._rate_scale(rates)
+    expected = Float64.(log.(BigFloat.(v) ./ sum(BigFloat,v)))
+    score = [Pathogen._rate_logprob(x,scale,total) for x in v]
+    @test all(isfinite,score)
+    @test score ≈ expected atol=5.e-13
+    @test sum(exp,score) ≈ 1. atol=1.e-14
+    i,lp = Pathogen._draw_rate_origin(rng,rates)
+    @test lp == score[i]
+    for u in (0.,prevfloat(0.5),0.5,nextfloat(0.5),prevfloat(1.))
+      @test Pathogen._rate_origin(rates,u,scale,total) == Pathogen._exact_rate_origin(rates,u)
+    end
+  end
+end
+
+@testset "Rounding a threshold can cross several small competing rates" begin
+  v = [1.5; fill(5 * 2.0^-55,8); nextfloat(0.)]
+  rates = [i => x for (i,x) in enumerate(v)]
+  # The threshold falls within the sixth small term. Rounding the
+  # total before subtracting can carry us past the end of the list.
+  u = 1. - eps()
+  selected = Pathogen._rate_origin(rates,u,Pathogen._rate_scale(rates)...)
+  @test first(selected) == 7
+  @test Pathogen._rate_origin([1 => 1.,2 => 1.],0.5,1.,2.) == (2 => 1.)
+end
