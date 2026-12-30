@@ -58,17 +58,14 @@ function _freeze_steps(problem::InferenceProblem,plan,steps,chains)
   end
 end
 
-_pilot_steps(problem::InferenceProblem,plan) = plan.moves
-
 function _pilot_sweep!(rng,mc,model,n,plan,moves,adapt,monitor; horizon=n)
   interval = adapt ? max(1,div(horizon,3)) : 0
-  schedule = _schedule(plan.problem,moves,plan.options,plan.path_attempts,
-                       plan.schedule.automatic_rates,!adapt)
+  schedule = _with_moves(plan.schedule,moves;frozen=!adapt)
   return _run_block!(rng,mc,model,schedule,model.target,n,0;
                      adapt_cov=interval,adapt_until=adapt ? horizon : 0,monitor=monitor)
 end
 
-function _pilot_strategies(fit::MCMC,qs,risk_update)
+function _pilot_strategies(fit::MCMC,qs)
   problem = fit.problem
   isempty(problem.hidden) && return [:fixed]
   _unordered_dates(problem) === nothing || return [:exchange]
@@ -227,11 +224,6 @@ function _pilot_agreement!(notes,results,selected,nquestions)
   end
 end
 
-function _pilot_candidate(fit::MCMC,qs,s,max_grid,risk_update,batches,attempts,proposals)
-  batches === nothing || throw(ArgumentError("event_batches applies to one-pass date proposals"))
-  return sampling_plan(fit,qs...;strategy=s,max_grid=max_grid,risk_update=risk_update,
-                       path_attempts=attempts,source_proposals=proposals)
-end
 # Under independent uniform selection each person misses one attempt
 # with probability 1 - 1/n. This is expected coverage of path attempts,
 # separate from acceptance and from the other moves in the schedule.
@@ -318,14 +310,16 @@ end
 
 function _sampler_candidates(fit,qs;strategies=nothing,max_grid=100000,risk_update=nothing,
                              event_batches=nothing,path_attempts=nothing,source_proposals=nothing)
-  options = strategies === nothing ? _pilot_strategies(fit,qs,risk_update) : strategies
+  event_batches === nothing || throw(ArgumentError("Use strategies to compare date traversals"))
+  options = strategies === nothing ? _pilot_strategies(fit,qs) : strategies
   plans = SamplingPlan[]
   skipped = DataFrame(strategy=Symbol[],path_attempts=Int[],reason=String[])
   counts = path_attempts isa Union{Tuple,AbstractVector} ? path_attempts : (path_attempts,)
   isempty(counts) && throw(ArgumentError("Choose at least one path attempt count"))
   for name in options, attempts in counts
     plan = try
-      _pilot_candidate(fit,qs,name,max_grid,risk_update,event_batches,attempts,source_proposals)
+      sampling_plan(fit,qs...;strategy=name,max_grid,risk_update,
+                    path_attempts=attempts,source_proposals)
     catch err
       _grid_capacity_error(err) || rethrow()
       push!(skipped,(name,_path_attempts(fit.problem,attempts),err.msg))
@@ -423,8 +417,7 @@ function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
   ranked = supported >= 2
   assessed = supported == 1 && length(measured) == 1
   if ranked
-    schedule = _schedule(best.problem,applied,best.options,best.path_attempts,
-                         best.schedule.automatic_rates,true)
+    schedule = _with_moves(best.schedule,applied;frozen=true)
     best = SamplingPlan(best.problem,best.strategy,schedule,best.questions,best.estimators,best.notes,nothing)
   end
   if !isfinite(best_loss)

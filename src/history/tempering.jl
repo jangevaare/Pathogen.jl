@@ -18,7 +18,7 @@ supports_tempering(s::Schedule) = !isempty(s.moves) && all(supports_tempering,s.
 
 function _powered_schedule(fit, plan)
   _check_plan(fit,plan)
-  s = _ready_schedule(fit,plan.schedule)
+  s = plan.schedule
   isempty(s.moves) && throw(ArgumentError("The schedule needs at least one complete move"))
   for move in s.moves
     supports_tempering(move) || throw(ArgumentError(

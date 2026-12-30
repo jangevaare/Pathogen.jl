@@ -24,15 +24,16 @@ SamplingPlan(problem, strategy, schedule, questions, estimators, notes, assessme
   SamplingPlan(problem, strategy, schedule, questions, estimators, notes, assessment, nothing, nothing)
 
 function SamplingPlan(problem,strategy,attempts,moves,options,questions,estimators,notes,frozen)
-  schedule = _schedule(problem,moves,options,attempts,strategy !== :manual,frozen)
+  schedule = Schedule{typeof(moves)}(moves,attempts,strategy !== :manual,frozen)
   return SamplingPlan(problem,strategy,schedule,questions,estimators,notes,nothing)
 end
 
 function Base.getproperty(plan::SamplingPlan,k::Symbol)
-  k === :moves && return _schedule_arguments(plan.schedule)
-  k === :options && return _schedule_options(plan.schedule)
-  k === :path_attempts && return plan.schedule.path_attempts
-  k === :frozen && return plan.schedule.frozen
+  schedule = getfield(plan,:schedule)
+  k === :moves && return schedule.moves
+  k === :options && return NamedTuple()
+  k === :path_attempts && return schedule.path_attempts
+  k === :frozen && return schedule.frozen
   return getfield(plan,k)
 end
 Base.propertynames(plan::SamplingPlan,private::Bool=false) =

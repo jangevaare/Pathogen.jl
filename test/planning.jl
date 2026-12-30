@@ -115,7 +115,7 @@ end
     plan = sampling_plan(fit,order,source,parameter)
     @test plan.strategy === :linked
     localplan = sampling_plan(fit,order,source;strategy=:focused)
-    @test :focused in Pathogen._pilot_strategies(fit,(order,source),nothing)
+    @test :focused in Pathogen._pilot_strategies(fit,(order,source))
     @test length(localplan.moves) == length(plan.moves) + 2
     @test any(move -> move isa ConditionalPath,localplan.moves)
     @test any(x -> x isa WithSources,plan.moves) == (family === ILM)
