@@ -138,17 +138,19 @@ function _stratum_logprobability(source,result,row,stratum)
 end
 
 function _stratum_weights(source,result,stratum)
-  logs = copy(result.draws.logweight)
-  if stratum !== :all
-    for (i,row) in enumerate(eachrow(result.draws))
-      isfinite(logs[i]) || continue
-      logs[i] += _stratum_logprobability(source,result,row,stratum)
-    end
+  stratum === :all && return (table=_supported_choices(result.draws.weight),logmass=0.)
+  prior = source isa ParticleFit ? source.logweights : result.draws.logweight
+  logs = copy(prior)
+  adjustment = zeros(length(logs))
+  for (i,row) in enumerate(eachrow(result.draws))
+    isfinite(logs[i]) || continue
+    adjustment[i] = _stratum_logprobability(source,result,row,stratum)
+    adjustment[i] == -Inf && (logs[i] = -Inf)
   end
   any(isfinite,logs) || throw(ArgumentError(
     "No supported saved history for the $stratum selection. Retain more histories or choose another group."))
-  logmass = _normalize_particles!(logs)
-  return (table=_supported_choices(exp.(logs)), logmass=stratum === :all ? 0. : min(0.,logmass))
+  logmass = _condition_weights!(logs,prior,adjustment)
+  return (table=_supported_choices(exp.(logs)),logmass=logmass)
 end
 
 function _example_links(rng,fit,draw,q,stratum)

@@ -76,10 +76,10 @@ end
 
 # Keep one copy of the selection for a batch. Every answer uses the same
 # keys and weights, even when the set of histories with an answer differs.
-function _posterior_sample(source::Union{MCMC,TemperedMCMC},questions,methods,burnin,thin)
+function _posterior_sample(source::Union{MCMC,TemperedMCMC},questions,methods,burnin,thin,mixtures)
   fit = _analysis_fit(source)
   retained = _retained(fit,burnin,thin)
-  reader = _answer_reader(fit,questions,methods)
+  reader = _answer_reader(fit,questions,methods;mixtures)
   n = _retained_count(fit,burnin,thin)
   values = [Vector{Union{Missing,Float64}}(undef,n) for _ in questions]
   chain, sweep = Vector{Int}(undef,n), Vector{Int}(undef,n)
@@ -100,15 +100,16 @@ function _posterior_sample(source::Union{MCMC,TemperedMCMC},questions,methods,bu
   return (; keys,selection,values,summaries)
 end
 
-function _posterior_sample(source::ParticleFit,questions,methods,burnin,thin)
+function _posterior_sample(source::ParticleFit,questions,methods,burnin,thin,mixtures)
   burnin == 0 && thin == 1 ||
     throw(ArgumentError("Particles have weights and ancestry. Use all particles without burnin or thinning."))
   weight, logweight = _particle_weights(source)
   keys = (; particle=collect(eachindex(weight)),ancestor=copy(source.ancestors),weight,logweight)
   selection = (; method=:particles,burnin,thin,analysis_id=source.fit.problem.analysis_id)
-  values = eachrow(_particle_question_values(source,questions,methods))
-  summaries = [_particle_summary(source,q,v,logweight) for (q,v) in zip(questions,values)]
-  return (; keys,selection,values,summaries)
+  values = eachrow(_particle_question_values(source,questions,methods,mixtures))
+  conditional = [similar(logweight) for _ in questions]
+  summaries = [_particle_summary(source,q,v,logweight,w) for (q,v,w) in zip(questions,values,conditional)]
+  return (; keys,selection,values,summaries,conditional)
 end
 
 function _draw_at(fit::MCMC,row)
@@ -133,24 +134,6 @@ function _resolution(kind,values=Float64[],probabilities=Float64[])
   return (; kind, values, probabilities, cdf)
 end
 
-# With independent origins, each child increases the count by zero or
-# one. After each update, position k+1 holds the probability of k children.
-# Work backwards to avoid counting one child twice. Sequence evidence
-# can couple parents, in which case we use their retained joint assignment.
-function _count_mass!(mass,fit,reader,draw,q)
-  definition = _count_definition(fit,draw.history,q)
-  push!(empty!(mass),1.)
-  _each_child_probability(reader,draw,definition) do probability
-    iszero(probability) && return
-    push!(mass,0.)
-    for j in length(mass):-1:2
-      mass[j] = mass[j]*(1-probability) + mass[j-1]*probability
-    end
-    mass[1] *= 1-probability
-  end
-  return definition.denominator
-end
-
 function _sample_masses!(masses,values,weights)
   for (value,weight) in zip(values,weights)
     ismissing(value) && continue
@@ -159,42 +142,28 @@ function _sample_masses!(masses,values,weights)
   end
 end
 
-_count_draws(source::ParticleFit,selection) = source.draws
-_count_draws(source,selection) =
-  (d for (_,_,d) in _retained(_analysis_fit(source),selection.burnin,selection.thin))
-
-function _mix_counts!(masses,fit,q,draws,defined,weights)
-  reader = _source_reader(fit;roster=true)
-  mass = Float64[]
-  for (draw,available,weight) in zip(draws,defined,weights)
-    available && weight > 0 || continue
-    denominator = _count_mass!(mass,fit,reader,draw,q)
-    for (j,probability) in enumerate(mass)
-      iszero(probability) && continue
-      value = (j-1)/denominator
-      masses[value] = get(masses,value,0.) + weight*probability
-    end
-  end
-end
-
-function _outcome_distribution(source,q,rows,answer,outcome,distribution,selection)
+function _outcome_distribution(rows,answer,outcome,distribution,mixture)
   ismissing(answer.estimate) && return _resolution(:empty)
   distribution || return _resolution(:mean_only)
   if outcome === :binary
     probability = clamp(answer.estimate,0.,1.)
     return _resolution(:binary,[0.,1.],[1-probability,probability])
   end
-  integrated = first(rows.estimator) === :conditional
-  masses = Dict{Float64,Float64}()
-  if integrated && q isa Union{IntroductionCount,ReproductionNumber}
-    draws = _count_draws(source,selection)
-    _mix_counts!(masses,_analysis_fit(source),q,draws,rows.defined,rows.conditional_weight)
-  else
+  if mixture === nothing
+    masses = Dict{Float64,Float64}()
     _sample_masses!(masses,rows.value,rows.conditional_weight)
+  else
+    masses = mixture.totals
   end
   support = sort!(collect(keys(masses)))
   probabilities = [masses[x] for x in support]
   probabilities ./= sum(probabilities)
+  # A particle's contribution can underflow when it enters the mixture
+  # or during normalization. Exclude outcomes with no remaining mass.
+  if any(iszero,probabilities)
+    keep = findall(!iszero,probabilities)
+    return _resolution(outcome,support[keep],probabilities[keep])
+  end
   return _resolution(outcome,support,probabilities)
 end
 
@@ -264,7 +233,10 @@ function posterior(source::Union{MCMC,TemperedMCMC,ParticleFit},request;
                    level::Real=0.95, distribution::Bool=true)
   tail = _credible_tail(level)
   questions,methods = _question_spec(source,request)
-  sample = _posterior_sample(source,questions,methods,burnin,thin)
+  mixtures = map(questions,methods) do q,method
+    distribution && method === :conditional && q isa _SourceCount ? _CountMixture() : nothing
+  end
+  sample = _posterior_sample(source,questions,methods,burnin,thin,mixtures)
   labels = _population_labels(_analysis_fit(source).model.population)
   results = map(eachindex(questions)) do j
     q, method, stats = questions[j], methods[j], sample.summaries[j]
@@ -273,21 +245,24 @@ function posterior(source::Union{MCMC,TemperedMCMC,ParticleFit},request;
     rows = DataFrame((; sample.keys...,index=fill(j,n),question=fill(_question_label(q),n),
                        estimator=fill(method,n),value);copycols=false)
     rows.defined = .!ismissing.(value)
-    rows.conditional_logweight = [defined ? logw-stats.log_occurrence : -Inf
-                                  for (defined,logw) in zip(rows.defined,rows.logweight)]
+    rows.conditional_logweight = if source isa ParticleFit
+      sample.conditional[j]
+    else
+      [ok ? w-stats.log_occurrence : -Inf for (ok,w) in zip(rows.defined,rows.logweight)]
+    end
     rows.conditional_weight = exp.(rows.conditional_logweight)
-    _posterior_result(source,labels,q,method,sample.selection,rows,stats,distribution,level,tail)
+    _posterior_result(source,labels,q,method,sample.selection,rows,stats,distribution,level,tail,mixtures[j])
   end
   return request isa InferenceQuestion ? only(results) : results
 end
 
-function _posterior_result(source,labels,q,method,selection,rows,stats,distribution,level,tail)
+function _posterior_result(source,labels,q,method,selection,rows,stats,distribution,level,tail,mixture)
   fit = _analysis_fit(source)
   label, condition = _question_label(q,labels), _conditioning(q,labels)
   outcome, units = _outcome_type(fit,q), _question_units(q)
   requested = _requested_estimator(q)
   fallback = _estimator_reason(fit,q,method)
-  resolution = _outcome_distribution(source,q,rows,stats,outcome,distribution,selection)
+  resolution = _outcome_distribution(rows,stats,outcome,distribution,mixture)
   answer = (; question=label, conditioning=condition, units, estimator=method,
             requested_estimator=requested, fallback, stats..., resolution=resolution.kind,
             _interval(resolution,level,tail)...)

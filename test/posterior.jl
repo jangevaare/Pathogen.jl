@@ -300,6 +300,95 @@ end
   @test summary(mixture).estimate ≈ 1/6
   @test mixture.distribution.values == [0.,0.5]
   @test mixture.distribution.probabilities ≈ [2/3,1/3]
+
+  # B has an entry source and C has a follow-up source. Both can
+  # instead be imported, even when seeing either case is very rare.
+  logs = [-1.e30,-1.e30,0.]
+  rare = ParticleFit(fit,plan,3,draws,[0.,0.,1.],logs,collect(1:3),DataFrame(),0.)
+  table = transmission_probabilities(rare)
+  for (person,parent) in ((2,(1,0)),(3,(2,1)))
+    source = posterior(rare,InfectedBy(person,first(parent)))
+    @test summary(source).estimate == 0.5
+    @test source_probabilities(source).probabilities == Dict(parent=>0.5,nothing=>0.5)
+    @test source_ranking(source).probability == [0.5,0.5,0.]
+    column = table[table.recipient .== person,:]
+    @test sum(column.probability) == 1.
+    @test all(==(-1.e30),column.log_occurrence)
+    @test all(iszero,column.joint_probability)
+  end
+  @test all(ismissing,table.probability[table.recipient .== 1])
+
+  # Child 3 has probability 1/2 of a local source in one history and
+  # probability 0 in an equally likely history without child 2.
+  third = History(fit.model,[Event(3,:S=>:I,2.)])
+  start!(rng,fit;history=third)
+  other = last(fit.markov_chains).current
+  paired = ParticleFit(fit,plan,3,[draws[1],other,draws[3]],[0.,0.,1.],logs,[1,2,3],DataFrame(),0.)
+  transfer = posterior(paired,InfectedBy(3,2))
+  @test summary(transfer).estimate == 0.25
+  @test transfer.draws.conditional_weight == [0.5,0.5,0.]
+  @test source_probabilities(transfer).probabilities[nothing] ≈ 0.75
+  @test source_ranking(transfer).probability ≈ [0.75,0.25,0.]
+  @test only(posterior_estimates(paired,InfectedBy(3,2)).estimate) == 0.25
+  weights = Pathogen._stratum_weights(paired,transfer,:no)
+  @test collect(weights.table.weights) ≈ [1/3,2/3]
+
+  # Cohorts can be rarer than the smallest representable probability.
+  # Center the weights on histories containing the cohort, in either order.
+  for logs in ([-800.,-800. - log(2),0.],[-1.e30,-1.e30,0.],[0.,-log(2),1.e30]),
+      ids in ([1,2,3],[3,2,1])
+    selected = ParticleFit(fit,plan,3,draws[ids],[0.,0.,1.][ids],logs[ids],ids,DataFrame(),0.)
+    offspring, outside = posterior(selected,(ReproductionNumber(),IntroductionCount()))
+    p = inv(1+exp(logs[2]-logs[1]))
+    @test summary(offspring).occurrence == 0.
+    @test summary(offspring).estimate ≈ p/4
+    fraction = particle_estimate(selected) do d
+      isempty(d.history.events) ? missing : length(d.history.events) == 2
+    end
+    @test fraction.estimate ≈ p
+    @test fraction.log_occurrence == summary(offspring).log_occurrence
+    @test fraction.effective_particles ≈ inv(p^2 + (1-p)^2)
+    @test offspring.draws.conditional_weight ≈ [p,1-p,0.][ids]
+    @test offspring.distribution.values == [0.,0.5]
+    @test offspring.distribution.probabilities ≈ [1-p/2,p/2]
+    @test summary(outside).estimate == 0.
+    @test outside.distribution.values == [0.]
+    @test outside.distribution.probabilities == [1.]
+  end
+
+  # A nonzero weight can give a zero contribution after multiplication
+  # by a child's probability. Do not leave this as a possible outcome.
+  for ids in ([1,2],[2,1])
+    logs = [-745.,0.][ids]
+    selected = ParticleFit(fit,plan,2,draws[ids],exp.(logs),logs,ids,DataFrame(),0.)
+    distribution = posterior(selected,ReproductionNumber()).distribution
+    @test distribution.values == [0.]
+    @test distribution.probabilities == [1.]
+  end
+end
+
+@testset "Compute the mean and distribution from the same source probabilities" begin
+  calls = Ref(0)
+  function contact(p,pop,i,j,states,k)
+    calls[] += 1
+    return 1.
+  end
+  roster = Population(DataFrame(id=1:3))
+  graph = DiseaseGraph([:S,:I],[Transition(:acquire,:S,:I;acquisition=true)];infectious=[:I])
+  model = EpidemicModel(ILM,graph,roster,[:I,:S,:S],(0.,3.),(acquire=SourceRates(1.,contact),))
+  history = History(model,[Event(2,:S=>:I,1.),Event(3,:S=>:I,2.)])
+  fit = start!(MersenneTwister(110),MCMC(model);history)
+  counts = (IntroductionCount(),ReproductionNumber())
+  calls[] = 0
+  means = posterior(fit,counts;burnin=0,distribution=false)
+  once = calls[]
+  calls[] = 0
+  complete = posterior(fit,counts;burnin=0)
+  @test 0 < calls[] == once <= 6
+  @test all(a.draws.value == b.draws.value for (a,b) in zip(means,complete))
+  # The two cases have one and two possible local sources, respectively.
+  @test complete[1].distribution.probabilities ≈ [1/3,1/2,1/6]
+  @test complete[2].distribution.probabilities ≈ [2/3,1/3]
 end
 
 @testset "Follow a second-episode question from a measured plan to one complete outbreak" begin
