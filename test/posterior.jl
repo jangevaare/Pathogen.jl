@@ -301,6 +301,38 @@ end
   @test mixture.distribution.values == [0.,0.5]
   @test mixture.distribution.probabilities ≈ [2/3,1/3]
 
+  # B has an entry source and C has a follow-up source. Both can
+  # instead be imported, even when seeing either case is very rare.
+  logs = [-1.e30,-1.e30,0.]
+  rare = ParticleFit(fit,plan,3,draws,[0.,0.,1.],logs,collect(1:3),DataFrame(),0.)
+  table = transmission_probabilities(rare)
+  for (person,parent) in ((2,(1,0)),(3,(2,1)))
+    source = posterior(rare,InfectedBy(person,first(parent)))
+    @test summary(source).estimate == 0.5
+    @test source_probabilities(source).probabilities == Dict(parent=>0.5,nothing=>0.5)
+    @test source_ranking(source).probability == [0.5,0.5,0.]
+    column = table[table.recipient .== person,:]
+    @test sum(column.probability) == 1.
+    @test all(==(-1.e30),column.log_occurrence)
+    @test all(iszero,column.joint_probability)
+  end
+  @test all(ismissing,table.probability[table.recipient .== 1])
+
+  # Child 3 has probability 1/2 of a local source in one history and
+  # probability 0 in an equally likely history without child 2.
+  third = History(fit.model,[Event(3,:S=>:I,2.)])
+  start!(rng,fit;history=third)
+  other = last(fit.markov_chains).current
+  paired = ParticleFit(fit,plan,3,[draws[1],other,draws[3]],[0.,0.,1.],logs,[1,2,3],DataFrame(),0.)
+  transfer = posterior(paired,InfectedBy(3,2))
+  @test summary(transfer).estimate == 0.25
+  @test transfer.draws.conditional_weight == [0.5,0.5,0.]
+  @test source_probabilities(transfer).probabilities[nothing] ≈ 0.75
+  @test source_ranking(transfer).probability ≈ [0.75,0.25,0.]
+  @test only(posterior_estimates(paired,InfectedBy(3,2)).estimate) == 0.25
+  weights = Pathogen._stratum_weights(paired,transfer,:no)
+  @test collect(weights.table.weights) ≈ [1/3,2/3]
+
   # Cohorts can be rarer than the smallest representable probability.
   # Center the weights on histories containing the cohort, in either order.
   for logs in ([-800.,-800. - log(2),0.],[-1.e30,-1.e30,0.],[0.,-log(2),1.e30]),

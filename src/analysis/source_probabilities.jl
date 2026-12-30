@@ -85,7 +85,28 @@ function _source_logs!(totals::_MeanSources,count)
   return joint
 end
 
-function _collect_sources!(totals,used,occurrence,fit,rows,method,episode,recipient,
+# Each recipient conditions on a different subset of particles. In the
+# recipient's own units even an episode with log probability -1e30 can
+# have several plausible parents. Visit the largest weights first, so
+# the first occurrence supplies a fixed origin for all subsequent sums.
+function _source_order(run::ParticleFit,rows,n)
+  logs = run.logweights
+  weights = (; logs, peak=fill(-Inf,n), mass=fill(-Inf,n), occurrence=fill(-Inf,n))
+  return view(rows,sortperm(logs;rev=true)),weights
+end
+_source_order(run,rows,n) = rows,nothing
+
+_source_weight!(::Nothing,i,row) = row.logweight
+function _source_weight!(weights,i,row)
+  w = weights.logs[row.key.particle]
+  weights.peak[i] == -Inf && (weights.peak[i] = w)
+  centered = w-weights.peak[i]
+  weights.mass[i] = _report_logadd(weights.mass[i],centered)
+  weights.occurrence[i] = _report_logadd(weights.occurrence[i],row.logweight)
+  return centered
+end
+
+function _collect_sources!(totals,used,particles,fit,rows,method,episode,recipient,
                            reader=_source_reader(fit,method;roster=isnothing(recipient)))
   weights = totals isa _MeanSources ? _source_rates : _source_logs
   for row in rows
@@ -93,8 +114,7 @@ function _collect_sources!(totals,used,occurrence,fit,rows,method,episode,recipi
     _episode_sources(fit,row.state,method,episode,recipient,reader,weights) do child,terms,ordinal
       i = child.individual
       used[i] += 1
-      occurrence === nothing || (occurrence[i] = _report_logadd(occurrence[i],row.logweight))
-      _add_source_masses!(totals,i,terms,ordinal,row.logweight)
+      _add_source_masses!(totals,i,terms,ordinal,_source_weight!(particles,i,row))
     end
   end
 end
@@ -113,24 +133,31 @@ function _source_totals(source,recipient,episode,estimator;selection...)
   people = isnothing(recipient) ? (1:n) : (recipient,)
   sums = _source_accumulator(run,fit.model,method,recipient,n,length(rows))
   used = zeros(Int,n)
-  occurrence = run isa ParticleFit ? fill(-Inf,n) : nothing
-  _collect_sources!(sums,used,occurrence,fit,rows,method,episode,recipient)
+  ordered,particles = _source_order(run,rows,n)
+  _collect_sources!(sums,used,particles,fit,ordered,method,episode,recipient)
   totals = _source_logs!(sums,length(rows))
   return map(people) do i
     # For equal weights, preserve the same fraction as posterior_estimates.
-    fraction = run isa ParticleFit ? exp(min(0.,occurrence[i])) : used[i]/length(rows)
-    logmass = run isa ParticleFit ? min(0.,occurrence[i]) : log(fraction)
-    answer = (; recipient=i,episode,estimator=method,episode_override,estimator_override,
-                 occurrence=fraction,log_occurrence=logmass)
-    if isnothing(recipient)
-      return (; answer...,log_joint_probabilities=view(totals,:,i))
+    if particles === nothing
+      occurrence = used[i]/length(rows)
+      denominator = log_occurrence = log(occurrence)
+    else
+      log_occurrence = used[i] == length(rows) ? 0. : min(0.,particles.occurrence[i])
+      occurrence = exp(log_occurrence)
+      denominator = particles.mass[i]
     end
-    probabilities = used[i] == 0 ? missing :
-      Dict(parent => exp(min(0.,value-logmass)) for (parent,value) in totals)
-    (; answer...,probabilities,
-       joint_probabilities=Dict(parent => exp(value) for (parent,value) in totals),
-       log_joint_probabilities=totals)
+    answer = (; recipient=i,episode,estimator=method,episode_override,estimator_override,
+                 occurrence,log_occurrence)
+    masses = isnothing(recipient) ? view(totals,:,i) : totals
+    return (; answer,denominator,masses)
   end
+end
+
+function _source_probability(logmass,denominator,log_occurrence)
+  isfinite(denominator) || return (missing,-Inf)
+  conditional = min(0.,logmass-denominator)
+  joint = denominator == log_occurrence ? logmass : conditional+log_occurrence
+  return exp(conditional),joint
 end
 
 """
@@ -146,7 +173,16 @@ episode, selection and estimator. Overrides are flagged in the answer.
 """
 function source_probabilities(source::Union{MCMC,TemperedMCMC,ParticleFit,PosteriorResult},
                               person::Integer;episode=nothing,estimator=nothing,selection...)
-  return only(_source_totals(source,person,episode,estimator;selection...))
+  answer,denominator,masses = only(_source_totals(source,person,episode,estimator;selection...))
+  probabilities = isfinite(denominator) ? Dict{_ParentEpisode,Float64}() : missing
+  log_joint_probabilities = Dict{_ParentEpisode,Float64}()
+  for (parent,mass) in masses
+    p,joint = _source_probability(mass,denominator,answer.log_occurrence)
+    probabilities[parent] = p
+    log_joint_probabilities[parent] = joint
+  end
+  joint_probabilities = Dict(parent => exp(value) for (parent,value) in log_joint_probabilities)
+  return (; answer...,probabilities,joint_probabilities,log_joint_probabilities)
 end
 
 function source_probabilities(result::PosteriorResult;kwargs...)
@@ -176,15 +212,15 @@ function _source_rows(totals,n)
   occurrence, log_occurrence, joint_probability, log_joint_probability =
     (Vector{Float64}(undef,count) for _ in 1:4)
   k = 0
-  for answer in totals
-    joint = _person_masses(answer.log_joint_probabilities,n)
+  for (answer,denominator,masses) in totals
+    logs = _person_masses(masses,n)
     for j in 0:n
       k += 1
-      logp = joint[j+1]
+      p,logp = _source_probability(logs[j+1],denominator,answer.log_occurrence)
       recipient[k], episode[k], source[k] = answer.recipient, answer.episode, j
       estimator[k] = answer.estimator
       episode_override[k], estimator_override[k] = answer.episode_override, answer.estimator_override
-      probability[k] = isfinite(answer.log_occurrence) ? exp(min(0.,logp-answer.log_occurrence)) : missing
+      probability[k] = p
       occurrence[k], log_occurrence[k] = answer.occurrence, answer.log_occurrence
       joint_probability[k], log_joint_probability[k] = exp(logp), logp
     end
@@ -221,10 +257,10 @@ the named sources, without rescaling their probabilities. All entries must
 use the same sample, recipient, episode and estimator. `complete` tells whether
 every possible source was requested, including outside.
 """
-function source_ranking(result::PosteriorResult;kwargs...)
+function source_ranking(result::PosteriorResult;episode=nothing,estimator=nothing,selection...)
   result.question isa InfectedBy || throw(ArgumentError("Supply an InfectedBy result."))
-  answer = source_probabilities(result;kwargs...)
-  table = _source_rows((answer,),length(result.labels))
+  totals = _source_totals(result,result.question.person,episode,estimator;selection...)
+  table = _source_rows(totals,length(result.labels))
   filter!(row -> row.source != row.recipient,table)
   table.complete = trues(nrow(table))
   return sort!(table,:probability;rev=true)
