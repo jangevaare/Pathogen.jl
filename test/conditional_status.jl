@@ -1,3 +1,16 @@
+@testset "Positive transfer series for small and general generators" begin
+  rng = StableRNG(9443)
+  for n in (2,3,4,5,6,8)
+    kernel = rand(rng,n,n) ./ n
+    kernel[1,end] = 0
+    orig = copy(kernel)
+    result = Pathogen._status_dense_transfer(kernel)
+    @test kernel == orig
+    @test exp.(result) ≈ exp(kernel) rtol=1e-13
+    @test result ≈ Pathogen._status_rare_transfer(log.(kernel)) atol=1e-13
+  end
+end
+
 @testset "Conditional SIS probabilities include later visits and other paths" begin
   g = DiseaseGraph(:SIS)
   pop = Population(DataFrame(id=1:3))

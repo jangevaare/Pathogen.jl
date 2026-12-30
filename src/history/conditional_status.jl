@@ -80,22 +80,44 @@ function _status_rare_transfer(kernel::Matrix{T}) where T
   return result
 end
 
+# On the small generators used for SI, SIR and their tagged states,
+# combine multiplication and the Horner step without a BLAS call.
+function _status_horner!(temp, kernel, result, k, ::Val{N}) where N
+  @inbounds for j in 1:N, i in 1:N
+    x = 0.0
+    for l in 1:N
+      x = muladd(kernel[i,l],result[l,j],x)
+    end
+    temp[i,j] = kernel[i,j] + x/k
+  end
+end
+
+function _status_horner!(temp, kernel, result, k, ::Nothing)
+  mul!(temp, kernel, result)
+  @. temp = kernel + temp/k
+end
+
 # A normwise accurate matrix exponential can lose most of the relative
 # accuracy of an individual entry. A later perfect test can condition
 # on just that entry. Use the same positive series in ordinary arithmetic
 # with Horner evaluation and two reusable matrices.
 function _status_dense_transfer(kernel)
   dim = size(kernel,1)
+  return _status_series(kernel, dim in 2:4 ? Val(dim) : nothing)
+end
+
+function _status_series(kernel, small)
+  dim = size(kernel,1)
   result = copy(kernel)
   temp = similar(kernel)
   for k in (dim-1+20):-1:2
-    mul!(temp, kernel, result)
-    @. result = kernel + temp/k
+    _status_horner!(temp, kernel, result, k, small)
+    result, temp = temp, result
   end
   for j in 1:dim
     result[j,j] += 1.0
   end
-  return log.(result)
+  return map!(log,result,result)
 end
 
 # A path can accumulate a large cost that later cancels in a probability
@@ -153,7 +175,8 @@ function _status_transfer(graph, indices, rates, exits, other, gap::T, tagged) w
   # Leave room for the smallest product along a simple path and its
   # factorial. Use logs if that product could approach underflow.
   floor = -600 / dim + log(dim)
-  use_logs = T !== Float64 || any(r -> r > 0 && log(r) + log(h) < floor, rates)
+  logh = log(h)
+  use_logs = T !== Float64 || any(r -> r > 0 && log(r) + logh < floor, rates)
   kernel = _status_kernel(graph, indices, rates, exits, other, h, peak, tagged, use_logs)
   logkernel = use_logs ? _status_rare_transfer(kernel) : _status_dense_transfer(kernel)
   # Repeated squaring preserves the full interval without allowing a
@@ -240,12 +263,12 @@ function _conditional_status(problem, draw, i, time, ::Type{T}) where T
   g = m.graph
   a, b = _time_key.(m.window)
   time = _time_key(convert(T,time))
-  indices = Dict(s => j for (j, s) in enumerate(g.states))
+  indices = g.state_index
   work = LikelihoodWorkspace(m)
   n = length(g.states)
   observations = problem.observation_index
   visits = _status_visit_indices(observations, i)
-  others = Dict{Float64,Event}()
+  others = sizehint!(Dict{Float64,Event}(), length(h))
   for e in h
     e.individual == i && continue
     t = _time_key(e.time)

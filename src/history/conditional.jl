@@ -149,9 +149,10 @@ end
 
 function _trajectory_exits!(states, m, p, i, period, reverse, initial)
   totals = fill(initial, length(m.graph.states))
+  rates = values(m.rates)
   for (s, state) in enumerate(m.graph.states)
     states[i] = state
-    for (k, r) in enumerate(values(m.rates))
+    map(rates, ntuple(identity, Val(length(rates)))) do r, k
       totals[s] = _other_exits(totals[s], reverse, m, p, states, period, i, k, r)
     end
   end
@@ -172,16 +173,16 @@ function _focal_rates!(states, m, p, i, period)
   graph = m.graph
   rates = zeros(length(graph.transitions))
   exit = zeros(length(graph.states))
-  for (s, state) in enumerate(graph.states)
-    states[i] = state
-    focal = 0.0
-    for k in graph.outgoing[state]
-      r = getproperty(m.rates, graph.transitions[k].name)
-      rates[k] = _hazard(r, m, p, i, states, period, nothing, nothing)
-      focal += rates[k]
-    end
-    exit[s] = _checked_rate(focal)
+  # Model rates follow transition order. Visit each concrete callback
+  # once and charge its exit rate to the corresponding starting state.
+  rules = values(m.rates)
+  map(rules, ntuple(identity, Val(length(rules)))) do r, k
+    from = graph.transitions[k].from
+    states[i] = from
+    rates[k] = _hazard(r, m, p, i, states, period, nothing, nothing)
+    exit[graph.state_index[from]] += rates[k]
   end
+  foreach(_checked_rate, exit)
   return rates, exit
 end
 
@@ -208,7 +209,7 @@ end
 function _trajectory_jump!(work, m, p, i, period, event)
   rates = zeros(length(m.graph.states))
   edge = transition(m.graph, event.transition)
-  r = getproperty(m.rates, event.transition)
+  r = values(m.rates)[m.graph.index[event.transition]]
   j = event.individual
   for (s, state) in enumerate(m.graph.states)
     work.states[i] = state
@@ -218,10 +219,14 @@ function _trajectory_jump!(work, m, p, i, period, event)
   return rates
 end
 
-function _uniformization(g, rates, exit, extras=0, duration=1.0)
+function _uniformization_rate(exit)
   peak = maximum(exit)
   omega = iszero(peak) ? 0.0 : max(nextfloat(peak), peak + min(peak / 2, floatmax(Float64) - peak))
   isfinite(omega) || throw(ArgumentError("Uniformization rate exceeds floating-point range"))
+  return omega
+end
+
+function _uniformization_kernel(g, rates, exit, extras, duration, omega)
   # During initialization only, extra grid points help reach a rare endpoint.
   # Give each point probability q / (Ω + extras/Δ), so the expected number
   # of real jumps before conditioning remains qΔ even on a fine partition.
@@ -239,7 +244,12 @@ function _uniformization(g, rates, exit, extras=0, duration=1.0)
   else
     log1p.(-exit ./ omega)
   end
-  return omega, _PathKernel(edges, hold)
+  return _PathKernel(edges, hold)
+end
+
+function _uniformization(g, rates, exit, extras=0, duration=1.0)
+  omega = _uniformization_rate(exit)
+  return omega, _uniformization_kernel(g, rates, exit, extras, duration, omega)
 end
 
 const _GRID_CAPACITY = "Conditional path grid exceeds max_grid. Check rates and time units, or increase max_grid."
@@ -312,7 +322,7 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
   neighbors = include_others ? _path_neighbors(work, m, i) : nothing
   known = include_others ? collect(events_for(h, i)) : Event[]
   pins = Dict{Float64,BitSet}()
-  others = Dict{Float64,Event}()
+  others = sizehint!(Dict{Float64,Event}(), length(h))
   bounds = Float64[b; m.changes; collect(keys(visits))]
   for e in h
     e.individual == i && continue
@@ -332,15 +342,20 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
   s, j, period, lo = initial, 1, 1, a
   cursor = 1
   grid = Float64[]
-  steps = _PathStep[]
+  steps = sizehint!(_PathStep[], length(bounds))
   for hi in bounds
     duration = hi - lo
     rates, exit, other_exit = _trajectory_rates!(work, m, p, i, period, include_others; duration=duration)
     all(isfinite, other_exit) || throw(DomainError(other_exit, "The change in bystander exit rates must be finite"))
-    omega, kernel = _uniformization(g, rates, exit, guided, duration)
+    omega = _uniformization_rate(exit)
     extras = omega > 0 ? guided : 0
     available = max_grid - length(steps) - 1
     j, s = _opportunities!(rng, grid, g, known, j, s, lo, hi, omega, exit, extras, indices, available)
+    # Most intervals end at another person's event with no opportunity
+    # for a focal jump. Only form a kernel where it can be used.
+    at_boundary = j <= length(known) && known[j].time == hi
+    kernel = isempty(grid) && !at_boundary ? identity :
+             _uniformization_kernel(g, rates, exit, guided, duration, omega)
     time = lo
     for t in grid
       # A rounded virtual time can coincide with an omitted boundary.
@@ -375,7 +390,7 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
       end
       boundary_kernel = _PathKernel(edges, fill(-Inf, ns))
     end
-    if j <= length(known) && known[j].time == hi
+    if at_boundary
       if pin === nothing
         # A free jump initialized at a fixed boundary uses the rates
         # after an exogenous change and precedes the right-state test.
@@ -453,7 +468,7 @@ end
 function _filter_trajectory(rng, g, steps, initial, indices, requirements::NTuple{N,_PathRequirement}) where N
   State = Tuple{Int,NTuple{N,Int}}
   initial_state = (initial, ntuple(_ -> 0, N))
-  messages = Dict{State,Float64}[Dict(initial_state => 0.0)]
+  messages = sizehint!(Dict{State,Float64}[Dict(initial_state => 0.0)], length(steps)+1)
   destinations = [indices[edge.to] for edge in g.transitions]
   deadlines = [ntuple(j -> _required_by(requirements[j], step.time), N) for step in steps]
   for (step, needed) in zip(steps, deadlines)
@@ -529,11 +544,11 @@ function apply_move(rng, move::ConditionalPath, problem, draw, work)
   block = _path_source_block(problem.model, move.source_block)
   isempty(problem.hidden) && return _path_accept(rng, work, problem, draw, nothing, 0.; source_block=block)
   h, p, m = draw.history, draw.parameters, problem.model
-  allunique(_time_key(e.time) for e in h) ||
+  all(k -> h.events[k-1].time < h.events[k].time, 2:length(h)) ||
     throw(ArgumentError("ConditionalPath requires distinct event times"))
   i = move.individual == 0 ? rand(rng, problem.hidden) : move.individual
   i in problem.hidden || throw(ArgumentError("ConditionalPath must select a hidden individual"))
-  indices = Dict(s => j for (j, s) in enumerate(m.graph.states))
+  indices = m.graph.state_index
   visits = _path_visits(problem, p, i)
   _sample_emissions(problem, i, visits)
   requirements = _path_requirements(problem, i)
