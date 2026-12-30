@@ -163,6 +163,26 @@ end
   @test partial.values == reference.values
   @test pieces.tuning[1].moments.n == moments.n
   @test pieces.tuning[1].moments.scatter == moments.scatter
+
+  # A grid overflow part way through a later round excludes the whole
+  # schedule. Report costs and estimates for the same complete prefix.
+  cursor = Pathogen._pilot_cursor(MersenneTwister(109),fit,plan,(sweeps=3,warmup=0))
+  budget = Pathogen._PilotBudget(() -> 0.,0.,Inf)
+  run_round(n) = Pathogen._balanced_round!([cursor],problem,budget,n,1,false,nothing)
+  @test run_round(1)
+  trace = only(cursor.traces)
+  saved = copy(trace.cost)
+  cursor.monitors[1] = function (draw)
+    trace.cost[1] += 1000
+    throw(ArgumentError(Pathogen._GRID_CAPACITY))
+  end
+  @test run_round(2)
+  @test cursor.exclusion == Pathogen._GRID_CAPACITY
+  @test cursor.measured == 1
+  @test trace.cost == saved
+  records = Pathogen._pilot_records([cursor])
+  @test only(records.traces.seconds) == only(saved) / 1e9
+  @test size(only(records.traces.values)) == (1,1)
 end
 
 

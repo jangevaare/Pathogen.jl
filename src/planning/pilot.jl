@@ -267,11 +267,14 @@ function _prepare_measurement!(cursor, model)
   end
   # Compile on a disposable copy. The first measured value will overwrite
   # the preparation row and will be charged exactly once to the estimator.
-  cursor.preparation = @elapsed _pilot_sweep!(deepcopy(first(cursor.streams)),
-    _checkpoint(first(cursor.chains)),model,1,cursor.plan,cursor.moves,false,
-    _pilot_monitor(cursor.traces,1))
-  for trace in cursor.traces
-    fill!(trace.cost,zero(UInt64))
+  try
+    cursor.preparation = @elapsed _pilot_sweep!(deepcopy(first(cursor.streams)),
+      _checkpoint(first(cursor.chains)),model,1,cursor.plan,cursor.moves,false,
+      _pilot_monitor(cursor.traces,1))
+  finally
+    for trace in cursor.traces
+      fill!(trace.cost,zero(UInt64))
+    end
   end
 end
 
@@ -290,9 +293,14 @@ function _try_trial(f,cursor)
   end
 end
 
-# A round is complete only when all candidates have advanced every chain.
-# Preserve the costs of the last common prefix if a deadline interrupts a
-# round. The extra transitions still count against the wall-clock budget.
+function _restore_costs!(cursor,previous)
+  for (trace,times) in zip(cursor.traces,previous)
+    copyto!(trace.cost,times)
+  end
+end
+
+# Keep the costs of the last complete prefix on interruption or exclusion.
+# Extra transitions still count against the wall-clock budget.
 function _balanced_round!(cursors, model, budget, round, steps, warmup, cost)
   stats = isfinite(budget.seconds) ? [[deepcopy(c.stats) for c in x.chains] for x in cursors] : nothing
   costs = [[copy(t.cost) for t in cursor.traces] for cursor in cursors]
@@ -303,9 +311,7 @@ function _balanced_round!(cursors, model, budget, round, steps, warmup, cost)
     cursor.exclusion === nothing || continue
     for chain in eachindex(cursor.chains)
       if _expired(budget)
-        for (candidate,previous) in zip(cursors,costs), (trace,times) in zip(candidate.traces,previous)
-          copyto!(trace.cost,times)
-        end
+        foreach(_restore_costs!,cursors,costs)
         for (candidate,previous) in zip(cursors,stats), (mc,saved) in zip(candidate.chains,previous)
           mc.stats = saved
         end
@@ -316,7 +322,10 @@ function _balanced_round!(cursors, model, budget, round, steps, warmup, cost)
         @elapsed _pilot_sweep!(cursor.streams[chain],cursor.chains[chain],model,steps,
           cursor.plan,cursor.moves,warmup && !cursor.plan.frozen,monitor; horizon=cursor.horizon)
       end
-      seconds === nothing && break
+      if seconds === nothing
+        _restore_costs!(cursor,costs[index])
+        break
+      end
       elapsed[index] += cost === nothing ? seconds : cost(cursor.plan.strategy,chain,steps,warmup)
     end
   end

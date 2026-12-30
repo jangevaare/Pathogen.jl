@@ -154,7 +154,7 @@ of individual date changes is `missing` in the timing table.
 
 The default comparison then covers full passes, including for questions
 about the order of two events. To try a targeted reversal as well,
-supply `pilot=(strategies=(:sir, :case_pass, :case_sources, :focused),)`
+supply `pilot=(sampler=(strategies=(:sir, :case_pass, :case_sources, :focused),),)`
 with a question such as `Before(2, 3)` and two movable paths.
 
 A fixed case list makes infectious status at a particular time a question
