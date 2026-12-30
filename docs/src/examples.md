@@ -49,10 +49,11 @@ the kernel and run all cells. Each of four chains discards 2,500 warmup
 sweeps and retains 10,000 draws. A full fit can take an hour or more.
 
 The full Hagelloch and greenhouse studies first compare four schedules
-in parallel. They then run four chains with the selected plan. To use
-four cores, close the previous session and start JupyterLab with the
-following settings. Run one full study at a time to limit memory use.
-With one Julia thread, both stages run in sequence.
+in parallel. The daily onset study compares two. Each then runs four
+chains with the selected plan. To use four cores, close the previous
+session and start JupyterLab with the following settings. Run one full
+study at a time to limit memory use. With one Julia thread, both stages
+run in sequence.
 
 ```sh
 JULIA_NUM_THREADS=4,0 OPENBLAS_NUM_THREADS=1 PATHOGEN_FULL_RUN=true jupyter lab
@@ -78,13 +79,18 @@ The optional final argument names a directory for the Makie figures. The
 second command writes PNG files to `figures/` using the same fit as the
 printed estimates. Each filename matches a notebook cell identifier.
 
-For Hagelloch and the greenhouse, the runner also checks each saved date
-against its bounds and every sampled parent against its infectious period. It
-recomputes the log score at the first, middle and last retained draw of
-each chain. In full mode it reports effective sample sizes and agreement
-between chains for all free dates, midpoint infectious states and common
-sampled links. See [date and rate updates](operators.md) for how a pass
-through the cases works.
+For daily onsets, Hagelloch and the greenhouse, the runner checks each
+saved date against its bounds and every sampled parent against its
+infectious period. It recomputes the log score at the first, middle and
+last retained draw of each chain. In full mode it reports effective
+sample sizes and agreement between chains for all free dates, midpoint
+states and common sampled links. In the staff study the midpoint state
+records whether symptoms began by noon on the reported day.
+See [date and rate updates](operators.md) for how a pass works.
+
+The **Full notebook runs** workflow on GitHub runs all eight studies
+only when started manually. It saves the logs, figures and Julia
+manifest for each study. Pull requests run the short versions.
 
 ## Read the estimates
 

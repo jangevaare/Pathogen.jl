@@ -109,8 +109,19 @@ function check_parents(parents)
     @assert tested > 0 && smallest >= 400 && largest < 1.01
 end
 
-# Both real studies have complete case rosters. Check the other dates
-# and disease states as well as the questions selected for the pilot.
+# The staff study reports only three continuous rates in its notebook.
+# Apply the same precision thresholds as in the other two full studies.
+function onset_checks(answers)
+    map(answers) do answer
+        draws = answer.draws
+        values = hcat([Float64.(draws.value[draws.chain .== c]) for c in unique(draws.chain)]...)
+        rank = Diagnostics.ess_rhat(values; kind=:rank)
+        (; question=answer.label, bulk_ess=rank.ess, tail_ess=Diagnostics.ess(values; kind=:tail),
+           rank_rhat=rank.rhat)
+    end
+end
+
+# Check all the dates and states as well as the questions in the pilot.
 # Keep one trace per free date and case, never a copy of each history.
 function check_roster(fit, checks, warmup, sweeps; full)
     reports = fit.problem.case_reports
@@ -175,7 +186,7 @@ function check_roster(fit, checks, warmup, sweeps; full)
     date_stats = [Diagnostics.ess_rhat(x) for x in eachslice(dates; dims=3)]
     state_stats = [Diagnostics.ess_rhat(x; kind=:bulk) for x in eachslice(status; dims=3)]
     tail = minimum(x -> Diagnostics.ess(x; kind=:tail), eachslice(dates; dims=3))
-    for (name, rows) in (("event dates", date_stats), ("midpoint infectious states", state_stats))
+    for (name, rows) in (("event dates", date_stats), ("midpoint states", state_stats))
         println(length(rows), " ", name, ", minimum bulk ESS ", minimum(r -> r.ess, rows),
                 ", maximum rank R-hat ", maximum(r -> r.rhat, rows))
         @assert all(r -> r.ess >= 400 && r.rhat < 1.01, rows)
@@ -197,7 +208,7 @@ plan = fit.plan
 @assert plan.assessment.rounds > 0
 @assert length(plan.starts) == length(fit.markov_chains)
 println(slug, " applied ", plan.strategy, " (", plan.assessment.status, ")")
-roster = slug in ("tomato", "hagelloch")
+roster = slug in ("onsets", "tomato", "hagelloch")
 for table in (posterior_estimates(fit), move_diagnostics(fit; include_walks=roster))
     show(stdout, MIME"text/plain"(), table; allcols=true, allrows=true, truncate=0)
     println()
@@ -214,9 +225,10 @@ if roster
                           if row.candidate == pilot.selected)
         @assert last(plan.moves).passes == pilot.rate_passes[only(selected)]
     end
-    for table in (pilot.timing, Study.DataFrame(Study.checks))
+    checks = slug == "onsets" ? onset_checks(Study.answers) : Study.checks
+    for table in (pilot.timing, Study.DataFrame(checks))
         show(stdout, MIME"text/plain"(), table; allcols=true, allrows=true, truncate=0)
         println()
     end
-    check_roster(fit, Study.checks, Study.warmup, Study.sweeps; full=Study.full)
+    check_roster(fit, checks, Study.warmup, Study.sweeps; full=Study.full)
 end
