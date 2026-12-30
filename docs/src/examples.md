@@ -181,6 +181,8 @@ used seeds 4650 and 4651 for planning and fitting.
 | Probability that child 1 infected child 3 | 68.31% | 68.57% |
 | Mean acquisition day of child 3 | 21.33 | 21.41 |
 | Mean acquisition day of child 19 | 11.28 | 13.04 |
+| Child 19 acquired infection by day 10.5 | 43.74% | 25.01% |
+| Child 19 was infectious on day 20 | 50.61% | 20.19% |
 | Probability that child 184 infected child 19 | 39.81% | 22.67% |
 | Probability that child 181 infected child 19 | 31.09% | 35.95% |
 
@@ -189,8 +191,10 @@ combined Monte Carlo standard error was 0.55 percentage points.
 Child 19 had the largest shift in mean acquisition day among all 188
 children. Both 95% credible intervals for that date were about ten days
 wide. The two most likely sources for child 19 also switched places.
-The notebook shows how to inspect the date distributions and rank all
-possible sources using the sampled links in each fit.
+Day 20 lies halfway through the overlap of the two infectious onset
+windows. We used this common day so that both fits answer the same
+question. The notebook shows how to inspect the date distributions
+and rank all possible sources using the sampled links in each fit.
 
 ## Build a local copy of this manual
 
