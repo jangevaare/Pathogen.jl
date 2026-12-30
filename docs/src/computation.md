@@ -186,13 +186,16 @@ probability enters the acceptance calculation separately. Call
 `logtarget(fit, draw.state; components=true)` for an independent check
 of both the sum and its parts.
 
-Starting a chain checks the full history in a fresh workspace. A chain with
-local updates to hidden paths also repeats this check every 256 sweeps to
-limit accumulated rounding error. For at least 128 people and 64 jumps with
-only numerical inputs, including formulas built from arrays and numbers,
-these checks use a fresh event table. Callbacks receive the direct check.
-A fixed history needs no periodic reset because parameter updates compute
-absolute scores. `logtarget` always uses the direct calculation.
+A chain checks its full history in a fresh workspace at initialization.
+Local updates to hidden paths repeat the check every 256 sweeps to limit
+rounding error. A fixed history needs no periodic reset because parameter
+updates compute absolute scores.
+
+For at least 128 people and 64 jumps, these checks can build a fresh
+event table for numerical inputs and formulas made from arrays and numbers.
+The initial check evaluates callbacks directly. Periodic checks can also
+use a fresh table for local rates with declared inputs. Neither check
+reuses a proposal's cache. `logtarget` always uses the direct calculation.
 
 For local rates, a proposed path is compared with the accepted path over
 the union of their event times. A change in one person's infectious period

@@ -222,3 +222,35 @@ end
     end
   end
 end
+
+@testset "Periodic checks rebuild declared pair rates independently" begin
+  n = 128
+  pop = Population(DataFrame(id=1:n))
+  calls = Ref(0)
+  function pair(p,x)
+    calls[] += 1
+    return p.b*x
+  end
+  level = LocalRate(pair,fill(0.01,n,n);parameters=:b)
+  # Construct directly so the process snapshot does not copy the counter.
+  model(rate) = EpidemicModel(ILM,DiseaseGraph(SI),pop,fill(:S,n),(0.,65.),
+                                (infection=SourceRates(.2,rate),))
+  m = model(level)
+  h = History(m,[Event(i,:S=>:I,i) for i in 1:64])
+  p = (b=.3,)
+  study = InferenceProblem(m;parameters=p)
+  draw = (history=h,parameters=p,sources=nothing)
+  direct = Pathogen._fresh_history_score(study,draw)
+  @test isfinite(sum(direct))
+  @test calls[] > 1
+  calls[] = 0
+  for _ in 1:2
+    @test Pathogen._fresh_history_score(study,draw;checkpoint=true) ≈ direct
+  end
+  @test calls[] == 2
+  @test level.f.cache === nothing
+  @test !Pathogen._checked_incremental(m,h)
+  @test Pathogen._checked_incremental(m,h;checkpoint=true)
+  opaque = LocalRate((p,pop,i,j,s,k) -> p.b*.01)
+  @test !Pathogen._checked_incremental(model(opaque),h;checkpoint=true)
+end

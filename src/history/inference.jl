@@ -95,12 +95,14 @@ end
 # Revisit every event, observation, parent and sequence from the initial
 # conditions, without using any proposal workspace. For large static data
 # an event table avoids scanning the entire pair matrix after every jump.
-# Check callbacks with the unmodified, direct evaluation even if declared.
-_checked_incremental(m,h) = length(m.initial) >= 128 && length(h.events) >= 64 &&
-                              all(r -> _declared_feature(r,false),values(m.rates))
-function _fresh_history_score(problem,draw)
+# Check callbacks directly at initialization. At the periodic reset a fresh
+# table also handles declared local rates, independently of any move cache.
+_checked_incremental(m,h; checkpoint=false) =
+  length(m.initial) >= 128 && length(h.events) >= 64 &&
+  all(r -> _declared_feature(r,checkpoint),values(m.rates))
+function _fresh_history_score(problem,draw; checkpoint=false)
   m, h = problem.model, draw.history
-  table = _checked_incremental(m,h)
+  table = _checked_incremental(m,h;checkpoint)
   return replay(m,h,draw.parameters; sources=draw.sources,law=problem.law,
                 data=problem.data,priors=problem.priors,incremental=table)
 end
@@ -382,7 +384,7 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
     # observed history parameter updates use absolute scores throughout.
     if (mc.iterations + 1) % 256 == 0 && !isempty(problem.hidden) && _has_local_rates(problem.model)
       work.profile = nothing
-      score = _fresh_history_score(original,state)
+      score = _fresh_history_score(original,state;checkpoint=true)
       isfinite(sum(score)) || error("The current history has no support under full replay")
       state = HistoryDraw(state.history, state.parameters, state.sources, score)
     end
