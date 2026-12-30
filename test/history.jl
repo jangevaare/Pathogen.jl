@@ -150,3 +150,33 @@ end
     @test_throws ArgumentError History(g,fill(:S,3),(0.,4.),items)
   end
 end
+
+@testset "Replacing one path preserves event identities and history checks" begin
+  g = DiseaseGraph(:SIS)
+  h = History(g,fill(:S,3),(0.,5.),[
+    Event(2,:acquire,0.6), Event(1,:acquire,1.), Event(1,:recover,3.),
+    Event(3,:acquire,4.)
+  ])
+  replacement = [Event(2,1,:acquire,0.1), Event(3,1,:recover,0.4),
+                 Event(5,1,:acquire,2.), Event(6,1,:recover,4.5)]
+  replace_first(path) = Pathogen._replace_path(h,Pathogen.ReplacePath(1,path))
+  for path in (replacement, reverse(replacement), Event[])
+    updated = replace_first(path)
+    reference = History(g,h.initial,h.window,[h.events[[1,4]]; path])
+    @test updated.events == reference.events
+    @test updated.offsets == reference.offsets && updated.order == reference.order
+  end
+  @test replace_first([Event(5,1,:acquire,0.6)]) === nothing
+  @test replace_first([Event(1,1,:acquire,2.)]) === nothing
+  @test replace_first([Event(5,2,:acquire,2.)]) === nothing
+  @test Pathogen._replace_path(h,Pathogen.ReplacePath(4,Event[])) === nothing
+  @test [e.id for e in h] == 1:4
+
+  # Keep implicit IDs in the supplied order before binding and sorting.
+  tied = History(g,h.initial,h.window,h.events;ties=:course)
+  late_first = [Event(1,:recover,4.), Event(1,:acquire,0.6)]
+  reference = History(g,h.initial,h.window,[h.events[[1,4]]; late_first];ties=:course)
+  changed = Pathogen._edited_history(tied,Dict{Int,Float64}(),Dict(1=>late_first))
+  @test changed.events == reference.events
+  @test [e.id for e in events_for(changed,1)] == [3,2]
+end
