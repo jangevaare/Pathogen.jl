@@ -1,6 +1,6 @@
-# Launch independent chains in input order. Wait for every task even
-# when one fails, before closing progress or installing any results.
-function _threaded_chains(f,jobs)
+# Launch independent chains, ladders or pilot schedules in input order.
+# Wait for every task even when one fails, before installing any results.
+function _threaded_map(f,jobs)
   tasks = Task[]
   @sync for job in jobs
     push!(tasks,Threads.@spawn f(job))
@@ -10,7 +10,7 @@ end
 
 function _chain_scheduler(distributed,threaded)
   distributed && threaded && throw(ArgumentError("Choose either distributed or threaded chains"))
-  return distributed ? pmap : threaded ? _threaded_chains : map
+  return distributed ? pmap : threaded ? _threaded_map : map
 end
 
 # Chain-local scratch is created on the worker. Jobs never close over a
@@ -45,7 +45,7 @@ function _advance_chains!(run, rng, fit, n, schedule, progress, recorder)
   n >= 0 || throw(ArgumentError("The number of sweeps must be nonnegative"))
   n == 0 && return fit
   # With only one chain keep the serial convention for an explicit RNG.
-  length(chains) == 1 && schedule === _threaded_chains && (schedule = map)
+  length(chains) == 1 && schedule === _threaded_map && (schedule = map)
   # Stage recorded chunks even in serial runs. A numerical answer can
   # fail after earlier sweeps have completed. Install the new state and
   # counters only after all requested answers have been computed.

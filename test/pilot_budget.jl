@@ -121,6 +121,7 @@ end
                   (threshold="low",), (min_correlation=NaN,))
     @test_throws ArgumentError recommend(rng, network; pilot=(transmission=setting,))
   end
+  @test_throws ArgumentError recommend(rng, network; pilot=(threaded=1,))
   @test_throws ArgumentError recommend(rng, genetic; pilot=(tempering=(distributed=1,),))
   @test rand(copy(rng), UInt64, 4) == rand(before, UInt64, 4)
 end
@@ -250,12 +251,13 @@ end
   model = ILM(Population(DataFrame(id=[1])), SI(0.4); initial=[:S], window=(0.,1.))
   problem = InferenceProblem(model; priors=(rate=Beta(2,3),), fixed_paths=Dict(1=>Event[]))
   q = ParameterValue(:rate)
-  pilot = (refine=0,warmup=4,sweeps=32,batches=4)
+  pilot = (refine=0,warmup=4,sweeps=32,batches=4,threaded=true)
   fit = MCMC(problem)
   result = recommend(MersenneTwister(44),problem,q; chains=1,pilot=pilot)
   @test result.assessment.status === :assessed
   @test !result.frozen
   @test !result.assessment.sampler.ranked
+  @test !result.assessment.sampler.threaded
   for options in ((attempts=0,), (intializer=:auto,))
     @test_throws ArgumentError recommend(problem,q; initialization=options,pilot=(sweeps=0,))
     @test_throws ArgumentError infer(problem; initialization=options,sweeps=1)
@@ -313,9 +315,10 @@ end
     return 0.1
   end
   a = recommend(MersenneTwister(91),p,InfectionDate(1);chains=2,
-                pilot=(seconds=1.,refine=0,warmup=0,sweeps=8,batches=2),
+                pilot=(seconds=1.,refine=0,warmup=0,sweeps=8,batches=2,threaded=true),
                 _clock=() -> clock[],_cost=interrupt)
   report = a.assessment.sampler
+  @test !report.threaded
   @test report.rounds == 4
   @test sum(report.effort.measured) == 25
   @test sum(report.effort.included) == 24
@@ -330,14 +333,23 @@ end
   problem = InferenceProblem(model;constraints=CaseReports([3.,5.,7.];delay=(0.,2.)))
   fit = start!(MersenneTwister(81),MCMC(problem),2)
   q = InfectionDate(1)
-  limits = (warmup=3,sweeps=8,batches=2)
+  limits = (warmup=17,sweeps=33,batches=3)
   a = tune_sampler(MersenneTwister(82),fit,q;limits...)
   b = recommend(MersenneTwister(82),fit,q;pilot=limits).assessment.sampler
+  @test !b.threaded
   @test a.seeds == b.seeds
   @test a.effort == b.effort
   @test isequal(a.traces.values,b.traces.values)
   @test a.timing.date_changes == b.timing.date_changes
   @test a.timing.untouched_dates == b.timing.untouched_dates
+  # Scheduling can change the timing-based ranking. Every candidate
+  # must still take the same steps from its private starting states.
+  concurrent = tune_sampler(MersenneTwister(82),fit,q;limits...,threaded=true)
+  @test concurrent.threaded == (Threads.nthreads() > 1)
+  @test concurrent.seeds == a.seeds
+  @test concurrent.effort == a.effort
+  @test isequal(concurrent.traces.values,a.traces.values)
+  @test isequal(select(concurrent.moves,Not(:seconds)),select(a.moves,Not(:seconds)))
   @test all(c -> isempty(c.stats) && iszero(c.iterations),fit.markov_chains)
 
   # A whole pass visits each group once. Restoring between passes must

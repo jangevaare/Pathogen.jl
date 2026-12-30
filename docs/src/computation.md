@@ -262,8 +262,10 @@ methods on the same data, keep the actual records alongside the seeds.
 - Start Julia with `julia --threads=4` to run four independent chains on
   four threads. Use `infer(rng, problem, plan; chains=4, threaded=true)`
   and continue with `iterate!(fit, n, plan; threaded=true)`. Threading
-  parallelizes independent chains or temperature ladders. It leaves
-  pilot selection unchanged. A temperature pilot can separately request
+  parallelizes independent chains or temperature ladders. For a separate
+  [pilot comparison](choosing.md), request `pilot=(threaded=true,)`
+  in `recommend` or `threaded=true` in `tune_sampler` to run candidate
+  schedules concurrently. A temperature pilot can separately request
   worker processes with `distributed=true`.
   Each active chain has its own workspace, stream and rate cache. The
   chains share study data. Keep these inputs read-only and make

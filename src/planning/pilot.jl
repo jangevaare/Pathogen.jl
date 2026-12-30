@@ -23,7 +23,7 @@ function _pilot_limits(pilot, supplied)
   pilot isa NamedTuple || throw(ArgumentError("Supply pilot settings as a named tuple"))
   for name in keys(pilot)
     name in (:seconds,:attempts,:alternatives,:refine,:warmup,:sweeps,:batches,:sampler,:transmission,
-             :tempering,:scales) || throw(ArgumentError("Unknown pilot setting $name"))
+             :tempering,:scales,:threaded) || throw(ArgumentError("Unknown pilot setting $name"))
     if name in (:sampler,:transmission,:tempering)
       pilot[name] isa NamedTuple || throw(ArgumentError("Use a named tuple for $name settings"))
     end
@@ -38,6 +38,8 @@ function _pilot_limits(pilot, supplied)
       stage[key] == pilot[key] || throw(ArgumentError("Conflicting pilot limits for $key"))
     end
   end
+  threaded = get(pilot,:threaded,false)
+  threaded isa Bool || throw(ArgumentError("Use true or false for threaded"))
   seconds = get(pilot,:seconds,Inf)
   seconds isa Real && !(seconds isa Bool) && Float64(seconds) > 0 &&
     (!haskey(pilot,:seconds) || isfinite(Float64(seconds))) ||
@@ -51,7 +53,7 @@ function _pilot_limits(pilot, supplied)
   batches = _check_count(:batches,get(settings,:batches,8),2)
   sweeps == 0 || batches <= div(sweeps,2) ||
     throw(ArgumentError("Each measured batch needs at least two sweeps. Use sweeps=0 to prepare only starts."))
-  return (;seconds=Float64(seconds), attempts, alternatives, refine, warmup, sweeps, batches)
+  return (;seconds=Float64(seconds), attempts, alternatives, refine, warmup, sweeps, batches, threaded)
 end
 
 function _comparison_scales(fit, questions, pilot)
@@ -348,7 +350,15 @@ function _balanced_round!(cursors, model, budget, round, steps, warmup, cost)
   return true
 end
 
-function _run_balanced!(cursors, model, budget, total, warmup, cost)
+function _run_balanced!(cursors, model, budget, total, warmup, cost, threaded=false)
+  if threaded && total > 0
+    # Only fixed work can finish independently. Keep the chains of a
+    # schedule together because their monitors share estimator costs.
+    _threaded_map(eachindex(cursors)) do i
+      _run_balanced!(view(cursors,i:i),model,budget,total,warmup,cost)
+    end
+    return total  # all non-excluded schedules completed this stage
+  end
   completed, round = 0, 0
   started = budget.clock()
   while completed < total && any(c -> c.exclusion === nothing,cursors)
@@ -437,14 +447,17 @@ function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost
   plans = _distinct_work(fit,plans,skipped)
   model = _model_only(fit)
   cursors = [_pilot_cursor(rng,fit,plan,limits) for plan in plans]
-  warmed = _run_balanced!(cursors,model,budget,limits.warmup,true,cost)
+  # A shared deadline needs one clock and a common, interruptible round.
+  threaded = limits.threaded && !isfinite(budget.seconds) &&
+             Threads.nthreads() > 1 && length(cursors) > 1
+  warmed = _run_balanced!(cursors,model,budget,limits.warmup,true,cost,threaded)
   measured = 0
   if warmed == limits.warmup && !_expired(budget)
     for cursor in cursors
       _expired(budget) && break
       cursor.exclusion === nothing && _try_trial(() -> _prepare_measurement!(cursor,model),cursor)
     end
-    measured = _run_balanced!(cursors,model,budget,limits.sweeps,false,cost)
+    measured = _run_balanced!(cursors,model,budget,limits.sweeps,false,cost,threaded)
   end
   for (id,c) in enumerate(cursors)
     c.exclusion === nothing && continue
@@ -454,7 +467,7 @@ function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost
   isempty(valid) && throw(ArgumentError("No schedule finished. Check the rates or increase max_grid."))
   any(i -> isequal(base.schedule,cursors[i].plan.schedule),valid) || (base = cursors[first(valid)].plan)
   work = (;strategies=[p.strategy for p in plans],rate_passes=_rate_pass_count.(plans),
-          warmup=warmed,rounds=measured,
+          warmup=warmed,rounds=measured,threaded,
           seeds=[c.seeds for c in cursors],scales,
           _pilot_records(cursors)...)
   if measured < 2 * limits.batches

@@ -219,6 +219,14 @@ compared without choosing a winning schedule. A ranking (`:ranked`) needs
 usable errors from at least two distinct schedules. Inconclusive trials
 keep the original schedule and estimators.
 
+For a fixed amount of work, `pilot=(threaded=true,)` runs candidate
+schedules concurrently during warmup and measurement. Callbacks must be
+thread-safe and shared data read-only. Starts, preparation and ranking
+remain serial. A time limit, a single schedule or a single Julia compute
+thread keeps the comparison serial. Inspect `sampler.threaded` for the
+mode used. The same seeds give each schedule the same streams. Timings
+and the resulting choice can vary. Production threading is independent.
+
 After all chains have a valid starting state, the planner can try one more
 state for each generated start after the first. It keeps the more distinct
 one, comparing events, parents, dates and parameter values. Set
