@@ -27,7 +27,8 @@ Pfeilsticker's [1863 dissertation](https://archive.org/details/beitrgezurpatho00
 describes the 1861 outbreak. Oesterle reanalysed it in 1992. The
 [Hagelloch data dictionary](https://surveillance.r-forge.r-project.org/pkgdown/reference/hagelloch.html)
 describes the records for 188 children. The notebook contains the data
-used in the fit. The 69 family identifiers refer to 56 locations.
+used in the fit. Day zero is 30 October 1861. The 69 family identifiers
+refer to 56 locations.
 The household indicator means a shared recorded location. Class zero
 contributes no classroom contact. The removal report is the earlier of
 death, when recorded, and four days after the rash. These are modelling
@@ -41,15 +42,18 @@ links from the dates and covariates.
 
 ### Greenhouse inspections
 
-Hughes, McRoberts, Madden and Nelson (1997), *Validating mathematical models
-of plant-disease progress in space and time*, describe this study.
+Hughes, McRoberts, Madden and Nelson (1997) describe the pepper study in
+[*Validating mathematical models of plant-disease progress in space and time*](https://doi.org/10.1093/imammb/14.2.85).
 Warriyar and Deardon (2018) distributed the [observations and
 coordinates](https://CRAN.R-project.org/package=EpiILM) in version 1.4.2
-of EpiILM. The 520 plants were inspected two weeks
-apart. Of these, 13 were detected by day 42, 314 during subsequent
-inspections, and 193 remained undetected. The model starts on day 42.
-It assumes that an undetected plant remained susceptible through day 98
-and that a later detection puts acquisition in the preceding 14 days.
+of EpiILM. The records reconstruct first detections from maps of 520
+pepper plants at seven inspections. The notebook multiplies each visit
+number by 14. This assumes a regular two-week interval.
+The model starts at visit three (day 42), when 13 plants had tested
+positive. A further 314 tested positive later and 193 remained undetected.
+Perfect detection means a plant with no positive result stayed
+susceptible through day 98. A first positive after entry places
+acquisition in the preceding 14 days.
 An analysis allowing missed infections would need a detection model.
 
 The [locations](../examples/data/tomato/plant_locations.csv) give a row
