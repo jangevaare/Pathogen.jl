@@ -41,22 +41,34 @@ function _check_history(m, h; prefix=false)
   end
 end
 
-function _source_logs(m, r::SourceRates, p, states, active, i, period, buffer=nothing)
+function _source_terms(add!,m,r::SourceRates,p,states,active,i,period,buffer)
   # Keep external pressure first, then use the supplied candidate order.
   # Hash table order depends on occurrence IDs and can change after recompilation.
   weights = buffer === nothing ? _SourceLog[] : empty!(buffer)
   prior = m.tnprior
   spark = _individual_rate(r.external, p, m.population, i, states, period)
   weight = prior === nothing ? 1.0 : prior.external[i]
-  _origin_log!(weights, nothing, spark, weight)
+  add!(weights, nothing, spark, weight)
   infectious = _infectious_filter(m.graph.infectious)
   for j in _candidates(r, i, states)
     i != j && _is_infectious(infectious,states[j]) || continue
     value = _pair_rate(r.pair, p, m.population, i, j, states, period)
     weight = prior === nothing ? 1.0 : prior.internal[j, i]
-    _origin_log!(weights, EpisodeID(j, active[j]), value, weight)
+    add!(weights, EpisodeID(j, active[j]), value, weight)
   end
-  return _normalize_origins!(weights)
+  return weights
+end
+
+function _source_logs(m,r,p,states,active,i,period,buffer=nothing)
+  logs = _source_terms(_origin_log!,m,r,p,states,active,i,period,buffer)
+  return _normalize_origins!(logs)
+end
+
+# With neither prior weights nor retained parents we need just one
+# log probability. Keep rates in their original units until selection.
+function _source_rates(m,r,p,states,active,i,period,buffer)
+  add!(rows,source,value,_) = value > 0 && push!(rows,source => value)
+  return _source_terms(add!,m,r,p,states,active,i,period,buffer)
 end
 
 # One scratch space per traversal. No history, saved link or probability
@@ -71,13 +83,13 @@ _source_buffer(n) = (states=Vector{Symbol}(undef, n), active=Vector{Int}(undef, 
 # Joint scoring still checks every acquisition.
 # Only consumers which finish with one child's weights before visiting the
 # next may supply a reusable buffer. Joint parent proposals retain the rows.
-function _each_source(f, m, h, p, request=nothing; ids=nothing, buffer=nothing)
+function _each_source(f, m, h, p, request=nothing; ids=nothing, buffer=nothing, weights=_source_logs)
   # Specialize the traversal on the concrete source rate when every
   # acquisition uses the same transition.
-  return _walk_sources(f,m,h,p,request,ids,buffer,_require_sources(m))
+  return _walk_sources(f,m,h,p,request,ids,buffer,_require_sources(m),weights)
 end
 
-function _walk_sources(f,m,h,p,request,ids,buffer,single)
+function _walk_sources(f,m,h,p,request,ids,buffer,single,weights)
   states = buffer === nothing ? copy(h.initial) : copyto!(buffer.states, h.initial)
   active = buffer === nothing ? zeros(Int, length(states)) : fill!(buffer.active, 0)
   scratch = buffer === nothing ? nothing : buffer.logs
@@ -92,9 +104,9 @@ function _walk_sources(f,m,h,p,request,ids,buffer,single)
                                   request.ordinals[i] == request.episode))
         r = single === nothing ? getproperty(m.rates, e.transition) : single
         period = _period(m, e.time)
-        logs = _source_logs(m, r, p, states, active, i, period, scratch)
-        isempty(logs) && return false
-        f(EpisodeID(i, e.id), logs) || return false
+        rows = weights(m, r, p, states, active, i, period, scratch)
+        isempty(rows) && return false
+        f(EpisodeID(i, e.id), rows) || return false
         request === nothing || isnothing(request.person) || return true
       end
       active[i] = e.id
@@ -128,15 +140,20 @@ function _try_draw_sources(rng, m, h, p, retained=nothing)
   links = Transmission[]
   sizehint!(links, min(length(h), individuals(h)))
   term, retained_term = Ref(0.0), Ref(0.0)
-  supported = _each_source(m, h, p; buffer=_source_buffer(individuals(h))) do child, logs
+  direct = fixed === nothing && m.tnprior === nothing
+  weights = direct ? _source_rates : _source_logs
+  buffer = _source_buffer(individuals(h))
+  supported = _each_source(m, h, p; buffer, weights) do child, options
     if fixed !== nothing && haskey(fixed, child)
       source = pop!(fixed, child)
-      k = findfirst(pair -> first(pair) === source, logs)
+      k = findfirst(pair -> first(pair) === source, options)
       k === nothing && return false
-      selected = logs[k]
+      selected = options[k]
       retained_term[] += last(selected)
+    elseif direct
+      selected = _draw_rate_origin(rng, options)
     else
-      selected = _draw_origin(rng, logs)
+      selected = _draw_origin(rng, options)
     end
     push!(links, Transmission(child, first(selected)))
     term[] += last(selected)

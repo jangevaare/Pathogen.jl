@@ -55,3 +55,23 @@ end
   @test length.(alternatives) == [1, 2, 2]
   @test alternatives[2] !== alternatives[3]
 end
+
+@testset "Direct origin draws preserve very small and very large competing rates" begin
+  pop = Population(DataFrame(id=1:3))
+  rng, reference = StableRNG(711), StableRNG(711)
+  for scale in (nextfloat(0.), 1., floatmax(Float64))
+    # Both the sum at the upper limit and a threshold computed directly
+    # at the lower limit would lose information.
+    m = TNILM(pop, SI(SourceRates(scale,fill(scale,3,3)));
+              initial=[:I,:I,:S], window=(0.,1.))
+    h = History(m,[Event(17,3,:S=>:I,0.25)])
+    expected = (nothing, EpisodeID(1,0), EpisodeID(2,0))
+    for _ in 1:25
+      draw = Pathogen._try_draw_sources(rng,m,h,(;))
+      @test only(draw.links).source === expected[1+floor(Int,3 * rand(reference))]
+      @test draw.term ≈ -log(3)
+      @test draw.term ≈ Pathogen._source_score(m,h,(;),draw.links)
+    end
+  end
+  @test rand(rng) == rand(reference)
+end

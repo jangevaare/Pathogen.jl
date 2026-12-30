@@ -40,3 +40,20 @@ function _draw_origin(rng, logs)
   # assignments may have zero probability under the sequences.
   return fallback
 end
+
+# Scale positive rates by their largest entry before summing. This keeps
+# the threshold finite even when the original rates would overflow.
+function _draw_rate_origin(rng, rates)
+  peak = maximum(last,rates)
+  total = sum(value/peak for (_,value) in rates)
+  u = rand(rng)*total
+  selected = first(rates)
+  for option in rates
+    mass = last(option)/peak
+    iszero(mass) && continue
+    selected = option
+    u -= mass
+    u < 0 && break
+  end
+  return first(selected) => ((log(last(selected)) - log(peak)) - log(total))
+end
