@@ -93,7 +93,7 @@ fraction of proposals accepted over a run.
 
 | Step | What happens in Pathogen | Where to look under `src/` |
 |:--|:--|:--|
-| Choose a move | `recommend` checks the model, evidence and questions. A schedule bundles the updates for one sweep. | `planning/recommendations.jl`, `history/planning.jl` |
+| Choose a move | `recommend` checks the model, evidence and questions. A schedule bundles the updates for one sweep. | `planning/schedules.jl`, `planning/rate_updates.jl` |
 | Propose dates and sources | `apply_move` for `ReverseTransmission` constructs a candidate history and repairs affected links together. It checks that the inverse can recover the original dates. | `history/network_moves.jl` |
 | Score the candidate | The joint edit checks the fixed paths and constraints, computes changed likelihood terms and checks each proposed source. A PhyloILM can require a different genealogy. | `likelihood/changes.jl`, `history/genetics.jl` |
 | Accept or reject | The move supplies the proposal correction separately from the model score. A rejected reversal returns the previous draw. | `history/moves.jl`, `likelihood/score.jl` |

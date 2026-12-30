@@ -22,3 +22,57 @@ end
 
 SamplingPlan(problem, strategy, schedule, questions, estimators, notes, assessment) =
   SamplingPlan(problem, strategy, schedule, questions, estimators, notes, assessment, nothing, nothing)
+
+function SamplingPlan(problem,strategy,attempts,moves,options,questions,estimators,notes,frozen)
+  schedule = _schedule(problem,moves,options,attempts,strategy !== :manual,frozen)
+  return SamplingPlan(problem,strategy,schedule,questions,estimators,notes,nothing)
+end
+
+function Base.getproperty(plan::SamplingPlan,k::Symbol)
+  k === :moves && return _schedule_arguments(plan.schedule)
+  k === :options && return _schedule_options(plan.schedule)
+  k === :path_attempts && return plan.schedule.path_attempts
+  k === :frozen && return plan.schedule.frozen
+  return getfield(plan,k)
+end
+Base.propertynames(plan::SamplingPlan,private::Bool=false) =
+  (fieldnames(typeof(plan))...,:moves,:options,:path_attempts,:frozen)
+
+function Base.show(io::IO, plan::SamplingPlan)
+  print(io, "Sampling plan (",plan.strategy,plan.frozen ? ", frozen)" : ")")
+  report = plan.assessment
+  if report !== nothing && haskey(report,:status)
+    print(io,"\n  Recommendation: ",report.status)
+    if plan.starts !== nothing
+      print(io," with ", length(plan.starts), " checked starting states, ",
+            report.rounds, " complete rounds in ", round(report.elapsed;digits=3), " s")
+      report.overrun > 0 && print(io, " (", round(report.overrun;digits=3), " s past the limit)")
+    end
+    sampler = report.sampler
+    if sampler !== nothing
+      print(io,"\n  Schedules: ",join(sampler.strategies,", "),
+            ". Comparisons: ",sampler.schedule_comparisons," between schedules, ",
+            sampler.estimator_comparisons," between estimator sets.")
+      if !isempty(sampler.traces)
+        print(io,"\n  Estimators tried: ",join(unique(sampler.traces.estimator),", "))
+      end
+      for row in eachrow(sampler.skipped)
+        print(io,"\n  Excluded ",row.strategy,": ",row.reason)
+      end
+    end
+  end
+  _show_schedule(io,plan.schedule)
+  for (q,estimator) in zip(plan.questions,plan.estimators)
+    print(io, "\n  ",_question_label(q),"  ",estimator)
+  end
+  # Keep all question-specific reasons in the report. A full study can
+  # have dozens of them, obscuring which schedule will actually run.
+  for note in plan.notes
+    startswith(note,"Candidate ") && continue
+    print(io,"\n  ",note)
+  end
+end
+
+function _check_plan(fit,plan)
+  fit.problem.analysis_id == plan.problem.analysis_id || throw(ArgumentError("Make a plan for this fitted problem"))
+end
