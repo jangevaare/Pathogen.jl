@@ -132,10 +132,15 @@ function check_examples()
     for study in (tomato, hagelloch)
         @assert study.plan.strategy in (:case_pass, :case_sources)
         @assert first(study.plan.moves) isa CaseTimeSweep
-        @assert last(study.plan.moves) isa RateAllocation
+        rates = last(study.plan.moves)
+        @assert rates isa RateAllocation
+        @assert Set(study.plan.assessment.sampler.rate_passes) == Set((2, 6))
+        @assert rates.passes in (2, 6)
         walks = filter(row -> row.walk_attempts > 0, move_diagnostics(study.fit; include_walks=true))
         @assert nrow(walks) == study.chains
-        @assert all(row -> row.attempts < row.walk_attempts <= 2 * row.attempts, eachrow(walks))
+        # Each pass proposes the exponent once. Independent proposals are
+        # excluded from the Gaussian walk counts.
+        @assert all(row -> row.attempts < row.walk_attempts <= rates.passes * row.attempts, eachrow(walks))
         @assert all(walks.walk_accepted .<= walks.walk_attempts)
         @assert all(iszero, study.plan.assessment.sampler.timing.untouched_dates)
         @assert all(answer -> length(answer.draws.value) == 200, study.answers)
