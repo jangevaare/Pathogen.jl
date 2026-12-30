@@ -246,3 +246,21 @@ end
     end
   end
 end
+
+@testset "Exit sampling follows the occupied slots in transition order" begin
+  pop = Population(DataFrame(id=1:4))
+  m = ILM(pop,SIR(SourceRates(1.,zeros(4,4)),2.);initial=[:I,:S,:I,:R],window=(0.,2.))
+  work = LikelihoodWorkspace(m)
+  table = Pathogen._configure!(work.updates,m)
+  Pathogen._fill_table!(table,m,(;),work,1)
+  @test table.slots == [0.,1.,0.,0.,2.,0.,2.,0.]
+  rng, reference = StableRNG(15), StableRNG(15)
+  for _ in 1:50
+    u = 5 * rand(reference)
+    expected = u < 1 ? (2,1) : u < 3 ? (1,2) : (3,2)
+    @test Pathogen._draw_table_exit(rng,table,m,(;),work.states,1,5.) == expected
+  end
+  # Simulate the threshold just above all rounded slots.
+  total = nextfloat(5. / rand(reference))
+  @test Pathogen._draw_table_exit(rng,table,m,(;),work.states,1,total) == (3,2)
+end

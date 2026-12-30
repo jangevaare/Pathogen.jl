@@ -45,11 +45,9 @@ function _source_logs(m, r::SourceRates, p, states, active, i, period, buffer=no
   spark = _individual_rate(r.external, p, m.population, i, states, period)
   weight = prior === nothing ? 1.0 : prior.external[i]
   _origin_log!(weights, nothing, spark, weight)
-  infectious = m.graph.infectious
-  single = length(infectious) == 1 ? only(infectious) : nothing
+  infectious = _infectious_filter(m.graph.infectious)
   for j in _candidates(r, i, states)
-    j == i && continue
-    (single === nothing ? states[j] in infectious : states[j] === single) || continue
+    i != j && _is_infectious(infectious,states[j]) || continue
     value = _pair_rate(r.pair, p, m.population, i, j, states, period)
     weight = prior === nothing ? 1.0 : prior.internal[j, i]
     _origin_log!(weights, EpisodeID(j, active[j]), value, weight)

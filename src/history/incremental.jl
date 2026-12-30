@@ -390,6 +390,20 @@ end
 
 function _draw_table_exit(rng, table, m, p, states, period, total)
   threshold = rand(rng) * total
+  if !any(table.pooled)
+    # Slots are in transition-major order, with zero for ineligible
+    # people. Only pooled edges require an additional source total.
+    slots = table.slots
+    n = length(states)
+    for index in eachindex(slots)
+      threshold -= slots[index]
+      threshold < 0 && return mod1(index,n), cld(index,n)
+    end
+    # The compensated total can exceed the sum of the rounded slots.
+    index = findlast(>(0.),slots)
+    isnothing(index) && error("Positive total hazard without an eligible jump")
+    return mod1(index,n), cld(index,n)
+  end
   last_i, last_k = 0, 0
   for k in eachindex(m.graph.transitions), i in eachindex(states)
     value = _table_rate(table, m, p, states, period, i, k)
