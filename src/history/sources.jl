@@ -81,13 +81,14 @@ function _each_source(f, m, h, p, request=nothing; ids=nothing, buffer=nothing)
     if edge.acquisition
       request === nothing || (request.ordinals[i] += 1)
       if (ids === nothing || e.id in ids) &&
-         (request === nothing || (i == request.person && request.ordinals[i] == request.episode))
+         (request === nothing || ((isnothing(request.person) || i == request.person) &&
+                                  request.ordinals[i] == request.episode))
         r = getproperty(m.rates, e.transition)
         period = _period(m, e.time)
         logs = _source_logs(m, r, p, states, active, i, period, scratch)
         isempty(logs) && return false
         f(EpisodeID(i, e.id), logs) || return false
-        request === nothing || return true
+        request === nothing || isnothing(request.person) || return true
       end
       active[i] = e.id
     end

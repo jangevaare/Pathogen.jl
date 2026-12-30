@@ -7,47 +7,79 @@ function _acquired_event(h, i, episode)
   return nothing
 end
 
-function _sampled_parent(d,e)
-  child = EpisodeID(e.individual,e.id)
-  for link in d.sources
-    if link.child === child
-      return link.source === nothing ? 0 : link.source.individual
-    end
+function _recorded_source(links,child)
+  for link in links
+    link.child === child && return link.source
   end
   throw(ArgumentError("No recorded source for this acquisition"))
+end
+
+function _sampled_parent(d,e)
+  parent = _recorded_source(d.sources,EpisodeID(e.individual,e.id))
+  return isnothing(parent) ? 0 : parent.individual
 end
 
 # Event IDs identify episodes within a history. Across histories we
 # compare the first, second, ... acquisition by each person instead.
 # Entry episodes have ordinal zero and an outside source has no episode.
-function _episode_sources(visit,fit,state,method,episode,recipient=nothing)
-  h = state.history
-  ordinals = zeros(Int,length(h.initial))
-  numbers = Dict{EpisodeID,Int}()
-  selected = Set{Int}()
-  for event in acquisitions(h)
-    person = event.individual
-    ordinals[person] += 1
-    numbers[EpisodeID(person,event.id)] = ordinals[person]
-    if ordinals[person] == episode && (isnothing(recipient) || person == recipient)
-      push!(selected,event.id)
-      isnothing(recipient) || break
-    end
+function _parent_ordinal(h,parent)
+  iszero(parent.id) && return 0
+  for (index,e) in enumerate(acquisitions(h,parent.individual))
+    e.id == parent.id && return index
   end
-  isempty(selected) && return
-  ordinal(parent) = iszero(parent.id) ? 0 : numbers[parent]
-  if method === :draw
-    for link in state.transmissions
-      link.child.id in selected || continue
-      visit(link.child,(link.source => 0.,),ordinal)
-      delete!(selected,link.child.id)
-      isempty(selected) && return
-    end
-    throw(ArgumentError("No recorded source for a selected acquisition"))
-  end
+  throw(KeyError(parent))
+end
 
+# A reader owns its scratch space. In particular, do not share it between
+# parallel chains or retain any of it in a posterior result.
+function _source_reader(fit)
+  n = length(fit.model.initial)
+  return (;buffer=_source_buffer(n),ordinals=zeros(Int,n))
+end
+
+function _sampled_sources(visit,state,episode,recipient,reader)
+  h = state.history
+  ordinal(parent) = _parent_ordinal(h,parent)
+  if !isnothing(recipient)
+    e = _acquired_event(h,recipient,episode)
+    isnothing(e) && return
+    child = EpisodeID(recipient,e.id)
+    parent = _recorded_source(state.transmissions,child)
+    visit(child,(parent => 0.,),ordinal)
+    return
+  end
+  # Stored transmissions can be in any order. At a given ordinal there
+  # is at most one child ID per person, irrespective of reinfections.
+  selected = fill!(reader.buffer.active,0)
+  counts = fill!(reader.ordinals,0)
+  remaining = 0
+  for e in acquisitions(h)
+    i = e.individual
+    counts[i] += 1
+    if counts[i] == episode
+      selected[i] = e.id
+      remaining += 1
+    end
+  end
+  for link in state.transmissions
+    i = link.child.individual
+    selected[i] == link.child.id || continue
+    visit(link.child,(link.source => 0.,),ordinal)
+    selected[i] = 0
+    remaining -= 1
+  end
+  iszero(remaining) || throw(ArgumentError("No recorded source for a selected acquisition"))
+  return
+end
+
+function _episode_sources(visit,fit,state,method,episode,recipient,reader)
+  method === :draw && return _sampled_sources(visit,state,episode,recipient,reader)
+  h = state.history
   model = _draw_model(fit,h)
-  supported = _each_source(model,h,state.parameters;ids=selected) do child,logs
+  request = (person=recipient,episode=episode,ordinals=reader.ordinals)
+  # A currently eligible parent is always in its most recent episode.
+  ordinal(parent) = iszero(parent.id) ? 0 : reader.ordinals[parent.individual]
+  supported = _each_source(model,h,state.parameters,request;buffer=reader.buffer) do child,logs
     if model isa EpidemicModel{PhyloILM}
       # Compare replacement parents holding the other links fixed.
       # Impossible trees remain excluded even at sequence power zero.
@@ -61,15 +93,26 @@ function _episode_sources(visit,fit,state,method,episode,recipient=nothing)
   return
 end
 
-function _parent_shares(fit,draw,q,method)
-  shares = Dict{Int,Float64}()
-  _episode_sources(fit,draw.state,method,q.episode,q.person) do child,logs,ordinal
+function _source_answers!(out,fit,draw,questions,group,q,method,reader)
+  if method === :draw
+    event = _acquired_event(draw.history,q.person,q.episode)
+    parent = isnothing(event) ? nothing : _sampled_parent(draw,event)
+    for k in group
+      out[k] = isnothing(parent) ? missing : Float64(parent == questions[k].other)
+    end
+    return
+  end
+  shares = fill!(reader.shares,0.)
+  _episode_sources(fit,draw.state,method,q.episode,q.person,reader) do _,logs,ordinal
     for (origin,logprob) in logs
       person = isnothing(origin) ? 0 : origin.individual
-      shares[person] = get(shares,person,0.) + exp(logprob)
+      shares[person+1] += exp(logprob)
     end
   end
-  return isempty(shares) ? nothing : shares
+  acquired = reader.ordinals[q.person] >= q.episode
+  for k in group
+    out[k] = acquired ? shares[questions[k].other+1] : missing
+  end
 end
 
 function _route_links(h,q)
@@ -319,16 +362,13 @@ function _question_groups(fit,questions,methods,skip=nothing)
   return groups
 end
 
-function _answer_group!(out,fit,d,questions,methods,group)
+function _answer_group!(out,fit,d,questions,methods,group,reader)
   j = first(group)
   q = questions[j]
   if _multi_source_question(q)
     out[j] = _multi_source_answer(fit,d,q,methods[j])
   elseif q isa InfectedBy
-    probabilities = _parent_shares(fit,d,q,methods[j])
-    for k in group
-      out[k] = probabilities === nothing ? missing : get(probabilities,questions[k].other,0.0)
-    end
+    _source_answers!(out,fit,d,questions,group,q,methods[j],reader)
   elseif methods[j] === :draw
     out[j] = _sampled_answer(fit,d,q)
   else
@@ -355,12 +395,15 @@ function _answer_reader(fit,questions,methods; skip=nothing)
              _known_constant(fit.problem,questions[j],methods[j]), group)
   end
   out = fill!(Vector{Union{Missing,Float64}}(undef,length(questions)),missing)
+  needs_sources = any(j -> questions[j] isa InfectedBy && methods[j] === :conditional,
+                      eachindex(questions))
+  reader = needs_sources ? (;_source_reader(fit)...,shares=zeros(length(fit.model.initial)+1)) : nothing
   first_draw = true
   return function (draw,cost=nothing)
     for (i,group) in enumerate(groups)
       fixed[i] && !first_draw && continue
       start = cost === nothing ? zero(UInt64) : time_ns()
-      _answer_group!(out,fit,draw,questions,methods,group)
+      _answer_group!(out,fit,draw,questions,methods,group,reader)
       cost === nothing || (cost[first(group)] += time_ns()-start)
     end
     first_draw = false

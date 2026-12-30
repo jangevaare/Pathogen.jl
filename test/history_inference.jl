@@ -175,6 +175,25 @@ end
     @test source_probabilities(fit, 1; episode=3, burnin=0).probabilities === missing
     @test isempty(calls)
     @test_throws BoundsError source_probabilities(fit, 4; burnin=0)
+
+    # The full table combines both possible episodes of person 2. Grouped
+    # questions and the table must also reset eligibility after a gap.
+    for method in (family == TNILM ? (:draw,:conditional) : (:conditional,))
+      pairs = transmission_probabilities(fit; episode=2, estimator=method, burnin=0)
+      @test pairs.recipient == repeat(1:3; inner=4)
+      @test pairs.source == repeat(0:3; outer=3)
+      @test all(ismissing, pairs.probability[9:12])
+      @test all(==(-Inf), pairs.log_joint_probability[9:12])
+      q = [InfectedBy(1,j; episode=2, estimator=method) for j in (0,2,3)]
+      batch = posterior(fit, q; burnin=0)
+      for (j,answer) in zip((0,2,3),batch)
+        @test ismissing(last(answer.draws.value))
+        @test pairs.probability[j+1] ≈ summary(answer).estimate
+        @test pairs.joint_probability[j+1] ≈ summary(answer).joint_probability
+      end
+      by_episode = source_probabilities(fit, 1; episode=2, estimator=method, burnin=0)
+      @test pairs.probability[3] ≈ sum(get(by_episode.probabilities,(2,k),0.) for k in 1:2)
+    end
   end
 end
 

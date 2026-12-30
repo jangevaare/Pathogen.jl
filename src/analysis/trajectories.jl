@@ -322,8 +322,8 @@ function epidemic_trajectory(source; quantity=:prevalence, state=nothing, times=
   return (; result..., distribution=support)
 end
 
-# One denominator for every possible parent of a given child. Keep the
-# individual source episodes until the requested summary combines them.
+# Keep individual source episodes for a single child. A roster table
+# reports people, so combine episodes of the same source as we visit them.
 const _ParentEpisode = Union{Nothing,Tuple{Int,Int}}
 
 function _source_method(source,recipient,episode,estimator)
@@ -345,6 +345,31 @@ function _source_method(source,recipient,episode,estimator)
   return _estimator(fit,q)
 end
 
+function _add_source_mass!(totals::AbstractMatrix,i,parent,ordinal,logp)
+  j = isnothing(parent) ? 0 : parent.individual
+  totals[j+1,i] = _report_logadd(totals[j+1,i],logp)
+end
+
+function _add_source_mass!(totals::AbstractDict,i,parent,ordinal,logp)
+  key = isnothing(parent) ? nothing : (parent.individual,ordinal(parent))
+  totals[key] = _report_logadd(get(totals,key,-Inf),logp)
+end
+
+function _collect_sources!(totals,used,occurrence,fit,rows,method,episode,recipient)
+  reader = _source_reader(fit)
+  for row in rows
+    isfinite(row.logweight) || continue
+    _episode_sources(fit,row.state,method,episode,recipient,reader) do child,logs,ordinal
+      i = child.individual
+      used[i] += 1
+      occurrence[i] = _report_logadd(occurrence[i],row.logweight)
+      for (parent,logp) in logs
+        _add_source_mass!(totals,i,parent,ordinal,row.logweight+logp)
+      end
+    end
+  end
+end
+
 function _source_totals(source,recipient,episode,estimator;selection...)
   result = source isa PosteriorResult
   run = result ? source.fit : source
@@ -355,34 +380,26 @@ function _source_totals(source,recipient,episode,estimator;selection...)
   episode_override = result && episode != inherited
   estimator_override = result && source.question isa _SourceQuestion && method != source.estimator
   rows = selected_histories(source;selection...)
-  people = isnothing(recipient) ? eachindex(fit.model.initial) : (recipient,)
-  totals = Dict(i => Dict{_ParentEpisode,Float64}() for i in people)
-  used = zeros(Int,length(fit.model.initial))
-  occurrence = fill(-Inf,length(used))
-  for row in rows
-    isfinite(row.logweight) || continue
-    _episode_sources(fit,row.state,method,episode,recipient) do child,logs,ordinal
-      i = child.individual
-      used[i] += 1
-      occurrence[i] = _report_logadd(occurrence[i],row.logweight)
-      mass = totals[i]
-      for (parent,logp) in logs
-        key = isnothing(parent) ? nothing : (parent.individual,ordinal(parent))
-        mass[key] = _report_logadd(get(mass,key,-Inf),row.logweight+logp)
-      end
-    end
-  end
+  n = length(fit.model.initial)
+  people = isnothing(recipient) ? (1:n) : (recipient,)
+  totals = isnothing(recipient) ? fill(-Inf,n+1,n) : Dict{_ParentEpisode,Float64}()
+  used = zeros(Int,n)
+  occurrence = fill(-Inf,n)
+  _collect_sources!(totals,used,occurrence,fit,rows,method,episode,recipient)
   return map(people) do i
     # For equal weights, preserve the same fraction as posterior_estimates.
     fraction = run isa ParticleFit ? exp(min(0.,occurrence[i])) : used[i]/length(rows)
     logmass = run isa ParticleFit ? min(0.,occurrence[i]) : log(fraction)
-    joint = totals[i]
+    answer = (; recipient=i,episode,estimator=method,episode_override,estimator_override,
+                 occurrence=fraction,log_occurrence=logmass)
+    if isnothing(recipient)
+      return (; answer...,log_joint_probabilities=view(totals,:,i))
+    end
     probabilities = used[i] == 0 ? missing :
-      Dict(parent => exp(min(0.,value-logmass)) for (parent,value) in joint)
-    (; recipient=i,episode,estimator=method,episode_override,estimator_override,
-       occurrence=fraction,log_occurrence=logmass,probabilities,
-       joint_probabilities=Dict(parent => exp(value) for (parent,value) in joint),
-       log_joint_probabilities=joint)
+      Dict(parent => exp(min(0.,value-logmass)) for (parent,value) in totals)
+    (; answer...,probabilities,
+       joint_probabilities=Dict(parent => exp(value) for (parent,value) in totals),
+       log_joint_probabilities=totals)
   end
 end
 
@@ -408,24 +425,43 @@ function source_probabilities(result::PosteriorResult;kwargs...)
   return source_probabilities(result,result.question.person;kwargs...)
 end
 
+_person_masses(logs::AbstractVector,n) = logs
+function _person_masses(logs::AbstractDict,n)
+  joint = fill(-Inf,n+1)
+  for (parent,logp) in logs
+    j = isnothing(parent) ? 0 : first(parent)
+    joint[j+1] = _report_logadd(joint[j+1],logp)
+  end
+  return joint
+end
+
+# A complete roster has n(n+1) rows. Allocate each column once, including
+# the outside-source row, and leave impossible acquisitions undefined.
 function _source_rows(totals,n)
-  rows = NamedTuple[]
+  count = length(totals)*(n+1)
+  recipient, episode, source = (Vector{Int}(undef,count) for _ in 1:3)
+  estimator = Vector{Symbol}(undef,count)
+  episode_override, estimator_override = (Vector{Bool}(undef,count) for _ in 1:2)
+  probability = Vector{Union{Missing,Float64}}(undef,count)
+  occurrence, log_occurrence, joint_probability, log_joint_probability =
+    (Vector{Float64}(undef,count) for _ in 1:4)
+  k = 0
   for answer in totals
-    joint = fill(-Inf,n+1)
-    for (parent,logp) in answer.log_joint_probabilities
-      j = isnothing(parent) ? 0 : first(parent)
-      joint[j+1] = _report_logadd(joint[j+1],logp)
-    end
+    joint = _person_masses(answer.log_joint_probabilities,n)
     for j in 0:n
+      k += 1
       logp = joint[j+1]
-      probability = isfinite(answer.log_occurrence) ? exp(min(0.,logp-answer.log_occurrence)) : missing
-      push!(rows,(; answer.recipient,answer.episode,source=j,answer.estimator,
-                   answer.episode_override,answer.estimator_override,
-                   probability,answer.occurrence,answer.log_occurrence,
-                   joint_probability=exp(logp),log_joint_probability=logp))
+      recipient[k], episode[k], source[k] = answer.recipient, answer.episode, j
+      estimator[k] = answer.estimator
+      episode_override[k], estimator_override[k] = answer.episode_override, answer.estimator_override
+      probability[k] = isfinite(answer.log_occurrence) ? exp(min(0.,logp-answer.log_occurrence)) : missing
+      occurrence[k], log_occurrence[k] = answer.occurrence, answer.log_occurrence
+      joint_probability[k], log_joint_probability[k] = exp(logp), logp
     end
   end
-  return DataFrame(rows)
+  return DataFrame((; recipient,episode,source,estimator,episode_override,estimator_override,
+                    probability,occurrence,log_occurrence,joint_probability,log_joint_probability);
+                   copycols=false)
 end
 
 """
