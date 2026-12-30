@@ -25,14 +25,16 @@ explicit convention.
 ### Gastroenteritis among hospital staff
 
 [Cáceres and colleagues](https://pubmed.ncbi.nlm.nih.gov/9552183/) reported
-28 cases among 89 staff members. The notebook uses the nine
+28 cases among 89 staff members. A case required both vomiting and
+diarrhea. The staff survey dated symptoms by onset. The patients
+were a separate group. The notebook uses the nine
 daily counts for 5–13 January 1996 from the series in Figure 2 of
 [Douwes-Schultz and colleagues](https://arxiv.org/abs/2602.15007).
 [O’Neill and Kypraios](https://arxiv.org/abs/1411.7888) give the same
 series through the last onset. We include the following day with zero
 onsets. Only the staff counts enter the calculation.
 
-The example assigns each report an anonymous row. The other 61 rows
+The example assigns each onset an anonymous row. The other 61 rows
 represent people with no reported onset during follow-up. All rows have
 identical rates given the number of earlier onsets. The series has no
 individual contact records. These artificial labels cannot support
@@ -45,13 +47,21 @@ describes the 1861 outbreak. Oesterle reanalysed it in 1992. The
 [Hagelloch data dictionary](https://surveillance.r-forge.r-project.org/pkgdown/reference/hagelloch.html)
 describes the records for 188 children. The notebook contains the data
 used in the fit. Day zero is 30 October 1861. The 69 family identifiers
-refer to 56 locations.
+refer to 56 locations. Twelve locations have more than one family.
 The household indicator means a shared recorded location. Class zero
-contributes no classroom contact. The removal report is the earlier of
+contributes no classroom contact. The assumed end of infectiousness uses the earlier of
 death, when recorded, and four days after the rash. These are modelling
 choices. They affect which contacts and dates can explain a case.
 
-The [original case reports](../examples/data/hagelloch/measles_hagelloch_1861_observations.csv)
+[Angevaare and colleagues, section 6](https://www.jstatsoft.org/article/view/v104i04)
+describe the adaptation of these data for Pathogen.
+[Aaby, Thoma and Dietz](https://www.sciencedirect.com/science/article/abs/pii/S0163445322000743)
+studied 187 cases from 1861. Here we retain the January 1862 case
+(child 141). The `complications` column in the archived extract has the
+same value for every child. We exclude it from the notebook. The records
+do not give recovery dates.
+
+The [derived case reports](../examples/data/hagelloch/measles_hagelloch_1861_observations.csv)
 and [individual records](../examples/data/hagelloch/measles_hagelloch_1861_risk_factors.csv)
 are in the same order. The notebook uses the row number as the child identifier.
 The reported dates constrain the history. The fit estimates transmission

@@ -57,7 +57,7 @@ tomato = run_notebook("tomato")
 hagelloch = run_notebook("hagelloch")
 
 # The notebooks travel alone. Check every embedded record against the
-# original tables so that even an edit outside a short run is covered.
+# archived tables so that even an edit outside a short run is covered.
 function check_embedded_data()
     base = joinpath(@__DIR__, "..", "docs", "examples", "data")
     plants = CSV.read(joinpath(base, "tomato", "plant_locations.csv"), DataFrame)
@@ -74,6 +74,9 @@ function check_embedded_data()
                     select(reports, :prodrome, :rash, :death))
     @assert isequal(children, hagelloch.records)
     @assert nrow(unique(select(children, :x, :y))) == 56
+    @assert length(unique(children.family_ID)) == 69
+    @assert count(<(30), children.prodrome) == 72  # before 29 November
+    @assert findall(>=(63), children.prodrome) == [141]  # 1 January 1862 onward
     @assert nrow(hagelloch.children) == 16
     @assert hagelloch.outside_only == [1, 5, 8, 10, 12, 14, 16]
     @assert minimum(hagelloch.answers[8].draws.value) >= length(hagelloch.outside_only)
