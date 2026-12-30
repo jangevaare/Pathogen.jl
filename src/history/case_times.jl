@@ -139,10 +139,13 @@ end
 
 # Only a child's acquisition and the start and end of its parent's
 # infectious period constrain a link. Read the current dates each time.
-function _case_links(rng,m,draw)
+_case_families(n) = (;parents=zeros(Int,n),children=[Int[] for _ in 1:n])
+
+function _case_links(rng,m,draw,families=_case_families(length(m.initial)))
   links = draw.sources === nothing ? sample_sources(rng,m,draw.history,draw.parameters) : draw.sources
-  parents = zeros(Int,length(m.initial))
-  children = [Int[] for _ in m.initial]
+  parents = fill!(families.parents,0)
+  children = families.children
+  foreach(empty!,children)
   for link in links
     link.source === nothing && continue
     child, parent = link.child.individual,link.source.individual
@@ -361,7 +364,11 @@ function _case_setup(problem)
   roles = _one_pass_edges(problem.model.graph)
   earliest = [first(get(limits,(i,roles.onset.name),(-Inf,Inf))) for i in 1:n]
   latest = [last(get(limits,(i,roles.acquisition.name),(-Inf,Inf))) for i in 1:n]
-  return (;roles,limits,latency,pair=zeros(n,n),bounds=(;earliest,latest))
+  # Each prepared move belongs to one chain. The History constructor
+  # copies its input events, so these buffers never alias retained draws.
+  scratch = (;events=Event[],order=Int[],times=Set{Float64}(),families=_case_families(n),
+              pending=Tuple{Int,Float64,Float64}[])
+  return (;roles,limits,latency,pair=zeros(n,n),bounds=(;earliest,latest),scratch)
 end
 
 function _prepare_move(mc,problem,move::CaseTimeSweep,index)
@@ -373,24 +380,25 @@ end
 function _case_sweep(rng,move,problem,draw,work,stats,setup)
   started = time_ns()
   m,h,p = problem.model,draw.history,draw.parameters
-  (;roles,limits,latency) = setup
+  (;roles,limits,latency,scratch) = setup
   dates = _case_dates(h,roles)
   rates = _case_rates(m,p,dates,roles,setup.pair;bounds=setup.bounds)
   fixed = _case_model(m,roles,rates)
-  links = move.condition_on_network ? _case_links(rng,fixed,draw) : nothing
+  links = move.condition_on_network ? _case_links(rng,fixed,draw,scratch.families) : nothing
   hazards = links === nothing ? [isfinite(t) ? _case_hazard(dates,rates,i,t) : 0.0
                                 for (i,t) in enumerate(dates.acquired)] : nothing
   peaks = hazards === nothing ? nothing : copy(hazards)
-  pending = Tuple{Int,Float64,Float64}[]
+  pending = empty!(scratch.pending)
   # One deletion and insertion per accepted date otherwise repeatedly
   # grows the hash table as the pass proceeds.
-  times = sizehint!(Set{Float64}(),2length(h))
+  times = sizehint!(empty!(scratch.times),2length(h))
   for e in h
     push!(times,e.time)
   end
   length(times) == length(h) || throw(ArgumentError("A case sweep needs distinct dates."))
-  events = copy(h.events)
-  for k in shuffle!(rng,collect(eachindex(events)))
+  events = copyto!(resize!(scratch.events,length(h)),h.events)
+  order = copyto!(resize!(scratch.order,length(h)),eachindex(events))
+  for k in shuffle!(rng,order)
     e = events[k]
     i,old = e.individual,e.time
     lo,hi = limits[i,e.transition]

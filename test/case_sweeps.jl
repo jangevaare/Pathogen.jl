@@ -230,7 +230,10 @@ end
       s = sampling_plan(p,qs...;strategy)
       @test first(s.moves).condition_on_network == (strategy === :case_sources)
       fit = infer(MersenneTwister(88),p,s;chains=1,warmup=3,sweeps=8)
+      retained = only(fit.markov_chains).draws
+      events = [copy(d.state.history.events) for d in retained]
       iterate!(fit,7,s)
+      @test all(k -> retained[k].state.history.events == events[k],eachindex(events))
       whole = infer(MersenneTwister(88),p,s;chains=1,warmup=3,sweeps=15)
       @test question_draws(fit).value == question_draws(whole).value
       @test all(d -> logtarget(p,d.state) ≈ sum(d.components),only(fit.markov_chains).draws)
