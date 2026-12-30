@@ -385,7 +385,7 @@ end
   paired = Pathogen._estimator_choices(fit,explicit,trial,2)
   @test [sum(x.seconds for x in bundle) for bundle in paired] ≈ [1.5,1.3]
 
-# A pilot may integrate introductions, use both methods for one
+  # A pilot may integrate introductions, use both methods for one
   # child and have an explicit request for a recorded source. The
   # explicit request already paid for reading that source.
   combined = sampling_plan(fit,IntroductionCount(),InfectedBy(3,1),

@@ -95,6 +95,7 @@ module Pathogen
   include("history/introductions.jl")
   include("history/clock_shift.jl")
   include("history/sir_times.jl")
+  include("history/case_survival.jl")
   include("history/case_times.jl")
   include("history/case_status.jl")
   include("history/rate_allocation.jl")

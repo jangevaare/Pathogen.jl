@@ -36,7 +36,7 @@
                for (i,t) in enumerate(d.acquired)]
     sources = [Transmission(EpisodeID(e.individual,e.id),nothing) for e in acquisitions(h)]
     current = replay(m,h;sources)
-    for (index,e) in enumerate(h), trial in 1:5
+    for e in h, trial in 1:5
       i = e.individual
       acquire = e.transition === roles.acquisition.name
       onset = e.transition === roles.onset.name
@@ -50,7 +50,11 @@
       # Holding the external assignments fixed cancels the changes to
       # the marginal jump hazards, leaving only the exposure difference.
       @test survival ≈ sum(score) - sum(current) atol=1e-12
-      reference = Pathogen._wide_case_survival(m,h,(;),h.events,index,t)
+      before = Pathogen._wide_case_exposure(m,h,(;))
+      after = Pathogen._wide_case_exposure(m,next,(;))
+      reference = Float64(before-after)
+      wide = Pathogen._wide_case_survival(m,(;),d,rates,roles,i,acquire,onset,e.time,t)
+      @test wide == reference
       @test survival ≈ reference atol=1e-12
       @test survival + jumps ≈ score.epidemic - current.epidemic atol=1e-12
     end
@@ -600,4 +604,55 @@ end
     @test Pathogen._allocation_logratio(trial,d,problem,setup,scratch,h,p,q,:z) == -1.
     @test Pathogen._allocation_logratio(d,trial,problem,setup,scratch,h,q,p,:z) == 1.
   end
+end
+
+@testset "Disjoint SI windows fix only the order of those pairs" begin
+  rng = StableRNG(8891)
+  n = 132
+  initial = [i <= 3 ? :I : :S for i in 1:n]
+  pop = Population(DataFrame(id=1:n))
+  rates = SourceRates(rand(rng,n),rand(rng,n,n))
+  m = ILM(pop,SI(rates);initial,window=(0.,9.))
+  # Consecutive windows touch, some windows coincide, and people
+  # 100 through 132 remain at risk until the study ends.
+  reports = [4 <= i < 100 ? Float64(mod1(i,8)) : nothing for i in 1:n]
+  problem = InferenceProblem(m;constraints=CaseReports(reports;delay=(0.,1.)))
+  events = [Event(i,:S=>:I,reports[i]-rand(rng)) for i in 4:99]
+  h = History(m,events)
+  for conditional in (false,true)
+    setup = Pathogen._case_setup(problem,conditional)
+    d = Pathogen._case_dates(h,setup.roles)
+    rates = Pathogen._case_rates(m,(;),d,setup.roles;bounds=setup.bounds)
+    windows = Pathogen._fixed_pressures!(setup.windows,rates.pair)
+    @test windows !== nothing
+    for i in shuffle(rng,4:99)
+      old,new = d.acquired[i],reports[i]-rand(rng)
+      expected = Pathogen._case_survival(d,rates,i,true,true,old,new)
+      @test Pathogen._si_survival(d,rates,windows,i,old,new) ≈ expected atol=1.e-12
+      d.acquired[i] = new
+    end
+    @test Pathogen._fixed_pressures!(windows,fill(floatmax(),n,n)) === nothing
+  end
+  broad = CaseReports(reports;delay=(0.,9.))
+  @test Pathogen._case_setup(InferenceProblem(m;constraints=broad)).windows === nothing
+end
+
+@testset "Many small rates beside a large pressure in an SI pass" begin
+  n = 504
+  pair = zeros(n,n)
+  pair[1,2] = 1.e12
+  pair[1,3:end] .= 5.e-5
+  risk = SourceRates([1.e12;zeros(n-1)],pair)
+  m = ILM(Population(DataFrame(id=1:n)),SI(risk);initial=fill(:S,n),window=(0.,1.))
+  h = History(m,[Event(1,:S=>:I,.75)])
+  score = replay(m,h).epidemic
+  @test abs(score) < 2.0^40 && Pathogen._wide_case_sum(score,n)
+  roles = Pathogen._one_pass_edges(m.graph)
+  dates = Pathogen._case_dates(h,roles)
+  rates = Pathogen._case_rates(m,(;),dates,roles)
+  actual = Pathogen._wide_case_survival(m,(;),dates,rates,roles,1,true,true,.75,.25)
+  @test actual ≈ -.5*(n-2)*5.e-5
+  next = retime(h,only(h.events).id,.25)
+  reference = Pathogen._wide_case_exposure(m,h,(;))-Pathogen._wide_case_exposure(m,next,(;))
+  @test actual == Float64(reference)
 end

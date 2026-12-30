@@ -15,6 +15,8 @@ everyone must start susceptible and finish removed. Exact durations need
 [`ShiftEventTime`](@ref) instead. The dense pair table costs 8n² bytes.
 A marginal pass can also store up to 6n² bytes of indices to skip jumps
 outside each report window on rosters of 32 through 1,024 individuals.
+With well separated SI reports either pass can also use at most n²/2
+bytes of indices for windows that overlap.
 """
 struct CaseTimeSweep
   condition_on_network::Bool
@@ -128,58 +130,6 @@ function _case_bounds(d,links,i,acquire,onset,lower,upper,latency)
   return lower,upper
 end
 
-# The survival integral for j -> i is the pair rate times the overlap
-# of j's infectious interval with i's susceptible interval. Only one
-# row and/or column changes. First-event conditioning omits the wait
-# to the earliest acquisition. The final removed state has no exits.
-function _case_survival(d,rates,i,acquire,onset,old,new)
-  lo,hi = minmax(old,new)
-  delta = new-old
-  value = 0.0
-  if acquire
-    # Waiting for the first event is absent from a conditioned target.
-    # Split that interval off before multiplying. Subtracting two totals
-    # afterwards can lose all the other rates beside one dominant spark.
-    if rates.first_event && lo <= minimum(d.acquired)
-      other_time,other_rate = Inf,_RateSum()
-      for j in eachindex(d.acquired)
-        i == j && continue
-        other_time = min(other_time,d.acquired[j])
-        other_rate = _add_rate(other_rate,rates.outside[j])
-      end
-      boundary = clamp(other_time,lo,hi)
-      value += delta*rates.progression[i] + sign(delta)*(
-        (boundary-lo)*_value(other_rate) - (hi-boundary)*rates.outside[i])
-    else
-      value += delta*(rates.progression[i]-rates.outside[i])
-    end
-    incoming = 0.0
-    @inbounds @simd for j in eachindex(d.onset)
-      width = clamp(d.removed[j],lo,hi)-clamp(d.onset[j],lo,hi)
-      incoming += rates.pair[j,i]*width
-    end
-    value -= copysign(incoming,delta)
-  end
-  if onset || !acquire
-    outgoing = 0.0
-    @inbounds @simd for j in eachindex(d.acquired)
-      width = clamp(d.acquired[j],lo,hi)-lo
-      outgoing += rates.pair[i,j]*width
-    end
-    change = copysign(outgoing,delta) + rates.recovery[i]*delta
-    value += onset ? change - rates.progression[i]*delta : -change
-  end
-  return value
-end
-
-# Use the original callbacks and formulas before rounding any sums into
-# the pair table. Include the earlier accepted edits of this same sweep.
-function _wide_case_survival(m,h,p,events,k,new)
-  before = _with_events(h,events)
-  after = retime(before,events[k].id,new)
-  return Float64(_wide_case_exposure(m,before,p) - _wide_case_exposure(m,after,p))
-end
-
 # For a marginal pass, cache the total acquisition hazards. A proposal
 # changes the focal jump and any acquisitions crossed by an onset or
 # removal. Re-sum after a dominant source leaves to preserve small rates.
@@ -271,7 +221,8 @@ function _case_setup(problem,conditional=false)
   scratch = (;events=Event[],order=Int[],times=Set{Float64}(),families=_case_families(n),
               pending=Tuple{Int,Float64,Float64}[])
   groups = conditional ? nothing : _case_groups(limits,roles,problem.model.initial)
-  return (;roles,limits,latency,bounds=(;earliest,latest),scratch,groups)
+  windows = _si_windows(limits,roles,problem.model.initial)
+  return (;roles,limits,latency,bounds=(;earliest,latest),scratch,groups,windows)
 end
 
 function _prepare_move(mc,problem,move::CaseTimeSweep,index)
@@ -301,7 +252,8 @@ function _sweep_dates(rng,move,problem,draw,work,stats,setup)
   length(times) == length(h) || throw(ArgumentError("A case sweep needs distinct dates."))
   events = copyto!(resize!(scratch.events,length(h)),h.events)
   order = copyto!(resize!(scratch.order,length(h)),eachindex(events))
-  wide = _wide_replay(draw.score.epidemic)
+  wide = _wide_case_sum(draw.score.epidemic,individuals(h))
+  windows = wide ? nothing : _fixed_pressures!(setup.windows,rates.pair)
   for k in shuffle!(rng,order)
     e = events[k]
     i,old = e.individual,e.time
@@ -313,8 +265,13 @@ function _sweep_dates(rng,move,problem,draw,work,stats,setup)
     new = _time_key(lo + rand(rng)*(hi-lo))
     outcome = :infeasible
     if lo < new < hi && !(new in times)
-      ratio = wide ? _wide_case_survival(m,h,p,events,k,new) :
-                     _case_survival(dates,rates,i,acquire,onset,old,new)
+      ratio = if wide
+        _wide_case_survival(m,p,dates,rates,roles,i,acquire,onset,old,new)
+      elseif windows === nothing
+        _case_survival(dates,rates,i,acquire,onset,old,new)
+      else
+        _si_survival(dates,rates,windows,i,old,new)
+      end
       if links === nothing
         ratio += _case_jumps!(pending,hazards,peaks,dates,rates,i,acquire,onset,old,new,setup.groups)
       end
