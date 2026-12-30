@@ -1,4 +1,4 @@
-function _acquired_event(h, i, episode)
+@inline function _acquired_event(h, i, episode)
   k = 0
   for e in acquisitions(h,i)
     k += 1
@@ -138,7 +138,14 @@ function _route_links(h,q)
   return incoming
 end
 
-function _route_answer(fit,d,q,method)
+# Consume the rows for one child before reusing the buffer for the next.
+function _read_sources(visit,reader,d,ids,weights=_source_logs)
+  supported = _walk_sources(visit,reader.model,d.history,d.parameters,nothing,ids,
+                            reader.buffer,reader.single,weights)
+  supported || throw(ArgumentError("No supported source for an acquisition"))
+end
+
+function _multi_source_answer(fit,d,q::TransmissionRoute,method,reader)
   h = d.history
   incoming = _route_links(h,q)
   incoming === nothing && return missing
@@ -148,17 +155,15 @@ function _route_answer(fit,d,q,method)
   end
   # Without genetic evidence, source assignments factor by child within
   # this history. The route is the intersection of its required links.
-  m = _draw_model(fit, h)
   ids = Set(child.id for child in keys(incoming))
-  logprobability = 0.0
-  supported = _each_source(m,h,d.parameters;ids=ids) do child,logs
+  logprobability = Ref(0.)
+  _read_sources(reader,d,ids) do child,logs
     expected = incoming[child]
     slot = findfirst(row -> first(row) === expected,logs)
-    logprobability += slot === nothing ? -Inf : last(logs[slot])
+    logprobability[] += slot === nothing ? -Inf : last(logs[slot])
     return true
   end
-  supported || throw(ArgumentError("No supported source for an acquisition"))
-  return exp(logprobability)
+  return exp(logprobability[])
 end
 
 function _cohort_question_limits(fit,q)
@@ -173,50 +178,68 @@ end
 # Which children can be counted, which origins qualify, and how many
 # episodes share the count? Entry episodes may be parents but are never
 # in a cohort of follow-up acquisitions.
-_count_definition(fit,h,q::IntroductionCount) = (origins=(nothing,),ids=nothing,denominator=1)
+_count_definition(fit,h,q::IntroductionCount) = (origins=nothing,ids=nothing,denominator=1)
+_in_cohort(::Nothing,origin) = origin === nothing
+_in_cohort(cohort,origin) = origin !== nothing && origin.id in cohort
 function _count_definition(fit,h,q::ReproductionNumber)
   from,to,cutoff = _cohort_question_limits(fit,q)
-  cohort = Set{EpisodeID}()
-  children = Set{Int}()
+  # Occurrence IDs are unique across the entire history. Zero identifies
+  # entry episodes and is never among the dated acquisitions.
+  cohort = _compact_ids(h.events) ? BitSet() : Set{Int}()
+  children = empty(cohort)
   for event in acquisitions(h)
     event.time > cutoff && break
     push!(children,event.id)
     if (isnothing(from) || from < event.time) && event.time <= to
-      push!(cohort,EpisodeID(event.individual,event.id))
+      push!(cohort,event.id)
     end
   end
   return (origins=cohort,ids=children,denominator=length(cohort))
 end
 
-function _each_child_probability(visit,fit,d,definition)
-  model = _draw_model(fit,d.history)
-  supported = _each_source(model,d.history,d.parameters;ids=definition.ids) do _,logs
-    probability = 0.
-    for (source,logp) in logs
-      source in definition.origins && (probability += exp(logp))
-    end
-    visit(min(1.,probability))
-    return true
+# Scaling first keeps the denominator finite. Without an origin prior
+# these counts require no per-pair logarithms or exponentials.
+function _cohort_probability(rates,origins,::typeof(_source_rates))
+  peak = maximum(last,rates)
+  part = total = 0.
+  for (source,value) in rates
+    weight = value/peak
+    total += weight
+    _in_cohort(origins,source) && (part += weight)
   end
-  supported || throw(ArgumentError("No supported source for an acquisition"))
+  return part/total
+end
+function _cohort_probability(logs,origins,::typeof(_source_logs))
+  probability = 0.
+  for (source,logp) in logs
+    _in_cohort(origins,source) && (probability += exp(logp))
+  end
+  return min(1.,probability)
 end
 
-_multi_source_answer(fit,d,q::TransmissionRoute,method) = _route_answer(fit,d,q,method)
-function _multi_source_answer(fit,d,q::Union{ReproductionNumber,IntroductionCount},method)
+function _each_child_probability(visit,reader,d,definition)
+  weights = reader.model.tnprior === nothing ? _source_rates : _source_logs
+  _read_sources(reader,d,definition.ids,weights) do _,rows
+    visit(_cohort_probability(rows,definition.origins,weights))
+    return true
+  end
+end
+
+function _multi_source_answer(fit,d,q::Union{ReproductionNumber,IntroductionCount},method,reader)
   definition = _count_definition(fit,d.history,q)
   iszero(definition.denominator) && return missing
   if method === :draw
     children = count(d.sources) do link
       (isnothing(definition.ids) || link.child.id in definition.ids) &&
-        link.source in definition.origins
+        _in_cohort(definition.origins,link.source)
     end
     return children/definition.denominator
   end
-  total = 0.
-  _each_child_probability(fit,d,definition) do probability
-    total += probability
+  total = Ref(0.)
+  _each_child_probability(reader,d,definition) do probability
+    total[] += probability
   end
-  return total/definition.denominator
+  return total[]/definition.denominator
 end
 
 function _sampled_answer(fit,d,q::CustomQuestion)
@@ -263,7 +286,7 @@ function _sampled_answer(fit,d,q::Before)
   (isnothing(first) || isnothing(other)) && return missing
   return Float64(first.time < other.time)
 end
-_sampled_answer(fit,d,q::_MultipleSources) = _multi_source_answer(fit,d,q,:draw)
+_sampled_answer(fit,d,q::_MultipleSources) = _multi_source_answer(fit,d,q,:draw,nothing)
 
 # These checks depend only on the study design and the evidence. Planning
 # can perform them before any chain exists.
@@ -370,7 +393,7 @@ function _answer_group!(out,fit,d,questions,step,reader)
   (;q,method,group) = step
   j = first(group)
   if _multi_source_question(q)
-    out[j] = _multi_source_answer(fit,d,q,method)
+    out[j] = _multi_source_answer(fit,d,q,method,reader)
   elseif q isa InfectedBy
     _source_answers!(out,fit,d,questions,group,q,method,reader)
   elseif method === :draw
@@ -400,7 +423,7 @@ function _answer_reader(fit,questions,methods; skip=nothing)
     (;q=questions[j],method=methods[j],group,fixed)
   end)
   out = fill!(Vector{Union{Missing,Float64}}(undef,length(questions)),missing)
-  needs_sources = any(step -> step.q isa InfectedBy && step.method === :conditional,steps)
+  needs_sources = any(step -> step.q isa _SourceQuestion && step.method === :conditional,steps)
   reader = needs_sources ? (;_source_reader(fit)...,shares=zeros(length(fit.model.initial)+1)) : nothing
   first_draw = Ref(true)
   return function (draw,cost=nothing)

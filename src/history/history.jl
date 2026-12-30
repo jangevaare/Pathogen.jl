@@ -24,6 +24,8 @@ function _course_positions(graph)
   return order
 end
 
+_compact_ids(events) = all(e -> e.id <= length(events),events)
+
 """
     History(model, events=Event[])
 
@@ -85,7 +87,7 @@ struct History
     # set of dates, or allocating an array for every person.
     offsets = zeros(Int, length(states)+1)
     # Compact consecutive IDs are common in simulated and retimed histories.
-    ids = all(e -> e.id <= length(ordered),ordered) ? falses(length(ordered)) :
+    ids = _compact_ids(ordered) ? falses(length(ordered)) :
           sizehint!(Set{Int}(),length(ordered))
     last = start
     for e in ordered

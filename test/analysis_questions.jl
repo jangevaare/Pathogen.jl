@@ -74,6 +74,25 @@
   estimates = posterior_estimates(marginal,(route,introduced,IntroductionCount(),cohort);burnin=0)
   @test estimates.estimate ≈ [1/8,1/8,1.5,0.5]
   @test estimates.estimator == fill(:conditional,4)
+
+  # The same recurrent route with dense or sparse occurrence IDs. Each
+  # acquisition has one eligible parent and a three-to-one prior. Both
+  # unnormalized products would underflow if formed in linear space.
+  tiny = (acquire=SourceRates(1e-100,fill(1e-100,3,3)),recover=1.)
+  prior = TransmissionNetworkPrior(fill(1e-260,3),fill(3e-260,3,3))
+  weighted_fit = MCMC(EpidemicModel(TNILM,g,pop,initial,window,tiny;tnprior=prior))
+  start!(rng,weighted_fit;history=h,sources=links)
+  compact = History(g,initial,window,[Event(e.individual,e.transition,e.time) for e in h])
+  start!(rng,weighted_fit;history=compact)
+  qs = (ReproductionNumber(to=1.,estimator=:conditional),IntroductionCount(estimator=:conditional),
+        TransmissionRoute((1,0),2,3,(2,2);estimator=:conditional))
+  offspring,imports,path = posterior(weighted_fit,qs;burnin=0)
+  @test offspring.draws.value ≈ [.75,.75]
+  @test offspring.distribution.probabilities ≈ [.25,.75]
+  @test imports.distribution.values == collect(0.:3.)
+  @test imports.distribution.probabilities ≈ pdf.(Binomial(3,.25),0:3)
+  @test path.draws.value ≈ fill(.75^3,2)
+
   total = MCMC(EpidemicModel(ILM,g,pop,initial,window,(acquire=1.,recover=1.)))
   @test_throws ArgumentError sampling_plan(total,route)
 end

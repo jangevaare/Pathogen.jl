@@ -137,10 +137,10 @@ end
 # one. After each update, position k+1 holds the probability of k children.
 # Work backwards to avoid counting one child twice. Sequence evidence
 # can couple parents, in which case we use their retained joint assignment.
-function _count_mass(fit,draw,q)
+function _count_mass!(mass,fit,reader,draw,q)
   definition = _count_definition(fit,draw.history,q)
-  mass = [1.]
-  _each_child_probability(fit,draw,definition) do probability
+  push!(empty!(mass),1.)
+  _each_child_probability(reader,draw,definition) do probability
     iszero(probability) && return
     push!(mass,0.)
     for j in length(mass):-1:2
@@ -148,7 +148,7 @@ function _count_mass(fit,draw,q)
     end
     mass[1] *= 1-probability
   end
-  return mass,definition.denominator
+  return definition.denominator
 end
 
 function _sample_masses!(masses,values,weights)
@@ -159,7 +159,25 @@ function _sample_masses!(masses,values,weights)
   end
 end
 
-function _outcome_distribution(source,q,rows,answer,outcome,distribution)
+_count_draws(source::ParticleFit,selection) = source.draws
+_count_draws(source,selection) =
+  (d for (_,_,d) in _retained(_analysis_fit(source),selection.burnin,selection.thin))
+
+function _mix_counts!(masses,fit,q,draws,defined,weights)
+  reader = _source_reader(fit)
+  mass = Float64[]
+  for (draw,available,weight) in zip(draws,defined,weights)
+    available && weight > 0 || continue
+    denominator = _count_mass!(mass,fit,reader,draw,q)
+    for (j,probability) in enumerate(mass)
+      iszero(probability) && continue
+      value = (j-1)/denominator
+      masses[value] = get(masses,value,0.) + weight*probability
+    end
+  end
+end
+
+function _outcome_distribution(source,q,rows,answer,outcome,distribution,selection)
   ismissing(answer.estimate) && return _resolution(:empty)
   distribution || return _resolution(:mean_only)
   if outcome === :binary
@@ -169,17 +187,8 @@ function _outcome_distribution(source,q,rows,answer,outcome,distribution)
   integrated = first(rows.estimator) === :conditional
   masses = Dict{Float64,Float64}()
   if integrated && q isa Union{IntroductionCount,ReproductionNumber}
-    for row in eachrow(rows)
-      row.defined || continue
-      weight = row.conditional_weight
-      weight > 0 || continue
-      mass,size = _count_mass(_analysis_fit(source),_draw_at(source,row),q)
-      for (j,probability) in enumerate(mass)
-        iszero(probability) && continue
-        value = (j-1)/size
-        masses[value] = get(masses,value,0.) + weight*probability
-      end
-    end
+    draws = _count_draws(source,selection)
+    _mix_counts!(masses,_analysis_fit(source),q,draws,rows.defined,rows.conditional_weight)
   else
     _sample_masses!(masses,rows.value,rows.conditional_weight)
   end
@@ -256,6 +265,7 @@ function posterior(source::Union{MCMC,TemperedMCMC,ParticleFit},request;
   tail = _credible_tail(level)
   questions,methods = _question_spec(source,request)
   sample = _posterior_sample(source,questions,methods,burnin,thin)
+  labels = _population_labels(_analysis_fit(source).model.population)
   results = map(eachindex(questions)) do j
     q, method, stats = questions[j], methods[j], sample.summaries[j]
     value = sample.values[j] isa Vector ? sample.values[j] : collect(sample.values[j])
@@ -266,19 +276,18 @@ function posterior(source::Union{MCMC,TemperedMCMC,ParticleFit},request;
     rows.conditional_logweight = [defined ? logw-stats.log_occurrence : -Inf
                                   for (defined,logw) in zip(rows.defined,rows.logweight)]
     rows.conditional_weight = exp.(rows.conditional_logweight)
-    _posterior_result(source,q,method,sample.selection,rows,stats,distribution,level,tail)
+    _posterior_result(source,labels,q,method,sample.selection,rows,stats,distribution,level,tail)
   end
   return request isa InferenceQuestion ? only(results) : results
 end
 
-function _posterior_result(source,q,method,selection,rows,stats,distribution,level,tail)
+function _posterior_result(source,labels,q,method,selection,rows,stats,distribution,level,tail)
   fit = _analysis_fit(source)
-  labels = _population_labels(fit.model.population)
   label, condition = _question_label(q,labels), _conditioning(q,labels)
   outcome, units = _outcome_type(fit,q), _question_units(q)
   requested = _requested_estimator(q)
   fallback = _estimator_reason(fit,q,method)
-  resolution = _outcome_distribution(source,q,rows,stats,outcome,distribution)
+  resolution = _outcome_distribution(source,q,rows,stats,outcome,distribution,selection)
   answer = (; question=label, conditioning=condition, units, estimator=method,
             requested_estimator=requested, fallback, stats..., resolution=resolution.kind,
             _interval(resolution,level,tail)...)
