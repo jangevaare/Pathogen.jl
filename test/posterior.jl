@@ -300,6 +300,39 @@ end
   @test summary(mixture).estimate ≈ 1/6
   @test mixture.distribution.values == [0.,0.5]
   @test mixture.distribution.probabilities ≈ [2/3,1/3]
+
+  # Cohorts can be rarer than the smallest representable probability.
+  # Center the weights on histories containing the cohort, in either order.
+  for logs in ([-800.,-800. - log(2),0.],[-1.e30,-1.e30,0.],[0.,-log(2),1.e30]),
+      ids in ([1,2,3],[3,2,1])
+    selected = ParticleFit(fit,plan,3,draws[ids],[0.,0.,1.][ids],logs[ids],ids,DataFrame(),0.)
+    offspring, outside = posterior(selected,(ReproductionNumber(),IntroductionCount()))
+    p = inv(1+exp(logs[2]-logs[1]))
+    @test summary(offspring).occurrence == 0.
+    @test summary(offspring).estimate ≈ p/4
+    fraction = particle_estimate(selected) do d
+      isempty(d.history.events) ? missing : length(d.history.events) == 2
+    end
+    @test fraction.estimate ≈ p
+    @test fraction.log_occurrence == summary(offspring).log_occurrence
+    @test fraction.effective_particles ≈ inv(p^2 + (1-p)^2)
+    @test offspring.draws.conditional_weight ≈ [p,1-p,0.][ids]
+    @test offspring.distribution.values == [0.,0.5]
+    @test offspring.distribution.probabilities ≈ [1-p/2,p/2]
+    @test summary(outside).estimate == 0.
+    @test outside.distribution.values == [0.]
+    @test outside.distribution.probabilities == [1.]
+  end
+
+  # A nonzero weight can give a zero contribution after multiplication
+  # by a child's probability. Do not leave this as a possible outcome.
+  for ids in ([1,2],[2,1])
+    logs = [-745.,0.][ids]
+    selected = ParticleFit(fit,plan,2,draws[ids],exp.(logs),logs,ids,DataFrame(),0.)
+    distribution = posterior(selected,ReproductionNumber()).distribution
+    @test distribution.values == [0.]
+    @test distribution.probabilities == [1.]
+  end
 end
 
 @testset "Follow a second-episode question from a measured plan to one complete outbreak" begin

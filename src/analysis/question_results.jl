@@ -104,8 +104,9 @@ function question_draws(result::ParticleFit,request=result.plan)
                    weight=weights[particle],logweight=logs[particle])
 end
 
-# Normalize once for the full population before conditioning on a particular
-# question. Keep finite log weights even when their ordinary weights round to zero.
+# Report the weights for the whole population. Keep finite log weights
+# even when their ordinary weights round to zero. Every question separately
+# centers the original log weights on its own eligible set.
 function _particle_weights(result)
   logs = copy(result.logweights)
   _normalize_particles!(logs)
@@ -252,8 +253,8 @@ function _chain_summary(fit,q,method,stats,clock)
           precision..., effective_particles=missing, effective_lineages=missing)
 end
 
-function _particle_summary(result,q,values,logs)
-  stats = _particle_average(values,result,logs)
+function _particle_summary(result,q,values,logs,conditional=nothing)
+  stats = _particle_average(values,result;conditional)
   diagnostic = ismissing(stats.estimate) ? "No particle with positive weight has a defined answer." :
                "Repeat the particle analysis independently to estimate simulation error."
   # The episode can be common even when the only matching source has

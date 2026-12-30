@@ -356,7 +356,7 @@ function particle_estimate(f, result::ParticleFit; source_block=nothing)
   _check_source_block(source_block,result.fit)
   answers = [w == -Inf ? (missing,-Inf) : _source_average(f,result.fit,d,source_block)
              for (d,w) in weighted]
-  return _particle_average(first.(answers),result,last.(answers) .+ result.logweights)
+  return _particle_average(first.(answers),result; adjustment=last.(answers))
 end
 
 # Pool conditional mass within the particle before measuring its
@@ -372,13 +372,30 @@ function _source_average(f,fit,d,block)
   return value, mass
 end
 
-# A rare conditioning event can have a finite log probability below
-# log(floatmin(Float64)). Center *after* dropping undefined answers.
-function _conditional_average(values,logs)
+# A very unlikely episode can have finite log mass but no representable
+# probability. Compare only the eligible particles when scaling their
+# weights. In particular, don't add a log source probability to -1e30
+# before centering. Even log(0.5) would then disappear.
+function _condition_weights!(weights,logs,adjustment=nothing)
+  peak = maximum(weights)
+  weights .-= peak
+  adjustment === nothing || (weights .+= adjustment)
+  shift = _normalize_particles!(weights)
+  # Subtract the two large offsets before the smaller log sums.
+  total_peak = maximum(logs)
+  total_shift = log(sum(w -> exp(w-total_peak),logs))
+  return min(0.,(peak-total_peak) + (shift-total_shift))
+end
+
+function _conditional_average(values,logs; adjustment=nothing, conditional=nothing)
   weights = [ismissing(x) ? -Inf : w for (x,w) in zip(values,logs)]
   used = count(isfinite,weights)
-  used == 0 && return (missing,-Inf,0,weights)
-  logmass = _normalize_particles!(weights)
+  if used == 0
+    conditional === nothing || fill!(conditional,-Inf)
+    return missing,-Inf,0,weights
+  end
+  logmass = _condition_weights!(weights,logs,adjustment)
+  conditional === nothing || copyto!(conditional,weights)
   weights .= exp.(weights)
   mass, mean = 0., 0.
   for (x,w) in zip(values,weights)
@@ -396,11 +413,11 @@ function _conditional_average(values,logs)
     end
     mass += w
   end
-  return mean, min(0.,logmass), used, weights
+  return mean, logmass, used, weights
 end
 
-function _particle_average(values,result,logs=result.logweights)
-  mean, logmass, used, weights = _conditional_average(values,logs)
+function _particle_average(values,result; kwargs...)
+  mean, logmass, used, weights = _conditional_average(values,result.logweights;kwargs...)
   particles, families = 0., 0.
   if used > 0
     lineages = zeros(result.proposals)

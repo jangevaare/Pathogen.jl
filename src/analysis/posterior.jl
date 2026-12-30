@@ -107,8 +107,9 @@ function _posterior_sample(source::ParticleFit,questions,methods,burnin,thin)
   keys = (; particle=collect(eachindex(weight)),ancestor=copy(source.ancestors),weight,logweight)
   selection = (; method=:particles,burnin,thin,analysis_id=source.fit.problem.analysis_id)
   values = eachrow(_particle_question_values(source,questions,methods))
-  summaries = [_particle_summary(source,q,v,logweight) for (q,v) in zip(questions,values)]
-  return (; keys,selection,values,summaries)
+  conditional = [similar(logweight) for _ in questions]
+  summaries = [_particle_summary(source,q,v,logweight,w) for (q,v,w) in zip(questions,values,conditional)]
+  return (; keys,selection,values,summaries,conditional)
 end
 
 function _draw_at(fit::MCMC,row)
@@ -195,6 +196,12 @@ function _outcome_distribution(source,q,rows,answer,outcome,distribution,selecti
   support = sort!(collect(keys(masses)))
   probabilities = [masses[x] for x in support]
   probabilities ./= sum(probabilities)
+  # A particle's contribution can underflow when it enters the mixture
+  # or during normalization. Exclude outcomes with no remaining mass.
+  if any(iszero,probabilities)
+    keep = findall(!iszero,probabilities)
+    return _resolution(outcome,support[keep],probabilities[keep])
+  end
   return _resolution(outcome,support,probabilities)
 end
 
@@ -273,8 +280,11 @@ function posterior(source::Union{MCMC,TemperedMCMC,ParticleFit},request;
     rows = DataFrame((; sample.keys...,index=fill(j,n),question=fill(_question_label(q),n),
                        estimator=fill(method,n),value);copycols=false)
     rows.defined = .!ismissing.(value)
-    rows.conditional_logweight = [defined ? logw-stats.log_occurrence : -Inf
-                                  for (defined,logw) in zip(rows.defined,rows.logweight)]
+    rows.conditional_logweight = if source isa ParticleFit
+      sample.conditional[j]
+    else
+      [ok ? w-stats.log_occurrence : -Inf for (ok,w) in zip(rows.defined,rows.logweight)]
+    end
     rows.conditional_weight = exp.(rows.conditional_logweight)
     _posterior_result(source,labels,q,method,sample.selection,rows,stats,distribution,level,tail)
   end
