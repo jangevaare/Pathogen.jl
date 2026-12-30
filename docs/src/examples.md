@@ -98,17 +98,19 @@ and selected plan with your results.
 
 These checks accompany the figures in [Hagelloch](../examples/hagelloch/hagelloch.ipynb)
 and the [greenhouse](../examples/tomato/tomato.ipynb). Both runs used Julia
-1.13.5 with four Julia threads and one BLAS thread. The pilot used four
-chains, 64 warmup sweeps and 128 measured sweeps in eight batches. It
-tried two and six rate updates for each of two ways to visit the dates.
-Every candidate visited every free date in each sweep.
+1.13.5 with four Julia threads and one BLAS thread. Each pilot ran four
+chains with 64 warmup sweeps, then measured batches of 16 sweeps per chain.
+The pilots compared two and six rate updates with each of two ways to
+visit the dates. Every candidate visited every free date in each sweep.
 
-- Hagelloch used seeds 4320 and 4321 for planning and fitting. The pilot
-  chose `:case_pass` with 6 rate updates per sweep. It chose
-  sampled links for child 3 and averaged counts for introductions.
-- The greenhouse used seeds 620 and 621. The pilot chose `:case_pass`
-  with 2 rate updates per sweep. The analysis averaged over sources
-  and integrated over plant 1’s acquisition date for day 63.
+Both pilots selected `:case_pass` with six rate updates per sweep.
+
+- **Hagelloch** used seeds 4320 and 4321 for planning and fitting.
+  After eight batches the pilot chose sampled links for child 3 and
+  averaged counts for introductions.
+- **The greenhouse** used seeds 620 and 621. After 16 batches the pilot
+  chose to average over sources and integrate over plant 1’s acquisition
+  date to estimate the probability of being infectious on day 63.
 
 The table covers the **40,000 retained draws** per study. Each row gives
 the smallest bulk effective sample size (ESS), smallest tail ESS for
@@ -121,9 +123,9 @@ These extremes can belong to different quantities.
 | Hagelloch | Dates | 564 | 2,514 | 2,208 | 1.00360 |
 | Hagelloch | Midpoint states | 188 | 4,536 | — | 1.00141 |
 | Hagelloch | Common links | 710 | 3,533 | — | 1.00172 |
-| Greenhouse | Questions | 5 | 11,836 | 15,421 | 1.00018 |
-| Greenhouse | Dates | 314 | 13,615 | 9,499 | 1.00051 |
-| Greenhouse | Midpoint states | 314 | 18,984 | — | 1.00043 |
+| Greenhouse | Questions | 5 | 28,315 | 33,149 | 1.00007 |
+| Greenhouse | Dates | 314 | 13,608 | 11,193 | 1.00031 |
+| Greenhouse | Midpoint states | 314 | 19,214 | — | 1.00049 |
 
 The questions include every fitted parameter. Midpoint states record
 whether each case was infectious halfway through its onset window.
@@ -151,8 +153,8 @@ were 4490 and 4491 for Hagelloch, 732 and 733 for the greenhouse.
 | --- | --- | ---: | ---: | ---: | ---: |
 | Hagelloch | Average over sources | 21.33 | 31.78% | 68.31% | 4,478 |
 | Hagelloch | Hold links fixed | 21.37 | 31.25% | 68.33% | 6,006 |
-| Greenhouse | Average over sources | 62.94 | 50.71% | 15.26% | 11,836 |
-| Greenhouse | Hold links fixed | 62.95 | 50.70% | 15.25% | 12,484 |
+| Greenhouse | Average over sources | 62.94 | 50.71% | 15.26% | 28,315 |
+| Greenhouse | Hold links fixed | 62.96 | 50.71% | 15.26% | 23,910 |
 
 Both updates gave similar answers. Across all 16 questions, the largest
 difference between posterior means was 1.36 times the combined Monte Carlo
