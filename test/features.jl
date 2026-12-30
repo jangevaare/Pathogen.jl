@@ -212,12 +212,15 @@ end
       priors=(b=Gamma(1.,.1),x=Gamma(1.,.2)))
     plan = sampling_plan(problem,ParameterValue(:x);strategy=:case_sources)
     fit = infer(StableRNG(77),problem,plan;chains=2,warmup=4,sweeps=12,threaded)
-    return [map(mc.draws) do d
+    chain = [map(mc.draws) do d
       @test d.components ≈ logtarget(problem,d.state;components=true).components
       (d.history.events,d.parameters)
     end for mc in fit.markov_chains]
+    return chain, transmission_probabilities(fit;estimator=:conditional)
   end
   direct = LocalRate((p,pop,i,j,s,k) -> exp(-p.x*x[j,i]);parameters=:x,states=false,period=false)
   repeated = LocalRate((p,d) -> exp(-p.x*d),x;parameters=:x)
-  @test run(direct,false) == run(repeated,false) == run(repeated,true)
+  reference = run(direct,false)
+  @test isequal(reference,run(repeated,false))
+  @test isequal(reference,run(repeated,true))
 end

@@ -32,8 +32,11 @@ end
 
 # A reader owns its scratch space. In particular, do not share it between
 # parallel chains or retain any of it in a posterior result.
-function _source_reader(fit,method=:conditional)
+function _source_reader(fit,method=:conditional;roster=false)
   model = fit.problem.model
+  # At roster scale, many eligible pairs can share a feature value
+  # within one draw. A single recipient rarely amortizes a cache.
+  roster && method === :conditional && (model = _with_rate_cache(model))
   n = length(model.initial)
   single = method === :conditional ? _require_sources(model) : nothing
   return (;model,single,buffer=_source_buffer(n),ordinals=zeros(Int,n))

@@ -36,7 +36,7 @@ function _add_source_masses!(totals::AbstractDict,i,logs,ordinal,logweight)
 end
 
 function _collect_sources!(totals,used,occurrence,fit,rows,method,episode,recipient,
-                           reader=_source_reader(fit,method))
+                           reader=_source_reader(fit,method;roster=isnothing(recipient)))
   for row in rows
     isfinite(row.logweight) || continue
     _episode_sources(fit,row.state,method,episode,recipient,reader) do child,logs,ordinal
