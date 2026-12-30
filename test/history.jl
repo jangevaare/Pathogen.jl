@@ -65,6 +65,23 @@ end
   @test curve.count == [2,1,0,0,1,0,0]
 end
 
+@testset "Chronological event slices include empty and repeated paths" begin
+  g = DiseaseGraph(:SIS)
+  initial = fill(:S,5)
+  events = [Event(3,5,:acquire,1.), Event(4,2,:acquire,1.), Event(1,2,:recover,3.),
+            Event(5,5,:recover,4.), Event(2,2,:acquire,5.)]
+  h = History(g, initial, (0,6), reverse(events); ties=:course)
+  initial[2] = :I
+  @test h.initial[2] == :S
+  for i in 1:5
+    @test collect(events_for(h,i)) == filter(e -> e.individual == i, events)
+  end
+  empty_history = History(g,initial,(0,1))
+  @test all(i -> isempty(events_for(empty_history,i)), 1:5)
+  @test_throws ArgumentError History(g,fill(:unknown,5),(0,1))
+  @test_throws ArgumentError History(g,[:S,:I,:unknown],(0,1))
+end
+
 @testset "Separation of entry episodes, infectiousness and conditioning" begin
   g = DiseaseGraph(:SEIRS)
   @test g.episode_states == Set([:E, :I])
