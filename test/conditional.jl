@@ -343,3 +343,50 @@ end
   edit = Pathogen._edit_score!(LikelihoodWorkspace(model), fit.problem, draw, proposed)
   @test edit.observation ≈ 0.5
 end
+
+@testset "Ordered lookups retain nonfocal jumps and exact boundaries" begin
+  g = DiseaseGraph(:SIS)
+  jumps = [Event(1,:acquire,-0.5), Event(2,:acquire,0.),
+           Event(1,:recover,0.), Event(3,:acquire,0.), Event(2,:recover,1.)]
+  h = History(g, fill(:S,3), (-1.,2.), jumps;ties=:course)
+  for i in 1:3
+    row = 1
+    for t in (-1.,-0.5,prevfloat(0.),-0.,0.,nextfloat(0.),1.,2.)
+      expected = findlast(e -> e.individual != i && e.time == t, h.events)
+      row, other = Pathogen._other_event_index(h,i,row,t)
+      @test other == something(expected,0)
+    end
+  end
+end
+
+# Put exactly one proposed jump at the midpoint of the interval.
+struct MidpointGridRNG <: AbstractRNG end
+Random.rand(::MidpointGridRNG, ::Poisson) = 1
+Random.rand(::MidpointGridRNG) = 0.5
+
+@testset "A virtual jump cannot coincide with an event outside the neighborhood" begin
+  pop = Population(DataFrame(id=1:2))
+  m = ILM(pop, SI(SourceRates(1., spzeros(2,2))); initial=[:S,:S], window=(0.,1.))
+  # The two people have no edge, so the second person's event does
+  # not split the grid. It must still rule out a jump at its exact time.
+  for t in (prevfloat(0.5), 0.5, nextfloat(0.5))
+    h = History(m, [Event(2,:S=>:I,t)])
+    steps = Pathogen._path_steps(MidpointGridRNG(), LikelihoodWorkspace(m),
+      m, h, NamedTuple(), 1, m.graph.state_index, (), Dict{Float64,Vector{Float64}}())
+    @test [s.time for s in steps] == (t == 0.5 ? [1.] : [0.5,1.])
+  end
+
+  pin = EventWindow(1,only(m.graph.transitions).name,0.5)
+  fit = MCMC(m; constraints=[pin])
+  required = Pathogen._path_requirements(fit.problem,1)
+  for t in (prevfloat(0.5), 0.5, nextfloat(0.5))
+    h = History(m, [Event(2,:S=>:I,t)])
+    steps = Pathogen._path_steps(MidpointGridRNG(), LikelihoodWorkspace(m),
+      m, h, NamedTuple(), 1, m.graph.state_index, required, Dict{Float64,Vector{Float64}}())
+    if t == 0.5
+      @test steps === nothing
+    else
+      @test only(s.time for s in steps if s.pinned) == 0.5
+    end
+  end
+end

@@ -311,6 +311,24 @@ function _path_neighbors(work, m, i)
   return neighbors
 end
 
+# Conditional grids and boundaries are in increasing time order. Preserve
+# the last other event at a tie. Return its index (zero if absent)
+# so a lookup need not allocate a copy of the event.
+@inline function _other_event_index(h, i, row, time)
+  events = h.events
+  while row <= length(events) && events[row].time < time
+    row += 1
+  end
+  other = 0
+  # Keep row at the start of a matching group for a repeated lookup.
+  k = row
+  while k <= length(events) && events[k].time == time
+    events[k].individual != i && (other = k)
+    k += 1
+  end
+  return row, other
+end
+
 function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
                      guided=0, affected=nothing, max_grid=100000)
   a, b = m.window
@@ -323,12 +341,11 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
   neighbors = include_others ? _path_neighbors(work, m, i) : nothing
   known = include_others ? collect(events_for(h, i)) : Event[]
   pins = Dict{Float64,BitSet}()
-  others = sizehint!(Dict{Float64,Event}(), length(h))
+  row = 1
   bounds = Float64[b; m.changes; collect(keys(visits))]
   for e in h
     e.individual == i && continue
     t = _time_key(e.time)
-    others[t] = e
     (neighbors === nothing || neighbors[e.individual]) && push!(bounds, t)
   end
   for requirement in requirements, (lo, hi) in values(requirement.windows)
@@ -360,14 +377,15 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
     time = lo
     for t in grid
       # A rounded virtual time can coincide with an omitted boundary.
-      haskey(others, _time_key(t)) && continue
+      row, overlap = _other_event_index(h, i, row, t)
+      iszero(overlap) || continue
       push!(steps, _PathStep(t, t - time, other_exit, kernel, zeroes, false))
       time = t
     end
     changed = _next_change(m, period) == hi
     changed && (period += 1)
-    other = get(others, hi, nothing)
-    if neighbors !== nothing && other !== nothing
+    row, index = _other_event_index(h, i, row, hi)
+    if neighbors !== nothing && !iszero(index)
       # A recipient of i can also be exposed to someone outside this
       # neighborhood. Restore those states before evaluating its jump.
       while cursor <= length(h.events) && h.events[cursor].time < hi
@@ -379,7 +397,7 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
       end
     end
     pin = get(pins, hi, nothing)
-    pin !== nothing && other !== nothing && return nothing
+    pin !== nothing && !iszero(index) && return nothing
     boundary_kernel = identity
     if pin !== nothing
       edges = [Tuple{Int,Float64}[] for _ in 1:ns]
@@ -406,7 +424,8 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
       j += 1
     end
     emission = get(visits, hi, zeroes)
-    if other !== nothing
+    if !iszero(index)
+      other = h.events[index]
       if include_others || (affected !== nothing && other.id in affected)
         emission = emission .+ log.(_trajectory_jump!(work, m, p, i, period, other))
       end
