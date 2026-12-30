@@ -437,3 +437,45 @@ end
   setup = Pathogen._allocation_setup(p)
   @test_throws Pathogen._UnstableRates Pathogen._allocation_statistics(setup,h,p.parameters)
 end
+
+@testset "Repeated pair exposures follow the dates through a rate move" begin
+  n = 64
+  pop = Population(DataFrame(id=1:n))
+  grid = [i == j ? Inf : Float64(mod(i+2j,5)) for j in 1:n, i in 1:n]
+  kernel(p,x) = isfinite(x) ? exp(-p.z*x) : error("Diagonal reached")
+  weights = LocalRate(kernel,grid;parameters=:z)
+  # Candidate order and support need not be the same for all recipients.
+  candidates = [isodd(i) ? [5,1,2,3] : [3,2,4] for i in 1:n]
+  rates = SourceRates(0.1,RateFormula(:a)*weights;candidates)
+  initial = fill(:S,n)
+  initial[1] = :I
+  model = ILM(pop,SIR(rates,0.5);initial,window=(0.,6.))
+  dates = [i in 2:5 ? Float64(i) : nothing for i in 1:n]
+  exits = [i == 1 ? 3.5 : nothing for i in 1:n]
+  reports = CaseReports(dates;delay=(0.,1.),removals=exits)
+  p = (a=0.1,z=0.2)
+  study = InferenceProblem(model;constraints=reports,parameters=p,
+                           priors=(a=Gamma(2.,0.1),z=Uniform()))
+  h = History(model,[Event(1,:I=>:R,3.5); [Event(i,:S=>:I,i-0.25) for i in 2:5]])
+  setup = Pathogen._allocation_setup(Pathogen._with_rate_cache(study))
+  scratch = Pathogen._allocation_scratch(setup,length(h))
+  @test count(!isnothing,scratch.levels) == 1
+  @test Pathogen._level_storage(Pathogen._allocation_setup(study)) === nothing
+  # A long follow-up can overflow the sum of unscaled durations even
+  # though every product of a rate and an individual duration is finite.
+  wide = [Pathogen._model_with(m;window=(0.,floatmax()/8)) for m in setup.models]
+  @test Pathogen._level_storage(merge(setup,(models=wide,))) === nothing
+  for history in (h,retime(h,first(acquisitions(h)).id,1.25))
+    start = Pathogen._allocation_start(setup,history,p,scratch)
+    # Probe a different parameter, reject it, and return to the first value.
+    for z in (0.2,0.7,0.2)
+      q = merge(p,(;z))
+      values = Pathogen._allocation_statistics(setup,history,q,start.path,start.d,scratch,:z)
+      direct = Pathogen._allocation_statistics(setup,history,q)
+      @test values.hazard == direct.hazard
+      @test values.exposure ≈ direct.exposure rtol=1e-13
+      score = Pathogen._linear_score(study,history,q,values,start.scratch.scale)
+      @test score ≈ replay(model,history,q;priors=study.priors)
+    end
+  end
+end

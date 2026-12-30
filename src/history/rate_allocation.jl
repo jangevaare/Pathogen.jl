@@ -125,13 +125,42 @@ function _allocation_setup(problem)
   return (;spec,models,rows,dependencies,roles,priors)
 end
 
+function _level_storage(setup)
+  isempty(setup.spec.inputs) && return nothing
+  first_model = first(setup.models)
+  n = length(first_model.initial)
+  # Bound additional scratch to 8 MiB per chain. Avoid summing durations
+  # if even the unweighted time at a level could overflow.
+  64 <= n <= 1024 || return nothing
+  a,b = first_model.window
+  b-a <= floatmax(Float64)/(2n*n) || return nothing
+  # Each pair can occur at a jump in at most one direction.
+  links = n*(n-1)÷2
+  free = 8*1024^2
+  storage = Union{Nothing,_LevelExposure}[nothing for _ in setup.models]
+  for (k,m) in enumerate(setup.models)
+    r = getproperty(m.rates,setup.roles.acquisition.name)
+    r isa SourceRates && r.pair isa LocalRate{<:_DeclaredRate{<:_PairLevels}} || continue
+    r.pair.f.cache isa _LevelCache && _static_individuals(m) || continue
+    any(in(setup.spec.inputs),setup.dependencies[k]) || continue
+    levels = length(r.pair.f.f.levels)
+    levels <= n*n÷4 || continue
+    bytes = levels*sizeof(_RateSum) + links*sizeof(Int32) + (n+1)*sizeof(Int)
+    bytes <= free || continue
+    free -= bytes
+    storage[k] = _LevelExposure(fill(_RateSum(),levels),Vector{Int32}(undef,links),zeros(Int,n+1))
+  end
+  return all(isnothing,storage) ? nothing : storage
+end
+
 # Scratch belongs to a prepared move on one chain. Alternate between
 # two tables so rejecting a feature proposal never overwrites its baseline.
 function _allocation_scratch(setup,n)
   rows = length(setup.models)
   current = _RateStatistics(rows,n)
   trial = isempty(setup.spec.inputs) ? nothing : _RateStatistics(rows,n)
-  return (;current,trial,labels=zeros(Int,n),counts=zeros(Int,rows),scale=ones(rows))
+  levels = _level_storage(setup)
+  return (;current,trial,levels,labels=zeros(Int,n),counts=zeros(Int,rows),scale=ones(rows))
 end
 
 _same_inputs(inputs,changed) = changed === nothing ? isempty(inputs) : !(changed in inputs)
@@ -309,6 +338,14 @@ function _allocation_start(setup,h,p,scratch=nothing,dates=_case_dates(h,setup.r
     scratch = _allocation_scratch(setup,length(h))
   end
   path = _case_intervals(h,setup.roles,dates)
+  if path !== nothing && scratch.levels !== nothing
+    for (m,g) in zip(setup.models,scratch.levels)
+      g === nothing && continue
+      r = getproperty(m.rates,setup.roles.acquisition.name)
+      _level_exposure!(g,m,h,setup.roles,path,r)
+    end
+    path = merge(path,(levels=scratch.levels,))
+  end
   d = _allocation_statistics(setup,h,p,path,nothing,scratch)
   _allocation_scale!(scratch.scale,setup,p)
   return (;path,d,scratch)

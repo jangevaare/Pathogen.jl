@@ -148,6 +148,19 @@ function _case_intervals(h,roles,dates=_case_dates(h,roles))
   return (;dates,positions,sources=_case_sources(dates))
 end
 
+@inline function _case_overlap(dates,roles,j,start,until)
+  onset = dates.onset[j]
+  onset < until || return nothing
+  left = onset > start ? onset : start
+  right = until
+  if roles.removal !== nothing
+    removed = dates.removed[j]
+    right = removed < until ? removed : until
+    right > left || return nothing
+  end
+  return (left,right)
+end
+
 # A recipient and a potential source share at most one interval at risk.
 # Evaluate a local pair rate once on that interval. The same rate enters
 # the jump hazard if the source is still infectious at acquisition.
@@ -165,15 +178,9 @@ function _case_pressure!(d,b,m,h,p,roles,path,r::SourceRates)
     hazard = _RateSum()
     for j in _case_candidates(r,i,states,path.sources)
       j == i && continue
-      onset = dates.onset[j]
-      onset < until || continue
-      left = onset > start ? onset : start
-      right = until
-      if roles.removal !== nothing
-        removed = dates.removed[j]
-        right = removed < until ? removed : until
-        right > left || continue
-      end
+      span = _case_overlap(dates,roles,j,start,until)
+      span === nothing && continue
+      left,right = span
       rate = _pair_rate(kernel,p,m.population,i,j,states,1)
       exposure = _add_rate(exposure,rate*(right-left))
       t == right && (hazard = _add_rate(hazard,rate))
@@ -187,19 +194,84 @@ function _case_pressure!(d,b,m,h,p,roles,path,r::SourceRates)
   d.backends[b] = :intervals
 end
 
+# For repeated pair covariates, a walk changes the weights but leaves
+# the time spent at each value and the sources present at each jump
+# unchanged. Record the latter in candidate order for stable addition.
+struct _LevelExposure
+  time::Vector{_RateSum}
+  sources::Vector{Int32}
+  ends::Vector{Int}
+end
+
+function _level_exposure!(g,m,h,roles,path,r)
+  (;dates,positions) = path
+  levels = r.pair.f.f.indices
+  fill!(g.time,_RateSum())
+  k = 0
+  start,stop = _risk_interval(m,h)
+  for i in eachindex(positions)
+    t = dates.acquired[i]
+    until = min(t,stop)
+    if until > start
+      for j in _case_candidates(r,i,m.initial,path.sources)
+        j == i && continue
+        span = _case_overlap(dates,roles,j,start,until)
+        span === nothing && continue
+        left,right = span
+        slot = levels[j,i]
+        g.time[slot] = _add_rate(g.time[slot],right-left)
+        if t == right
+          k += 1
+          g.sources[k] = slot
+        end
+      end
+    end
+    g.ends[i+1] = k
+  end
+end
+
+function _level_pressure!(d,b,r,p,positions,g)
+  q = _level_input(r,p)
+  exposure = _RateSum()
+  for slot in eachindex(g.time)
+    time = _value(g.time[slot])
+    iszero(time) && continue
+    exposure = _add_rate(exposure,_level_weight(r,q,slot)*time)
+  end
+  d.exposure[b] += _value(exposure)
+  for i in eachindex(positions)
+    iszero(positions[i]) && continue
+    hazard = _RateSum()
+    for k in g.ends[i]+1:g.ends[i+1]
+      hazard = _add_rate(hazard,_level_weight(r,q,Int(g.sources[k])))
+    end
+    d.hazard[b,positions[i]] += _value(hazard)
+  end
+  d.backends[b] = :intervals
+end
+
+_individual_component(r) = r isa SourceRates ? r.external : r
+_static_individuals(m) = all(r -> _static_coefficient(_individual_component(r)),values(m.rates))
+
 function _case_statistics!(d,b,m,h,p,roles,path)
-  individual(r) = r isa SourceRates ? r.external : r
   # A pooled product already has a linear-time event calculation.
   # Expanding its pairs would cost quadratic time on a dense roster.
   source = getproperty(m.rates,roles.acquisition.name)
   if _poolable(source,roles.acquisition,m.graph,length(m.initial)) ||
-     !all(r -> _static_coefficient(individual(r)),values(m.rates))
+     !_static_individuals(m)
     return _record_rates!(d,b,m,h,p)
   end
   d.backends[b] = :durations
   for (edge,r) in zip(m.graph.transitions,values(m.rates))
-    _durations!(d,b,m,h,edge,individual(r))
-    r isa SourceRates && _case_pressure!(d,b,m,h,p,roles,path,r)
+    _durations!(d,b,m,h,edge,_individual_component(r))
+    if r isa SourceRates
+      levels = get(path,:levels,nothing)
+      if levels !== nothing && levels[b] !== nothing
+        _level_pressure!(d,b,r.pair.f,p,path.positions,levels[b])
+      else
+        _case_pressure!(d,b,m,h,p,roles,path,r)
+      end
+    end
   end
 end
 

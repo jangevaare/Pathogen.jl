@@ -177,6 +177,14 @@ only `range` and one distance. This saves work when many pairs can share
 a weight. It costs one index per pair. For sparse contacts or nearly
 unique distances, the ordinary callback can use less memory.
 
+When a `RateAllocation` move tries several values of a distance parameter
+on the same dates, it can add up the time at risk at each distance once.
+The next proposal only needs new weights and the sources present at each
+acquisition. Each change of dates rebuilds these sums. This optimization
+uses up to 8 MiB of extra array storage per prepared move per chain, in
+addition to the pair table for date updates. Larger tables fall back to
+summing each pair's contribution directly.
+
 ## Verify a changed history
 
 Each saved draw has five log contributions in `draw.components` for

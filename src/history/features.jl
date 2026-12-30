@@ -233,7 +233,9 @@ end
   return r.cache.weights[k] = _checked_rate(r.f.f(q,r.f.levels[k]))
 end
 @inline function _level_value(r,q,i,j)
-  k = r.f.indices[j,i]
+  return _level_weight(r,q,r.f.indices[j,i])
+end
+@inline function _level_weight(r,q,k)
   value = r.cache.weights[k]
   return isnan(value) ? _level_miss(r,q,k) : value
 end
