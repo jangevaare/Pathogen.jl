@@ -116,63 +116,7 @@ function _allocation_setup(problem)
   return (;spec,models,rows,fixed,roles)
 end
 
-# Dates and acquisition positions are shared by all the coefficient rows
-# and all proposals within a rate move. Leave simultaneous events to the
-# ordinary event table, which knows the requested within-time order.
-function _allocation_dates(h,roles)
-  positions = zeros(Int,individuals(h))
-  for (k,e) in enumerate(h)
-    k > 1 && h.events[k-1].time == e.time && return nothing
-    e.transition === roles.acquisition.name && (positions[e.individual] = k)
-  end
-  return (;dates=_case_dates(h,roles),positions)
-end
-
-# A recipient and a potential source share at most one interval at risk.
-# Evaluate a local pair rate once on that interval. The same rate enters
-# the jump hazard if the source is still infectious at acquisition.
-function _case_pressure!(d,b,m,h,p,roles,path,r::SourceRates)
-  (;dates,positions) = path
-  start,stop = _risk_interval(m,h)
-  states = fill(roles.acquisition.from,individuals(h))
-  exposure = _RateSum()
-  for i in eachindex(states)
-    t = dates.acquired[i]
-    until = min(t,stop)
-    until > start || continue
-    hazard = _RateSum()
-    for j in _candidates(r,i,states)
-      j == i && continue
-      left = max(start,dates.onset[j])
-      right = min(until,dates.removed[j])
-      right > left || continue
-      states[j] = roles.onset.to
-      rate = _pair_rate(r.pair,p,m.population,i,j,states,1)
-      states[j] = roles.acquisition.from
-      exposure = _add_rate(exposure,rate*(right-left))
-      t == right && (hazard = _add_rate(hazard,rate))
-    end
-    isfinite(t) && (d.hazard[b,positions[i]] += _value(hazard))
-  end
-  # At conditioned entry the roster is entirely susceptible, so the
-  # initial total has no pair component.
-  d.exposure[b] += _value(exposure)
-  d.backends[b] = :intervals
-end
-
-function _allocation_row!(d,b,m,h,p,roles,path)
-  individual(r) = r isa SourceRates ? r.external : r
-  if !all(r -> _static_coefficient(individual(r)),values(m.rates))
-    return _record_rates!(d,b,m,h,p)
-  end
-  d.backends[b] = :durations
-  for (edge,r) in zip(m.graph.transitions,values(m.rates))
-    _durations!(d,b,m,h,edge,individual(r))
-    r isa SourceRates && _case_pressure!(d,b,m,h,p,roles,path,r)
-  end
-end
-
-function _allocation_statistics(setup,h,p,path=_allocation_dates(h,setup.roles),previous=nothing)
+function _allocation_statistics(setup,h,p,path=_case_intervals(h,setup.roles),previous=nothing)
   path === nothing && return _prepare_statistics(setup.models,h,p)
   d = _RateStatistics(length(setup.models),length(h))
   for (b,m) in enumerate(setup.models)
@@ -182,7 +126,7 @@ function _allocation_statistics(setup,h,p,path=_allocation_dates(h,setup.roles),
       d.hazard[b,:] .= view(previous.hazard,b,:)
       d.backends[b] = previous.backends[b]
     else
-      _allocation_row!(d,b,m,h,p,setup.roles,path)
+      _case_statistics!(d,b,m,h,p,setup.roles,path)
     end
   end
   return d
@@ -317,7 +261,7 @@ function _allocate_rates(rng,move,problem,draw,work,setup,stats=nothing)
   m,h,p = problem.model,draw.history,draw.parameters
   first_event = m.conditioning === :first_event
   spec = setup.spec
-  path = _allocation_dates(h,setup.roles)
+  path = _case_intervals(h,setup.roles)
   d = _allocation_statistics(setup,h,p,path)
   labels = zeros(Int,length(h))
   counts = zeros(Int,length(spec.powers))

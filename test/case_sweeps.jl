@@ -55,6 +55,26 @@
   end
 end
 
+@testset "Date windows screen only pairs with no possible overlap" begin
+  pop = Population(DataFrame(id=1:4))
+  pairs = LocalRate((p,pop,i,j,s,k) -> s[i] === :S && s[j] === :I ? i+0.1j : error())
+  m = ILM(pop,SI(SourceRates(0.5,pairs)); initial=[:I,:S,:S,:S],window=(0.,4.))
+  cases = CaseReports([nothing,1.,3.,nothing];delay=(0.,0.5))
+  problem = InferenceProblem(m;constraints=cases)
+  setup = Pathogen._case_setup(problem)
+  h = History(m,[Event(2,:S=>:I,0.8),Event(3,:S=>:I,2.8)])
+  dates = Pathogen._case_dates(h,setup.roles)
+  table = Pathogen._case_rates(m,(;),dates,setup.roles,setup.pair;bounds=setup.bounds)
+  @test table.pair[3,2] == 0
+  @test table.pair[2,3] == 3.2
+  @test table.pair[1,2] == 2.1
+  @test table.pair[3,4] == 4.3
+  fixed = Pathogen._case_model(m,setup.roles,table)
+  @test Pathogen._case_score(problem,fixed,h,(;),setup.roles,dates) ≈ replay(m,h)
+  tied = History(m,[Event(2,:S=>:I,1.),Event(3,:S=>:I,1.)];ties=:course)
+  @test Pathogen._case_intervals(tied,setup.roles) === nothing
+end
+
 @testset "Date updates keep small rates beside dominant sources" begin
   d = Pathogen._CaseDates([1.,4.],[3.,5.],[7.,8.])
   rates = (outside=[1.e20,1.],progression=[2.,2.],recovery=ones(2),
@@ -141,7 +161,7 @@ end
   fit = start!(rng,MCMC(p))
   setup = Pathogen._allocation_setup(p)
   h = only(fit.markov_chains).current.history
-  path = Pathogen._allocation_dates(h,setup.roles)
+  path = Pathogen._case_intervals(h,setup.roles)
   old = Pathogen._allocation_statistics(setup,h,p.parameters,path)
   q = merge(p.parameters,(z=0.75,))
   next = Pathogen._allocation_statistics(setup,h,q,path,old)
