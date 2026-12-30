@@ -12,13 +12,20 @@ function _reverse_support(r, n)
   if !(r isa SourceRates) || (r.candidates === nothing && _sparse_pairs(r.pair) === nothing)
     return nothing
   end
-  to = [Int[] for _ in 1:n]
-  for i in 1:n
-    for j in _candidates(r, i, 1:n)
-      j == i || push!(to[j], i)
-    end
+  # Count recipients first so even a large sparse network needs just
+  # one backing array. Fill backwards to preserve roster order.
+  offsets = zeros(Int,n+1)
+  for i in 1:n, j in _candidates(r,i,1:n)
+    j == i || (offsets[j] += 1)
   end
-  return to
+  cumsum!(offsets,offsets)
+  people = Vector{Int}(undef,offsets[end])
+  for i in n:-1:1, j in _candidates(r,i,1:n)
+    j == i && continue
+    people[offsets[j]] = i
+    offsets[j] -= 1
+  end
+  return [view(people,offsets[j]+1:offsets[j+1]) for j in 1:n]
 end
 
 _recipients(reverse, states, j) = reverse === nothing ? eachindex(states) : reverse[j]

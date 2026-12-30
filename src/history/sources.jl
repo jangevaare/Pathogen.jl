@@ -6,11 +6,15 @@ const _SourceLog = Pair{_Source,Float64}
 _mixed_origin(value,choices,mix) = _report_logadd(log(mix)-log(choices),log1p(-mix)+value)
 
 function _require_sources(m)
+  count, single = 0, nothing
   for (edge, rate) in zip(m.graph.transitions, values(m.rates))
-    if edge.acquisition && !(rate isa SourceRates)
+    edge.acquisition || continue
+    rate isa SourceRates ||
       throw(ArgumentError("Cannot attribute $(edge.name) without a source decomposition"))
-    end
+    count += 1
+    single = rate
   end
+  return count == 1 ? single : nothing
 end
 
 function _check_history(m, h; prefix=false)
@@ -68,7 +72,12 @@ _source_buffer(n) = (states=Vector{Symbol}(undef, n), active=Vector{Int}(undef, 
 # Only consumers which finish with one child's weights before visiting the
 # next may supply a reusable buffer. Joint parent proposals retain the rows.
 function _each_source(f, m, h, p, request=nothing; ids=nothing, buffer=nothing)
-  _require_sources(m)
+  # Specialize the traversal on the concrete source rate when every
+  # acquisition uses the same transition.
+  return _walk_sources(f,m,h,p,request,ids,buffer,_require_sources(m))
+end
+
+function _walk_sources(f,m,h,p,request,ids,buffer,single)
   states = buffer === nothing ? copy(h.initial) : copyto!(buffer.states, h.initial)
   active = buffer === nothing ? zeros(Int, length(states)) : fill!(buffer.active, 0)
   scratch = buffer === nothing ? nothing : buffer.logs
@@ -81,7 +90,7 @@ function _each_source(f, m, h, p, request=nothing; ids=nothing, buffer=nothing)
       if (ids === nothing || e.id in ids) &&
          (request === nothing || ((isnothing(request.person) || i == request.person) &&
                                   request.ordinals[i] == request.episode))
-        r = getproperty(m.rates, e.transition)
+        r = single === nothing ? getproperty(m.rates, e.transition) : single
         period = _period(m, e.time)
         logs = _source_logs(m, r, p, states, active, i, period, scratch)
         isempty(logs) && return false

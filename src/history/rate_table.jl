@@ -1,4 +1,6 @@
-const _Recipients = Union{Nothing,Vector{Vector{Int}}}
+# Contiguous slices of one reverse adjacency list.
+const _RecipientList = typeof(view(Int[],1:0))
+const _Recipients = Union{Nothing,Vector{_RecipientList}}
 
 # This table contains one slot per potential individual exit, never one
 # per pair. Only explicit sparse support requires a reverse index.
