@@ -76,24 +76,37 @@ function _path_requirements(problem, i)
   return requirements
 end
 
+# Use the same per-person index as local observation updates. Joint laws
+# that can depend on other paths have no such index.
 function _path_visits(problem, p, i; fixed_only=false)
   states = problem.model.graph.states
   visits = Dict{Float64,Vector{Float64}}()
-  for (law, data) in _observations(problem.law, problem.data)
-    law isa VisitSchedule || continue
-    if fixed_only && !(law.sensitivity isa Real && law.specificity isa Real &&
-                       law.missed isa Union{Real,AbstractVector{Bool}})
-      continue
+  if problem.observation_index === nothing
+    for (law, data) in _observations(problem.law, problem.data)
+      law isa VisitSchedule || continue
+      rows = (k for k in eachindex(law.visits) if law.visits[k][1] == i)
+      _path_emissions!(visits, states, law, data, rows, p, fixed_only)
     end
-    for (k, (person, time)) in enumerate(law.visits)
-      person == i || continue
-      emission = get!(() -> zeros(length(states)), visits, _time_key(time))
-      for (s, state) in enumerate(states)
-        emission[s] += _visit_logprob(law, data, k, state, p)
-      end
+  else
+    for component in problem.observation_index
+      component.law isa VisitSchedule || continue
+      rows = get(component.rows, i, ())
+      _path_emissions!(visits, states, component.law, component.data, rows, p, fixed_only)
     end
   end
   return visits
+end
+
+function _path_emissions!(visits, states, law, data, rows, p, fixed_only)
+  fixed_only && !_fixed_evidence(law) && return
+  for k in rows
+    time = law.visits[k][2]
+    emission = get!(() -> zeros(length(states)), visits, _time_key(time))
+    for (s, state) in enumerate(states)
+      emission[s] += _visit_logprob(law, data, k, state, p)
+    end
+  end
+  return nothing
 end
 
 function _sample_emissions(problem, i, visits)
@@ -338,7 +351,10 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
   zeroes = zeros(ns)
   identity = _PathKernel([Tuple{Int,Float64}[] for _ in 1:ns], zeroes)
   include_others = guided == 0
-  neighbors = include_others ? _path_neighbors(work, m, i) : nothing
+  # Irrelevant jumps need no grid points during initialization either.
+  # A repair can condition on a particular bystander jump. Keep the
+  # complete grid in that case to evaluate the required jump density.
+  neighbors = affected === nothing ? _path_neighbors(work, m, i) : nothing
   known = include_others ? collect(events_for(h, i)) : Event[]
   pins = Dict{Float64,BitSet}()
   row = 1
@@ -538,8 +554,16 @@ function _filter_trajectory(rng, g, steps, initial, indices, requirements::NTupl
 end
 
 function _path_history(h, g, i, events)
+  # A sampled path can leave every jump in place, particularly after
+  # repeated negative tests. Reuse its history and marginal score. The
+  # caller must still complete the move, including any source update.
+  previous = events_for(h, i)
+  same(step, event) = step[1] == event.time && g.transitions[step[2]].name === event.transition
+  length(events) == length(previous) &&
+    all(same(step, event) for (step, event) in zip(events, previous)) && return h
+
   path = Event[]
-  old = Dict((_time_key(e.time), e.transition) => e.id for e in events_for(h, i))
+  old = Dict((_time_key(e.time), e.transition) => e.id for e in previous)
   used = nothing
   nextid = 1
   for (time, mark) in events

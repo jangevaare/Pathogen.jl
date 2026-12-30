@@ -8,6 +8,22 @@
   end
 end
 
+@testset "Unrelated trajectories do not use up the starting grid" begin
+  # One known event on each of 40 other paths. Only the final visit is
+  # a boundary for person 1. The zero rate leaves no auxiliary points.
+  n = 41
+  m = ILM(Population(DataFrame(id=1:n)), SI([0.;ones(n-1)]);
+          initial=fill(:S,n), window=(0.,1.))
+  edge = only(m.graph.transitions).name
+  fixed = Dict(i => [Event(i,i,edge, i/(n+1))] for i in 2:n)
+  fit = MCMC(m, VisitSchedule([(1,1.)]), [false]; fixed_paths=fixed)
+  start!(StableRNG(921), fit; initializer=GuidedStart(max_grid=1), attempts=1)
+  start = first(fit.markov_chains).current
+  @test isempty(events_for(start.history,1))
+  @test length(start.history) == n - 1
+  @test isfinite(sum(start.components))
+end
+
 @testset "Guided starts from perfect endpoint tests" begin
   rng = StableRNG(1402)
   graph = DiseaseGraph(:SIS)

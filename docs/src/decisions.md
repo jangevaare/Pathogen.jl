@@ -140,6 +140,21 @@ susceptible, use `nothing` for that child's onset in `CaseReports`.
 If infection status is unknown, use `missing` and model that uncertainty
 with fixed follow-up, hidden paths and an [observation model](surveillance.md).
 
+When inspections are irregular, give each person the appropriate
+interval. For example, suppose the first positive inspections were
+on days 8 and 12. The preceding negative inspections were on days
+5 and 8. A third person remained negative throughout.
+
+```julia
+cases = CaseReports([8, 12, nothing]; delay=[(0, 3), (0, 4), (0, 0)])
+```
+
+This assumes that the state change makes a case detectable immediately
+and that detection is perfect at each inspection. The last pair is
+ignored because the third person had no onset. Use `removal_delay` in
+the same way for removal reports. When an inspection can miss a case,
+consider [a model for the test results](surveillance.md) instead.
+
 With `conditioning=:first_event`, the likelihood conditions on a jump
 at the first event time and stops at the last jump. It omits both end waits.
 This preserves the interpretation of existing analyses.
