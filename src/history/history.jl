@@ -8,7 +8,10 @@ end
 
 function _initial(g, initial)
   isempty(initial) && throw(ArgumentError("The population is empty"))
-  all(s -> haskey(g.outgoing, s), initial) || throw(ArgumentError("Invalid initial state"))
+  # A common entry state only needs one dictionary lookup.
+  valid = initial isa Vector{Symbol} && allequal(initial) ?
+          haskey(g.outgoing, first(initial)) : all(s -> haskey(g.outgoing, s), initial)
+  valid || throw(ArgumentError("Invalid initial state"))
   return collect(Symbol, initial)
 end
 
@@ -127,17 +130,18 @@ struct History
       iszero(index) && throw(ArgumentError("Unknown transition $(e.transition)"))
       edge = graph.transitions[index]
       current[i] === edge.from || throw(ArgumentError("Illegal transition $(edge.name) for person $i"))
-      offsets[i+1] += 1
+      offsets[i] += 1
       current[i] = edge.to
       last = e.time
     end
     cumsum!(offsets, offsets)
     order = Vector{Int}(undef, length(ordered))
-    next = copy(offsets)
-    for (k, e) in enumerate(ordered)
-      i = e.individual
-      next[i] += 1
-      order[next[i]] = k
+    # Prefix sums give the last slot for each person. Fill from the
+    # end so each cursor finishes at the preceding person's last slot.
+    for k in reverse(eachindex(ordered))
+      i = ordered[k].individual
+      order[offsets[i]] = k
+      offsets[i] -= 1
     end
     return new(graph, states, (start, stop), ordered, ties, inferred_window, offsets, order)
   end
