@@ -21,11 +21,19 @@ struct SetParameter{T}
   value::T
 end
 
+_valid_path(h,i,path) = 1 <= i <= length(h.initial) && all(e -> e.individual == i, path)
+
 # Apply all dates and paths before asking History to check legality.
 # A time can coincide with a jump that will also be moved. A path can
 # withdraw an acquisition whose outgoing links will be replaced below.
 function _edited_history(h, dates, paths)
-  isempty(dates) && isempty(paths) && return h
+  if isempty(dates)
+    isempty(paths) && return h
+    if length(paths) == 1
+      i, path = only(paths)
+      return _replace_path(h, ReplacePath(i,path))
+    end
+  end
   events = Event[]
   sizehint!(events, length(h))
   moved = 0
@@ -42,9 +50,13 @@ function _edited_history(h, dates, paths)
   end
   moved == length(dates) || return nothing
   for (i, path) in paths
-    1 <= i <= length(h.initial) && all(e -> e.individual == i, path) || return nothing
+    _valid_path(h,i,path) || return nothing
     append!(events, path)
   end
+  return _check_edit(h,events)
+end
+
+function _check_edit(h,events)
   try
     return _with_events(h, events)
   catch err
@@ -58,7 +70,24 @@ function _retime(h::History, edit::Retime)
 end
 
 function _replace_path(h::History, edit::ReplacePath)
-  return _edited_history(h, Dict{Int,Float64}(), Dict(edit.individual => edit.events))
+  i, path = edit.individual, edit.events
+  _valid_path(h,i,path) || return nothing
+  # A conditional proposal normally supplies its events in time order.
+  # Merge them into the retained history, placing ties after existing
+  # events. History still checks the result and sorts unordered inputs.
+  removed = h.offsets[i+1] - h.offsets[i]
+  events = sizehint!(Event[], length(h) - removed + length(path))
+  k = 1
+  for e in h
+    e.individual == i && continue
+    while k <= length(path) && path[k].time < e.time
+      push!(events, path[k])
+      k += 1
+    end
+    push!(events, e)
+  end
+  append!(events, @view path[k:end])
+  return _check_edit(h,_FreshEvents(events))
 end
 
 # Drop the incoming link of a deleted acquisition. A surviving child

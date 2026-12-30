@@ -410,3 +410,17 @@ end
   @test example.links == example.state.transmissions
   @test example.answer == !isnothing(last(example.links).source)
 end
+
+@testset "Reproduction counts use occurrence IDs across gaps" begin
+  pop = Population(DataFrame(id=1:3))
+  model = ILM(pop,SI(SourceRates(1.,ones(3,3))); initial=[:I,:S,:S], window=(0.,3.))
+  # Only case 2 enters the cohort. It is one of three equiprobable
+  # sources for case 3, alongside the entry case and the outside source.
+  for id in (4,5,typemax(Int))
+    history = History(model,[Event(id,2,:S=>:I,1.), Event(1,3,:S=>:I,2.)])
+    fit = start!(MersenneTwister(197),MCMC(model);history)
+    result = posterior(fit,ReproductionNumber(to=1.5,estimator=:conditional);burnin=0)
+    @test result.distribution.values == [0.,1.]
+    @test result.distribution.probabilities ≈ [2/3,1/3]
+  end
+end

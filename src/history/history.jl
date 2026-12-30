@@ -24,7 +24,32 @@ function _course_positions(graph)
   return order
 end
 
-_compact_ids(events) = all(e -> e.id <= length(events),events)
+# Short gaps are common after replacing one path. Only use a bitmap
+# when its size stays bounded by twice the number of events.
+function _id_bitmap_size(events)
+  largest = maximum(e -> e.id, events; init=0)
+  return largest <= 2 * length(events) ? largest : nothing
+end
+
+# With m reserved IDs and at most k new events, the k lowest free
+# positive IDs lie in 1:m+k. Ignore larger IDs only for finding gaps.
+# The history still keeps and checks the supplied IDs in full.
+function _reserved_ids(events,limit)
+  taken = falses(limit)
+  for e in events
+    1 <= e.id <= limit && (taken[e.id] = true)
+  end
+  return taken
+end
+
+# Callers allocate in increasing order, advancing past each ID issued.
+_free_id(taken,start) = something(findnext(!,taken,start))
+
+# Only a private vector allocated for this one result can be consumed.
+# Never wrap user inputs, a saved path or a reusable sweep buffer.
+struct _FreshEvents
+  events::Vector{Event}
+end
 
 """
     History(model, events=Event[])
@@ -56,20 +81,17 @@ struct History
     start, stop = _window(window)
     states = _initial(graph, initial)
     ties in (:reject, :course) || throw(ArgumentError("Expected :reject or :course for ties"))
-    ordered = collect(Event, events)
+    ordered = events isa _FreshEvents ? events.events : collect(Event, events)
     # Preserve any IDs that already identify links, then fill gaps for
     # events supplied without IDs. Resolve state pairs once at binding.
     if any(e -> e.id == 0 || !(e.transition isa Symbol), ordered)
-      reserved = Set(e.id for e in ordered if e.id > 0)
+      reserved = _reserved_ids(ordered,length(ordered))
       next_id = 1
       for (k, event) in enumerate(ordered)
         id = event.id
         if id == 0
-          while next_id in reserved
-            next_id += 1
-          end
-          id = next_id
-          next_id += 1
+          id = _free_id(reserved,next_id)
+          next_id = id + 1
         end
         name = _edge_name(graph, event.transition)
         ordered[k] = Event(id, event.individual, name, event.time)
@@ -86,9 +108,8 @@ struct History
     # Index each person's chronological events without storing a second
     # set of dates, or allocating an array for every person.
     offsets = zeros(Int, length(states)+1)
-    # Compact consecutive IDs are common in simulated and retimed histories.
-    ids = _compact_ids(ordered) ? falses(length(ordered)) :
-          sizehint!(Set{Int}(),length(ordered))
+    capacity = _id_bitmap_size(ordered)
+    ids = capacity === nothing ? sizehint!(Set{Int}(),length(ordered)) : falses(capacity)
     last = start
     for e in ordered
       if ids isa BitVector
@@ -179,7 +200,7 @@ function retime(h::History, id::Integer, time::Real)
   events = copy(h.events)
   e = events[index]
   events[index] = Event(id, e.individual, e.transition, time)
-  return _with_events(h, events)
+  return _with_events(h, _FreshEvents(events))
 end
 
 function Base.show(io::IO, h::History)

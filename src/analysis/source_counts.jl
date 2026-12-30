@@ -17,7 +17,7 @@ function _count_definition(fit,h,q::ReproductionNumber)
   from,to,cutoff = _cohort_question_limits(fit,q)
   # Occurrence IDs are unique across the entire history. Zero identifies
   # entry episodes and is never among the dated acquisitions.
-  cohort = _compact_ids(h.events) ? BitSet() : Set{Int}()
+  cohort = _id_bitmap_size(h.events) === nothing ? Set{Int}() : BitSet()
   children = empty(cohort)
   for event in acquisitions(h)
     event.time > cutoff && break

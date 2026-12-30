@@ -114,3 +114,88 @@ end
   net.internal[1, 2] = true
   @test_throws ArgumentError Pathogen._episode_links(h, net)
 end
+
+@testset "Implicit IDs skip later explicit IDs without depending on their size" begin
+  g = DiseaseGraph(:SIS)
+  m = typemax(Int)
+  items = [Event(1,:acquire,1.), Event(2,2,:acquire,2.), Event(1,:recover,3.),
+           Event(m,3,:acquire,4.), Event(1,:acquire,5.)]
+  h = History(g, fill(:S,3), (0.,6.), items)
+  @test [e.id for e in h] == [1,2,3,m,4]
+  @test_throws ArgumentError History(g,fill(:S,3),(0.,6.),[items; Event(m,3,:recover,5.5)])
+
+  # Matching events keep their IDs. Even the dropped IDs stay reserved
+  # during a replacement, to avoid attaching an old link to a new event.
+  acquire, recover = g.index[:acquire], g.index[:recover]
+  path = [(1.,acquire),(2.5,recover),(3.5,acquire),(4.5,recover)]
+  next = Pathogen._path_history(h,g,1,path)
+  @test [e.id for e in events_for(next,1)] == [1,5,6,7]
+  @test only(events_for(next,3)).id == m
+  empty = Pathogen._path_history(h,g,1,Tuple{Float64,Int}[])
+  @test [e.id for e in empty] == [2,m]
+end
+
+@testset "Gaps in supplied IDs do not change duplicate checks" begin
+  g = DiseaseGraph(:SIS)
+  for last in (6,7,typemax(Int))
+    items = [Event(1,1,:acquire,1.), Event(3,2,:acquire,2.), Event(last,3,:acquire,3.)]
+    h = History(g,fill(:S,3),(0.,4.),items)
+    @test h.events == items
+    items[2] = Event(last,2,:acquire,2.)
+    @test_throws ArgumentError History(g,fill(:S,3),(0.,4.),items)
+  end
+end
+
+@testset "Replacing one path preserves event identities and history checks" begin
+  g = DiseaseGraph(:SIS)
+  h = History(g,fill(:S,3),(0.,5.),[
+    Event(2,:acquire,0.6), Event(1,:acquire,1.), Event(1,:recover,3.),
+    Event(3,:acquire,4.)
+  ])
+  replacement = [Event(2,1,:acquire,0.1), Event(3,1,:recover,0.4),
+                 Event(5,1,:acquire,2.), Event(6,1,:recover,4.5)]
+  replace_first(path) = Pathogen._replace_path(h,Pathogen.ReplacePath(1,path))
+  for path in (replacement, reverse(replacement), Event[])
+    updated = replace_first(path)
+    reference = History(g,h.initial,h.window,[h.events[[1,4]]; path])
+    @test updated.events == reference.events
+    @test updated.offsets == reference.offsets && updated.order == reference.order
+  end
+  @test replace_first([Event(5,1,:acquire,0.6)]) === nothing
+  @test replace_first([Event(1,1,:acquire,2.)]) === nothing
+  @test replace_first([Event(5,2,:acquire,2.)]) === nothing
+  @test Pathogen._replace_path(h,Pathogen.ReplacePath(4,Event[])) === nothing
+  @test [e.id for e in h] == 1:4
+
+  # Keep implicit IDs in the supplied order before binding and sorting.
+  tied = History(g,h.initial,h.window,h.events;ties=:course)
+  late_first = [Event(1,:recover,4.), Event(1,:acquire,0.6)]
+  reference = History(g,h.initial,h.window,[h.events[[1,4]]; late_first];ties=:course)
+  changed = Pathogen._edited_history(tied,Dict{Int,Float64}(),Dict(1=>late_first))
+  @test changed.events == reference.events
+  @test [e.id for e in events_for(changed,1)] == [3,2]
+end
+
+@testset "An edit owns its event list" begin
+  g = DiseaseGraph(:SIS)
+  start = [Event(2,:acquire,2.), Event(1,:acquire,1.)]
+  h = History(g,[:S,:S],(0.,4.),start)
+  @test first(start).time == 2.
+  empty!(start)
+  @test length(h) == 2
+
+  # A date sweep can reuse its input vector for the very next sweep.
+  scratch = copy(h.events)
+  kept = Pathogen._with_events(h,scratch)
+  empty!(scratch)
+  @test kept.events == h.events
+
+  supplied = [Event(1,:acquire,0.25)]
+  changed = Pathogen._replace_path(h,Pathogen.ReplacePath(1,supplied))
+  moved = retime(h,2,3.)
+  empty!(supplied)
+  @test first(changed).time == 0.25
+  @test [e.time for e in moved] == [2.,3.]
+  @test [e.time for e in h] == [1.,2.]
+  @test h.events !== changed.events && h.events !== moved.events
+end

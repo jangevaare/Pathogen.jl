@@ -263,3 +263,60 @@ end
   opaque = LocalRate((p,pop,i,j,s,k) -> p.b*.01)
   @test !Pathogen._checked_incremental(model(opaque),h;checkpoint=true)
 end
+
+@testset "An edited exit changes both acquisition rates in graph order" begin
+  graph = DiseaseGraph([:S,:E,:I,:R], [
+    Transition(:onset,:E,:I), Transition(:near,:S,:E; acquisition=true),
+    Transition(:recover,:I,:R), Transition(:wane,:R,:S),
+    Transition(:far,:S,:E; acquisition=true)
+  ]; infectious=[:I])
+  people = Population(DataFrame(id=1:4))
+  # Supply the named rates in a different order. The two acquisition
+  # edges have different types and the same endpoints.
+  rates = (far=SourceRates(0.06, FactorizedRates(0.1,[2.,1.,1.,1.])),
+           wane=0.3, near=SourceRates(0.2,fill(0.7,4,4)),
+           recover=fill(0.5,4), onset=1.)
+  m = EpidemicModel(ILM,graph,people,[:I,:S,:S,:S],(0.,4.),rates; changes=[1.1,2.2])
+  a = History(m,[Event(1,:recover,0.8), Event(2,:near,0.9),
+                 Event(2,:onset,1.7), Event(3,:far,2.1), Event(2,:recover,2.6)])
+  b = retime(a,1,2.8)
+  table = Pathogen._configure!(LikelihoodWorkspace(m).updates,m)
+  for (left,right) in ((a,b),(b,a))
+    changed = BitSet()
+    delta = Pathogen._edit_delta(m,NamedTuple(),left,right,table,changed)
+    @test changed == BitSet([1])
+    @test delta ≈ replay(m,right).epidemic - replay(m,left).epidemic
+  end
+
+  # Coefficients at a shared event can vanish even when the total
+  # hazard remains positive. Check both directions against a fresh table.
+  weight(p,pop,i,j,states,period) = p.scale * period
+  variable = merge(rates, (
+    near=SourceRates(0.2,RateFormula(:beta) * LocalRate(weight; parameters=:scale)),
+    far=SourceRates(0.06,RateFormula(:delta) * ones(4,4))))
+  model = EpidemicModel(ILM,graph,people,m.initial,m.window,variable; changes=m.changes)
+  p = (scale=0.7,beta=0.6,delta=0.1)
+  for (left,right) in ((a,b),(b,a))
+    profile = Pathogen._build_profile(nothing,model,left,p)
+    patched = Pathogen._patch_statistics(profile,right,p)
+    fresh = Pathogen._prepare_statistics(profile.models,right,p)
+    @test patched.hazard ≈ fresh.hazard
+    @test patched.exposure ≈ fresh.exposure
+    row = only(findall(==((:beta,)),profile.basis.powers))
+    col = only(findall(e -> e.transition == :near,right.events))
+    @test patched.hazard[row,col] == (right === a ? 0. : p.scale)
+  end
+end
+
+@testset "A shared jump on the last edge of a large graph" begin
+  acquisitions = [Transition(Symbol(:cause,k),:S,:I; acquisition=true) for k in 1:32]
+  graph = DiseaseGraph([:S,:I],[Transition(:recover,:I,:S); acquisitions]; infectious=[:I])
+  names = Tuple(edge.name for edge in graph.transitions)
+  rates = NamedTuple{names}((0.4, ntuple(k -> 0.01,31)..., SourceRates(0.5,ones(3,3))))
+  model = EpidemicModel(ILM,graph,Population(DataFrame(id=1:3)),[:I,:S,:S],(0.,2.),rates)
+  a = History(model,[Event(1,:recover,0.25), Event(2,:cause32,1.), Event(3,:cause1,1.5)])
+  b = retime(a,1,1.25)
+  table = Pathogen._configure!(LikelihoodWorkspace(model).updates,model)
+  delta = Pathogen._edit_delta(model,NamedTuple(),a,b,table,BitSet())
+  @test delta ≈ replay(model,b).epidemic - replay(model,a).epidemic
+end
