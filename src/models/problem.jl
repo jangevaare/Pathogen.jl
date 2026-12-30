@@ -40,10 +40,13 @@ end
 function Base.getproperty(p::InferenceProblem, k::Symbol)
   # Computations receive a bound view. The fitted specification can
   # also be reused with other observations or for new simulations.
-  k === :model && return _with_alignment(p.specification,p.evidence.alignment)
-  k === :law && return p.specification.observations
-  k === :case_reports && return p.constraints.reports
-  (k === :data || k === :hidden || k === :constraints) && return getfield(p.evidence, k)
+  # Read the stored fields directly. Recursive property lookup can hide
+  # the concrete model and constraint types from the inner loops.
+  model, evidence = getfield(p,:specification), getfield(p,:evidence)
+  k === :model && return _with_alignment(model,getfield(evidence,:alignment))
+  k === :law && return model.observations
+  k === :case_reports && return getfield(evidence,:constraints).reports
+  (k === :data || k === :hidden || k === :constraints) && return getfield(evidence,k)
   return getfield(p, k)
 end
 Base.propertynames(p::InferenceProblem, private::Bool=false) =
