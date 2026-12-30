@@ -1,3 +1,34 @@
+@testset "Conditional paths use each person's scheduled observations" begin
+  model = ILM(Population(DataFrame(id=1:3)), SI(0.2); initial=fill(:S,3), window=(0,1))
+  # Repeated tests coincide, with a missed visit in the middle of the roster.
+  fixed = VisitSchedule([(2,0.9),(1,0.5),(2,0.3),(1,0.5)];
+    sensitivity=0.8, specificity=0.9, missed=[false,false,true,false])
+  tests = Union{Missing,Bool}[false,true,missing,false]
+  varying = VisitSchedule([(1,0.5),(2,0.1)]; sensitivity=(i,t,p) -> p.accuracy, specificity=0.7)
+  parameters = (accuracy=0.6,)
+  reports = DelayedReports([Symbol("S→I")], Dict(1 => [(0.,1.)]); delay=Exponential())
+  joint = CallbackObservation((rng,h,p) -> true, (h,d,p) -> 0.)
+  for (extra,record) in ((reports,Report[]), (joint,true))
+    channels = IndependentObservations(fixed, extra, varying)
+    problem = InferenceProblem(model, channels, (tests,record,[true,false]); parameters)
+    # A general callback needs the full record. Both paths must combine the
+    # two schedules, preserving row order and the correct attendance mask.
+    @test (problem.observation_index === nothing) == (extra === joint)
+    visits = Pathogen._path_visits(problem, parameters, 1)
+    @test only(keys(visits)) == 0.5
+    @test exp.(visits[0.5]) ≈ [0.1*0.9*0.3, 0.8*0.2*0.6]
+    constant = Pathogen._path_visits(problem, parameters, 1; fixed_only=true)
+    @test exp.(constant[0.5]) ≈ [0.1*0.9, 0.8*0.2]
+    changed = Pathogen._path_visits(problem, (accuracy=0.4,), 1)
+    @test exp.(changed[0.5]) ≈ [0.1*0.9*0.3, 0.8*0.2*0.4]
+    other = Pathogen._path_visits(problem, parameters, 2)
+    @test sort(collect(keys(other))) == [0.1,0.3,0.9]
+    @test other[0.3] == [0.,0.]
+    @test exp.(other[0.9]) ≈ [0.9,0.2]
+    @test isempty(Pathogen._path_visits(problem, parameters, 3))
+  end
+end
+
 @testset "Conditional path uses other jumps and bystander survival" begin
   graph = DiseaseGraph(:SIS)
   population = Population(DataFrame(id=1:3))
