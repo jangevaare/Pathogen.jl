@@ -67,6 +67,23 @@ are in the same order. The notebook uses the row number as the child identifier.
 The reported dates constrain the history. The fit estimates transmission
 links from the dates and covariates.
 
+#### Which interval does a symptom date measure?
+
+The [CDC measles chapter](https://www.cdc.gov/pinkbook/hcp/table-of-contents/chapter-13-measles.html)
+gives averages of 11–12 days from exposure to prodrome and 14 days to rash.
+The latent period ends at infectious onset, which these records do not
+observe. The notebook allows 5–14 days from acquisition to infectious
+onset and up to three more days to the recorded prodrome. Those bounds
+are assumptions about this series.
+
+A serial interval compares symptom dates **in two linked cases**.
+[Vink and colleagues](https://pubmed.ncbi.nlm.nih.gov/25294601/) estimated
+a mean of 11.7 days for measles from household data. To compare an
+inferred network with such an estimate, subtract the source's prodrome
+date from the recipient's for each within-household link. Exclude
+introductions. The result depends on whether a household means a family
+or everyone at the same recorded location.
+
 #### Six conflicting symptom dates
 
 The [onset table after page 20](https://archive.org/download/b22382823/b22382823.pdf#page=21)
