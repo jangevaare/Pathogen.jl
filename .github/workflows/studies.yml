@@ -16,7 +16,8 @@ jobs:
         study: [tomato, hagelloch, sis, attribution, progression, sir, phylo]
     env:
       OPENBLAS_NUM_THREADS: '1'
-      JULIA_NUM_THREADS: '1'
+      JULIA_NUM_THREADS: ${{ (matrix.study == 'tomato' || matrix.study == 'hagelloch') && '4,0' || '1' }}
+      JULIA_NUM_GC_THREADS: '1'
       JULIA_NUM_PRECOMPILE_TASKS: '2'
       PATHOGEN_FULL_RUN: 'true'
       STUDY: ${{ matrix.study }}

@@ -183,7 +183,8 @@ end
 
 slug in NotebookPages.slugs || error("Choose a notebook from $(NotebookPages.slugs)")
 check_notebook(slug)
-println("Julia ", VERSION, ", PATHOGEN_FULL_RUN=", get(ENV, "PATHOGEN_FULL_RUN", "false"))
+println("Julia ", VERSION, ", threads=", Threads.nthreads(),
+        ", PATHOGEN_FULL_RUN=", get(ENV, "PATHOGEN_FULL_RUN", "false"))
 record = length(ARGS) == 2 ? figure_recorder(ARGS[2]) : nothing
 NotebookPages.run!(Study, slug; progress=true, record)
 fit = Study.fit
