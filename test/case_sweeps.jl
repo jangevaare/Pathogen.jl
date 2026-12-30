@@ -516,3 +516,31 @@ end
     @test jumps(i,t,a,g) == jumps(i,t,a,nothing)
   end
 end
+
+@testset "Temporary parents keep the public sampler's candidate and RNG order" begin
+  n = 6
+  initial = [:I,:S,:S,:S,:I,:S]
+  candidates = [[5,4,2,1,3] for i in 1:n]
+  risk = SourceRates(0.12,fill(0.4,n,n);candidates)
+  model = ILM(Population(DataFrame(id=1:n)),SIR(risk,1.);initial,window=(0.,6.))
+  roles = Pathogen._one_pass_edges(model.graph)
+  h = History(model,[Event(3,:S=>:I,1.), Event(2,:S=>:I,2.), Event(5,:I=>:R,2.5),
+                     Event(4,:S=>:I,3.), Event(6,:S=>:I,4.)])
+  dates = Pathogen._case_dates(h,roles)
+  fixed = Pathogen._case_model(model,roles,Pathogen._case_rates(model,(;),dates,roles))
+  families = Pathogen._case_families(n)
+  a = MersenneTwister(1311)
+  b = copy(a)
+  for _ in 1:32
+    links = sample_sources(a,model,h)
+    expected = zeros(Int,n)
+    for link in links
+      link.source === nothing || (expected[link.child.individual] = link.source.individual)
+    end
+    draw = (;history=h,sources=nothing)
+    actual = Pathogen._case_links(b,fixed,draw,families,dates,roles)
+    @test actual.parents == expected
+    @test all(j -> sort(actual.children[j]) == findall(==(j),expected),1:n)
+  end
+  @test rand(a) == rand(b)
+end

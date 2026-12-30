@@ -54,18 +54,47 @@ _can_plan_case_sweep(problem) =
 
 # Only a child's acquisition and the start and end of its parent's
 # infectious period constrain a link. Read the current dates each time.
-_case_families(n) = (;parents=zeros(Int,n),children=[Int[] for _ in 1:n])
+_case_families(n) = (;parents=zeros(Int,n),children=[Int[] for _ in 1:n],
+                     options=Pair{Int,Float64}[])
 
-function _case_links(rng,m,draw,families=_case_families(length(m.initial)))
-  links = draw.sources === nothing ? sample_sources(rng,m,draw.history,draw.parameters) : draw.sources
+# For a temporary network, only individual indices matter. Use the pair
+# table and dates we just computed, in the same order as sample_sources.
+function _temporary_parents!(rng,families,events,d,r,acquisition)
+  sources = _case_sources(d)
+  for e in events
+    e.transition === acquisition || continue
+    i = e.individual
+    options = empty!(families.options)
+    outside = r.external[i]
+    outside > 0 && push!(options,0 => outside)
+    candidates = r.candidates === nothing ? sources : r.candidates[i]
+    for j in candidates
+      d.onset[j] < e.time <= d.removed[j] || continue
+      rate = r.pair[j,i]
+      rate > 0 && push!(options,j => rate)
+    end
+    isempty(options) && error("An acquisition has no supported source")
+    parent = first(_draw_rate_origin(rng,options))
+    parent == 0 && continue
+    families.parents[i] = parent
+    push!(families.children[parent],i)
+  end
+end
+
+function _case_links(rng,m,draw,families,d,roles)
   parents = fill!(families.parents,0)
   children = families.children
   foreach(empty!,children)
-  for link in links
-    link.source === nothing && continue
-    child, parent = link.child.individual,link.source.individual
-    parents[child] = parent
-    push!(children[parent],child)
+  if draw.sources === nothing
+    name = roles.acquisition.name
+    _temporary_parents!(rng,families,draw.history,d,getproperty(m.rates,name),name)
+  else
+    for link in draw.sources
+      link.source === nothing && continue
+      child, parent = link.child.individual,link.source.individual
+      parents[child] = parent
+      push!(children[parent],child)
+    end
   end
   return (;parents,children)
 end
@@ -250,7 +279,7 @@ function _sweep_dates(rng,move,problem,draw,work,stats,setup)
   dates = _case_dates(h,roles)
   rates = _case_rates(m,p,dates,roles,_date_pairs!(work,individuals(h));bounds=setup.bounds)
   fixed = _case_model(m,roles,rates)
-  links = move.condition_on_network ? _case_links(rng,fixed,draw,scratch.families) : nothing
+  links = move.condition_on_network ? _case_links(rng,fixed,draw,scratch.families,dates,roles) : nothing
   hazards = links === nothing ? [isfinite(t) ? _case_hazard(dates,rates,i,t,setup.groups) : 0.0
                                 for (i,t) in enumerate(dates.acquired)] : nothing
   peaks = hazards === nothing ? nothing : copy(hazards)
