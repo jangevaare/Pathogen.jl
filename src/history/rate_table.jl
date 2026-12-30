@@ -11,6 +11,8 @@ mutable struct _RateTable
   source::Vector{_RateSum}
   recipient::Vector{_RateSum}
   slots::Vector{Float64}
+  # A nonpooled exit stores its rounding residual. A pooled exit
+  # stores its recipient multiplier alongside its external rate.
   slot_residual::Vector{Float64}
   total::_RateSum
   slot_peak::Vector{Float64}

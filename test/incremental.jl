@@ -264,3 +264,20 @@ end
   total = nextfloat(5. / rand(reference))
   @test Pathogen._draw_table_exit(rng,table,m,(;),work.states,1,total) == (3,2)
 end
+
+@testset "Pooled susceptibility follows eligibility even with no external rate" begin
+  pop = Population(DataFrame(id=1:4))
+  pair = FactorizedRates([0.1,1.5,0.3,0.4],[2.,0.25,0.5,0.75])
+  m = ILM(pop,SIS(SourceRates(0.,pair),0.5);initial=[:I,:S,:S,:S],window=(0.,3.))
+  h = History(m,[Event(2,:S=>:I,0.2),Event(2,:I=>:S,0.7),Event(2,:S=>:I,1.1)])
+  @test replay(m,h;incremental=true).epidemic ≈ replay(m,h).epidemic
+  work = LikelihoodWorkspace(m)
+  table = Pathogen._configure!(work.updates,m)
+  Pathogen._fill_table!(table,m,(;),work,1)
+  rate() = Pathogen._table_rate(table,m,(;),work.states,1,2,1)
+  @test rate() == 3.
+  for (event,expected) in zip(h,(0.,3.,0.))
+    Pathogen._table_jump!(table,m,(;),work.states,1,event.individual,transition(m.graph,event.transition))
+    @test rate() == expected
+  end
+end

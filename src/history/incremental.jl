@@ -96,6 +96,7 @@ function _fill_edge!(table, m, p, states, period, k, r, indices)
       elseif states[i] === from
         s = _individual_rate(r.pair.recipient, p, m.population, i, states, period)
         recipients = _add_rate(recipients, s)
+        residual = s # pooled slots store the recipient factor here
         value = _individual_rate(r.external, p, m.population, i, states, period)
       end
     elseif states[i] === from
@@ -162,12 +163,14 @@ end
 
 function _table_rate(table, m, p, states, period, i, k)
   states[i] === m.graph.transitions[k].from || return 0.0
-  value = table.slots[_slot(states, i, k)]
+  slot = _slot(states, i, k)
+  value = table.slots[slot]
   if table.pooled[k]
-    r = getproperty(m.rates, m.graph.transitions[k].name)
-    s = _individual_rate(r.pair.recipient, p, m.population, i, states, period)
-    value += s * _value(table.source[k])
-    isfinite(value) || return _hazard(r, m, p, i, states, period, nothing, nothing)
+    value += table.slot_residual[slot] * _value(table.source[k])
+    if !isfinite(value)
+      r = getproperty(m.rates, m.graph.transitions[k].name)
+      return _hazard(r, m, p, i, states, period, nothing, nothing)
+    end
   end
   return _checked_rate(value)
 end
@@ -196,8 +199,9 @@ function _pooled_jump!(table, m, p, states, period, k, r, j, was, now)
   previous, target = table.source[k], table.recipient[k]
   sources = _update_factor(r.pair.source, previous, m, p, states, period, j,
                            was in m.graph.infectious, now in m.graph.infectious)
-  recipients = _update_factor(r.pair.recipient, target, m, p, states, period, j,
-                              was === from, now === from)
+  slot = _slot(states,j,k)
+  weight = now === from ? _individual_rate(r.pair.recipient,p,m.population,j,states,period) : 0.
+  recipients = _add_rate(target,weight-table.slot_residual[slot])
   source_peak, recipient_peak = table.pool_peak[k]
   if _cancellation(source_peak, _value(sources)) || _cancellation(recipient_peak, _value(recipients))
     # Recompute only the endangered sums, leaving the other edges alone.
@@ -214,7 +218,7 @@ function _pooled_jump!(table, m, p, states, period, k, r, j, was, now)
   table.pool_peak[k] = (max(source_peak, _value(sources)), max(recipient_peak, _value(recipients)))
   table.source[k], table.recipient[k] = sources, recipients
   rate = now === from ? _individual_rate(r.external, p, m.population, j, states, period) : 0.0
-  _set_slot!(table, _slot(states, j, k), rate)
+  _set_slot!(table,slot,rate,weight)
 end
 
 
