@@ -14,9 +14,11 @@
 
 - Supply parameters and priors by name. Evaluate a state with `logtarget` and inspect its contributions with `components=true`. Use `loglikelihood` for a complete history without its prior.
 - Request a static recommendation, or let the planner prepare starts and compare schedules with a fixed amount of work or a shared time budget. Only production draws enter the answer.
+- Run independent chains with `threaded=true` and thread-safe callbacks. Each chain keeps its own stream and workspace while sharing the study data.
+- Use `LocalRate(f, values; parameters)` to reuse weights for repeated pair covariates. One-pass rate preparation can integrate exposure over shared intervals at risk.
 - Accumulate proposal covariances within each chain. The package no longer needs OnlineStats or OnlineStatsBase.
 - An assessment of one schedule is separate from a ranking of several. Use `CustomQuestion(...; always_defined=true)` for a quantity defined in every history. Pathogen checks that claim during the pilot and fit.
-- For eligible complete case reports, the pilot compares two `CaseTimeSweep` updates. Both visit every free date in shuffled order. One averages over possible sources and the other keeps a sampled network fixed during the pass.
+- For eligible complete case reports, the pilot compares two `CaseTimeSweep` updates. Both visit every free date in shuffled order. One averages over possible sources and the other keeps a sampled network fixed during the pass. The pilot includes the conditional SIR sweep when eligible.
 - Use `RateAllocation` for compatible additive rates. A pilot can adjust a scalar proposal such as the distance exponent before comparing schedules. A ranked plan keeps that width fixed. Inspect proposal counts with `move_diagnostics(fit; include_walks=true)`.
 
 ### Read the answer

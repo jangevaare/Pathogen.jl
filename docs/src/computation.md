@@ -97,9 +97,15 @@ A dense calculation can group events for a matrix multiplication and
 then correct the contributions of jumps inside each block. Events
 retain their original continuous dates and order.
 
-- `backend=:auto` uses a heuristic. For static dense `Float64` matrices
-  it tries blocks at 256 people or more and at least one event per four
-  people. A zero diagonal permits the block calculation.
+- With `backend=:auto`, a one-pass course can use `:intervals` for
+  sparse or local pair rates from 32 people up. Each source and
+  recipient share at most one interval at risk. Its length gives
+  the exposure and the same rate can contribute at acquisition. This
+  requires distinct dates, no scheduled rate changes and either fixed
+  follow-up or an entirely susceptible roster at entry.
+- For static dense `Float64` matrices, `:auto` tries blocks at 256 people
+  or more and at least one event per four people. A zero diagonal
+  permits the block calculation.
 - Try `backend=:events` for incremental pressure updates, `:blocks` for
   blocks or `:table` for the general calculation. Inspect `prepared.backends`
   to see which calculation ran. Ineligible terms and unsafe arithmetic
@@ -146,6 +152,30 @@ frequently changing range, a cheap calculation or too little capacity
 may leave little to reuse. For a tight loop over pairs, consider
 capturing a fixed vector such as `x = spatial.risks[!, :x]` once.
 Check the result against a fresh score before measuring time saved.
+
+### Repeated distances
+
+On a regular grid many pairs are the same distance apart. If only
+distance and range matter, give `LocalRate` the matrix once. Row `j`
+is the source and column `i` the recipient.
+
+```@example speed
+x = spatial.risks.x
+distances = [abs(a - b) for a in x, b in x]
+by_distance = LocalRate((p, d) -> exp(-d / p.range), distances; parameters=:range)
+grid_contact = SourceRates(0.1, RateFormula(:beta) * by_distance)
+grid_model = ILM(spatial, SIR(grid_contact, 0.5); initial=m.initial, window=m.window)
+grid_rates = prepare_rates(grid_model, h, given_range)
+@assert grid_rates(given_range) ≈ direct
+grid_rates(given_range)
+```
+
+The matrix version takes a snapshot. Each chain stores a weight for
+each distinct value, computed on first use. A new range invalidates the
+weights. A change to `beta` leaves them valid because the callback sees
+only `range` and one distance. This saves work when many pairs can share
+a weight. It costs one index per pair. For sparse contacts or nearly
+unique distances, the ordinary callback can use less memory.
 
 ## Verify a changed history
 
@@ -196,9 +226,17 @@ methods on the same data, keep the actual records alongside the seeds.
   chain's private stream. Keep that generator and pass it again for
   continuation. Multiple chains and distributed runs always use the
   streams stored with the chains.
-- For `distributed=true`, load Pathogen and any callbacks on the
-  workers. Give each concurrent evaluation its own `LikelihoodWorkspace`.
-  Include the memory used by each worker's copy of the population.
+- Start Julia with `julia --threads=4` to run four independent chains on
+  four threads. Use `infer(rng, problem, plan; chains=4, threaded=true)`
+  and continue with `iterate!(fit, n, plan; threaded=true)`. The pilot
+  runs serially. Each active chain has its own workspace, stream and
+  rate cache. The chains share study data. Keep these inputs read-only
+  and make callbacks thread-safe. Use the supplied RNG in custom moves.
+  Move timings are per chain, so their sum can exceed elapsed time.
+- To use worker processes, leave `threaded=false`, set `distributed=true`
+  and load Pathogen and any callbacks on the workers. Give each
+  concurrent evaluation its own `LikelihoodWorkspace`. Include the memory
+  used by each worker's copy of the population.
 
 Use [StableRNGs.jl](https://github.com/JuliaRandom/StableRNGs.jl) for
 repeatable input streams. Julia and package versions can change how many
