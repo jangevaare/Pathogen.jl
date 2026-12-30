@@ -357,11 +357,29 @@ function _case_score(problem,m,h,p,roles,dates)
   path === nothing && return nothing
   d = _RateStatistics(1,length(h))
   _case_statistics!(d,1,m,h,p,roles,path)
-  value = -d.exposure[1]
-  for k in eachindex(d.hazard)
-    rate = d.hazard[k]
+  return _linear_score(problem,h,p,d,(1.,))
+end
+
+# Only one evaluation is needed for a completed date or allocation pass.
+# Apply the linear multipliers in place of compiling a reusable polynomial.
+function _linear_total(row,scale)
+  total = _RateSum()
+  for i in eachindex(row)
+    total = _add_rate(total,_positive_product(row[i],scale[i]))
+  end
+  return _value(total)
+end
+
+function _linear_score(problem,h,p,d,scale)
+  value = -_linear_total(d.exposure,scale)
+  for k in axes(d.hazard,2)
+    rate = _linear_total(view(d.hazard,:,k),scale)
     rate > 0 || return nothing
-    value += k == 1 && m.conditioning === :first_event ? _first_jump(rate,d.first[1]) : log(rate)
+    if k == 1 && problem.model.conditioning === :first_event
+      value += _first_jump(rate,_linear_total(d.first,scale))
+    else
+      value += log(rate)
+    end
   end
   prior = _parameter_prior(problem.model,p,problem.priors)
   score = HistoryScore(value,0.,0.,prior,0.)
@@ -390,7 +408,7 @@ function _prepare_move(mc,problem,move::CaseTimeSweep,index)
   return (move=move,stats=stats,block=nothing,setup=_case_setup(problem))
 end
 
-function _case_sweep(rng,move,problem,draw,work,stats,setup)
+function _sweep_dates(rng,move,problem,draw,stats,setup)
   started = time_ns()
   m,h,p = problem.model,draw.history,draw.parameters
   (;roles,limits,latency,scratch) = setup
@@ -446,8 +464,13 @@ function _case_sweep(rng,move,problem,draw,work,stats,setup)
       started = time_ns()
     end
   end
-  next = _with_events(h,events)
-  score = _case_score(problem,fixed,next,p,roles,dates)
+  return _with_events(h,events),fixed,dates,started
+end
+
+function _case_sweep(rng,move,problem,draw,work,stats,setup)
+  next,fixed,dates,started = _sweep_dates(rng,move,problem,draw,stats,setup)
+  p = draw.parameters
+  score = _case_score(problem,fixed,next,p,setup.roles,dates)
   score === nothing && error("A case sweep produced a history outside support")
   result = _restore_sources(rng,fixed,next,p,score)
   stats === nothing || (stats.nanoseconds += time_ns()-started)

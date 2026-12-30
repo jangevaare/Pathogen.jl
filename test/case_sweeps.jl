@@ -254,6 +254,26 @@ end
       s = sampling_plan(p,qs...;strategy)
       @test first(s.moves).condition_on_network == (strategy === :case_sources)
       fit = infer(MersenneTwister(88),p,s;chains=1,warmup=3,sweeps=8)
+      # A paired schedule can share its exposure table. Applying the two
+      # moves independently must consume the same random numbers, including
+      # the intermediate draw of links in a joint chain.
+      pair = deepcopy(fit)
+      separate = only(pair.markov_chains).current
+      direct = MersenneTwister(225)
+      stream = copy(direct)
+      work = Pathogen.LikelihoodWorkspace(m)
+      for move in s.moves
+        separate = Pathogen.apply_move(direct,move,p,separate,work)
+      end
+      iterate!(stream,pair,1,s)
+      together = only(pair.markov_chains).current
+      @test separate.history.events == together.history.events
+      @test separate.parameters == together.parameters
+      @test separate.sources == together.sources
+      @test separate.components == together.components
+      @test rand(direct) == rand(stream)
+      @test move_diagnostics(pair).attempts == [2*(3+9),3+9]
+
       retained = only(fit.markov_chains).draws
       events = [copy(d.state.history.events) for d in retained]
       iterate!(fit,7,s)

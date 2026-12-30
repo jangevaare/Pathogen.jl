@@ -122,7 +122,7 @@ function _allocation_scratch(setup,n)
   rows = length(setup.models)
   current = _RateStatistics(rows,n)
   trial = isempty(setup.spec.inputs) ? nothing : _RateStatistics(rows,n)
-  return (;current,trial,labels=zeros(Int,n),counts=zeros(Int,rows))
+  return (;current,trial,labels=zeros(Int,n),counts=zeros(Int,rows),scale=ones(rows))
 end
 
 function _allocation_statistics(setup,h,p,path=_case_intervals(h,setup.roles),previous=nothing,
@@ -204,8 +204,14 @@ function _allocation_draw(rng,prior::Uniform,count,exposure)
   end
 end
 
-function _allocate_jumps!(rng,labels,counts,d,spec,p,first_event)
-  scale = Float64[isempty(row) ? 1. : p[only(row)] for row in spec.powers]
+function _allocation_scale!(scale,setup,p)
+  for (k,b) in zip(setup.spec.variables,setup.rows)
+    scale[b] = p[k]
+  end
+  return scale
+end
+
+function _allocate_jumps!(rng,labels,counts,d,scale,first_event)
   fill!(counts,0)
   for j in eachindex(labels)
     total = 0.
@@ -277,18 +283,39 @@ function _allocation_feature(rng,problem,h,setup,path,p,d,scratch,first_event,mo
   return q,trial
 end
 
-function _allocate_rates(rng,move,problem,draw,work,setup,stats=nothing,scratch=nothing)
-  m,h,p = problem.model,draw.history,draw.parameters
-  first_event = m.conditioning === :first_event
-  spec = setup.spec
-  path = _case_intervals(h,setup.roles)
+function _allocation_start(setup,h,p,scratch=nothing,dates=_case_dates(h,setup.roles))
   if scratch === nothing || length(scratch.labels) != length(h)
     scratch = _allocation_scratch(setup,length(h))
   end
+  path = _case_intervals(h,setup.roles,dates)
   d = _allocation_statistics(setup,h,p,path,nothing,scratch)
+  return (;path,d,scratch)
+end
+
+function _allocation_score(work,problem,h,p,setup,d,scratch)
+  scale = _allocation_scale!(scratch.scale,setup,p)
+  score = try
+    _linear_score(problem,h,p,d,scale)
+  catch err
+    # Keep the same draw if an unscaled coefficient loses precision.
+    err isa _UnstableRates || rethrow()
+    nothing
+  end
+  score === nothing && (score = _candidate(work,problem,h,p))
+  score === nothing && throw(_UnstableRates())
+  return score
+end
+
+function _allocate_rates(rng,move,problem,draw,work,setup,stats=nothing,
+                         start=_allocation_start(setup,draw.history,draw.parameters))
+  m,h,p = problem.model,draw.history,draw.parameters
+  first_event = m.conditioning === :first_event
+  spec = setup.spec
+  (;path,d,scratch) = start
   (;labels,counts) = scratch
   for _ in 1:move.passes
-    _allocate_jumps!(rng,labels,counts,d,spec,p,first_event)
+    scale = _allocation_scale!(scratch.scale,setup,p)
+    _allocate_jumps!(rng,labels,counts,d,scale,first_event)
     if !isempty(spec.inputs)
       p,d = _allocation_feature(rng,problem,h,setup,path,p,d,scratch,first_event,move,stats)
     end
@@ -298,25 +325,39 @@ function _allocate_rates(rng,move,problem,draw,work,setup,stats=nothing,scratch=
     all(x -> 0 < x < Inf,values) || throw(_UnstableRates())
     p = merge(p,NamedTuple{spec.variables}(values))
   end
-  score = try
-    plan = _compile_rates(m,h,spec,_project_rate(p,spec.inputs),d,nothing)
-    HistoryScore(plan(p),0.,0.,_parameter_prior(m,p,problem.priors),0.)
-  catch err
-    # A very long exposure can yield a positive draw outside the
-    # conservative exponent range of a prepared polynomial. Keep the
-    # same draw and evaluate it with the ordinary likelihood.
-    err isa _UnstableRates || rethrow()
-    _candidate(work,problem,h,p)
-  end
-  score !== nothing && isfinite(sum(score)) || throw(_UnstableRates())
+  score = _allocation_score(work,problem,h,p,setup,d,scratch)
   return _accepted(work,_restore_sources(rng,m,h,p,score))
 end
 
 apply_move(rng,move::RateAllocation,problem,draw,work) =
   _allocate_rates(rng,move,problem,draw,work,_allocation_setup(problem))
-function _apply_step(rng,move::RateAllocation,step,problem,old,work,interval)
+function _apply_step(rng,move::RateAllocation,step,problem,old,work,interval,start=nothing)
   started = time_ns()
-  state = _allocate_rates(rng,move,problem,old,work,step.setup,step.stats,step.scratch)
+  if start === nothing
+    start = _allocation_start(step.setup,old.history,old.parameters,step.scratch)
+  end
+  state = _allocate_rates(rng,move,problem,old,work,step.setup,step.stats,start)
   _count_move!(step.stats,work.outcome,_state_changed(old,state),started)
   return state
+end
+
+# In this schedule both moves score the same set of dates. Build one
+# coefficient table, score the completed date pass with it, and reuse it
+# as the baseline for allocation. Keep both source draws and move counters.
+function _prepare_steps(mc,problem,moves::Tuple{CaseTimeSweep,RateAllocation})
+  dates = _prepare_move(mc,problem,first(moves),1)
+  rates = _prepare_move(mc,problem,last(moves),2)
+  return ((;move=moves,block=nothing,dates,rates),)
+end
+
+function _apply_step(rng,moves::Tuple{CaseTimeSweep,RateAllocation},step,problem,old,work,interval)
+  (;dates,rates) = step
+  h,fixed,times,started = _sweep_dates(rng,dates.move,problem,old,dates.stats,dates.setup)
+  _allowed_path(problem,h) || error("A case sweep produced a history outside support")
+  p = old.parameters
+  start = _allocation_start(rates.setup,h,p,rates.scratch,times)
+  score = _allocation_score(work,problem,h,p,rates.setup,start.d,start.scratch)
+  state = _restore_sources(rng,fixed,h,p,score)
+  dates.stats.nanoseconds += time_ns()-started
+  return _apply_step(rng,rates.move,rates,problem,state,work,interval,start)
 end

@@ -340,6 +340,12 @@ function _history_step(mc, problem, step, index, history, limit)
   return step
 end
 
+function _prepare_steps(mc,problem,moves)
+  return map(enumerate(moves)) do pair
+    _prepare_move(mc,problem,last(pair),first(pair))
+  end
+end
+
 function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, until,
                           regularization, progress=false, channel=nothing, monitor=nothing,
                           automatic=false, path_attempts=1)
@@ -355,9 +361,7 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
   accepted_parameters = any(r -> r.f.cache isa _ProposalFeatureCache,values(caches.rates)) ?
                         caches.accepted : nothing
   work = LikelihoodWorkspace(problem.model)
-  steps = map(enumerate(moves)) do pair
-    _prepare_move(mc, problem, last(pair), first(pair))
-  end
+  steps = _prepare_steps(mc,problem,moves)
   limit = automatic && any(x -> x isa Union{RateGibbs,RateScale},moves) ?
           _profile_capacity(_rate_basis(problem.model)) : typemax(Int)
   function transition()
