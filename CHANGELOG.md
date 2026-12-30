@@ -19,7 +19,7 @@
 - Accumulate proposal covariances within each chain. The package no longer needs OnlineStats or OnlineStatsBase.
 - An assessment of one schedule is separate from a ranking of several. Use `CustomQuestion(...; always_defined=true)` for a quantity defined in every history. Pathogen checks that claim during the pilot and fit.
 - For eligible complete case reports, the pilot compares two `CaseTimeSweep` updates. Both visit every free date in shuffled order. One averages over possible sources and the other keeps a sampled network fixed during the pass. The pilot includes the conditional SIR sweep when eligible.
-- Use `RateAllocation` for compatible additive rates. A pilot can adjust a scalar proposal such as the distance exponent before comparing schedules. A ranked plan keeps that width fixed. Inspect proposal counts with `move_diagnostics(fit; include_walks=true)`.
+- Use `RateAllocation` for compatible additive rates. When monitoring an input such as the distance exponent, the automatic pilot can compare two and six rate passes for each date strategy. It can adjust a scalar proposal width during warmup. Match pilot results by `schedule_id` and inspect `rate_passes`. A ranked plan keeps that width fixed. Inspect proposal counts with `move_diagnostics(fit; include_walks=true)`.
 
 ### Read the answer
 

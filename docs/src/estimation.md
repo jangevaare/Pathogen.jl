@@ -330,6 +330,16 @@ and bytes used by the measured traces. With a single random attempt,
 For a fixed number ``k`` of distinct groups per sweep, a given date is
 missed over ``s`` sweeps with probability ``(1-k/n)^s``.
 
+A date strategy can appear more than once. When you ask about an
+estimated input to a rate coefficient, the automatic pilot can try
+both two and six `RateAllocation` passes per sweep. A `rate_passes`
+value of zero means the schedule has no such move. Use `schedule_id`
+to join each timing row to its moves, traces and comparisons, or to
+look up the chain seeds in `pilot.seeds`. A strategy excluded before
+it gets seeds has a missing ID in `pilot.skipped`. Each `candidate`
+in `pilot.comparisons` pairs a schedule with a choice of estimators.
+Several candidates can use the same draws.
+
 For a compatible SIR case series, the planner can also compare a
 conditional update of the dates given parents. For an SI series with
 unassigned dates, use `UnorderedCaseDates` to bind the evidence. Only

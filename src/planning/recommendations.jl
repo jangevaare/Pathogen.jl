@@ -234,7 +234,13 @@ matrix has a row per complete round and a column per chain. A missing
 answer stays on the original sweep clock. The first question that uses
 a shared calculation carries its elapsed time.
 
-Each candidate uses independent streams from the same complete starting
+If a question asks for an unknown input to a rate coefficient, the
+default pilot tries two and six [`RateAllocation`](@ref) passes where
+eligible. Supply `pilot.sampler.strategies` to compare date strategies at
+their static pass counts. Use `schedule_id` to match timings, moves and
+traces to `sampler.seeds`. Estimator choices can share those draws.
+
+Each schedule uses independent streams from the same complete starting
 states. Only complete rounds contribute to the ranking. The loss is
 elapsed time times the largest squared Monte Carlo error scaled by the
 question's units. Occurrence errors enter separately. Supply `scales`

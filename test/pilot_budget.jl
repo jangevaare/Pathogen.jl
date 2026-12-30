@@ -180,9 +180,18 @@ end
   @test cursor.exclusion == Pathogen._GRID_CAPACITY
   @test cursor.measured == 1
   @test trace.cost == saved
-  records = Pathogen._pilot_records([cursor])
-  @test only(records.traces.seconds) == only(saved) / 1e9
-  @test size(only(records.traces.values)) == (1,1)
+  # A later schedule keeps its original index even when the first
+  # was dropped. Its own stream and complete prefix remain intact.
+  later = Pathogen._pilot_cursor(MersenneTwister(110),fit,plan,(sweeps=3,warmup=0))
+  chain = copy(later.seeds)
+  @test Pathogen._balanced_round!([cursor,later],problem,budget,1,3,false,nothing)
+  records = Pathogen._pilot_records([cursor,later])
+  @test records.traces.schedule_id == records.effort.schedule_id == [1,2]
+  @test records.effort.included == [1,3]
+  @test records.traces.seconds[1] == only(saved) / 1e9
+  @test size.(records.traces.values) == [(1,1),(3,1)]
+  @test [cursor.seeds,later.seeds][last(records.traces.schedule_id)] == chain
+  @test Pathogen._measured_trial(later,2).schedule_id == 2
 end
 
 

@@ -51,14 +51,23 @@ function Base.show(io::IO, plan::SamplingPlan)
     end
     sampler = report.sampler
     if sampler !== nothing
-      print(io,"\n  Schedules: ",join(sampler.strategies,", "),
+      # Older saved assessments only labelled schedules by strategy.
+      labels = map(eachindex(sampler.strategies)) do id
+        name = sampler.strategies[id]
+        passes = haskey(sampler,:rate_passes) ? sampler.rate_passes[id] : 0
+        passes == 1 && return "$name (1 rate pass)"
+        passes > 0 ? "$name ($passes rate passes)" : string(name)
+      end
+      print(io,"\n  Schedules: ",join(labels,", "),
             ". Comparisons: ",sampler.schedule_comparisons," between schedules, ",
             sampler.estimator_comparisons," between estimator sets.")
       if !isempty(sampler.traces)
         print(io,"\n  Estimators tried: ",join(unique(sampler.traces.estimator),", "))
       end
       for row in eachrow(sampler.skipped)
-        print(io,"\n  Excluded ",row.strategy,": ",row.reason)
+        id = hasproperty(row,:schedule_id) ? row.schedule_id : missing
+        label = ismissing(id) ? row.strategy : labels[id]
+        print(io,"\n  Excluded ",label,": ",row.reason)
       end
     end
   end

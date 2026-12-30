@@ -221,6 +221,9 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
   return strategy,steps
 end
 
+_allocation_note(passes) =
+  "Allocate jumps among additive hazards and draw their linear rates conditionally in $passes passes."
+
 function _plan_estimates(fit,questions,notes;prefer_draw=false)
   methods = Symbol[_estimator(fit,q,prefer_draw) for q in questions]
   if any(j -> methods[j] === :conditional && questions[j] isa Union{EverInfected,InfectiousAt},
@@ -294,8 +297,10 @@ For complete one-pass case records the planner can use [`CaseTimeSweep`](@ref).
 network during the pass. Both visit every free date. When all three
 passes are eligible, the default pilot compares these with `:sir`.
 With compatible additive rate formulas, [`RateAllocation`](@ref) updates
-the rates together after any of these date passes. The planner uses two
-allocation passes when estimating coefficient inputs. Otherwise it uses
+the rates together after any of these date passes. The static plan uses
+two allocation passes when estimating coefficient inputs. The default
+pilot can also try six when you ask about one of those inputs. With only
+linear rates to estimate the planner uses
 the number of events with competing terms, bounded between two and 16.
 An explicit `risk_update` takes precedence.
 """
@@ -311,7 +316,7 @@ function sampling_plan(problem::InferenceProblem{<:EpidemicModel{M}}, qs::Infere
                _allocation_basis(problem) : nothing
   parameters = if allocation !== nothing
     passes = _allocation_passes(problem,allocation)
-    push!(notes,"Allocate jumps among additive hazards and draw their linear rates conditionally in $passes passes.")
+    push!(notes,_allocation_note(passes))
     (RateAllocation(;passes),)
   else
     _plan_parameters(problem,notes,risk_update)

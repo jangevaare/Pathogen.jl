@@ -185,14 +185,43 @@ function _estimator_choices(fit,plan,trial,batches,scales=nothing)
   end
 end
 
-function _compare_pilot!(results,plan,bundle,index)
+# A coefficient proposal can require another pair traversal. When a
+# monitored estimate depends on moving that input, compare some extra
+# rate work with spending the same time on new dates. Keep the shorter
+# plans first so that their streams and the static fallback are stable.
+function _pilot_rate_updates!(plans,problem,qs)
+  any(p -> !isempty(p.moves) && last(p.moves) isa RateAllocation,plans) || return
+  spec = _allocation_basis(problem)
+  any(q -> q isa ParameterValue && q.parameter in spec.inputs,qs) || return
+  for i in eachindex(plans)
+    plan = plans[i]
+    isempty(plan.moves) && continue
+    rate = last(plan.moves)
+    rate isa RateAllocation || continue
+    passes = 6
+    moves = (plan.moves[1:end-1]...,RateAllocation(;passes))
+    schedule = _with_moves(plan.schedule,moves;frozen=false)
+    notes = replace(plan.notes,_allocation_note(rate.passes) => _allocation_note(passes))
+    push!(plans,SamplingPlan(problem,plan.strategy,schedule,plan.questions,plan.estimators,notes,nothing))
+  end
+end
+
+# A candidate groups one schedule with one set of estimators. A
+# schedule ID refers to the same seeds and trajectory in every table.
+_rate_pass_count(plan) = sum(m -> m isa RateAllocation ? m.passes : 0,plan.moves;init=0)
+_pilot_key(plan,id) = (plan.strategy,plan.path_attempts,id,_rate_pass_count(plan))
+_pilot_columns() = (strategy=Symbol[],path_attempts=Int[],schedule_id=Int[],rate_passes=Int[])
+_pilot_skips() = DataFrame(;strategy=Symbol[],path_attempts=Int[],schedule_id=Union{Missing,Int}[],
+                           rate_passes=Union{Missing,Int}[],reason=String[])
+
+function _compare_pilot!(results,plan,bundle,index,key)
   cost = sum(x -> x.seconds,bundle)
   loss = 0.0
   for j in eachindex(plan.questions)
     estimate = bundle[j]
     v = estimate.v
     item = cost*estimate.error^2
-    push!(results,(index,plan.strategy,plan.path_attempts,_question_label(plan.questions[j]),estimate.method,
+    push!(results,(index,key...,_question_label(plan.questions[j]),estimate.method,
                    v.mean,v.occurrence,v.mcse,v.occurrence_mcse,cost,item,estimate.flag))
     loss = max(item,loss)
   end
@@ -241,6 +270,12 @@ pilot seeds. Run the chosen plan with `iterate!(rng,fit,n,result.plan)`.
 Pilot sweeps do not count as production warmup. A custom `risk_update`
 is held fixed during the comparison. Use a stateless callback and
 draw randomness only from its supplied generator.
+
+When monitoring an input such as a distance exponent, the default pilot
+can compare two and six [`RateAllocation`](@ref) passes. An explicit
+`strategies` list keeps the static pass count. Inspect `rate_passes` and
+`schedule_id` in `result.timing` to distinguish schedules that share a
+date strategy. Use the ID to index `result.seeds` and `result.strategies`.
 
 Each pilot adapts Gaussian proposals during `warmup`. The averaged
 covariances and any scalar walk width selected by [`RateAllocation`](@ref)
@@ -317,7 +352,7 @@ function _sampler_candidates(fit,qs;strategies=nothing,max_grid=100000,risk_upda
   event_batches === nothing || throw(ArgumentError("Use strategies to compare date traversals"))
   options = strategies === nothing ? _pilot_strategies(fit,qs) : strategies
   plans = SamplingPlan[]
-  skipped = DataFrame(strategy=Symbol[],path_attempts=Int[],reason=String[])
+  skipped = _pilot_skips()
   counts = path_attempts isa Union{Tuple,AbstractVector} ? path_attempts : (path_attempts,)
   isempty(counts) && throw(ArgumentError("Choose at least one path attempt count"))
   for name in options, attempts in counts
@@ -326,13 +361,14 @@ function _sampler_candidates(fit,qs;strategies=nothing,max_grid=100000,risk_upda
                     path_attempts=attempts,source_proposals)
     catch err
       _grid_capacity_error(err) || rethrow()
-      push!(skipped,(name,_path_attempts(fit.problem,attempts),err.msg))
+      push!(skipped,(name,_path_attempts(fit.problem,attempts),missing,missing,err.msg))
       continue
     end
     any(p -> isequal(p.schedule,plan.schedule),plans) || push!(plans,plan)
   end
   isempty(plans) && throw(ArgumentError("Choose a compatible pilot strategy or increase max_grid"))
   isempty(first(plans).moves) && throw(ArgumentError("No unknown paths, sources or parameters"))
+  strategies === nothing && _pilot_rate_updates!(plans,fit.problem,qs)
   return plans, skipped
 end
 
@@ -364,15 +400,15 @@ end
 
 function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
   chains = length(fit.markov_chains)
-  results = DataFrame(candidate=Int[],strategy=Symbol[],path_attempts=Int[],
+  results = DataFrame(;candidate=Int[],_pilot_columns()...,
                       question=String[],estimator=Symbol[],
                       estimate=Union{Missing,Float64}[],occurrence=Float64[],
                       mcse=Union{Missing,Float64}[],occurrence_mcse=Union{Missing,Float64}[],
                       seconds=Float64[],loss=Float64[],trace=Symbol[])
-  diagnostics = DataFrame(strategy=Symbol[],path_attempts=Int[],chain=Int[],move=String[],
+  diagnostics = DataFrame(;_pilot_columns()...,chain=Int[],move=String[],
                           kind=Symbol[],attempts=Int[],accepted=Union{Missing,Int}[],
                           changed=Int[],infeasible=Int[],seconds=Float64[])
-  timing = DataFrame(strategy=Symbol[],path_attempts=Int[],warmup_and_setup=Float64[],
+  timing = DataFrame(;_pilot_columns()...,warmup_and_setup=Float64[],
                      preparation=Float64[],sampling=Float64[],hidden_attempts_per_person=Float64[],
                      expected_unattempted_fraction=Union{Missing,Float64}[],
                      date_groups=Union{Missing,Int}[], dates_per_sweep=Union{Missing,Int}[],
@@ -385,8 +421,9 @@ function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
   applied = nothing
   best, best_loss, best_cost, index, selected = nothing, Inf, Inf, 0, 0
   for (plan,trial) in measured
+    key = _pilot_key(plan,trial.schedule_id)
     for row in eachrow(trial.stats)
-      push!(diagnostics,(plan.strategy,plan.path_attempts,row.chain,row.move,row.kind,row.attempts,
+      push!(diagnostics,(key...,row.chain,row.move,row.kind,row.attempts,
                          row.accepted,row.changed,row.infeasible,row.seconds))
     end
     attempts = plan.path_attempts * Float64(sweeps)
@@ -394,14 +431,14 @@ function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
     untouched = attempts > 0 ? _untouched(length(fit.problem.hidden),attempts) : missing
     date_work = _date_coverage(fit,plan,trial,sweeps)
     bytes = sum(t -> Base.summarysize(t.values),trial.traces)
-    push!(timing,(plan.strategy,plan.path_attempts,trial.warmup,trial.preparation,
+    push!(timing,(key...,trial.warmup,trial.preparation,
                   trial.seconds,coverage,untouched,date_work...,bytes))
     choices = _estimator_choices(fit,plan,trial,batches,scales)
     estimator_comparisons += binomial(length(choices),2)
     comparable = false
     for bundle in choices
       index += 1
-      loss,cost = _compare_pilot!(results,plan,bundle,index)
+      loss,cost = _compare_pilot!(results,plan,bundle,index,key)
       comparable |= isfinite(loss)
       if best === nothing || loss < best_loss || (isfinite(loss) && loss == best_loss && cost < best_cost)
         selected,best_loss,best_cost = index,loss,cost

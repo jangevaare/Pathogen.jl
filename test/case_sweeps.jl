@@ -396,6 +396,54 @@ end
   @test plan.frozen
   @test last(plan.moves).walk_scale == 2.0
   @test isnothing(last(base.moves).walk_scale)
+  # A monitored coefficient can benefit from more rate proposals
+  # while the dates are fixed. IDs refer to the original stream even
+  # when multiple bundles of estimators share one schedule.
+  report = plan.assessment.sampler
+  @test last(base.moves).passes == 2
+  @test report.rate_passes == [2,2,6,6]
+  @test report.strategies == [:case_pass,:case_sources,:case_pass,:case_sources]
+  @test length(report.seeds) == length(report.strategies)
+  for rows in (report.timing,report.effort,report.traces,report.moves,report.comparisons)
+    @test sort(unique(rows.schedule_id)) == collect(1:4)
+    @test rows.rate_passes == report.rate_passes[rows.schedule_id]
+    @test rows.strategy == report.strategies[rows.schedule_id]
+  end
+  chosen = only(unique(row.rate_passes for row in eachrow(report.comparisons)
+                       if row.candidate == report.selected))
+  @test last(plan.moves).passes == chosen
+  @test any(s -> occursin("in $chosen passes.",s),plan.notes)
+  @test occursin("6 rate passes",sprint(show,plan))
+  previous = Base.structdiff(report, NamedTuple{(:rate_passes,)})
+  skipped = DataFrame(strategy=[:sir],path_attempts=[0],reason=["test omission"])
+  previous = merge(previous,(;skipped))
+  assessment = merge(plan.assessment,(sampler=previous,))
+  saved = SamplingPlan(p,plan.strategy,plan.schedule,plan.questions,plan.estimators,
+                       plan.notes,assessment)
+  @test occursin("Excluded sir",sprint(show,saved))
+  explicit,_ = Pathogen._sampler_candidates(MCMC(p),(ParameterValue(:z),);
+                                             strategies=[:case_sources])
+  @test last(only(explicit).moves).passes == 2
+  for q in (ParameterValue(:b),InfectionDate(2))
+    basic,_ = Pathogen._sampler_candidates(MCMC(p),(q,))
+    @test length(basic) == 2
+    @test all(s -> last(s.moves).passes == 2,basic)
+  end
+  # A budget that runs out on the first proposal cannot select the
+  # extra rate work. Plans remain usable with the original defaults.
+  elapsed = Ref(0.)
+  stop = recommend(MersenneTwister(112),p,ParameterValue(:z);starts=plan.starts,
+                   pilot=(seconds=1.,warmup=0,sweeps=8,batches=2),
+                   _clock=() -> elapsed[],_cost=(args...) -> (elapsed[] += 2.))
+  @test stop.assessment.status == :inconclusive
+  @test stop.assessment.rounds == 0
+  @test stop.strategy == base.strategy
+  @test last(stop.moves).passes == 2
+  @test isnothing(last(stop.moves).walk_scale)
+  limited = recommend(MersenneTwister(112),p,ParameterValue(:z);starts=plan.starts,
+                      pilot=(warmup=1,sweeps=8,batches=2,
+                             sampler=(strategies=(:case_pass,:case_sources),)))
+  @test limited.assessment.sampler.rate_passes == [2,2]
   fit = infer(MersenneTwister(113),p,plan;warmup=5,sweeps=100)
   @test last(fit.plan.moves) === last(plan.moves)
   rows = move_diagnostics(fit; include_walks=true)
@@ -407,9 +455,9 @@ end
     @test block.attempts == block.changed == 105
     @test ismissing(block.accepted)
     @test 0 < block.walk_accepted <= block.walk_attempts
-    # Both passes can propose a coefficient. Independent prior proposals
+    # Every pass can propose a coefficient. Independent prior proposals
     # are omitted from the Gaussian walk totals.
-    @test block.attempts < block.walk_attempts < 2 * block.attempts
+    @test block.attempts < block.walk_attempts < chosen * block.attempts
     @test all(d -> logtarget(p,d.state) ≈ sum(d.components), chain.draws)
   end
 end

@@ -366,7 +366,7 @@ function _run_balanced!(cursors, model, budget, total, warmup, cost)
   return completed
 end
 
-function _measured_trial(cursor)
+function _measured_trial(cursor,schedule_id)
   traces = [_PilotTrace(t.fit,t.questions,t.methods,t.values[1:cursor.measured,:,:],t.cost)
             for t in cursor.traces]
   seconds = max(eps(Float64),cursor.sampling - sum(t -> sum(t.cost)/1e9,traces))
@@ -377,7 +377,7 @@ function _measured_trial(cursor)
     end
     length(dates)
   end
-  return (moves=cursor.moves,touched=touched,stats=move_diagnostics((markov_chains=cursor.chains,)),
+  return (schedule_id=schedule_id,moves=cursor.moves,touched=touched,stats=move_diagnostics((markov_chains=cursor.chains,)),
           seconds=seconds,warmup=cursor.warmup,preparation=cursor.preparation,traces=traces)
 end
 
@@ -385,16 +385,17 @@ end
 # random streams, caches and closures must never travel with a plan.
 # Report extra work separately when a deadline interrupts a round.
 function _pilot_records(cursors)
-  effort = DataFrame(strategy=Symbol[],path_attempts=Int[],chain=Int[],
+  effort = DataFrame(;_pilot_columns()...,chain=Int[],
                      warmup=Int[],measured=Int[],included=Int[])
-  traces = DataFrame(strategy=Symbol[],path_attempts=Int[],index=Int[],
+  traces = DataFrame(;_pilot_columns()...,index=Int[],
                      question=String[],estimator=Symbol[],seconds=Float64[],
                      values=Matrix{Union{Missing,Float64}}[])
-  for cursor in cursors
+  for (id,cursor) in enumerate(cursors)
     plan = cursor.plan
+    key = _pilot_key(plan,id)
     for (index,chain) in enumerate(cursor.chains)
       warmup = min(chain.iterations,cursor.horizon)
-      push!(effort,(plan.strategy,plan.path_attempts,index,warmup,
+      push!(effort,(key...,index,warmup,
                     chain.iterations-warmup,cursor.measured))
     end
     primary = first(cursor.traces)
@@ -402,7 +403,7 @@ function _pilot_records(cursors)
       method = trace.methods[index]
       trace !== primary && method === primary.methods[index] && continue
       values = trace.values[1:cursor.measured,:,index]
-      push!(traces,(plan.strategy,plan.path_attempts,index,
+      push!(traces,(key...,index,
                     _question_label(trace.questions[index]),method,trace.cost[index]/1e9,values))
     end
   end
@@ -423,7 +424,7 @@ function _distinct_work(fit,plans,skipped)
   for plan in plans
     key = (plan.path_attempts,plan.schedule.automatic_rates,plan.frozen,map(work,plan.moves))
     if key in seen
-      push!(skipped,(plan.strategy,plan.path_attempts,"Same updates on the $n movable date groups"))
+      push!(skipped,(_pilot_key(plan,missing)...,"Same updates on the $n movable date groups"))
     else
       push!(seen,key)
       push!(unique_plans,plan)
@@ -445,14 +446,15 @@ function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost
     end
     measured = _run_balanced!(cursors,model,budget,limits.sweeps,false,cost)
   end
-  for c in cursors
+  for (id,c) in enumerate(cursors)
     c.exclusion === nothing && continue
-    push!(skipped,(c.plan.strategy,c.plan.path_attempts,c.exclusion))
+    push!(skipped,(_pilot_key(c.plan,id)...,c.exclusion))
   end
-  valid = filter(c -> c.exclusion === nothing,cursors)
+  valid = findall(c -> c.exclusion === nothing,cursors)
   isempty(valid) && throw(ArgumentError("No schedule finished. Check the rates or increase max_grid."))
-  any(c -> isequal(base.schedule,c.plan.schedule),valid) || (base = first(valid).plan)
-  work = (;strategies=[p.strategy for p in plans],warmup=warmed,rounds=measured,
+  any(i -> isequal(base.schedule,cursors[i].plan.schedule),valid) || (base = cursors[first(valid)].plan)
+  work = (;strategies=[p.strategy for p in plans],rate_passes=_rate_pass_count.(plans),
+          warmup=warmed,rounds=measured,
           seeds=[c.seeds for c in cursors],scales,
           _pilot_records(cursors)...)
   if measured < 2 * limits.batches
@@ -460,7 +462,7 @@ function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost
          comparable=0,schedule_comparisons=0,estimator_comparisons=0,comparisons=DataFrame(),
          timing=DataFrame(),moves=DataFrame(),skipped=skipped))
   end
-  trials = [(cursor.plan,_measured_trial(cursor)) for cursor in valid]
+  trials = [(cursors[i].plan,_measured_trial(cursors[i],i)) for i in valid]
   result = _rank_pilots(fit,base.questions,trials,skipped,limits.batches,measured;scales=scales)
   report = merge(work,Base.structdiff(result,NamedTuple{(:plan,)}))
   if result.ranked || result.assessed
@@ -475,7 +477,7 @@ end
 
 function _comparison_plans(fit,plan,pilot,limits,explicit,max_grid,risk_update)
   settings = get(pilot,:sampler,NamedTuple())
-  skipped = DataFrame(strategy=Symbol[],path_attempts=Int[],reason=String[])
+  skipped = _pilot_skips()
   if limits.sweeps == 0 || isempty(plan.questions) || isempty(plan.moves)
     return SamplingPlan[], skipped
   end
@@ -494,7 +496,7 @@ function _comparison_plans(fit,plan,pilot,limits,explicit,max_grid,risk_update)
     if reason === nothing && !_date_table_fits(fit.problem)
       reason = "The SIR rate table would exceed 64 MiB per chain."
     end
-    reason === nothing || push!(skipped,(:sir,0,reason))
+    reason === nothing || push!(skipped,(:sir,0,missing,missing,reason))
   end
   return candidates,skipped
 end

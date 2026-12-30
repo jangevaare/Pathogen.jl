@@ -185,8 +185,20 @@ preceding pass and can update the exponent. In an automatic schedule
 with only linear rates to estimate, the same exposure and jump tables
 can serve several conditional draws. The planner counts the events that
 could switch rate terms and uses that many passes, with a minimum of
-two and a maximum of 16. Estimated coefficient inputs require fresh
-calculations, so the planner keeps two passes in that case. Supply a
+two and a maximum of 16. If a coefficient depends on another unknown,
+changing that input requires fresh calculations. The static plan then
+uses two passes.
+
+When you ask for that input, for example with `ParameterValue(:exponent)`,
+the automatic pilot compares two and six rate passes for each eligible
+date update. Extra passes give the exponent more chances to move while
+the dates are fixed. The pilot checks whether that saves time for your
+least precise answer. It spends more time and stores more traces to do
+so. With two eligible date updates, one complete comparison round runs
+four schedules and 16 rate passes per chain. All four share any time
+budget. For a short fit the extra planning can cost more than it saves.
+To compare just those date updates at the static pass count, set
+`pilot=(sampler=(strategies=(:case_pass, :case_sources),),)`. Supply a
 `Schedule` with `RateAllocation(passes=1)` to make just one pass.
 
 When there is one such input, the pilot uses its Gaussian walk acceptance

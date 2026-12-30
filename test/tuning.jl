@@ -225,6 +225,10 @@ end
                             strategies=[:conditional,:forward],max_grid=2)
   @test comparison.skipped.strategy == [:conditional]
   @test comparison.skipped.path_attempts == [1]
+  @test ismissing(only(comparison.skipped.schedule_id))
+  @test ismissing(only(comparison.skipped.rate_passes))
+  @test comparison.timing.schedule_id == [1]
+  @test comparison.timing.rate_passes == [0]
   @test comparison.plan.strategy === :forward
   @test first(fit.markov_chains).iterations == 0
   @test_throws ArgumentError tune_sampler(rng,fit,q;strategies=[:conditional],max_grid=1)
