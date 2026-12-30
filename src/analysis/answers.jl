@@ -77,7 +77,7 @@ function _sampled_sources(visit,state,episode,recipient,reader)
   return
 end
 
-function _episode_sources(visit,fit,state,method,episode,recipient,reader)
+function _episode_sources(visit,fit,state,method,episode,recipient,reader,weights=_source_logs)
   method === :draw && return _sampled_sources(visit,state,episode,recipient,reader)
   h = state.history
   model = reader.model
@@ -85,14 +85,14 @@ function _episode_sources(visit,fit,state,method,episode,recipient,reader)
   # A currently eligible parent is always in its most recent episode.
   ordinal(parent) = iszero(parent.id) ? 0 : reader.ordinals[parent.individual]
   supported = _walk_sources(model,h,state.parameters,request,nothing,reader.buffer,
-                            reader.single,_source_logs) do child,logs
+                            reader.single,weights) do child,terms
     if model isa EpidemicModel{PhyloILM}
       # Compare replacement parents holding the other links fixed.
       # Impossible trees remain excluded even at sequence power zero.
-      logs = _genetic_source_logs(model,h,state.parameters,state.transmissions,
-                                  child,logs,nothing,fit.problem.target)
+      terms = _genetic_source_logs(model,h,state.parameters,state.transmissions,
+                                   child,terms,nothing,fit.problem.target)
     end
-    visit(child,logs,ordinal)
+    visit(child,terms,ordinal)
     return true
   end
   supported || throw(ArgumentError("No supported source for a selected acquisition"))

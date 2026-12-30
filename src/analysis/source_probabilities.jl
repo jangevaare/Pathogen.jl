@@ -35,15 +35,66 @@ function _add_source_masses!(totals::AbstractDict,i,logs,ordinal,logweight)
   end
 end
 
+# Unweighted draws can accumulate conditional probabilities directly.
+# Keep very small contributions in log space, including those that
+# would round to zero before the average is computed.
+struct _MeanSources
+  ordinary::Matrix{_RateSum}
+  tiny::Matrix{Float64}
+end
+
+function _source_accumulator(run,model,method,recipient,n,draws)
+  recipient === nothing || return Dict{_ParentEpisode,Float64}()
+  joint = fill(-Inf,n+1,n)
+  # A second table of compensated sums costs up to 16.1 MiB here.
+  # Raw rates suffice only for equal draw weights and no extra
+  # evidence or prior on the parent. Keep the log path otherwise.
+  if run isa Union{MCMC,TemperedMCMC} && method === :conditional &&
+     model.tnprior === nothing && !(model isa EpidemicModel{PhyloILM}) &&
+     n <= 1024 && draws >= 8
+    return _MeanSources(fill(_RateSum(),size(joint)),joint)
+  end
+  return joint
+end
+
+function _add_source_masses!(totals::_MeanSources,i,rates,ordinal,logweight)
+  peak,scaled = _rate_scale(rates)
+  for (parent,rate) in rates
+    j = isnothing(parent) ? 1 : parent.individual+1
+    value = (rate/peak)/scaled
+    if value >= floatmin(Float64)
+      totals.ordinary[j,i] = _add_rate(totals.ordinary[j,i],value)
+    else
+      x = _rate_logprob(rate,peak,scaled)
+      totals.tiny[j,i] = _report_logadd(totals.tiny[j,i],x)
+    end
+  end
+end
+
+_source_logs!(totals,count) = totals
+function _source_logs!(totals::_MeanSources,count)
+  joint = totals.tiny
+  shift = log(count)
+  for k in eachindex(joint)
+    mass = _value(totals.ordinary[k])
+    iszero(mass) && joint[k] == -Inf && continue
+    p = mass/count
+    logp = p >= floatmin(Float64) ? log(p) : log(mass) - shift
+    joint[k] = _report_logadd(logp,joint[k]-shift)
+  end
+  return joint
+end
+
 function _collect_sources!(totals,used,occurrence,fit,rows,method,episode,recipient,
                            reader=_source_reader(fit,method;roster=isnothing(recipient)))
+  weights = totals isa _MeanSources ? _source_rates : _source_logs
   for row in rows
     isfinite(row.logweight) || continue
-    _episode_sources(fit,row.state,method,episode,recipient,reader) do child,logs,ordinal
+    _episode_sources(fit,row.state,method,episode,recipient,reader,weights) do child,terms,ordinal
       i = child.individual
       used[i] += 1
-      occurrence[i] = _report_logadd(occurrence[i],row.logweight)
-      _add_source_masses!(totals,i,logs,ordinal,row.logweight)
+      occurrence === nothing || (occurrence[i] = _report_logadd(occurrence[i],row.logweight))
+      _add_source_masses!(totals,i,terms,ordinal,row.logweight)
     end
   end
 end
@@ -60,10 +111,11 @@ function _source_totals(source,recipient,episode,estimator;selection...)
   rows = selected_histories(source;selection...)
   n = length(fit.model.initial)
   people = isnothing(recipient) ? (1:n) : (recipient,)
-  totals = isnothing(recipient) ? fill(-Inf,n+1,n) : Dict{_ParentEpisode,Float64}()
+  sums = _source_accumulator(run,fit.model,method,recipient,n,length(rows))
   used = zeros(Int,n)
-  occurrence = fill(-Inf,n)
-  _collect_sources!(totals,used,occurrence,fit,rows,method,episode,recipient)
+  occurrence = run isa ParticleFit ? fill(-Inf,n) : nothing
+  _collect_sources!(sums,used,occurrence,fit,rows,method,episode,recipient)
+  totals = _source_logs!(sums,length(rows))
   return map(people) do i
     # For equal weights, preserve the same fraction as posterior_estimates.
     fraction = run isa ParticleFit ? exp(min(0.,occurrence[i])) : used[i]/length(rows)
