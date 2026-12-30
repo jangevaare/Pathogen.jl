@@ -42,6 +42,9 @@ end
   panel = posteriorplot!(figures[1,1],count)
   @test panel.series.values == [0.,1.,2.]
   @test panel.series.probabilities ≈ [0.25,0.50,0.25]
+  @test startswith(panel.axis.subtitle[], "Study 0 to 3 ")
+  @test occursin("Median 1 ·", panel.axis.subtitle[])
+  @test occursin("credible interval [0, 2]", panel.axis.subtitle[])
   grouped = posteriorplot!(Figure()[1,1],count;group_from=1)
   @test grouped.axis.xticks[] == ([0,1],["0","≥1"])
   @test last.(grouped.layers.marks[1][]) ≈ [0.25,0.75]

@@ -8,7 +8,7 @@ const QuestionInput = Union{PosteriorResult,QuestionCollection}
 
 function question_number(value)
   ismissing(value) && return "unavailable"
-  return string(round(value;sigdigits=4))
+  return chopsuffix(string(round(value;sigdigits=4)), ".0")
 end
 
 function question_lines(text, width)

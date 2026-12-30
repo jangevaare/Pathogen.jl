@@ -82,6 +82,8 @@ mass = answers[8].distribution
 sum(mass.probabilities[mass.values .>= 10])
 ```
 
+In the full fit, the probability of ten or more introductions was **23%**.
+
 A sampled network supplies one count. When the calculation averages
 over possible parents, a single history can support many counts.
 Pathogen averages the distributions across histories. A histogram of
