@@ -43,9 +43,14 @@ end
 
 # Scale positive rates by their largest entry before summing. This keeps
 # the threshold finite even when the original rates would overflow.
-function _draw_rate_origin(rng, rates)
+function _rate_scale(rates)
   peak = maximum(last,rates)
-  total = sum(value/peak for (_,value) in rates)
+  return peak,sum(value/peak for (_,value) in rates)
+end
+_rate_logprob(value,peak,total) = (log(value) - log(peak)) - log(total)
+
+function _draw_rate_origin(rng, rates)
+  peak,total = _rate_scale(rates)
   u = rand(rng)*total
   selected = first(rates)
   for option in rates
@@ -55,5 +60,5 @@ function _draw_rate_origin(rng, rates)
     u -= mass
     u < 0 && break
   end
-  return first(selected) => ((log(last(selected)) - log(peak)) - log(total))
+  return first(selected) => _rate_logprob(last(selected),peak,total)
 end

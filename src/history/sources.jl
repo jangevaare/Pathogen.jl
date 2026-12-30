@@ -64,8 +64,8 @@ function _source_logs(m,r,p,states,active,i,period,buffer=nothing)
   return _normalize_origins!(logs)
 end
 
-# With neither prior weights nor retained parents we need just one
-# log probability. Keep rates in their original units until selection.
+# Without prior weights we can keep rates in their original units
+# when only the chosen parent needs a log probability.
 function _source_rates(m,r,p,states,active,i,period,buffer)
   add!(rows,source,value,_) = value > 0 && push!(rows,source => value)
   return _source_terms(add!,m,r,p,states,active,i,period,buffer)
@@ -195,17 +195,20 @@ function _source_score(m, h, p, links, by_person=nothing; integrate=nothing)
   total = Ref(0.0)
   # Joint genetic sums keep alternatives from several children simultaneously.
   buffer = integrate === nothing ? _source_buffer(individuals(h)) : nothing
-  supported = _each_source(m, h, p; buffer) do child, logs
-    if integrate !== nothing && integrate(child, logs)
+  direct = integrate === nothing && m.tnprior === nothing
+  weights = direct ? _source_rates : _source_logs
+  supported = _each_source(m, h, p; buffer, weights) do child, options
+    if integrate !== nothing && integrate(child, options)
       pop!(assignments, child, nothing)
       return true
     end
     haskey(assignments, child) || return false
     source = pop!(assignments, child)
-    for (candidate, value) in logs
+    for (candidate, value) in options
       if candidate === source
-        by_person === nothing || (by_person[child.individual] = value)
-        total[] += value
+        lp = direct ? _rate_logprob(value,_rate_scale(options)...) : value
+        by_person === nothing || (by_person[child.individual] = lp)
+        total[] += lp
         return true
       end
     end

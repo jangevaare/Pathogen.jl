@@ -75,3 +75,17 @@ end
   end
   @test rand(rng) == rand(reference)
 end
+
+@testset "A retained rare source keeps a finite log score" begin
+  lo,hi = nextfloat(0.),floatmax(Float64)
+  pop = Population(DataFrame(id=1:2))
+  m = TNILM(pop,SI(SourceRates(lo,[0. hi; 0. 0.]));initial=[:I,:S],window=(0.,1.))
+  h = History(m,[Event(19,2,:S=>:I,0.5)])
+  child = EpisodeID(2,19)
+  links = [Transmission(child,nothing)]
+  by_person = zeros(2)
+  @test Pathogen._source_score(m,h,(;),links,by_person) ≈ log(lo)-log(hi)
+  @test by_person[2] ≈ log(lo)-log(hi)
+  @test Pathogen._source_score(m,h,(;),[Transmission(child,EpisodeID(1,0))]) == 0.
+  @test Pathogen._source_score(m,h,(;),[Transmission(child,EpisodeID(1,1))]) == -Inf
+end
