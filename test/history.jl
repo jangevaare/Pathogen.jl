@@ -35,6 +35,11 @@ end
   @test transition(other, :local).to == :severe
   @test transition(graph, :local).to == :infected
   @test !transition(other, :local).acquisition
+  for g in (other,DiseaseGraph(:SIS),DiseaseGraph(:SIRS),DiseaseGraph(:SEIRS),graph)
+    @test all(transition(g,t.name) === t for t in g.transitions)
+    @test_throws KeyError transition(g,:absent)
+    @test_throws ArgumentError History(g,[first(g.states)],(0,1),[Event(1,:absent,0.5)])
+  end
   @test [e.id for e in retime(h, 5, 0.1)] == [5, 12, 2, 1, 3]
   @test first(h).id == 12
   @test_throws ArgumentError retime(h, 5, 0.2)

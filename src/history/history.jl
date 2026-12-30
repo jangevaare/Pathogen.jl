@@ -100,8 +100,9 @@ struct History
         throw(ArgumentError("Tied event or time outside (start, stop]"))
       i = e.individual
       i <= length(states) || throw(ArgumentError("Unknown individual $i"))
-      haskey(graph.index, e.transition) || throw(ArgumentError("Unknown transition $(e.transition)"))
-      edge = transition(graph, e.transition)
+      index = _transition_index(graph,e.transition)
+      iszero(index) && throw(ArgumentError("Unknown transition $(e.transition)"))
+      edge = graph.transitions[index]
       current[i] === edge.from || throw(ArgumentError("Illegal transition $(edge.name) for person $i"))
       offsets[i+1] += 1
       current[i] = edge.to
