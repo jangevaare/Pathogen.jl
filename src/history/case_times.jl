@@ -335,7 +335,11 @@ end
 
 function _case_statistics!(d,b,m,h,p,roles,path)
   individual(r) = r isa SourceRates ? r.external : r
-  if !all(r -> _static_coefficient(individual(r)),values(m.rates))
+  # A pooled product already has a linear-time event calculation.
+  # Expanding its pairs would cost quadratic time on a dense roster.
+  source = getproperty(m.rates,roles.acquisition.name)
+  if _poolable(source,roles.acquisition,m.graph,length(m.initial)) ||
+     !all(r -> _static_coefficient(individual(r)),values(m.rates))
     return _record_rates!(d,b,m,h,p)
   end
   d.backends[b] = :durations

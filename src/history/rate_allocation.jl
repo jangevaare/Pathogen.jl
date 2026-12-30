@@ -116,9 +116,27 @@ function _allocation_setup(problem)
   return (;spec,models,rows,fixed,roles)
 end
 
-function _allocation_statistics(setup,h,p,path=_case_intervals(h,setup.roles),previous=nothing)
+# Scratch belongs to a prepared move on one chain. Alternate between
+# two tables so rejecting a feature proposal never overwrites its baseline.
+function _allocation_scratch(setup,n)
+  rows = length(setup.models)
+  current = _RateStatistics(rows,n)
+  trial = isempty(setup.spec.inputs) ? nothing : _RateStatistics(rows,n)
+  return (;current,trial,labels=zeros(Int,n),counts=zeros(Int,rows))
+end
+
+function _allocation_statistics(setup,h,p,path=_case_intervals(h,setup.roles),previous=nothing,
+                                scratch=nothing)
   path === nothing && return _prepare_statistics(setup.models,h,p)
-  d = _RateStatistics(length(setup.models),length(h))
+  if scratch === nothing
+    d = _RateStatistics(length(setup.models),length(h))
+  else
+    d = previous === scratch.current ? scratch.trial : scratch.current
+    fill!(d.first,0.)
+    fill!(d.exposure,0.)
+    fill!(d.hazard,0.)
+    fill!(d.backends,:table)
+  end
   for (b,m) in enumerate(setup.models)
     if previous !== nothing && setup.fixed[b]
       d.first[b] = previous.first[b]
@@ -135,7 +153,9 @@ end
 function _prepare_move(mc,problem,move::RateAllocation,index)
   label = string(index," ",_move_name(move))
   stats = get!(() -> _MoveStats(:sweep),mc.stats,label)
-  return (move=move,stats=stats,block=nothing,setup=_allocation_setup(problem))
+  setup = _allocation_setup(problem)
+  scratch = _allocation_scratch(setup,length(mc.current.history))
+  return (;move,stats,block=nothing,setup,scratch)
 end
 
 # For a Uniform(0,u) prior put y = x/u. The integral over y in [0,1]
@@ -235,7 +255,7 @@ function _allocation_logratio(trial,d,priors,spec,labels,counts,first_event)
   return value
 end
 
-function _allocation_feature(rng,problem,h,setup,path,p,d,labels,counts,first_event,move,stats)
+function _allocation_feature(rng,problem,h,setup,path,p,d,scratch,first_event,move,stats)
   k = rand(rng,setup.spec.inputs)
   prior = problem.priors[k]
   # A symmetric walk at the scale of a typical likelihood, mixed with
@@ -249,26 +269,28 @@ function _allocation_feature(rng,problem,h,setup,path,p,d,labels,counts,first_ev
   lp = _prior_logpdf(prior,x)
   isfinite(lp) || return p,d
   q = merge(p,NamedTuple{(k,)}((Float64(x),)))
-  trial = _allocation_statistics(setup,h,q,path,d)
-  ratio = _allocation_logratio(trial,d,problem.priors,setup.spec,labels,counts,first_event)
+  trial = _allocation_statistics(setup,h,q,path,d,scratch)
+  ratio = _allocation_logratio(trial,d,problem.priors,setup.spec,scratch.labels,scratch.counts,first_event)
   independent || (ratio += lp - _prior_logpdf(prior,p[k]))
   log(rand(rng)) < ratio || return p,d
   track && (stats.walk_accepted += 1)
   return q,trial
 end
 
-function _allocate_rates(rng,move,problem,draw,work,setup,stats=nothing)
+function _allocate_rates(rng,move,problem,draw,work,setup,stats=nothing,scratch=nothing)
   m,h,p = problem.model,draw.history,draw.parameters
   first_event = m.conditioning === :first_event
   spec = setup.spec
   path = _case_intervals(h,setup.roles)
-  d = _allocation_statistics(setup,h,p,path)
-  labels = zeros(Int,length(h))
-  counts = zeros(Int,length(spec.powers))
+  if scratch === nothing || length(scratch.labels) != length(h)
+    scratch = _allocation_scratch(setup,length(h))
+  end
+  d = _allocation_statistics(setup,h,p,path,nothing,scratch)
+  (;labels,counts) = scratch
   for _ in 1:move.passes
     _allocate_jumps!(rng,labels,counts,d,spec,p,first_event)
     if !isempty(spec.inputs)
-      p,d = _allocation_feature(rng,problem,h,setup,path,p,d,labels,counts,first_event,move,stats)
+      p,d = _allocation_feature(rng,problem,h,setup,path,p,d,scratch,first_event,move,stats)
     end
     values = map(spec.variables,setup.rows) do k,b
       _allocation_draw(rng,problem.priors[k],counts[b],d.exposure[b])
@@ -294,7 +316,7 @@ apply_move(rng,move::RateAllocation,problem,draw,work) =
   _allocate_rates(rng,move,problem,draw,work,_allocation_setup(problem))
 function _apply_step(rng,move::RateAllocation,step,problem,old,work,interval)
   started = time_ns()
-  state = _allocate_rates(rng,move,problem,old,work,step.setup,step.stats)
+  state = _allocate_rates(rng,move,problem,old,work,step.setup,step.stats,step.scratch)
   _count_move!(step.stats,work.outcome,_state_changed(old,state),started)
   return state
 end

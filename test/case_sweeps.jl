@@ -76,6 +76,17 @@ end
   @test Pathogen._case_intervals(tied,setup.roles) === nothing
 end
 
+@testset "Case statistics keep factorized sources pooled" begin
+  pop = Population(DataFrame(id=1:4))
+  risk = SourceRates(0.2,FactorizedRates(1.,[0.1,0.3,0.2,0.1]))
+  m = ILM(pop,SI(risk);initial=[:I,:S,:S,:S],window=(0.,6.))
+  h = History(m,[Event(2,:S=>:I,2.),Event(3,:S=>:I,5.)])
+  setup = (;models=[m],roles=Pathogen._one_pass_edges(m.graph),fixed=[false])
+  d = Pathogen._allocation_statistics(setup,h,(;))
+  @test d.backends == [:table]
+  @test sum(log,d.hazard)-only(d.exposure) ≈ replay(m,h).epidemic
+end
+
 @testset "Date updates keep small rates beside dominant sources" begin
   d = Pathogen._CaseDates([1.,4.],[3.,5.],[7.,8.])
   rates = (outside=[1.e20,1.],progression=[2.,2.],recovery=ones(2),
@@ -171,6 +182,18 @@ end
   @test next.exposure ≈ table.exposure
   @test next.hazard ≈ table.hazard
   @test old.hazard ≈ Pathogen._prepare_statistics(setup.models,h,p.parameters,:table).hazard
+  # A rejected proposal can be overwritten without erasing the baseline.
+  buffers = Pathogen._allocation_scratch(setup,length(h))
+  current = Pathogen._allocation_statistics(setup,h,p.parameters,path,nothing,buffers)
+  proposal = Pathogen._allocation_statistics(setup,h,q,path,current,buffers)
+  @test proposal.hazard == next.hazard
+  retry = Pathogen._allocation_statistics(setup,h,q,path,current,buffers)
+  @test retry.hazard == next.hazard
+  @test current.hazard == old.hazard
+  # Accepting changes which buffer can be reused on the next pass.
+  returned = Pathogen._allocation_statistics(setup,h,p.parameters,path,retry,buffers)
+  @test returned.exposure == old.exposure
+  @test retry.exposure == next.exposure
   iterate!(fit,5000,Schedule(RateAllocation()))
   draws = only(fit.markov_chains).draws[201:end]
   z = 0.0005:0.001:0.9995
