@@ -112,7 +112,8 @@ function _fill_edge!(table, m, p, states, period, k, r, indices)
   table.total = base
 end
 
-function _fill_table!(table, m, p, work, period)
+function _fill_table!(table, m, p, work, period; sampling=false)
+  table.blocks = sampling ? _exit_blocks(table,m) : nothing
   states, indices = work.states, work.infectious
   indices === nothing || _infectious_indices!(indices, states, m.graph.infectious)
   table.active = indices === nothing ? count(s -> s in m.graph.infectious, states) : length(indices)
@@ -133,6 +134,8 @@ function _reset_drift!(table)
     main = _checked_rate(exact)
     table.total = _RateSum(main, Float64(exact - _ExactRate(main)))
   end
+  blocks = table.blocks
+  blocks === nothing || _refresh_blocks!(table,blocks) || (table.blocks = nothing)
   table.jumps = 0
   table.total_peak = _value(table.total)
   return table
@@ -175,12 +178,18 @@ function _table_rate(table, m, p, states, period, i, k)
   return _checked_rate(value)
 end
 
-@inline function _set_slot!(table, slot, rate, residual=0.0)
+@inline function _set_slot!(table, states, i, k, rate, residual=0.0)
+  slot = _slot(states,i,k)
+  old = table.slot_residual[slot]
   table.slot_residual[slot] = residual
+  if table.blocks !== nothing && table.pooled[k]
+    _change_block!(table,table.blocks,i,k,old,residual,true)
+  end
   previous = table.slots[slot]
   table.slot_peak[slot] = rate
   rate == previous && return
   table.slots[slot] = rate
+  table.blocks === nothing || _change_block!(table,table.blocks,i,k,previous,rate)
   table.total = _add_rate(_add_rate(table.total, -previous), rate)
 end
 
@@ -218,7 +227,7 @@ function _pooled_jump!(table, m, p, states, period, k, r, j, was, now)
   table.pool_peak[k] = (max(source_peak, _value(sources)), max(recipient_peak, _value(recipients)))
   table.source[k], table.recipient[k] = sources, recipients
   rate = now === from ? _individual_rate(r.external, p, m.population, j, states, period) : 0.0
-  _set_slot!(table,slot,rate,weight)
+  _set_slot!(table,states,j,k,rate,weight)
 end
 
 
@@ -245,7 +254,7 @@ function _update_edge!(table, m, p, states, period, k, r, j, was, now)
   # person's own exits are recalculated even in a noninfectious state.
   if was === from || now === from
     s = now === from ? _exit_sum(r, m, p, j, states, period) : _RateSum()
-    _set_slot!(table, _slot(states, j, k), s.main, s.residual)
+    _set_slot!(table,states,j,k,s.main,s.residual)
   end
   r isa SourceRates || return nothing
   before, after = was in m.graph.infectious, now in m.graph.infectious
@@ -307,6 +316,7 @@ function _change_exposure!(table, m, p, states, period, k, r, j, was, now,
     value = result.main
     @inbounds residuals[slot] = result.residual
     @inbounds slots[slot] = value
+    table.blocks === nothing || _change_block!(table,table.blocks,i,k,previous,value)
     @inbounds peaks[slot] = active == 0 || rebuild ? value : max(peak, value)
     removed = _add_rate(removed, previous)
     added = _add_rate(added, value)
@@ -401,12 +411,16 @@ end
 
 function _draw_table_exit(rng, table, m, p, states, period, total)
   threshold = rand(rng) * total
+  first = 1
+  if table.blocks !== nothing
+    threshold, first = _find_exit_block(table,table.blocks,threshold)
+  end
   if !any(table.pooled)
     # Slots are in transition-major order, with zero for ineligible
     # people. Only pooled edges require an additional source total.
     slots = table.slots
     n = length(states)
-    for index in eachindex(slots)
+    for index in first:length(slots)
       threshold -= slots[index]
       threshold < 0 && return mod1(index,n), cld(index,n)
     end
@@ -415,14 +429,17 @@ function _draw_table_exit(rng, table, m, p, states, period, total)
     isnothing(index) && error("Positive total hazard without an eligible jump")
     return mod1(index,n), cld(index,n)
   end
-  last_i, last_k = 0, 0
-  for k in eachindex(m.graph.transitions), i in eachindex(states)
-    value = _table_rate(table, m, p, states, period, i, k)
-    iszero(value) && continue
-    threshold -= value
-    threshold < 0 && return i, k
-    last_i, last_k = i, k
+  n = length(states)
+  for k in cld(first,n):length(table.pooled)
+    for i in mod1(first,n):n
+      threshold -= _table_rate(table,m,p,states,period,i,k)
+      threshold < 0 && return i,k
+    end
+    first = 1
   end
-  last_i > 0 || error("Positive total hazard without an eligible jump")
-  return last_i, last_k
+  # Use the last positive exit if the rounded subtotals left a gap.
+  for k in reverse(eachindex(table.pooled)), i in n:-1:1
+    _table_rate(table,m,p,states,period,i,k) > 0 && return i,k
+  end
+  error("Positive total hazard without an eligible jump")
 end

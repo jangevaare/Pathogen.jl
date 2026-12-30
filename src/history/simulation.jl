@@ -48,7 +48,7 @@ function _run_process!(rng, output, work, table, m, p, time, stop, nmax;
                        person=0, fixed=nothing, fitting=false, guide=nothing)
   period = 1 + count(t -> t <= time, m.changes)
   if table !== nothing
-    _fill_table!(table, m, p, work, period)
+    _fill_table!(table, m, p, work, period; sampling=true)
   end
   fixed isa History && (fixed = fixed.events)
   reserved = if fixed !== nothing
@@ -79,7 +79,7 @@ function _run_process!(rng, output, work, table, m, p, time, stop, nmax;
       time = boundary
       if change == time
         period += 1
-        table === nothing || _fill_table!(table, m, p, work, period)
+        table === nothing || _fill_table!(table, m, p, work, period; sampling=true)
       end
       if other == time
         e = fixed[j]

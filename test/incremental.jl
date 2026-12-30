@@ -281,3 +281,51 @@ end
     @test rate() == expected
   end
 end
+
+@testset "Grouped exit draws match a full scan after eligibility changes" begin
+  n = 529 # partial last group in both columns
+  pop = Population(DataFrame(id=1:n))
+  initial = [i%10 == 0 ? :I : :S for i in 1:n]
+  pair = sparse([n;1:n-1],1:n,fill(0.25,n),n,n)
+  factors = FactorizedRates(range(0.,1.;length=n),fill(0.02,n))
+  for r in (0.1,SourceRates(0.2,pair),SourceRates(0.,factors))
+    m = ILM(pop,SIS(r,0.4);initial,window=(0.,4.))
+    work = LikelihoodWorkspace(m)
+    table = Pathogen._configure!(work.updates,m)
+    rng, ref = StableRNG(121), StableRNG(121)
+    for period in (1,2)
+      Pathogen._fill_table!(table,m,(;),work,period;sampling=true)
+      @test table.blocks !== nothing
+      for _ in 1:40
+        total = Pathogen._table_total(table)
+        i,k = Pathogen._draw_table_exit(rng,table,m,(;),work.states,period,total)
+        # Check the same uniform against a direct cumulative total in
+        # transition-major order, including pooled and zero exits.
+        rates = [Pathogen._table_rate(table,m,(;),work.states,period,j,b)
+                 for j in 1:n, b in 1:2]
+        @test total ≈ sum(rates)
+        target = rand(ref)*total
+        @test findfirst(>(target),cumsum(vec(rates))) == (k-1)*n+i
+        Pathogen._table_jump!(table,m,(;),work.states,period,i,m.graph.transitions[k])
+      end
+    end
+    Pathogen._fill_table!(table,m,(;),work,1)
+    @test table.blocks === nothing
+  end
+end
+
+@testset "An exit group can lose a dominant rate while the total stays large" begin
+  n = 513
+  rates = zeros(n)
+  rates[[1,2,129]] = [1.e28,1.e-12,1.e28]
+  m = ILM(Population(DataFrame(id=1:n)),SI(rates);initial=fill(:S,n),window=(0.,1.))
+  work = LikelihoodWorkspace(m)
+  table = Pathogen._configure!(work.updates,m)
+  Pathogen._fill_table!(table,m,(;),work,1;sampling=true)
+  for i in (1,129)
+    Pathogen._table_jump!(table,m,(;),work.states,1,i,only(m.graph.transitions))
+    @test Pathogen._value(table.blocks.base[1,1].sum) == 1.e-12
+  end
+  @test Pathogen._table_total(table) == 1.e-12
+  @test Pathogen._draw_table_exit(StableRNG(122),table,m,(;),work.states,1,1.e-12) == (2,1)
+end
