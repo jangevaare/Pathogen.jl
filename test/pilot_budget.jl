@@ -37,6 +37,19 @@ using Serialization
   ready = recommend(rng,problem,questions...;chains=2,pilot=(refine=1,sweeps=0))
   @test ready.assessment.status === :starts_only
   @test ready.assessment.starts.refined == [1,1]
+  # Replaying on every refinement or just the final pass must give the
+  # same starts when the deadline permits all of the requested work.
+  function refined(settings)
+    recommend(MersenneTwister(57),problem,questions...;chains=2,
+              pilot=merge((refine=3,sweeps=0),settings),_clock=() -> 0.)
+  end
+  checked, ordinary = refined((seconds=1.,)), refined((;))
+  @test checked.assessment.starts.refined == ordinary.assessment.starts.refined == [3,3]
+  for (a,b) in zip(checked.starts,ordinary.starts)
+    @test a.history.events == b.history.events
+    @test isfinite(logtarget(problem,b))
+    @test a.parameters == b.parameters && a.transmissions == b.transmissions
+  end
   @test all(state -> isfinite(logtarget(problem,state)),ready.starts)
   @test_throws ArgumentError infer(rng,problem,ready;chains=1)
   @test_throws ArgumentError infer(rng,InferenceProblem(records),ready)

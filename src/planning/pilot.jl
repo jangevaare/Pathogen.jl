@@ -85,6 +85,17 @@ function _start_options(problem, history, max_grid, initialization)
           sources=get(initialization,:sources,nothing))
 end
 
+# Generated starts already have an independent score. Between validation
+# points we still check the path constraints and target power. A change to
+# fixed parameters requires a fresh score under the receiving study.
+function _pilot_supported(fit,draw; full=_checked_incremental(fit.problem.model,draw.history))
+  problem = fit.problem
+  if full || _fit_parameters(problem,draw) !== draw.parameters
+    return isfinite(logtarget(fit,draw.state))
+  end
+  return _fit_support(problem,draw.history) === nothing && isfinite(logtarget(fit,draw.components))
+end
+
 # Try one chain at a time and go back to a failed chain on the next pass.
 # The search cannot spend its whole budget polishing the first success.
 function _prepare_starts(rng, base, chains, budget, limits, supplied, history, options)
@@ -108,9 +119,8 @@ function _prepare_starts(rng, base, chains, budget, limits, supplied, history, o
         else
           initial = _checked_chain(base, supplied[chain], stream)
         end
-        # A supplied state can carry a score from another computation.
-        # Check the actual history, parameters and links from scratch.
-        isfinite(logtarget(base,initial.current.state)) ||
+        full = supplied !== nothing || _checked_incremental(base.problem.model,initial.current.history)
+        _pilot_supported(base,initial.current;full) ||
           throw(ArgumentError("The initial state has zero probability under the fitted problem"))
         fit.markov_chains[chain] = initial
         pending[chain] = false
@@ -126,10 +136,6 @@ function _prepare_starts(rng, base, chains, budget, limits, supplied, history, o
     ready = count(!,pending)
     reason = "Found $ready of $chains supported starting states. The search ended before all chains were ready."
     throw(StartExhausted(reason, attempts, failed, _elapsed(budget)))
-  end
-  for chain in fit.markov_chains
-    _matches_evidence(fit.problem,chain.current.history) ||
-      throw(ArgumentError("All starting states must describe the same fixed paths and known events"))
   end
   alternatives = zeros(Int,chains)
   replaced = falses(chains)
@@ -184,8 +190,7 @@ function _separate_starts!(fit,streams,budget,limits,options,attempts,alternativ
       continue
     end
     separation(candidate.current) > current || continue
-    _matches_evidence(problem,candidate.current.history) || continue
-    isfinite(logtarget(fit,candidate.current.state)) || continue
+    _pilot_supported(fit,candidate.current) || continue
     chains[i] = candidate
     replaced[i] = true
   end
@@ -194,10 +199,14 @@ end
 function _refine_starts!(fit, plan, limits, budget)
   model = _model_only(fit)
   counts = zeros(Int, length(fit.markov_chains))
+  # With a deadline any sweep can be the last one. Otherwise check the
+  # independent replay once at the end of built-in refinement, retaining
+  # a full check after each sweep of a user-supplied schedule.
+  every = isfinite(budget.seconds) || plan.strategy === :manual
   for pass in 1:limits.refine, (index,chain) in enumerate(fit.markov_chains)
     _expired(budget) && return counts
     _pilot_sweep!(chain.chain_rng,chain,model,1,plan,plan.moves,false,nothing)
-    isfinite(logtarget(fit,chain.current.state)) ||
+    _pilot_supported(fit,chain.current;full=every || pass == limits.refine) ||
       error("A refinement sweep returned a state outside the posterior support")
     counts[index] += 1
   end
