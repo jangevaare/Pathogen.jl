@@ -479,3 +479,40 @@ end
     end
   end
 end
+
+@testset "A marginal date pass screens jumps using report windows" begin
+  n = 32
+  initial = fill(:S,n)
+  initial[1:2] = [:I,:R]
+  risk = SourceRates(0.1,fill(0.2,n,n))
+  m = ILM(Population(DataFrame(id=1:n)),SIR(risk,0.5);initial,window=(0.,8.))
+  reports = [i in 3:6 ? (2.,3.,4.,6.)[i-2] : nothing for i in 1:n]
+  exits = [i == 1 ? 2.5 : i == 3 ? 4.5 : nothing for i in 1:n]
+  cases = CaseReports(reports;delay=(0.,1.5),removals=exits,removal_delay=(0.,0.5))
+  p = InferenceProblem(m;constraints=cases)
+  setup = Pathogen._case_setup(p)
+  g = setup.groups
+  @test g !== nothing
+  @test Pathogen._case_setup(p,true).groups === nothing
+  @test 1 in g.incoming[3] && 2 ∉ g.incoming[3]
+  @test 1 ∉ g.incoming[6] && 6 ∉ g.incoming[3]
+  @test 4 in g.entry[3] && 6 ∉ g.entry[3]
+  @test 4 in g.exit[1] && 6 ∉ g.exit[1]
+  h = History(m,[Event(3,:S=>:I,1.8), Event(1,:I=>:R,2.2), Event(4,:S=>:I,2.3),
+                 Event(5,:S=>:I,3.1), Event(3,:I=>:R,4.2), Event(6,:S=>:I,5.8)])
+  dates = Pathogen._case_dates(h,setup.roles)
+  rates = Pathogen._case_rates(m,(;),dates,setup.roles)
+  hazards(groups) = [isfinite(t) ? Pathogen._case_hazard(dates,rates,i,t,groups) : 0.
+                     for (i,t) in enumerate(dates.acquired)]
+  @test hazards(g) == hazards(nothing)
+  current = hazards(g)
+  function jumps(i,t,a,groups)
+    pending = Tuple{Int,Float64,Float64}[]
+    old = a ? dates.acquired[i] : dates.removed[i]
+    ratio = Pathogen._case_jumps!(pending,current,copy(current),dates,rates,i,a,a,old,t,groups)
+    return ratio,pending
+  end
+  for (i,t,a) in ((1,2.4,false),(4,1.6,true),(5,3.9,true),(6,4.6,true))
+    @test jumps(i,t,a,g) == jumps(i,t,a,nothing)
+  end
+end

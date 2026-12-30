@@ -13,6 +13,8 @@ Requires separate, local, time-independent source rates, hard bounds
 alone, distinct dates and no network prior. Under first-event conditioning
 everyone must start susceptible and finish removed. Exact durations need
 [`ShiftEventTime`](@ref) instead. The dense pair table costs 8n² bytes.
+A marginal pass can also store up to 6n² bytes of indices to skip jumps
+outside each report window on rosters of 32 through 1,024 individuals.
 """
 struct CaseTimeSweep
   condition_on_network::Bool
@@ -144,9 +146,10 @@ end
 # For a marginal pass, cache the total acquisition hazards. A proposal
 # changes the focal jump and any acquisitions crossed by an onset or
 # removal. Re-sum after a dominant source leaves to preserve small rates.
-function _case_hazard(d,rates,i,time;skip=0)
+function _case_hazard(d,rates,i,time,groups=nothing;skip=0)
   total = _RateSum(rates.outside[i],0.0)
-  @inbounds for j in eachindex(d.onset)
+  incoming = groups === nothing ? eachindex(d.onset) : groups.incoming[i]
+  @inbounds for j in incoming
     if j != skip && d.onset[j] < time <= d.removed[j]
       total = _add_rate(total,rates.pair[j,i])
     end
@@ -154,11 +157,11 @@ function _case_hazard(d,rates,i,time;skip=0)
   return _value(total)
 end
 
-function _case_jumps!(pending,hazards,peaks,d,rates,i,acquire,onset,old,new)
+function _case_jumps!(pending,hazards,peaks,d,rates,i,acquire,onset,old,new,groups=nothing)
   empty!(pending)
   value = 0.0
   if acquire
-    hazard = _case_hazard(d,rates,i,new)
+    hazard = _case_hazard(d,rates,i,new,groups)
     hazard > 0 || return -Inf
     value += log(hazard) - log(hazards[i])
     push!(pending,(i,hazard,hazard))
@@ -166,7 +169,9 @@ function _case_jumps!(pending,hazards,peaks,d,rates,i,acquire,onset,old,new)
   if onset || !acquire
     lo,hi = minmax(old,new)
     add = onset == (new < old)
-    @inbounds for j in eachindex(d.acquired)
+    outgoing = groups === nothing ? eachindex(d.acquired) : (onset ? groups.entry[i] : groups.exit[i])
+    @inbounds for index in outgoing
+      j = Int(index)
       lo < d.acquired[j] <= hi || continue
       rate = rates.pair[i,j]
       iszero(rate) && continue
@@ -176,7 +181,7 @@ function _case_jumps!(pending,hazards,peaks,d,rates,i,acquire,onset,old,new)
       # departures can otherwise leave a spurious positive hazard.
       peak = max(peaks[j],after)
       if !add && after <= peak/64
-        after = _case_hazard(d,rates,j,d.acquired[j];skip=i)
+        after = _case_hazard(d,rates,j,d.acquired[j],groups;skip=i)
         peak = after
       end
       after > 0 || return -Inf
@@ -187,7 +192,35 @@ function _case_jumps!(pending,hazards,peaks,d,rates,i,acquire,onset,old,new)
   return value
 end
 
-function _case_setup(problem)
+# A marginal pass only needs to revisit jumps that could change given
+# the fixed report windows. Preserve roster order when summing hazards.
+function _case_groups(limits,roles,initial)
+  n = length(initial)
+  # Three lists per person, each with at most n two-byte indices.
+  32 <= n <= 1024 || return nothing
+  absent = (Inf,-Inf)
+  windows(edge) = [edge === nothing ? absent : get(limits,(i,edge.name),absent)
+                   for i in 1:n]
+  acquisitions = windows(roles.acquisition)
+  onsets = windows(roles.onset)
+  exits = windows(roles.removal)
+
+  # A source can contribute to i's jump only if its infectious interval
+  # can overlap i's acquisition window. Entry and censoring are open ends.
+  start = [initial[j] === roles.onset.to ? -Inf : first(onsets[j]) for j in 1:n]
+  stop = [exits[j] === absent ? Inf : last(exits[j]) for j in 1:n]
+  incoming = [UInt16[j for j in 1:n if start[j] < hi && stop[j] >= lo]
+              for (lo,hi) in acquisitions]
+
+  # An onset or removal can cross only acquisitions in its own window.
+  function crossings((lo,hi))
+    lo < hi || return UInt16[]
+    return UInt16[j for j in 1:n if lo < last(acquisitions[j]) && first(acquisitions[j]) <= hi]
+  end
+  return (;incoming,entry=map(crossings,onsets),exit=map(crossings,exits))
+end
+
+function _case_setup(problem,conditional=false)
   reason = _case_exclusion(problem)
   reason === nothing || throw(ArgumentError(reason))
   n = length(problem.model.initial)
@@ -200,13 +233,14 @@ function _case_setup(problem)
   # copies its input events, so these buffers never alias retained draws.
   scratch = (;events=Event[],order=Int[],times=Set{Float64}(),families=_case_families(n),
               pending=Tuple{Int,Float64,Float64}[])
-  return (;roles,limits,latency,bounds=(;earliest,latest),scratch)
+  groups = conditional ? nothing : _case_groups(limits,roles,problem.model.initial)
+  return (;roles,limits,latency,bounds=(;earliest,latest),scratch,groups)
 end
 
 function _prepare_move(mc,problem,move::CaseTimeSweep,index)
   label = string(index," ",_move_name(move))
   stats = get!(() -> _MoveStats(:mh),mc.stats,label)
-  return (move=move,stats=stats,block=nothing,setup=_case_setup(problem))
+  return (move=move,stats=stats,block=nothing,setup=_case_setup(problem,move.condition_on_network))
 end
 
 function _sweep_dates(rng,move,problem,draw,work,stats,setup)
@@ -217,7 +251,7 @@ function _sweep_dates(rng,move,problem,draw,work,stats,setup)
   rates = _case_rates(m,p,dates,roles,_date_pairs!(work,individuals(h));bounds=setup.bounds)
   fixed = _case_model(m,roles,rates)
   links = move.condition_on_network ? _case_links(rng,fixed,draw,scratch.families) : nothing
-  hazards = links === nothing ? [isfinite(t) ? _case_hazard(dates,rates,i,t) : 0.0
+  hazards = links === nothing ? [isfinite(t) ? _case_hazard(dates,rates,i,t,setup.groups) : 0.0
                                 for (i,t) in enumerate(dates.acquired)] : nothing
   peaks = hazards === nothing ? nothing : copy(hazards)
   pending = empty!(scratch.pending)
@@ -243,7 +277,7 @@ function _sweep_dates(rng,move,problem,draw,work,stats,setup)
     if lo < new < hi && !(new in times)
       ratio = _case_survival(dates,rates,i,acquire,onset,old,new)
       if links === nothing
-        ratio += _case_jumps!(pending,hazards,peaks,dates,rates,i,acquire,onset,old,new)
+        ratio += _case_jumps!(pending,hazards,peaks,dates,rates,i,acquire,onset,old,new,setup.groups)
       end
       if log(rand(rng)) < ratio
         _case_vector(dates,roles,e)[i] = new
@@ -279,6 +313,6 @@ function _case_sweep(rng,move,problem,draw,work,stats,setup)
 end
 
 apply_move(rng,move::CaseTimeSweep,problem,draw,work) =
-  _case_sweep(rng,move,problem,draw,work,nothing,_case_setup(problem))
+  _case_sweep(rng,move,problem,draw,work,nothing,_case_setup(problem,move.condition_on_network))
 _apply_step(rng,move::CaseTimeSweep,step,problem,old,work,interval) =
   _case_sweep(rng,move,problem,old,work,step.stats,step.setup)

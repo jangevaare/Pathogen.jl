@@ -162,9 +162,15 @@ about the sampled dates. Missing case membership needs an update that can
 also change which events occurred.
 
 Automatic full date passes allow up to 64 MiB per active chain for the
-table of pair rates. Exact durations, a reporting likelihood, a network
-prior or genetic evidence require other moves. Under first-event conditioning a case pass needs everyone susceptible
-at entry and removed at the end. See [`CaseTimeSweep`](@ref).
+table of pair rates. A marginal pass can also use the fixed report windows
+to identify which acquisitions a moving date could cross. This takes
+up to 6 MiB of extra indices per active chain. The calculation still
+checks the current dates for every possible overlap.
+
+Exact durations, a reporting likelihood, a network prior or genetic
+evidence require other moves. Under first-event conditioning a case
+pass needs everyone susceptible at entry and removed at the end.
+See [`CaseTimeSweep`](@ref).
 
 For compatible additive [`RateFormula`](@ref) models, [`RateAllocation`](@ref)
 temporarily assigns each jump to a rate component in proportion to its
