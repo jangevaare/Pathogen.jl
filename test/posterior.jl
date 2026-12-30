@@ -367,6 +367,30 @@ end
   end
 end
 
+@testset "Compute the mean and distribution from the same source probabilities" begin
+  calls = Ref(0)
+  function contact(p,pop,i,j,states,k)
+    calls[] += 1
+    return 1.
+  end
+  roster = Population(DataFrame(id=1:3))
+  graph = DiseaseGraph([:S,:I],[Transition(:acquire,:S,:I;acquisition=true)];infectious=[:I])
+  model = EpidemicModel(ILM,graph,roster,[:I,:S,:S],(0.,3.),(acquire=SourceRates(1.,contact),))
+  history = History(model,[Event(2,:S=>:I,1.),Event(3,:S=>:I,2.)])
+  fit = start!(MersenneTwister(110),MCMC(model);history)
+  counts = (IntroductionCount(),ReproductionNumber())
+  calls[] = 0
+  means = posterior(fit,counts;burnin=0,distribution=false)
+  once = calls[]
+  calls[] = 0
+  complete = posterior(fit,counts;burnin=0)
+  @test 0 < calls[] == once <= 6
+  @test all(a.draws.value == b.draws.value for (a,b) in zip(means,complete))
+  # The two cases have one and two possible local sources, respectively.
+  @test complete[1].distribution.probabilities ≈ [1/3,1/2,1/6]
+  @test complete[2].distribution.probabilities ≈ [2/3,1/3]
+end
+
 @testset "Follow a second-episode question from a measured plan to one complete outbreak" begin
   result = QuestionExamples.second_episode(; sweeps=16)
   fit = result.fit

@@ -217,7 +217,8 @@ end
 
 const _StatusQuestion = Union{EverInfected,InfectiousAt}
 const _TimedQuestion = Union{_StatusQuestion,EpisodeCount}
-const _MultipleSources = Union{IntroductionCount,TransmissionRoute,ReproductionNumber}
+const _SourceCount = Union{IntroductionCount,ReproductionNumber}
+const _MultipleSources = Union{_SourceCount,TransmissionRoute}
 const _SourceQuestion = Union{InfectedBy,_MultipleSources}
 _multi_source_question(q) = q isa _MultipleSources
 _requested_estimator(q::InferenceQuestion) = :draw

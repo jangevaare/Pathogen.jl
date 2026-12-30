@@ -82,12 +82,12 @@ function question_draws(source::Union{MCMC,TemperedMCMC},request=_stored_plan(so
   return _question_frame(questions,estimators,chain,sweep,index,values)
 end
 
-function _particle_question_values(result,questions,estimators)
-  answers = _answer_reader(result.fit,questions,estimators)
+function _particle_question_values(result,questions,estimators,mixtures=nothing)
+  answers = _answer_reader(result.fit,questions,estimators;mixtures)
   values = fill!(Matrix{Union{Missing,Float64}}(undef,length(questions),length(result.draws)),missing)
   for (i,d) in enumerate(result.draws)
     result.logweights[i] == -Inf && continue
-    values[:,i] .= answers(d)
+    values[:,i] .= answers(d,nothing,result.logweights[i])
   end
   return values
 end

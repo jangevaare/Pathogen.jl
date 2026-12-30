@@ -101,6 +101,7 @@ module Pathogen
   include("history/rate_allocation.jl")
   include("history/summary.jl")
   include("analysis/answers.jl")
+  include("analysis/source_counts.jl")
   include("inference/schedule.jl")
   include("planning/rate_updates.jl")
   include("planning/schedules.jl")
