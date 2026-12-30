@@ -198,7 +198,17 @@ for table in (posterior_estimates(fit), move_diagnostics(fit; include_walks=rost
     println()
 end
 if roster
-    for table in (plan.assessment.sampler.timing, Study.DataFrame(Study.checks))
+    @assert Study.threaded == (Study.full && Threads.nthreads() > 1)
+    @assert [answer.estimator for answer in Study.answers] == plan.estimators
+    pilot = plan.assessment.sampler
+    @assert pilot.timing.rate_passes == pilot.rate_passes[pilot.timing.schedule_id]
+    @assert all(iszero, pilot.timing.untouched_dates)
+    if pilot.ranked
+        selected = unique(row.schedule_id for row in eachrow(pilot.comparisons)
+                          if row.candidate == pilot.selected)
+        @assert last(plan.moves).passes == pilot.rate_passes[only(selected)]
+    end
+    for table in (pilot.timing, Study.DataFrame(Study.checks))
         show(stdout, MIME"text/plain"(), table; allcols=true, allrows=true, truncate=0)
         println()
     end
