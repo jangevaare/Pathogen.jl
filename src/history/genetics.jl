@@ -270,7 +270,7 @@ function _genealogy(h, links, samples, root)
   # A transmission splits that lineage. Both episodes continue at the
   # same node. Sampling a continuing lineage adds a zero-length leaf.
   tips = Dict{EpisodeID,Tuple{Int,Int,Float64}}()
-  before_tie = empty(tips)
+  before_tie = legacy ? empty(tips) : nothing
   for k in eachindex(marks)
     mark = marks[k]
     child, source = mark.episode, mark.source

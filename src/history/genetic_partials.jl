@@ -89,12 +89,13 @@ end
 function _genetic_patterns(ids, sequences, previous, maxpatterns)
   nsites = length(sequences[first(ids)])
   nsites > 0 && maxpatterns < 1 && return nothing
+  if previous !== nothing && previous.ids == ids &&
+     all(j -> previous.bases[j] == sequences[ids[j]].data, eachindex(ids))
+    return length(previous.representatives) <= maxpatterns ? previous : nothing
+  end
   rows = BitMatrix[sequences[id].data for id in ids]
   all(row -> size(row, 2) == nsites, rows) ||
     throw(DimensionMismatch("Leaf sequences must have equal lengths"))
-  if previous !== nothing && previous.ids == ids && previous.bases == rows
-    return length(previous.representatives) <= maxpatterns ? previous : nothing
-  end
   if nsites <= maxpatterns
     representatives, _, multiplicities = PhyloModels._site_patterns(ids, sequences, nsites)
   else
@@ -145,10 +146,13 @@ end
 
 function _genetic_component(part, model, patterns, old)
   tree = part.tree
-  samples = Dict(node => id for (id, node) in part.leaves)
-  rows = Dict(id => data for (id, data) in zip(patterns.ids, patterns.bases))
   n = length(tree.nodes)
-  anchors = Dict{Tuple{Int,Int},Int}()
+  # Node numbers are contiguous even when sample IDs are sparse.
+  row_for_node = zeros(Int, n)
+  for (row, id) in enumerate(patterns.ids)
+    row_for_node[part.leaves[id]] = row
+  end
+  anchors = sizehint!(Dict{Tuple{Int,Int},Int}(), n)
   node_anchors = Vector{Tuple{Int,Int}}(undef, n)
   nodes = Vector{_GeneticPartial}(undef, n)
   old_indices = zeros(Int, n)
@@ -160,7 +164,7 @@ function _genetic_component(part, model, patterns, old)
   for node in n:-1:1
     branches = [(tree.branches[e].target, tree.branches[e].length) for e in tree.nodes[node].out]
     if isempty(branches)
-      anchor = (samples[node], 0)
+      anchor = (patterns.ids[row_for_node[node]], 0)
     else
       id, depth = minimum(node_anchors[child] for (child, _) in branches)
       anchor = (id, depth + 1)
@@ -176,7 +180,7 @@ function _genetic_component(part, model, patterns, old)
     else
       values = Matrix{Float64}(undef, 4, length(representatives))
       if isempty(branches)
-        source = rows[samples[node]]
+        source = patterns.bases[row_for_node[node]]
         for j in eachindex(representatives), k in 1:4
           values[k, j] = source[k, representatives[j]]
         end

@@ -289,6 +289,9 @@ end
   @test Pathogen._sequence_loglikelihood(tree, substitution, repeated; matrix_bytes=0) ≈ expected
   @test Pathogen._genetic_patterns(patterns.ids, repeated, patterns, 1) === patterns
   @test Pathogen._genetic_patterns(patterns.ids, repeated, patterns, 0) === nothing
+  truncated = copy(repeated)
+  truncated[3] = RNASeq("N"^127)
+  @test_throws DimensionMismatch Pathogen._genetic_patterns(patterns.ids, truncated, patterns, 1)
   Pathogen._finish_genetic_proposal!(cache, true)
   @test cache.accepted.components[2].patterns === patterns
   Pathogen._start_genetic_proposal!(cache)
