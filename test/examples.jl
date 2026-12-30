@@ -215,6 +215,7 @@ function check_examples()
     @assert any(eligible) && a[eligible] ≈ b[eligible]
     @assert mean(tomato.acquired.draws.value .<= 49) ≈ summary(tomato.status).estimate
     @assert all(d -> 42 <= d <= 56, tomato.acquired.draws.value)
+    @assert tomato.by_day_49(0) <= tomato.by_day_49(3) <= tomato.by_day_49(7) == 1
     @assert all(d -> 12 <= d <= 24, hagelloch.acquired.draws.value)
     @assert all(c -> isnothing(c.current.sources), tomato.fit.markov_chains)
     @assert all(c -> length(c.current.sources) == 16, hagelloch.fit.markov_chains)
