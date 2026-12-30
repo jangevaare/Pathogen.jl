@@ -213,7 +213,18 @@ function check_examples()
             for j in (1, 2)]
     eligible = (a .> 0) .& (b .> 0)
     @assert any(eligible) && a[eligible] ≈ b[eligible]
-    @assert mean(tomato.acquired.draws.value .<= 49) ≈ summary(tomato.status).estimate
+    # The pilot may integrate over dates. Only the sampled status must
+    # agree draw for draw with the indicator for acquisition by day 49.
+    sampled = posterior(tomato.fit, InfectiousAt(1, 49; estimator=:draw))
+    @assert sampled.draws.value == (tomato.acquired.draws.value .<= 49)
+    @assert tomato.by_day_49(0) ≈ summary(sampled).estimate
+    @assert all(p -> 0 <= p <= 1, tomato.status.draws.value)
+    # Reaching the threshold at one instant implies reaching it at
+    # some time, even if the peak was between daily grid points.
+    reached = mean(hagelloch.peak_height.draws.value .>= hagelloch.threshold)
+    @assert 0 <= hagelloch.on_day_36 <= reached + 1e-12
+    @assert all(t -> first(hagelloch.window) <= t <= last(hagelloch.window),
+                hagelloch.peak_time.draws.value)
     @assert all(d -> 42 <= d <= 56, tomato.acquired.draws.value)
     @assert tomato.by_day_49(0) <= tomato.by_day_49(3) <= tomato.by_day_49(7) == 1
     @assert all(d -> 12 <= d <= 24, hagelloch.acquired.draws.value)
