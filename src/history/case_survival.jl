@@ -49,6 +49,20 @@ end
 # The threshold corresponds to n * |score| * eps() reaching 2^-23.
 _wide_case_sum(score,n) = abs(score)*n >= 2.0^29
 
+# A large total can come from many ordinary pairs over a long study.
+# One date affects at most a row and a column, one progression and
+# removal, and (at the first acquisition) all external hazards. Bound
+# the absolute change before cancellation using the full report width.
+function _wide_case_pass(score,limits,rates)
+  n = length(rates.outside)
+  _wide_case_sum(score,n) || return false
+  width = maximum(w -> last(w)-first(w),values(limits);init=0.)
+  pressure = sum(rates.outside) + maximum(rates.progression) +
+             maximum(rates.recovery) + 2n*maximum(rates.pair)
+  bound = width*pressure
+  return !isfinite(bound) || _wide_case_sum(bound,n)
+end
+
 function _wide_case_survival(m,p,d,rates,roles,i,acquire,onset,old,new)
   lo,hi = minmax(old,new)
   span(a,b) = _ExactRate(b)-_ExactRate(a)

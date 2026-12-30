@@ -252,7 +252,7 @@ function _sweep_dates(rng,move,problem,draw,work,stats,setup)
   length(times) == length(h) || throw(ArgumentError("A case sweep needs distinct dates."))
   events = copyto!(resize!(scratch.events,length(h)),h.events)
   order = copyto!(resize!(scratch.order,length(h)),eachindex(events))
-  wide = _wide_case_sum(draw.score.epidemic,individuals(h))
+  wide = _wide_case_pass(draw.score.epidemic,limits,rates)
   windows = wide ? nothing : _fixed_pressures!(setup.windows,rates.pair)
   for k in shuffle!(rng,order)
     e = events[k]

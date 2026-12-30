@@ -650,6 +650,16 @@ end
   roles = Pathogen._one_pass_edges(m.graph)
   dates = Pathogen._case_dates(h,roles)
   rates = Pathogen._case_rates(m,(;),dates,roles)
+  limits = Dict((1,roles.acquisition.name) => (0.,1.))
+  @test Pathogen._wide_case_pass(score,limits,rates)
+  # A poor starting value on a large roster can give a very negative
+  # score even when every date move has moderate exposure.
+  moderate = merge(rates,(outside=ones(n),pair=ones(n,n)))
+  @test !Pathogen._wide_case_pass(-2.e6,limits,moderate)
+  @test Pathogen._wide_case_pass(-2.e6,limits,merge(moderate,(recovery=fill(1.e12,n),)))
+  @test Pathogen._wide_case_pass(-2.e6,limits,merge(moderate,(progression=fill(1.e12,n),)))
+  @test Pathogen._wide_case_pass(-2.e6,limits,merge(moderate,(outside=fill(1.e5,n),)))
+  @test Pathogen._wide_case_pass(-2.e6,limits,merge(moderate,(pair=fill(floatmax(),n,n),)))
   actual = Pathogen._wide_case_survival(m,(;),dates,rates,roles,1,true,true,.75,.25)
   @test actual ≈ -.5*(n-2)*5.e-5
   next = retime(h,only(h.events).id,.25)
