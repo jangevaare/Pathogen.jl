@@ -111,7 +111,8 @@ Both pilots selected `:case_pass` with six rate updates per sweep.
   averaged counts for introductions.
 - **The greenhouse** used seeds 620 and 621. After 16 batches the pilot
   chose to average over sources and integrate over plant 1’s acquisition
-  date to estimate the probability of being infectious on day 63.
+  date to estimate the probability of being infectious on day 49,
+  halfway between the inspections on days 42 and 56.
 
 The table covers the **40,000 retained draws** per study. Each row gives
 the smallest bulk effective sample size (ESS), smallest tail ESS for
@@ -124,9 +125,9 @@ These extremes can belong to different quantities.
 | Hagelloch | Dates | 564 | 2,514 | 2,208 | 1.00360 |
 | Hagelloch | Midpoint states | 188 | 4,536 | — | 1.00141 |
 | Hagelloch | Common links | 710 | 3,533 | — | 1.00172 |
-| Greenhouse | Questions | 5 | 28,315 | 33,149 | 1.00007 |
-| Greenhouse | Dates | 314 | 13,608 | 11,193 | 1.00031 |
-| Greenhouse | Midpoint states | 314 | 19,214 | — | 1.00049 |
+| Greenhouse | Questions | 5 | 27,943 | 33,113 | 1.00006 |
+| Greenhouse | Dates | 314 | 12,888 | 10,768 | 1.00068 |
+| Greenhouse | Midpoint states | 314 | 18,375 | — | 1.00035 |
 
 The questions include every fitted parameter. Midpoint states record
 whether each case was infectious halfway through its onset window.
@@ -148,14 +149,19 @@ were 4490 and 4491 for Hagelloch, 732 and 733 for the greenhouse.
 
 - For **child 3**, read the mean acquisition day, probability of being
   infectious on day 27.5 and probability that child 1 was the source.
-- For **plant 1**, read the same quantities for day 63 and plant 2.
+- For **plant 1**, read the same quantities for day 49 and plant 2.
 
 | Study | Date update | Mean day | Infectious | Source | Min bulk ESS across questions |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Hagelloch | Average over sources | 21.33 | 31.78% | 68.31% | 4,478 |
 | Hagelloch | Hold links fixed | 21.37 | 31.25% | 68.33% | 6,006 |
-| Greenhouse | Average over sources | 62.94 | 50.71% | 15.26% | 28,315 |
-| Greenhouse | Hold links fixed | 62.96 | 50.71% | 15.26% | 23,910 |
+| Greenhouse | Average over sources | 48.93 | 50.70% | 15.26% | 27,943 |
+| Greenhouse | Hold links fixed | 48.96 | 50.69% | 15.25% | 24,153 |
+
+In the greenhouse model the second update draws temporary links and
+holds them fixed while moving the dates. Both updates average the
+source probabilities over all possible links when answering the question
+about plant 2.
 
 Both updates gave similar answers. Across all 16 questions, the largest
 difference between posterior means was 1.36 times the combined Monte Carlo
