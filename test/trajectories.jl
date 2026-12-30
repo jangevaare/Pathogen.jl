@@ -162,3 +162,21 @@ end
     @test susceptible.distribution.probability ≈ [1.,.125,.875,.125,.875,.125,.875]
   end
 end
+
+@testset "Selected trajectories agree with the full roster on centered dates" begin
+  people = Population(DataFrame(id=1:9))
+  model = ILM(people,SIS(0.4,0.2);initial=[:I;fill(:S,8)],window=(-2.,3.))
+  fit = MCMC(model)
+  for date in (0.,0.5)
+    events = [Event(1,:I=>:S,-1.),Event(9,:S=>:I,date),
+              Event(1,:S=>:I,1.),Event(9,:I=>:S,2.)]
+    start!(MersenneTwister(57),fit;history=History(model,events))
+  end
+  times = [-2.,-1.,-0.,0.75,1.,2.,3.]
+  roster = state_probabilities(fit;times,burnin=0)
+  selected = state_probabilities(fit;times,people=[9,1],burnin=0)
+  @test selected == vcat(roster[roster.person .== 9,:],roster[roster.person .== 1,:])
+  active = selected[selected.state .== :I,:]
+  @test active.infectious[active.person .== 9] == [0.,0.,0.5,1.,1.,0.,0.]
+  @test all(isone,active.ever_infected[active.person .== 1])
+end

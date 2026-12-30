@@ -53,7 +53,8 @@ function outbreak_measures(history::History)
   people = BitSet()
   episodes = 0
   first_acquisition = missing
-  prevalence = count(state -> state in graph.infectious, history.initial)
+  infectious = _infectious_filter(graph.infectious)
+  prevalence = count(state -> _is_infectious(infectious,state), history.initial)
   peak = prevalence
   peak_time = iszero(peak) ? missing : first(history.window)
   for (k, event) in enumerate(history)
@@ -63,7 +64,7 @@ function outbreak_measures(history::History)
       episodes += 1
       ismissing(first_acquisition) && (first_acquisition = event.time)
     end
-    prevalence += (edge.to in graph.infectious) - (edge.from in graph.infectious)
+    prevalence += _is_infectious(infectious,edge.to) - _is_infectious(infectious,edge.from)
     # A right-continuous state includes every jump at the same instant.
     k < length(history) && history.events[k+1].time == event.time && continue
     if prevalence > peak
@@ -138,32 +139,57 @@ function state_probabilities(source;people=nothing,times=nothing,selection...)
   known = similar(change)
   fill!(known,0.)
   acquired = zeros(n,t)
+  at_entry = [h.initial[i] in graph.episode_states for i in roster]
+  steps = [(graph.state_index[e.from],graph.state_index[e.to],e.acquisition)
+           for e in graph.transitions]
   for (slot,i) in enumerate(roster)
     first_state = graph.state_index[h.initial[i]]
     change[slot,1,first_state] = 1.
-    known[slot,1,first_state] = h.initial[i] in graph.episode_states
+    known[slot,1,first_state] = at_entry[slot]
   end
-  # Use the existing per-person index. Small selections need not visit
-  # every event in a large outbreak to reconstruct a few trajectories.
+  seen = fill(false,n)
+  function record!(event,slot,k,w)
+    before, after, acquisition = steps[_transition_index(graph,event.transition)]
+    change[slot,k,before] -= w
+    change[slot,k,after] += w
+    previous = seen[slot] || at_entry[slot]
+    previous && (known[slot,k,before] -= w)
+    (previous || acquisition) && (known[slot,k,after] += w)
+    if acquisition && !seen[slot]
+      acquired[slot,k] += w
+      seen[slot] = true
+    end
+  end
+  # A few people can use the history's per-person index. For larger
+  # selections scan the event list and the time grid together in order.
+  sparse = 4n < length(h.initial)
+  if !sparse
+    slots = zeros(Int,length(h.initial))
+    for (slot,i) in enumerate(roster)
+      slots[i] = slot
+    end
+  end
   for row in rows
     w = row.weight
     iszero(w) && continue
-    for (slot,i) in enumerate(roster)
-      seen = false
-      for event in events_for(row.state.history,i)
-        event.time > last(grid) && break
-        k = searchsortedfirst(grid,event.time)
-        edge = transition(graph,event.transition)
-        before, after = graph.state_index[edge.from], graph.state_index[edge.to]
-        change[slot,k,before] -= w
-        change[slot,k,after] += w
-        previous = seen || h.initial[i] in graph.episode_states
-        previous && (known[slot,k,before] -= w)
-        (previous || edge.acquisition) && (known[slot,k,after] += w)
-        if edge.acquisition && !seen
-          acquired[slot,k] += w
-          seen = true
+    fill!(seen,false)
+    if sparse
+      for (slot,i) in enumerate(roster)
+        for event in events_for(row.state.history,i)
+          event.time > last(grid) && break
+          record!(event,slot,searchsortedfirst(grid,event.time;lt=(<)),w)
         end
+      end
+    else
+      k = 1
+      for event in row.state.history
+        event.time > last(grid) && break
+        slot = slots[event.individual]
+        iszero(slot) && continue
+        while grid[k] < event.time
+          k += 1
+        end
+        record!(event,slot,k,w)
       end
     end
   end
@@ -177,7 +203,7 @@ function state_probabilities(source;people=nothing,times=nothing,selection...)
                       without_episode=max(0., change[j,k,s] - known[j,k,s]),
                       acquired=acquired[j,k],
                       infectious=sum(view(change,j,k,infectious)),
-                      ever_infected=h.initial[i] in graph.episode_states ? 1. : acquired[j,k],
+                      ever_infected=at_entry[j] ? 1. : acquired[j,k],
                       estimator=:draw)
                     for (j,i) in enumerate(roster) for k in eachindex(grid)
                     for (s,state) in enumerate(graph.states)])
@@ -202,7 +228,8 @@ function _trajectory_values(history, quantity, state, grid)
   end
   quantity === :prevalence || throw(ArgumentError("Specify :prevalence or :incidence"))
   state === nothing || state in history.graph.states || throw(ArgumentError("Unknown state $state"))
-  included(x) = state === nothing ? x in history.graph.infectious : state === x
+  active = state === nothing ? _infectious_filter(history.graph.infectious) : state
+  included(x) = _is_infectious(active,x)
   count_now = count(included, history.initial)
   counts = Vector{Int}(undef,length(grid))
   cursor = 1
@@ -317,14 +344,19 @@ function epidemic_trajectory(source; quantity=:prevalence, state=nothing, times=
     masses = (index=Int[], count=Int[], probability=Float64[], log_probability=Float64[])
   end
   averages, lower, upper = Float64[], Int[], Int[]
+  values, order = similar(weights,Int), similar(weights,Int)
+  weighted, sorted_weights, cumulative = similar(weights), similar(weights), similar(weights)
   for k in eachindex(first(counts))
-    values = [path[k] for path in counts]
-    order = sortperm(values)
-    sorted_weights = weights[order]
+    for i in eachindex(counts)
+      values[i] = counts[i][k]
+    end
+    sortperm!(order,values)
+    sorted_weights .= view(weights,order)
     distribution && _count_masses!(masses,k,values,order,sorted_weights,rows)
-    cumulative = cumsum(sorted_weights)
+    weighted .= values .* weights
+    push!(averages,sum(weighted))
+    cumsum!(cumulative,sorted_weights)
     cumulative[end] = 1.0
-    push!(averages, sum(values .* weights))
     push!(lower, values[order[searchsortedfirst(cumulative, tail)]])
     push!(upper, values[order[searchsortedfirst(cumulative, 1-tail)]])
   end
