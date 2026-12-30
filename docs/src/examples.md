@@ -175,6 +175,15 @@ standard error. For independent fits, combine those errors by taking the
 square root of the sum of their squares. A pilot considers computing time
 as well as precision, so its choice can vary between machines.
 
+The pilot monitored one specific link, from child 1 to child 3.
+Other links can mix more slowly. With the family dates,
+child 184 was the sampled source for child 19 in **39.81%** of histories
+when averaging over sources in the date update, and **45.27%** when
+holding the links fixed. The corresponding effective sample sizes for
+this indicator were **7,230** and **860**. Switching the assigned source
+can require a large change to the acquisition date. If a link matters to
+your analysis, include it in the pilot and check its own chains.
+
 ### Do the six disputed Hagelloch dates matter?
 
 The [original tables](datasets.md#Six-conflicting-symptom-dates) disagree
@@ -199,8 +208,29 @@ children. Both 95% credible intervals for that date were about ten days
 wide. The two most likely sources for child 19 also switched places.
 Day 20 lies halfway through the overlap of the two infectious onset
 windows. We used this common day so that both fits answer the same
-question. The notebook shows how to inspect the date distributions
-and rank all possible sources using the sampled links in each fit.
+question.
+
+![Posterior acquisition dates for all six disputed records. The solid and dashed steps compare the two readings. For child 19, the later peak gains probability as the earlier one loses it.](assets/prodrome-readings.png)
+
+Each panel divides the range allowed by either record into 56 equal
+intervals. Both curves use all 40,000 retained dates and the same
+interval boundaries for that child. With the family dates, the mean
+for child 19 falls in the valley between two likely periods. Comparing
+the probability through day 10.5 shows how much weight shifts between
+the two periods.
+
+To check the first panel, run this after each full fit in the
+[Hagelloch notebook](../examples/hagelloch/hagelloch.ipynb). Together
+the two records allow acquisition from day 4 to day 17.
+
+```julia
+dates = posterior(fit, InfectionDate(19)).draws.value
+edges = range(4, 17; length=57)
+cumulative = [mean(dates .<= edge) for edge in edges[2:end]]
+mass = diff([0.0; cumulative])
+@assert sum(mass) ≈ 1
+sum(mass[1:28])  # acquisition by day 10.5
+```
 
 ## Build a local copy of this manual
 
