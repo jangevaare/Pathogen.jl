@@ -115,6 +115,28 @@ retain their original continuous dates and order.
   size of your data, all caches, saved histories or the Julia process.
   Measure construction and repeated scoring separately on your hardware.
 
+## Which pairs can a date update skip?
+
+Suppose A can first be infectious on day 6 and B acquired infection
+by day 4. A contributes neither waiting time nor transmission pressure
+at B's acquisition, however the dates move within those bounds.
+Now suppose A was infectious from day 2 to day 3 and B acquired infection
+on day 4. A cannot be B's source, but **one day of exposure** still
+counts toward B's waiting time.
+
+With complete [`CaseReports`](@ref), a [`CaseTimeSweep`](@ref) can use
+the fixed bounds to skip pairs that cannot contribute. On a
+dense roster of 128 to 1,024 people, it can keep a list per recipient
+and share those lists with a following [`RateAllocation`](@ref) pass.
+The lists refer to the full windows. Each move still checks the current
+dates, including whether a candidate is infectious at the acquisition.
+A person with no acquisition by the end of follow-up still contributes
+time at risk.
+
+Sparse rates and user-supplied candidate lists keep their own ordering.
+For a broad set of windows the sweep falls back to scanning the roster.
+No cutoff on distance, rate or posterior probability is involved.
+
 ## Reuse an expensive covariate
 
 Suppose a contribution depends on a fixed location and an uncertain

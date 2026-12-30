@@ -340,11 +340,11 @@ function _allocation_feature(rng,problem,h,setup,path,p,d,scratch,move,stats)
   return q,trial
 end
 
-function _allocation_start(setup,h,p,scratch=nothing,dates=_case_dates(h,setup.roles))
+function _allocation_start(setup,h,p,scratch=nothing,dates=_case_dates(h,setup.roles),incoming=nothing)
   if scratch === nothing || length(scratch.labels) != length(h)
     scratch = _allocation_scratch(setup,length(h))
   end
-  path = _case_intervals(h,setup.roles,dates)
+  path = _case_intervals(h,setup.roles,dates,incoming)
   if path !== nothing && scratch.levels !== nothing
     for (m,g) in zip(setup.models,scratch.levels)
       g === nothing && continue
@@ -423,7 +423,7 @@ function _apply_step(rng,moves::Tuple{CaseTimeSweep,RateAllocation},step,problem
   h,fixed,times,started = _sweep_dates(rng,dates.move,problem,old,work,dates.stats,dates.setup)
   _allowed_path(problem,h) || error("A case sweep produced a history outside support")
   p = old.parameters
-  start = _allocation_start(rates.setup,h,p,rates.scratch,times)
+  start = _allocation_start(rates.setup,h,p,rates.scratch,times,dates.setup.bounds.incoming)
   score = _allocation_score(work,problem,h,p,start.d,start.scratch.scale)
   state = _restore_sources(rng,fixed,h,p,score)
   dates.stats.nanoseconds += time_ns()-started

@@ -16,7 +16,10 @@ everyone must start susceptible and finish removed. Exact durations need
 A marginal pass can also store up to 6n² bytes of indices to skip jumps
 outside each report window on rosters of 32 through 1,024 individuals.
 With well separated SI reports either pass can also use at most n²/2
-bytes of indices for windows that overlap.
+bytes of indices for windows that overlap. For dense rosters of 128
+through 1,024 people, the pass can keep at most n²/2 two-byte source
+indices and, with removals, up to n² recipient indices to skip pairs
+whose exposure is always zero.
 """
 struct CaseTimeSweep
   condition_on_network::Bool
@@ -181,8 +184,8 @@ end
 
 # A marginal pass only needs to revisit jumps that could change given
 # the fixed report windows. Preserve roster order when summing hazards.
-function _case_groups(limits,roles,initial)
-  n = length(initial)
+function _case_groups(limits,roles,earliest,incoming)
+  n = length(earliest)
   # Three lists per person, each with at most n two-byte indices.
   32 <= n <= 1024 || return nothing
   absent = (Inf,-Inf)
@@ -194,10 +197,12 @@ function _case_groups(limits,roles,initial)
 
   # A source can contribute to i's jump only if its infectious interval
   # can overlap i's acquisition window. Entry and censoring are open ends.
-  start = [initial[j] === roles.onset.to ? -Inf : first(onsets[j]) for j in 1:n]
-  stop = [exits[j] === absent ? Inf : last(exits[j]) for j in 1:n]
-  incoming = [UInt16[j for j in 1:n if start[j] < hi && stop[j] >= lo]
-              for (lo,hi) in acquisitions]
+  # Without removals, the exposure lists also suffice for the jumps.
+  if incoming === nothing || roles.removal !== nothing
+    stop = [exits[j] === absent ? Inf : last(exits[j]) for j in 1:n]
+    incoming = [UInt16[j for j in 1:n if earliest[j] < hi && stop[j] >= lo]
+                for (lo,hi) in acquisitions]
+  end
 
   # An onset or removal can cross only acquisitions in its own window.
   function crossings((lo,hi))
@@ -214,15 +219,20 @@ function _case_setup(problem,conditional=false)
   limits = Dict((w.individual,w.transition) => (w.lower,w.upper) for w in problem.constraints.windows)
   latency = something(problem.case_reports.latency,(0.0,Inf))
   roles = _one_pass_edges(problem.model.graph)
-  earliest = [first(get(limits,(i,roles.onset.name),(-Inf,Inf))) for i in 1:n]
-  latest = [last(get(limits,(i,roles.acquisition.name),(-Inf,Inf))) for i in 1:n]
+  initial = problem.model.initial
+  earliest = [initial[i] === roles.onset.to ? -Inf :
+              first(get(limits,(i,roles.onset.name),(Inf,Inf))) for i in 1:n]
+  latest = [initial[i] === roles.acquisition.from ?
+            last(get(limits,(i,roles.acquisition.name),(Inf,Inf))) : -Inf for i in 1:n]
   # Each prepared move belongs to one chain. The History constructor
   # copies its input events, so these buffers never alias retained draws.
   scratch = (;events=Event[],order=Int[],times=Set{Float64}(),families=_case_families(n),
               pending=Tuple{Int,Float64,Float64}[])
-  groups = conditional ? nothing : _case_groups(limits,roles,problem.model.initial)
-  windows = _si_windows(limits,roles,problem.model.initial)
-  return (;roles,limits,latency,bounds=(;earliest,latest),scratch,groups,windows)
+  incoming,targets = _exposure_pairs(problem.model,limits,roles,earliest,latest)
+  groups = conditional ? nothing : _case_groups(limits,roles,earliest,incoming)
+  windows = _si_windows(limits,roles,initial)
+  bounds = (;earliest,latest,incoming)
+  return (;roles,limits,latency,bounds,scratch,groups,windows,targets)
 end
 
 function _prepare_move(mc,problem,move::CaseTimeSweep,index)
@@ -268,7 +278,7 @@ function _sweep_dates(rng,move,problem,draw,work,stats,setup)
       ratio = if wide
         _wide_case_survival(m,p,dates,rates,roles,i,acquire,onset,old,new)
       elseif windows === nothing
-        _case_survival(dates,rates,i,acquire,onset,old,new)
+        _case_survival(dates,rates,i,acquire,onset,old,new,setup.targets)
       else
         _si_survival(dates,rates,windows,i,old,new)
       end
@@ -301,7 +311,7 @@ end
 function _case_sweep(rng,move,problem,draw,work,stats,setup)
   next,fixed,dates,started = _sweep_dates(rng,move,problem,draw,work,stats,setup)
   p = draw.parameters
-  score = _case_score(problem,fixed,next,p,setup.roles,dates)
+  score = _case_score(problem,fixed,next,p,setup.roles,dates,setup.bounds.incoming)
   score === nothing && error("A case sweep produced a history outside support")
   result = _restore_sources(rng,fixed,next,p,score)
   stats === nothing || (stats.nanoseconds += time_ns()-started)
