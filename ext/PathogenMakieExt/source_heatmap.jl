@@ -1,3 +1,12 @@
+function _source_groups(dates,logweights,cuts)
+  groups = [Int[] for _ in 1:(length(cuts)+1)]
+  for i in eachindex(dates)
+    isfinite(logweights[i]) || continue
+    push!(groups[searchsortedfirst(cuts,dates[i])],i)
+  end
+  return groups
+end
+
 # A column is conditional on both the episode and its date interval.
 # Use the stored answers, so a sampled parent stays coupled to its history.
 function _source_intervals(results,acquisition,cutpoints)
@@ -24,11 +33,7 @@ function _source_intervals(results,acquisition,cutpoints)
   complete || push!(labels,"Other sources")
   dates = acquisition.draws.value
   logweights = acquisition.draws.conditional_logweight
-  groups = [Int[] for _ in 1:(length(cuts)+1)]
-  for i in eachindex(dates)
-    isfinite(logweights[i]) || continue
-    push!(groups[searchsortedfirst(cuts,dates[i])],i)
-  end
+  groups = _source_groups(dates,logweights,cuts)
 
   # A rare group of particles can have positive mass even when all its
   # weights underflow on the original scale. Normalize within each interval.

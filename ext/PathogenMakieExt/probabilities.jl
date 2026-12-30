@@ -30,6 +30,16 @@ function _probability_map!(panel, x, y, mass; label, axis=(;), options...)
   return (; axis=ax, marks)
 end
 
+function _count_grid(times,edges,dates,counts,probabilities)
+  cells = zeros(length(times),length(edges)-1)
+  for i in eachindex(dates)
+    column = searchsortedfirst(times,dates[i])
+    row = searchsortedfirst(edges,counts[i]-0.5)
+    cells[column,row] = probabilities[i]
+  end
+  return cells
+end
+
 # Put one row at each possible integer count. A gap, however wide, only
 # needs one white row between its two bounding edges.
 function _count_probabilities!(panel, curve; title, time, axis, sample)
@@ -39,13 +49,8 @@ function _count_probabilities!(panel, curve; title, time, axis, sample)
   x = prevalence ? _snapshot_edges(times,curve.window) : [times; last(table.right)]
   counts = unique(mass.count)
   y = sort!(unique!([counts .- 0.5; counts .+ 0.5]))
-  values = zeros(length(x)-1, length(y)-1)
   dates = prevalence ? mass.time : mass.left
-  for i in eachindex(dates)
-    column = searchsortedfirst(times,dates[i])
-    row = searchsortedfirst(y,mass.count[i]-0.5)
-    values[column,row] = mass.probability[i]
-  end
+  values = _count_grid(times,y,dates,mass.count,mass.probability)
   first_count, last_count = extrema(counts)
   yticks = last_count-first_count <= 10 ? (first_count:last_count) : Makie.automatic
   xticks = prevalence && length(times) <= 8 ? times : Makie.automatic
@@ -63,11 +68,24 @@ end
 function _parameter_grid(result, indices, bins)
   result.question isa ParameterValue && result.distribution.kind === :continuous ||
     throw(ArgumentError("Choose two continuous parameter results."))
-  lower, upper = extrema(i -> result.draws.value[i], indices)
+  lower, upper = extrema(view(result.draws.value,indices))
   lower < upper || throw(ArgumentError("Each parameter must vary across supported histories."))
   edges = collect(range(lower, upper; length=bins+1))
   allunique(edges) || throw(ArgumentError("Choose fewer bins to separate the parameter values."))
   return edges
+end
+
+# Work with concrete columns throughout the loop over saved draws.
+function _parameter_mass(xedges,yedges,x,y,weights,supported)
+  bins = length(xedges)-1
+  probabilities = zeros(bins, bins)
+  for i in supported
+    # Left-closed bins, with the maximum included in the final bin.
+    col = min(bins, searchsortedlast(xedges, x[i]))
+    row = min(bins, searchsortedlast(yedges, y[i]))
+    probabilities[col,row] += weights[i]
+  end
+  return probabilities
 end
 
 function _parameter_label(result)
@@ -82,13 +100,7 @@ function Pathogen.posteriorplot!(panel, x::PosteriorResult, y::PosteriorResult;
   supported = findall(isfinite, x.draws.logweight)
   xedges = _parameter_grid(x, supported, bins)
   yedges = _parameter_grid(y, supported, bins)
-  probabilities = zeros(bins, bins)
-  for i in supported
-    # Left-closed bins, with the maximum included in the final bin.
-    col = min(bins, searchsortedlast(xedges, x.draws.value[i]))
-    row = min(bins, searchsortedlast(yedges, y.draws.value[i]))
-    probabilities[col,row] += x.draws.weight[i]
-  end
+  probabilities = _parameter_mass(xedges,yedges,x.draws.value,y.draws.value,x.draws.weight,supported)
   sample = _illustrative(x) ? "Illustrative histories" : "Posterior"
   subtitle = "$sample  ·  Probability per cell  ·  All cells together sum to 100%"
   ax, marks = _probability_map!(panel, xedges, yedges, probabilities; title, subtitle,
