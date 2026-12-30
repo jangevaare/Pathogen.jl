@@ -36,7 +36,10 @@ end
   problem = InferenceProblem(model; constraints=rules)
   events = [Event(1, (:S, :I, :community), 1), Event(1, :I => :S, 2),
             Event(1, (:S, :I, :household), 3)]
-  @test isfinite(logtarget(problem, EpidemicState(History(model, events))))
+  h = History(model,events)
+  @test isfinite(logtarget(problem,EpidemicState(h)))
+  @test Pathogen._event_time_bounds(problem,h,first(h)) == h.window
+  @test Pathogen._event_time_bounds(problem,h,last(h.events)) == (3.,3.)
   @test logtarget(problem, EpidemicState(History(model,
     [events; Event(1, :I => :S, 4); Event(1, (:S, :I, :community), 4.5)]))) == -Inf
   fit = infer(MersenneTwister(15), problem; chains=1, sweeps=8, warmup=0)

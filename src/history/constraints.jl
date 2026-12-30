@@ -128,7 +128,15 @@ _forbidden(c) = ()
 _durations(c::_BoundConstraints) = c.durations
 _durations(c) = ()
 _has_case_roster(problem) = problem.constraints isa _BoundConstraints && problem.constraints.case_roster
-_has_constraint(c, i) = any(w -> w.individual == i, c.windows) || any(w -> w.individual == i, _forbidden(c))
+# Binding sorts windows by person, then transition and occurrence. Restrict
+# a local proposal to that person's rows without indexing the whole roster.
+_window_person(w::EventWindow) = w.individual
+_window_person(i::Integer) = i
+_window_rows(c,i) = 1:length(c.windows)
+_window_rows(c::_BoundConstraints,i) =
+  iszero(i) ? (1:length(c.windows)) : searchsorted(c.windows,i;by=_window_person)
+_has_constraint(c, i) = any(k -> c.windows[k].individual == i, _window_rows(c,i)) ||
+                        any(w -> w.individual == i, _forbidden(c))
 _is_acquisition(g, selector) = all(name -> transition(g, name).acquisition, _edge_names(g, selector))
 
 function _bound_selector(g, selector)
@@ -273,7 +281,8 @@ function _satisfies(h, constraints, person=0)
     length(h) == length(dates) || return false
     all(k -> h.events[k].time == dates[k], eachindex(dates)) || return false
   end
-  for w in constraints.windows
+  for k in _window_rows(constraints,person)
+    w = constraints.windows[k]
     person == 0 || w.individual == person || continue
     index = _occurrence_index(h, w)
     index > 0 && w.lower <= h.events[index].time <= w.upper || return false
@@ -298,10 +307,12 @@ end
 
 function _event_time_bounds(problem, h, event)
   lower, upper = h.window
-  for w in problem.constraints.windows
-    w.individual == event.individual && _matches_edge(h.graph, event, w.transition) || continue
-    match = _occurrence_event(h, w)
-    match !== nothing && match.id == event.id || continue
+  constraints = problem.constraints
+  for k in _window_rows(constraints,event.individual)
+    w = constraints.windows[k]
+    w.individual == event.individual && _matches_edge(h.graph,event,w.transition) || continue
+    index = _occurrence_index(h,w)
+    index > 0 && h.events[index].id == event.id || continue
     lower = max(lower, w.lower)
     upper = min(upper, w.upper)
   end
