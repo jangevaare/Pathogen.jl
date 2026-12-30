@@ -23,7 +23,7 @@
     roles = Pathogen._one_pass_edges(m.graph)
     # Each ordered pair contributes on a single interval, even when
     # either endpoint enters or leaves the observation window censored.
-    setup = (;models=[m],roles,fixed=[false])
+    setup = (;models=[m],roles)
     direct = Pathogen._allocation_statistics(setup,h,NamedTuple())
     table = Pathogen._prepare_statistics([m],h,NamedTuple(),:table)
     @test direct.backends == [:intervals]
@@ -157,6 +157,41 @@ end
     @test mean(x) ≈ 2dot(weight,y)/sum(weight) atol=6std(x)/sqrt(length(x))
   end
   @test_throws ArgumentError RateAllocation(;passes=0)
+end
+
+@testset "Allocation reuses only coefficients independent of the proposal" begin
+  calls = zeros(Int,3)
+  function feature(k,f,inputs)
+    LocalRate((p,pop,i,j,s,t) -> begin
+      calls[k] += 1
+      f(p)
+    end;parameters=inputs,states=false,period=false)
+  end
+  a = RateFormula(:a)*feature(1,p -> p.x,:x)
+  b = RateFormula(:b)*feature(2,p -> p.x+p.y,(:x,:y))
+  c = RateFormula(:c)*feature(3,p -> 0.2,())
+  pop = Population(DataFrame(id=1:2))
+  graph = DiseaseGraph([:S,:I],[Transition(:acquire,:S,:I;acquisition=true)];infectious=[:I])
+  m = EpidemicModel(ILM,graph,pop,[:I,:S],(0.,2.),(acquire=SourceRates(0.,a+b+c),))
+  p = (a=.1,b=.2,c=.3,x=.4,y=.5)
+  linear = Gamma(1.,1.)
+  study = InferenceProblem(m;constraints=CaseReports([nothing,1.]),parameters=p,
+    priors=(a=linear,b=linear,c=linear,x=Uniform(),y=Uniform()))
+  h = History(m,[Event(2,:S=>:I,1.)])
+  setup = Pathogen._allocation_setup(study)
+  path = Pathogen._case_intervals(h,setup.roles)
+  scratch = Pathogen._allocation_scratch(setup,length(h))
+  current = Pathogen._allocation_statistics(setup,h,p,path,nothing,scratch)
+  for (k,expected) in ((:y,[0,1,0]),(:x,[1,1,0]))
+    q = merge(p,NamedTuple{(k,)}((.8,)))
+    fill!(calls,0)
+    trial = Pathogen._allocation_statistics(setup,h,q,path,current,scratch,k)
+    @test calls == expected
+    independent = Pathogen._prepare_statistics(setup.models,h,q,:table)
+    @test trial.hazard == independent.hazard
+    @test trial.exposure == independent.exposure
+    @test trial.first == independent.first
+  end
 end
 
 @testset "Competing rates and a feature reproduce an integrated posterior" begin

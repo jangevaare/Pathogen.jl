@@ -111,9 +111,15 @@ function _allocation_setup(problem)
     "RateAllocation requires complete cases, declared additive rates and Gamma or bounded uniform priors."))
   models = [_basis_model(problem.model,row,identity) for row in spec.powers]
   rows = map(k -> findfirst(==((k,)),spec.powers),spec.variables)
-  fixed = [all(r -> _declared_feature(r,false),values(m.rates)) for m in models]
+  # A feature proposal changes exactly one input. A basis row with no
+  # dependency on that input retains every exposure and jump. A product
+  # lowered to an opaque callback conservatively depends on all inputs.
+  dependencies = map(models) do m
+    row = _rate_basis(m)
+    row === nothing ? spec.inputs : row.inputs
+  end
   roles = _one_pass_edges(problem.model.graph)
-  return (;spec,models,rows,fixed,roles)
+  return (;spec,models,rows,dependencies,roles)
 end
 
 # Scratch belongs to a prepared move on one chain. Alternate between
@@ -125,8 +131,10 @@ function _allocation_scratch(setup,n)
   return (;current,trial,labels=zeros(Int,n),counts=zeros(Int,rows),scale=ones(rows))
 end
 
+_same_inputs(inputs,changed) = changed === nothing ? isempty(inputs) : !(changed in inputs)
+
 function _allocation_statistics(setup,h,p,path=_case_intervals(h,setup.roles),previous=nothing,
-                                scratch=nothing)
+                                scratch=nothing,changed=nothing)
   path === nothing && return _prepare_statistics(setup.models,h,p)
   if scratch === nothing
     d = _RateStatistics(length(setup.models),length(h))
@@ -138,7 +146,7 @@ function _allocation_statistics(setup,h,p,path=_case_intervals(h,setup.roles),pr
     fill!(d.backends,:table)
   end
   for (b,m) in enumerate(setup.models)
-    if previous !== nothing && setup.fixed[b]
+    if previous !== nothing && _same_inputs(setup.dependencies[b],changed)
       d.first[b] = previous.first[b]
       d.exposure[b] = previous.exposure[b]
       d.hazard[b,:] .= view(previous.hazard,b,:)
@@ -275,7 +283,7 @@ function _allocation_feature(rng,problem,h,setup,path,p,d,scratch,first_event,mo
   lp = _prior_logpdf(prior,x)
   isfinite(lp) || return p,d
   q = merge(p,NamedTuple{(k,)}((Float64(x),)))
-  trial = _allocation_statistics(setup,h,q,path,d,scratch)
+  trial = _allocation_statistics(setup,h,q,path,d,scratch,k)
   ratio = _allocation_logratio(trial,d,problem.priors,setup.spec,scratch.labels,scratch.counts,first_event)
   independent || (ratio += lp - _prior_logpdf(prior,p[k]))
   log(rand(rng)) < ratio || return p,d
