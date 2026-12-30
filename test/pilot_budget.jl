@@ -373,6 +373,64 @@ end
   @test_throws ArgumentError ShiftEventTime(0.5;scan=:typo)
 end
 
+@testset "A failed pilot cannot change another schedule or the supplied chains" begin
+  model = ILM(Population(DataFrame(id=[1])),SIS(0.25,0.25);initial=[:S],window=(0.,1.))
+  fit = MCMC(model)
+  rng = MersenneTwister(70)
+  # Preparation uses the first chain. The second has more jumps than
+  # the conditional grid can hold, even without any virtual jumps.
+  crowded = [Event(1,isodd(i) ? (:S=>:I) : (:I=>:S),i/20) for i in 1:18]
+  for h in (History(model,Event[]),History(model,crowded))
+    start!(rng,fit;history=h)
+  end
+  question = EverInfected(1;estimator=:draw)
+  initial = deepcopy(fit.markov_chains)
+  function trial(threaded,cost=nothing)
+    pilot = (;threaded,refine=0,warmup=0,sweeps=18,batches=3,
+              sampler=(strategies=[:conditional,:forward],))
+    return recommend(MersenneTwister(72),fit,question;max_grid=16,pilot,_cost=cost).assessment.sampler
+  end
+  serial, parallel = trial(false),trial(true)
+  @test parallel.threaded == (Threads.nthreads() > 1)
+  @test parallel.skipped.schedule_id == [1]
+  @test occursin("max_grid",only(parallel.skipped.reason))
+  @test parallel.timing.schedule_id == [2]
+  @test parallel.seeds == serial.seeds
+  @test parallel.effort == serial.effort
+  @test 0 < first(parallel.effort.measured) <= 18
+  @test parallel.effort.measured[2:end] == [0,18,18]
+  @test parallel.effort.included == [0,0,18,18]
+  @test isequal(parallel.traces.values,serial.traces.values)
+  @test isequal(select(parallel.moves,Not(:seconds)),select(serial.moves,Not(:seconds)))
+
+  # An unexpected callback error must reach the caller. A threaded
+  # comparison must also wait for the other trial to finish.
+  completed = Threads.Atomic{Int}(0)
+  function fail_one(strategy,chain,steps,warmup)
+    strategy === :conditional && error("pilot callback failed")
+    Threads.atomic_add!(completed,steps)
+    return 0.01
+  end
+  failure = try
+    trial(true,fail_one)
+  catch err
+    err
+  end
+  if Threads.nthreads() > 1
+    @test failure isa CompositeException
+    @test completed[] == 36
+  else
+    @test failure isa ErrorException
+  end
+  @test occursin("pilot callback failed",sprint(showerror,failure))
+  for (chain,before) in zip(fit.markov_chains,initial)
+    @test chain.current.history.events == before.current.history.events
+    @test chain.iterations == before.iterations == 0
+    @test isempty(chain.stats)
+    @test rand(copy(chain.chain_rng)) == rand(copy(before.chain_rng))
+  end
+end
+
 @testset "A plan can exchange unassigned dates from either starting order" begin
   people = Population(DataFrame(id=1:3))
   rates = SourceRates(0.,[0. 99. 0.; 99. 0. 0.; 1. 1. 0.])
