@@ -14,7 +14,7 @@
 
 - Supply parameters and priors by name. Evaluate a state with `logtarget` and inspect its contributions with `components=true`. Use `loglikelihood` for a complete history without its prior.
 - Request a static recommendation, or let the planner prepare starts and compare schedules with a fixed amount of work or a shared time budget. Only production draws enter the answer.
-- Run independent chains with `threaded=true` and thread-safe callbacks. Each chain keeps its own stream and workspace while sharing the study data.
+- Run independent chains with `threaded=true` and thread-safe callbacks. Each chain keeps its own stream and workspace while sharing the study data. To compare schedules concurrently in a fixed-work pilot, pass `pilot=(threaded=true,)` to `recommend`. A shared time limit keeps the pilot serial.
 - Use `LocalRate(f, values; parameters)` to reuse weights for repeated pair covariates. One-pass rate preparation can integrate exposure over shared intervals at risk.
 - Accumulate proposal covariances within each chain. The package no longer needs OnlineStats or OnlineStatsBase.
 - An assessment of one schedule is separate from a ranking of several. Use `CustomQuestion(...; always_defined=true)` for a quantity defined in every history. Pathogen checks that claim during the pilot and fit.
