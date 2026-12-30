@@ -249,6 +249,15 @@ end
   end
   @test calls[] == 2
   @test level.f.cache === nothing
+  fit = MCMC(study)
+  start = Pathogen.HistoryDraw(h,p,nothing,direct)
+  calls[] = 0
+  @test Pathogen._pilot_supported(fit,start;full=true)
+  @test calls[] > 1
+  calls[] = 0
+  @test Pathogen._pilot_supported(fit,start;full=true,checkpoint=true)
+  @test calls[] == 1
+  @test level.f.cache === nothing
   @test !Pathogen._checked_incremental(m,h)
   @test Pathogen._checked_incremental(m,h;checkpoint=true)
   opaque = LocalRate((p,pop,i,j,s,k) -> p.b*.01)

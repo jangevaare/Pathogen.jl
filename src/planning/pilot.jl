@@ -88,9 +88,15 @@ end
 # Generated starts already have an independent score. Between validation
 # points we still check the path constraints and target power. A change to
 # fixed parameters requires a fresh score under the receiving study.
-function _pilot_supported(fit,draw; full=_checked_incremental(fit.problem.model,draw.history))
+function _pilot_supported(fit,draw; full=_checked_incremental(fit.problem.model,draw.history),
+                          checkpoint=false)
   problem = fit.problem
   if full || _fit_parameters(problem,draw) !== draw.parameters
+    # After an initial independent check, validate built-in refinement
+    # like any other checkpoint. Rebuild from the initial conditions.
+    if checkpoint && _checked_incremental(problem.model,draw.history;checkpoint=true)
+      return isfinite(logtarget(fit,replay(fit,draw;incremental=true)))
+    end
     return isfinite(logtarget(fit,draw.state))
   end
   return _fit_support(problem,draw.history) === nothing && isfinite(logtarget(fit,draw.components))
@@ -206,7 +212,8 @@ function _refine_starts!(fit, plan, limits, budget)
   for pass in 1:limits.refine, (index,chain) in enumerate(fit.markov_chains)
     _expired(budget) && return counts
     _pilot_sweep!(chain.chain_rng,chain,model,1,plan,plan.moves,false,nothing)
-    _pilot_supported(fit,chain.current;full=every || pass == limits.refine) ||
+    _pilot_supported(fit,chain.current;full=every || pass == limits.refine,
+                     checkpoint=plan.strategy !== :manual) ||
       error("A refinement sweep returned a state outside the posterior support")
     counts[index] += 1
   end
