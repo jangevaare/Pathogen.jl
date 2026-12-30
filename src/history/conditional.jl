@@ -285,7 +285,7 @@ function _opportunities!(rng, grid, g, known, j, s, lo, hi, omega, exit, extras,
     j += 1
   end
   _path_grid!(rng, grid, time, hi, omega - exit[s], extras, available)
-  sort!(unique!(grid))
+  unique!(sort!(grid))
   return j, s
 end
 
@@ -335,8 +335,8 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
     a < hi <= b && push!(bounds, hi)
     lo == hi && (pins[_time_key(lo)] = requirement.marks)
   end
-  deleteat!(bounds, findall(==(a), bounds))
-  sort!(unique!(map!(_time_key, bounds, bounds)))
+  filter!(!=(a),bounds)
+  unique!(sort!(map!(_time_key,bounds,bounds)))
   _check_grid(length(bounds), max_grid)
   _reset!(work, m)
   s, j, period, lo = initial, 1, 1, a
@@ -468,31 +468,43 @@ end
 function _filter_trajectory(rng, g, steps, initial, indices, requirements::NTuple{N,_PathRequirement}) where N
   State = Tuple{Int,NTuple{N,Int}}
   initial_state = (initial, ntuple(_ -> 0, N))
-  messages = sizehint!(Dict{State,Float64}[Dict(initial_state => 0.0)], length(steps)+1)
+  # A hash table is needed only while merging routes to a destination.
+  # Keep each completed step as a contiguous range for backward sampling.
+  messages = Pair{State,Float64}[initial_state => 0.]
+  offsets = sizehint!([1,2],length(steps)+2)
+  weights(j) = view(messages,offsets[j]:offsets[j+1]-1)
+  next = Dict{State,Float64}()
   destinations = [indices[edge.to] for edge in g.transitions]
   deadlines = [ntuple(j -> _required_by(requirements[j], step.time), N) for step in steps]
-  for (step, needed) in zip(steps, deadlines)
-    next = Dict{State,Float64}()
-    for (state, weight) in last(messages)
+  for (j,step) in enumerate(steps)
+    needed = deadlines[j]
+    empty!(next)
+    for (state, weight) in weights(j)
       _path_destinations(state, step, requirements, destinations, needed) do dest, mark, mass
         next[dest] = _report_logadd(get(next, dest, -Inf), weight + mass)
       end
     end
     isempty(next) && return nothing
     scale = maximum(values(next))
-    for state in keys(next)
-      next[state] -= scale
+    for (state,weight) in next
+      push!(messages,state => (weight-scale))
     end
-    push!(messages, next)
+    push!(offsets,length(messages)+1)
   end
 
-  state = _path_sample(rng, collect(last(messages)))
+  state = _path_sample(rng, weights(length(steps)+1))
   events = Tuple{Float64,Int}[]
   options = Pair{Tuple{State,Int},Float64}[]
   for j in length(steps):-1:1
     step, needed = steps[j], deadlines[j]
+    if all(isempty,step.kernel.edges)
+      # Only a hold could have reached this state. Preserve the one
+      # random draw consumed per grid point by backward sampling.
+      rand(rng)
+      continue
+    end
     empty!(options)
-    for (previous, weight) in messages[j]
+    for (previous, weight) in weights(j)
       _path_destinations(previous, step, requirements, destinations, needed) do dest, mark, mass
         if dest == state
           push!(options, (previous, mark) => weight + mass)
