@@ -1,3 +1,5 @@
+const _ReportDelays = Union{Tuple{Float64,Float64},Vector{Tuple{Float64,Float64}}}
+
 """
     CaseReports(onsets; delay=(0, 0), latency=nothing, removals=nothing, removal_delay=(0, 0))
 
@@ -6,6 +8,13 @@ requires that event. Use `nothing` for a known absence during follow-up
 and `missing` for an unknown status. An infection already present at entry
 needs no onset report. For a latent entry the exposure date is unknown and
 only the subsequent onset can be observed.
+
+Use a common pair of bounds for `delay` and `removal_delay`, or pass a
+vector of pairs in roster order to either keyword. For example,
+`CaseReports([8, 12]; delay=[(0, 3), (0, 4)])` places the first onset
+between days 5 and 8 and the second between days 8 and 12. Supply one
+pair per individual, including placeholders such as `(0, 0)` for rows
+without a date. The bounds for these rows have no effect.
 
 Pass the result as `constraints` to [`InferenceProblem`](@ref). Only the
 specified bounds constrain the dates. They contribute no reporting density.
@@ -26,10 +35,10 @@ unknown. If conditioning on the first event, provide a complete roster.
 """
 struct CaseReports{O,R}
   onsets::O
-  delay::Tuple{Float64,Float64}
+  delay::_ReportDelays
   latency::Union{Nothing,Tuple{Float64,Float64}}
   removals::R
-  removal_delay::Tuple{Float64,Float64}
+  removal_delay::_ReportDelays
 end
 
 function _delay_bounds(interval)
@@ -38,6 +47,21 @@ function _delay_bounds(interval)
   0 <= lower <= upper < Inf || throw(ArgumentError("Use ordered finite nonnegative delay bounds"))
   return lower, upper
 end
+
+# A vector of two numbers is also a single interval. A vector of pairs
+# supplies the bounds for each roster entry, including unobserved ones.
+function _report_delays(bounds, n)
+  if bounds isa AbstractVector && (eltype(bounds) <: Tuple || any(x -> x isa Tuple, bounds))
+    length(bounds) == n || throw(DimensionMismatch("Give one pair of delay bounds per person"))
+    all(x -> x isa Tuple{Real,Real}, bounds) ||
+      throw(ArgumentError("Each delay must be a pair of numbers"))
+    return Tuple{Float64,Float64}[_delay_bounds(interval) for interval in bounds]
+  end
+  return _delay_bounds(bounds)
+end
+
+_report_delay(bounds::Tuple, i) = bounds
+_report_delay(bounds::AbstractVector, i) = bounds[i]
 
 function CaseReports(onsets; delay=(0, 0), latency=nothing, removals=nothing, removal_delay=(0, 0))
   dates = collect(onsets)
@@ -50,7 +74,8 @@ function CaseReports(onsets; delay=(0, 0), latency=nothing, removals=nothing, re
       throw(ArgumentError("Use a finite report date, nothing for absence, or missing for unknown status"))
   end
   gap = latency === nothing ? nothing : _delay_bounds(latency)
-  return CaseReports(dates, _delay_bounds(delay), gap, exits, _delay_bounds(removal_delay))
+  return CaseReports(dates, _report_delays(delay, length(dates)), gap, exits,
+                     _report_delays(removal_delay, length(dates)))
 end
 
 function _report_window(model, person, edge, date, delay; earliest=model.window[1])
@@ -85,7 +110,7 @@ function _constraints(model, reports::CaseReports)
         push!(constraints, EventOccurrence(i, acquisition.name, false))
       end
     else
-      push!(constraints, _report_window(model, i, onset, date, reports.delay))
+      push!(constraints, _report_window(model, i, onset, date, _report_delay(reports.delay, i)))
       if susceptible && acquisition != onset
         latency = something(reports.latency, (0.0, model.window[2]-model.window[1]))
         push!(constraints, DurationConstraint(i, acquisition.name, onset.name, latency...))
@@ -101,7 +126,8 @@ function _constraints(model, reports::CaseReports)
       push!(constraints, EventOccurrence(i, removal.name, false))
     else
       bound = date isa Real ? date : first(model.window)
-      push!(constraints, _report_window(model, i, removal, exit, reports.removal_delay; earliest=bound))
+      delay = _report_delay(reports.removal_delay, i)
+      push!(constraints, _report_window(model, i, removal, exit, delay; earliest=bound))
     end
   end
   model.conditioning === :first_event && !complete && throw(ArgumentError(

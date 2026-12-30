@@ -82,6 +82,63 @@ end
   @test logtarget(absent, EpidemicState(History(model))) == 0.0
 end
 
+@testset "Report bounds follow the roster for irregular inspections" begin
+  population = Population(DataFrame(id=1:3))
+  delay = [(0,3), (0,4), (0,0)]
+  reports = CaseReports([8,12,nothing]; delay)
+  delay[1] = (0,0)
+  @test reports.delay == [(0.,3.), (0.,4.), (0.,0.)]
+  @test CaseReports([8,12]; delay=[0,3]).delay === (0.,3.)
+  @test CaseReports([8,12]; delay=(0,3)).delay === (0.,3.)
+  @test_throws DimensionMismatch CaseReports([8,12]; delay=[(0,3)])
+  @test_throws DimensionMismatch CaseReports([8,12]; removal_delay=[(0,1)])
+  @test_throws ArgumentError CaseReports([8,12]; delay=[(0,3), (5,4)])
+  @test_throws ArgumentError CaseReports([8,12]; delay=Any[(0,3), 4])
+  @test_throws ArgumentError CaseReports([8,12]; removal_delay=[(0,3), (1,Inf)])
+
+  risk = SourceRates(0.2,[0. 0.1 0.1; 0.1 0. 0.1; 0.1 0.1 0.])
+  model = ILM(population, SI(risk); initial=fill(:S,3), window=(0,14))
+  p = InferenceProblem(model; constraints=reports)
+  reports.delay[1] = (0.,0.)
+  @test p.case_reports.delay[1] == (0.,3.)
+  @test model_capabilities(p).case_sweep
+  function score(a, b)
+    h = History(model,[Event(1,:S=>:I,a), Event(2,:S=>:I,b)])
+    return logtarget(p,EpidemicState(h))
+  end
+  @test isfinite(score(5,12))
+  @test isfinite(score(6,8))
+  @test score(4.9,11) == -Inf
+  @test score(6,7.9) == -Inf
+  @test score(8.1,11) == -Inf
+  @test score(6,12.1) == -Inf
+  for strategy in (:case_pass, :case_sources)
+    plan = sampling_plan(p, InfectionDate(2); strategy)
+    fit = infer(StableRNG(598), p, plan; chains=1, warmup=2, sweeps=10)
+    for draw in only(fit.markov_chains).draws
+      h = draw.state.history
+      @test 5 <= only(events_for(h,1)).time <= 8
+      @test 8 <= only(events_for(h,2)).time <= 12
+      @test sum(draw.components) ≈ logtarget(p,draw.state)
+    end
+  end
+
+  m = ILM(population, SIR(0.2,0.1); initial=fill(:S,3), window=(0,18))
+  both = CaseReports([8,12,nothing]; delay=p.case_reports.delay,
+                     removals=[10,16,nothing], removal_delay=[(0,5),(1,2),(0,0)])
+  problem = InferenceProblem(m; constraints=both)
+  fit = infer(StableRNG(798), problem, recommend(problem); chains=1, warmup=2, sweeps=10)
+  for draw in only(fit.markov_chains).draws
+    h = draw.state.history
+    a, b = collect(events_for(h,1))
+    c, d = collect(events_for(h,2))
+    @test 5 <= a.time <= 8 <= b.time <= 10  # cannot leave before the report
+    @test 8 <= c.time <= 12 < 14 <= d.time <= 15
+    @test isempty(collect(events_for(h,3)))
+    @test sum(draw.components) ≈ logtarget(problem,draw.state)
+  end
+end
+
 @testset "SIR conditional updates depend on the process and the records" begin
   people = Population(DataFrame(name=["A", "B"]))
   process = DiseaseProcess(:immune, :infectious, :at_risk; infectious=[:infectious])

@@ -7,6 +7,7 @@
 - Define transitions by their starting and ending states. Use a cause when two routes connect the same states. The SI, SEI, SIR, SEIR, SIS, SIRS and SEIRS presets use the same process as a custom model.
 - Use a single chronology for simulation and inference. Each acquisition identifies an episode, including a return to infection after recovery.
 - Bind visits, delayed reports, known paths, dated specimens and case reports to one study. An unknown event can still occur. A known absence excludes it.
+- Allow a separate pair of onset or removal delay bounds for each person in `CaseReports`.
 - Choose a fixed observation window or condition on the first event in a known case series.
 - Change a transition rate without losing its role as an acquisition. Bind exact dates, forbidden events and complete paths before supplying a starting history.
 
