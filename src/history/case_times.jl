@@ -74,6 +74,14 @@ end
 _case_vector(d,roles,e) = e.transition === roles.acquisition.name ? d.acquired :
                           e.transition === roles.onset.name ? d.onset : d.removed
 
+# A right-censored onset never contributes to a pair. Keep roster order
+# when filtering a dense model and respect any more specific support.
+_case_sources(d) = all(t -> t < Inf,d.onset) ? eachindex(d.onset) : findall(t -> t < Inf,d.onset)
+function _case_candidates(r,i,states,sources)
+  r.candidates === nothing && _sparse_pairs(r.pair) === nothing && return sources
+  return _candidates(r,i,states)
+end
+
 _case_rates(m,p,d,roles,pair=zeros(length(m.initial),length(m.initial));bounds=nothing) =
   _case_rates(m,p,d,roles,pair,getproperty(m.rates,roles.acquisition.name),bounds)
 function _case_rates(m,p,d,roles,pair,rates::SourceRates,bounds)
@@ -84,12 +92,13 @@ function _case_rates(m,p,d,roles,pair,rates::SourceRates,bounds)
   outside, progression, recovery = zeros(n), zeros(n), zeros(n)
   # Roster membership is fixed, but every rate may depend on parameters.
   fill!(pair,0.)
+  sources = _case_sources(d)
   for i in 1:n
     d.acquired[i] == -Inf && continue
     states[i] = roles.acquisition.from
     outside[i] = _individual_rate(rates.external,p,pop,i,states,1)
     latest = bounds === nothing || d.acquired[i] == Inf ? Inf : bounds.latest[i]
-    for j in _candidates(rates,i,states)
+    for j in _case_candidates(rates,i,states,sources)
       (j == i || d.onset[j] == Inf || d.removed[j] == -Inf) && continue
       # A date can move anywhere inside its window during the pass.
       # Skip a pair only when even the widest allowed overlap is empty.
@@ -283,7 +292,7 @@ function _case_intervals(h,roles,dates=_case_dates(h,roles))
     k > 1 && h.events[k-1].time == e.time && return nothing
     e.transition === roles.acquisition.name && (positions[e.individual] = k)
   end
-  return (;dates,positions)
+  return (;dates,positions,sources=_case_sources(dates))
 end
 
 # A recipient and a potential source share at most one interval at risk.
@@ -300,7 +309,7 @@ function _case_pressure!(d,b,m,h,p,roles,path,r::SourceRates)
     until > start || continue
     states[i] = roles.acquisition.from
     hazard = _RateSum()
-    for j in _candidates(r,i,states)
+    for j in _case_candidates(r,i,states,path.sources)
       j == i && continue
       onset = dates.onset[j]
       onset < until || continue

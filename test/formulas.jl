@@ -1,3 +1,12 @@
+@testset "Rate checks retain the full finite nonnegative range" begin
+  for rate in (-0.0,0.0,nextfloat(0.),floatmin(Float64),floatmax(Float64))
+    @test Pathogen._checked_rate(rate) === rate
+  end
+  for rate in (-Inf,Inf,NaN,-nextfloat(0.),big"1e-500")
+    @test_throws DomainError Pathogen._checked_rate(rate)
+  end
+end
+
 @testset "Rate formulas use the same rates as direct callbacks" begin
   rng = StableRNG(1021)
   pop = Population(DataFrame(id=1:3))

@@ -65,6 +65,7 @@ end
   h = History(m,[Event(2,:S=>:I,0.8),Event(3,:S=>:I,2.8)])
   dates = Pathogen._case_dates(h,setup.roles)
   table = Pathogen._case_rates(m,(;),dates,setup.roles,setup.pair;bounds=setup.bounds)
+  @test all(iszero,table.pair[4,:])
   @test table.pair[3,2] == 0
   @test table.pair[2,3] == 3.2
   @test table.pair[1,2] == 2.1

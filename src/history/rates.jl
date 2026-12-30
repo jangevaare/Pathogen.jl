@@ -221,7 +221,7 @@ _period(m, t) = 1 + searchsortedlast(m.changes, _time_key(t))
 @noinline _rate_error(x,message) = throw(DomainError(x,message))
 @inline function _checked_rate(x::Real)::Float64
   r = Float64(x)
-  0.0 <= r < Inf || _rate_error(x, "Rates must be finite and nonnegative")
+  (r >= 0.0) & isfinite(r) || _rate_error(x, "Rates must be finite and nonnegative")
   iszero(r) && !iszero(x) && _rate_error(x, "Rate rounds to zero. Rescale the units.")
   return r
 end
