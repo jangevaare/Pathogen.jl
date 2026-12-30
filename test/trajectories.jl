@@ -192,3 +192,15 @@ end
   @test active.infectious[active.person .== 9] == [0.,0.,0.5,1.,1.,0.,0.]
   @test all(isone,active.ever_infected[active.person .== 1])
 end
+
+@testset "Incidence bins must be representable within follow-up" begin
+  window = (1.,nextfloat(1.))
+  m = ILM(Population(DataFrame(id=[1])),SI(0.5);initial=[:S],window)
+  h = History(m)
+  fit = MCMC(m;fixed_paths=Dict(1=>Event[]))
+  start!(StableRNG(741),fit;history=h)
+  @test_throws ArgumentError epidemic_trajectory(h;quantity=:incidence)
+  @test_throws ArgumentError epidemic_trajectory(fit;quantity=:incidence,burnin=0)
+  @test epidemic_trajectory(h;quantity=:incidence,times=window).table.count == [0]
+  @test epidemic_trajectory(fit;quantity=:incidence,burnin=0,times=window).table.mean == [0.]
+end

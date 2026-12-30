@@ -208,6 +208,14 @@ function state_probabilities(source;people=nothing,times=nothing,selection...)
                     for (s,state) in enumerate(graph.states)])
 end
 
+# A very short follow-up on a large calendar scale may round adjacent
+# bin endpoints to the same time. Validate even generated incidence bins.
+function _curve_grid(start,stop,times,quantity)
+  times === nothing || return _bin_edges(times)
+  grid = range(start,stop;length=101)
+  return quantity === :incidence ? _bin_edges(grid) : collect(grid)
+end
+
 function _trajectory_values(history, quantity, state, grid)
   counts = Vector{Int}(undef,length(grid) - (quantity === :incidence))
   return _trajectory_values!(counts,history,quantity,state,grid)
@@ -339,7 +347,7 @@ function epidemic_trajectory(source; quantity=:prevalence, state=nothing, times=
   filter!(row -> isfinite(row.logweight), rows)
   isempty(rows) && throw(ArgumentError("No supported histories are available for these curves."))
   start, stop = first(rows).state.history.window
-  grid = times === nothing ? collect(range(start, stop; length=101)) : _bin_edges(times)
+  grid = _curve_grid(start,stop,times,quantity)
   start <= first(grid) && last(grid) <= stop || throw(ArgumentError("Use times within follow-up"))
   weights = [row.weight for row in rows]
   # The summaries consume a whole column at a time. Store each time slice
@@ -602,7 +610,7 @@ function epidemic_trajectory(history::History; quantity=:prevalence, state=nothi
   start, stop = history.window
   if quantity === :incidence
     isnothing(state) || throw(ArgumentError("Select a state for prevalence only."))
-    grid = isnothing(times) ? collect(range(start, stop; length=101)) : _bin_edges(times)
+    grid = _curve_grid(start,stop,times,quantity)
     table = DataFrame(left=grid[1:end-1], right=grid[2:end])
   else
     grid = isnothing(times) ? unique([start; getfield.(history.events, :time); stop]) : _bin_edges(times)
