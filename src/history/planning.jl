@@ -547,7 +547,7 @@ function _plan_options(fit,plan,kwargs)
   _check_plan(fit,plan)
   given = (;kwargs...)
   for k in keys(given)
-    k in (:distributed,:progress,:save_every,:_recorder) && continue
+    k in (:distributed,:threaded,:progress,:save_every,:_recorder) && continue
     k in (:adapt_cov,:adapt_until) && (!plan.frozen || given[k] == 0) && continue
     k === :regularization && !plan.frozen && continue
     throw(ArgumentError("Use a new schedule to change $k"))

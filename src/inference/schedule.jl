@@ -98,6 +98,7 @@ function _run_block!(rng,mc,problem::InferenceProblem,s::Schedule,target,n,save_
 end
 
 function _run_scheduled!(rng,fit,n,s::Schedule; progress::Bool=false,distributed::Bool=false,
+                         threaded::Bool=false,
                          save_every::Integer=1,adapt_cov::Union{Int,Nothing}=nothing,
                          adapt_until::Union{Int,Nothing}=nothing,
                          regularization::Union{Real,Nothing}=nothing,_recorder=nothing)
@@ -107,7 +108,8 @@ function _run_scheduled!(rng,fit,n,s::Schedule; progress::Bool=false,distributed
   regularization === nothing || (isfinite(Float64(regularization)) && regularization >= 0) ||
     throw(ArgumentError("Invalid regularization"))
   model, sweep = _model_only(fit), _ready_schedule(fit,s)
-  return _advance_chains!(rng,fit,n,distributed,progress,_recorder) do stream, mc, show, channel, monitor
+  scheduler = _chain_scheduler(distributed,threaded)
+  return _advance_chains!(rng,fit,n,scheduler,progress,_recorder) do stream, mc, show, channel, monitor
     _run_block!(stream,mc,model,sweep,model.target,n,save_every;
                 adapt_cov=something(adapt_cov,mc.adaptation_interval),
                 adapt_until=something(adapt_until,mc.adaptation_until),
