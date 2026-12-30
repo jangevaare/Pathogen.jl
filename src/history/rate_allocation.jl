@@ -287,31 +287,38 @@ end
 
 # Difference each log term before summing. In particular, a large
 # fixed exposure must cancel without erasing the effect of a feature.
-function _allocation_logratio(trial,d,priors,spec,labels,counts,first_event)
+function _allocation_logratio(trial,d,problem,setup,scratch,h,p,q,changed)
   value = 0.0
-  for (j,b) in enumerate(labels)
+  for (j,b) in enumerate(scratch.labels)
     trial.hazard[b,j] > 0 || return -Inf
     value += log(trial.hazard[b,j]) - log(d.hazard[b,j])
   end
-  if first_event
+  if problem.model.conditioning === :first_event
     total = sum(trial.first)
     total > 0 || return -Inf
     value += log(sum(d.first)) - log(total)
   end
-  for (b,row) in enumerate(spec.powers)
-    trial.exposure[b] == d.exposure[b] && continue
+  for (b,row) in enumerate(setup.spec.powers)
     if isempty(row)
-      value += d.exposure[b] - trial.exposure[b]
-    else
-      prior = priors[only(row)]
-      value += _allocation_mass(prior,counts[b],trial.exposure[b]) -
-               _allocation_mass(prior,counts[b],d.exposure[b])
+      # Only the unscaled term enters the ratio as an absolute exposure.
+      # Its rounded values can coincide even when the input has changed.
+      if _wide_replay(d.exposure[b]) && !_same_inputs(setup.dependencies[b],changed)
+        m = setup.models[b]
+        value += Float64(_wide_case_exposure(m,h,p) - _wide_case_exposure(m,h,q))
+      else
+        value += d.exposure[b] - trial.exposure[b]
+      end
+    elseif trial.exposure[b] != d.exposure[b]
+      prior = problem.priors[only(row)]
+      count = scratch.counts[b]
+      value += _allocation_mass(prior,count,trial.exposure[b]) -
+               _allocation_mass(prior,count,d.exposure[b])
     end
   end
   return value
 end
 
-function _allocation_feature(rng,problem,h,setup,path,p,d,scratch,first_event,move,stats)
+function _allocation_feature(rng,problem,h,setup,path,p,d,scratch,move,stats)
   k = rand(rng,setup.spec.inputs)
   prior = problem.priors[k]
   # A symmetric walk at the scale of a typical likelihood, mixed with
@@ -326,7 +333,7 @@ function _allocation_feature(rng,problem,h,setup,path,p,d,scratch,first_event,mo
   isfinite(lp) || return p,d
   q = merge(p,NamedTuple{(k,)}((Float64(x),)))
   trial = _allocation_statistics(setup,h,q,path,d,scratch,k)
-  ratio = _allocation_logratio(trial,d,problem.priors,setup.spec,scratch.labels,scratch.counts,first_event)
+  ratio = _allocation_logratio(trial,d,problem,setup,scratch,h,p,q,k)
   independent || (ratio += lp - _prior_logpdf(prior,p[k]))
   log(rand(rng)) < ratio || return p,d
   track && (stats.walk_accepted += 1)
@@ -376,7 +383,7 @@ function _allocate_rates(rng,move,problem,draw,work,setup,stats=nothing,
   for _ in 1:move.passes
     _allocate_jumps!(rng,labels,counts,d,scale,first_event)
     if !isempty(spec.inputs)
-      p,d = _allocation_feature(rng,problem,h,setup,path,p,d,scratch,first_event,move,stats)
+      p,d = _allocation_feature(rng,problem,h,setup,path,p,d,scratch,move,stats)
     end
     for (prior,b) in zip(setup.priors,setup.rows)
       rate = Float64(_allocation_draw(rng,prior,counts[b],d.exposure[b]))

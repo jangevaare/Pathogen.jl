@@ -275,6 +275,33 @@ function _case_statistics!(d,b,m,h,p,roles,path)
   end
 end
 
+# Exceptional path for date and feature Metropolis ratios. A change of
+# order one can disappear when two large exposures are rounded. Replay
+# only the waiting times, since a coefficient alone can have zero hazard
+# at an observed jump. Case moves exclude period changes.
+function _wide_case_exposure(m,h,p)
+  states = copy(h.initial)
+  time,stop = _risk_interval(m,h)
+  exposure = zero(_ExactRate)
+  for k in 1:length(h)+1
+    last = k > length(h)
+    until = last ? stop : h.events[k].time
+    if time < until
+      total = zero(_ExactRate)
+      for (edge,r) in zip(m.graph.transitions,values(m.rates)), i in eachindex(states)
+        states[i] === edge.from || continue
+        total = _add_exit(total,m,p,states,1,r,i,1.)
+      end
+      exposure += total*(_ExactRate(until)-_ExactRate(time))
+    end
+    last && break
+    e = h.events[k]
+    states[e.individual] = transition(m.graph,e.transition).to
+    time = until
+  end
+  return exposure
+end
+
 # Recompute the marginal score from the final dates. Neither a sequence
 # likelihood nor an observation density is present on a case sweep.
 function _case_score(problem,m,h,p,roles,dates)

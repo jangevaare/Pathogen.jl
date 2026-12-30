@@ -36,7 +36,7 @@
                for (i,t) in enumerate(d.acquired)]
     sources = [Transmission(EpisodeID(e.individual,e.id),nothing) for e in acquisitions(h)]
     current = replay(m,h;sources)
-    for e in h, trial in 1:5
+    for (index,e) in enumerate(h), trial in 1:5
       i = e.individual
       acquire = e.transition === roles.acquisition.name
       onset = e.transition === roles.onset.name
@@ -50,6 +50,8 @@
       # Holding the external assignments fixed cancels the changes to
       # the marginal jump hazards, leaving only the exposure difference.
       @test survival ≈ sum(score) - sum(current) atol=1e-12
+      reference = Pathogen._wide_case_survival(m,h,(;),h.events,index,t)
+      @test survival ≈ reference atol=1e-12
       @test survival + jumps ≈ score.epidemic - current.epidemic atol=1e-12
     end
   end
@@ -543,4 +545,59 @@ end
     @test all(j -> sort(actual.children[j]) == findall(==(j),expected),1:n)
   end
   @test rand(a) == rand(b)
+end
+
+@testset "Date moves retain small changes beside cancelling exposures" begin
+  # Acquisition and removal both have rate 1e20. Moving the only
+  # acquisition earlier leaves their combined exposure unchanged,
+  # but adds one time unit of pair exposure to the censored recipient.
+  pop = Population(DataFrame(id=1:2))
+  rates = SourceRates([1.e20,0.],[0. 1.; 0. 0.])
+  m = TNILM(pop,SIR(rates,1.e20);initial=[:S,:S],window=(0.,3.))
+  reports = CaseReports([3.,nothing];delay=(0.,3.),removals=[nothing,nothing])
+  problem = InferenceProblem(m;constraints=reports)
+  h = History(m,[Event(1,:S=>:I,2.)])
+  next = retime(h,only(h.events).id,1.)
+  work = Pathogen.LikelihoodWorkspace(m)
+  p = problem.parameters
+  sources = [Transmission(EpisodeID(1,only(h.events).id),nothing)]
+  old = replay(m,h;sources).epidemic
+  new = replay(m,next;sources).epidemic
+  @test old == new
+  @test Pathogen._epidemic_difference(work,m,h,p,old,next,p,new) == -1.
+  draw = operator_draw(MCMC(problem),h,sources)
+  for fixed in (false,true)
+    move = CaseTimeSweep(condition_on_network=fixed)
+    setup = Pathogen._case_setup(problem,fixed)
+    for (u,expected) in ((0.5,2.), (0.25,1.))
+      rng = ParticleTape([1/3,u])
+      result = first(Pathogen._sweep_dates(rng,move,problem,draw,work,nothing,setup))
+      @test only(result.events).time == expected
+    end
+  end
+end
+
+@testset "Feature proposals can change a rounded constant exposure" begin
+  n = 64
+  pop = Population(DataFrame(id=1:n))
+  x = zeros(n,n)
+  x[1,2],x[1,3] = 1.,2.
+  weight(p,a) = a == 1 ? 2.0^54 : a == 2 ? p.z : 0.
+  kernel = LocalRate(weight,x;parameters=:z)
+  initial = fill(:S,n)
+  initial[1] = :I
+  m = ILM(pop,SIR(SourceRates(0.,kernel),RateFormula(:a));initial,window=(0.,1.))
+  reports = CaseReports(fill(nothing,n);removals=fill(nothing,n))
+  p,q = (a=1.,z=0.25),(a=1.,z=1.25)
+  study = InferenceProblem(m;constraints=reports,parameters=p,
+                           priors=(a=Gamma(2.,1.),z=Uniform(0.,2.)))
+  h = History(m)
+  for problem in (study,Pathogen._with_rate_cache(study))
+    setup = Pathogen._allocation_setup(problem)
+    (;path,d,scratch) = Pathogen._allocation_start(setup,h,p)
+    trial = Pathogen._allocation_statistics(setup,h,q,path,d,scratch,:z)
+    @test trial.exposure == d.exposure
+    @test Pathogen._allocation_logratio(trial,d,problem,setup,scratch,h,p,q,:z) == -1.
+    @test Pathogen._allocation_logratio(d,trial,problem,setup,scratch,h,q,p,:z) == 1.
+  end
 end

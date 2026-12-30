@@ -172,6 +172,14 @@ function _case_survival(d,rates,i,acquire,onset,old,new)
   return value
 end
 
+# Use the original callbacks and formulas before rounding any sums into
+# the pair table. Include the earlier accepted edits of this same sweep.
+function _wide_case_survival(m,h,p,events,k,new)
+  before = _with_events(h,events)
+  after = retime(before,events[k].id,new)
+  return Float64(_wide_case_exposure(m,before,p) - _wide_case_exposure(m,after,p))
+end
+
 # For a marginal pass, cache the total acquisition hazards. A proposal
 # changes the focal jump and any acquisitions crossed by an onset or
 # removal. Re-sum after a dominant source leaves to preserve small rates.
@@ -293,6 +301,7 @@ function _sweep_dates(rng,move,problem,draw,work,stats,setup)
   length(times) == length(h) || throw(ArgumentError("A case sweep needs distinct dates."))
   events = copyto!(resize!(scratch.events,length(h)),h.events)
   order = copyto!(resize!(scratch.order,length(h)),eachindex(events))
+  wide = _wide_replay(draw.score.epidemic)
   for k in shuffle!(rng,order)
     e = events[k]
     i,old = e.individual,e.time
@@ -304,7 +313,8 @@ function _sweep_dates(rng,move,problem,draw,work,stats,setup)
     new = _time_key(lo + rand(rng)*(hi-lo))
     outcome = :infeasible
     if lo < new < hi && !(new in times)
-      ratio = _case_survival(dates,rates,i,acquire,onset,old,new)
+      ratio = wide ? _wide_case_survival(m,h,p,events,k,new) :
+                     _case_survival(dates,rates,i,acquire,onset,old,new)
       if links === nothing
         ratio += _case_jumps!(pending,hazards,peaks,dates,rates,i,acquire,onset,old,new,setup.groups)
       end
