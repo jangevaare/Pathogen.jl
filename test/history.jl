@@ -119,3 +119,23 @@ end
   net.internal[1, 2] = true
   @test_throws ArgumentError Pathogen._episode_links(h, net)
 end
+
+@testset "Implicit IDs skip later explicit IDs without depending on their size" begin
+  g = DiseaseGraph(:SIS)
+  m = typemax(Int)
+  items = [Event(1,:acquire,1.), Event(2,2,:acquire,2.), Event(1,:recover,3.),
+           Event(m,3,:acquire,4.), Event(1,:acquire,5.)]
+  h = History(g, fill(:S,3), (0.,6.), items)
+  @test [e.id for e in h] == [1,2,3,m,4]
+  @test_throws ArgumentError History(g,fill(:S,3),(0.,6.),[items; Event(m,3,:recover,5.5)])
+
+  # Matching events keep their IDs. Even the dropped IDs stay reserved
+  # during a replacement, to avoid attaching an old link to a new event.
+  acquire, recover = g.index[:acquire], g.index[:recover]
+  path = [(1.,acquire),(2.5,recover),(3.5,acquire),(4.5,recover)]
+  next = Pathogen._path_history(h,g,1,path)
+  @test [e.id for e in events_for(next,1)] == [1,5,6,7]
+  @test only(events_for(next,3)).id == m
+  empty = Pathogen._path_history(h,g,1,Tuple{Float64,Int}[])
+  @test [e.id for e in empty] == [2,m]
+end

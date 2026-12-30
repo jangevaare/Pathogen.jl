@@ -144,7 +144,7 @@ function _partial_dates(rng, work, problem, p, reference)
   hidden = falses(length(m.initial))
   hidden[problem.hidden] .= true
   events = reference === nothing ? Event[] : [e for e in reference if !hidden[e.individual]]
-  reserved = Set(e.id for e in events)
+  reserved = _reserved_ids(events,length(events) + length(problem.constraints.windows))
   required = Dict{Tuple{Int,Symbol,Int},Int}()
   logq, id = 0.0, 1
   for w in problem.constraints.windows
@@ -156,9 +156,7 @@ function _partial_dates(rng, work, problem, p, reference)
         "Give a particle proposal that selects a cause at each exactly dated acquisition."))
       continue
     end
-    while id in reserved
-      id += 1
-    end
+    id = _free_id(reserved,id)
     bounds = (w.lower,w.upper)
     logq += _date_logdensity(bounds)
     required[(w.individual,w.transition,w.occurrence)] = id

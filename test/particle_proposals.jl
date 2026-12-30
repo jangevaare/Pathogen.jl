@@ -122,3 +122,19 @@ end
   @test run.draws[1].parameters.beta == .5
   @test run.log_normalizer ≈ -log(8.)
 end
+
+@testset "Pinned particle dates fill gaps in the fixed occurrence IDs" begin
+  pop = Population(DataFrame(id=1:4))
+  m = EpidemicModel(ILM, SI, pop, fill(:S,4), (0.,6.), (infection=1.,))
+  constraints = [EventWindow(2,:infection,1.), EventWindow(4,:infection,3.)]
+  for large in (3,typemax(Int))
+    fixed = [Event(1,1,:infection,2.), Event(large,3,:infection,4.)]
+    paths = Dict(1=>fixed[1:1],3=>fixed[2:2])
+    problem = MCMC(m;fixed_paths=paths,constraints).problem
+    reference = History(m.graph,m.initial,m.window,fixed)
+    sample = Pathogen._partial_dates(StableRNG(321),LikelihoodWorkspace(m),problem,
+                                     problem.parameters,reference)
+    @test [e.id for e in sample.history] == [2,1,large == 3 ? 4 : 3,large]
+    @test sample.logdensity == 0.
+  end
+end

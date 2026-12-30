@@ -521,17 +521,15 @@ end
 function _path_history(h, g, i, events)
   path = Event[]
   old = Dict((_time_key(e.time), e.transition) => e.id for e in events_for(h, i))
-  used = Set(e.id for e in h)
+  used = nothing
   nextid = 1
   for (time, mark) in events
     name = g.transitions[mark].name
     id = get(old, (_time_key(time), name), 0)
     if id == 0
-      while nextid in used
-        nextid += 1
-      end
-      id = nextid
-      nextid += 1
+      used === nothing && (used = _reserved_ids(h,length(h) + length(events)))
+      id = _free_id(used,nextid)
+      nextid = id + 1
     end
     push!(path, Event(id, i, name, time))
   end

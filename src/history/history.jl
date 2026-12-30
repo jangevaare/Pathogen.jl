@@ -26,6 +26,20 @@ end
 
 _compact_ids(events) = all(e -> e.id <= length(events),events)
 
+# With m reserved IDs and at most k new events, the k lowest free
+# positive IDs lie in 1:m+k. Ignore larger IDs only for finding gaps.
+# The history still keeps and checks the supplied IDs in full.
+function _reserved_ids(events,limit)
+  taken = falses(limit)
+  for e in events
+    1 <= e.id <= limit && (taken[e.id] = true)
+  end
+  return taken
+end
+
+# Callers allocate in increasing order, advancing past each ID issued.
+_free_id(taken,start) = something(findnext(!,taken,start))
+
 """
     History(model, events=Event[])
 
@@ -60,16 +74,13 @@ struct History
     # Preserve any IDs that already identify links, then fill gaps for
     # events supplied without IDs. Resolve state pairs once at binding.
     if any(e -> e.id == 0 || !(e.transition isa Symbol), ordered)
-      reserved = Set(e.id for e in ordered if e.id > 0)
+      reserved = _reserved_ids(ordered,length(ordered))
       next_id = 1
       for (k, event) in enumerate(ordered)
         id = event.id
         if id == 0
-          while next_id in reserved
-            next_id += 1
-          end
-          id = next_id
-          next_id += 1
+          id = _free_id(reserved,next_id)
+          next_id = id + 1
         end
         name = _edge_name(graph, event.transition)
         ordered[k] = Event(id, event.individual, name, event.time)
