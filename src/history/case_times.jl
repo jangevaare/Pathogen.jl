@@ -50,70 +50,6 @@ _prefer_case_sweep(problem) =
   _case_exclusion(problem) === nothing && _date_table_fits(problem) &&
   !_can_use_sir(problem) && any(w -> w.lower < w.upper,problem.constraints.windows)
 
-_case_rates(m,p,d,roles,pair=zeros(length(m.initial),length(m.initial));bounds=nothing) =
-  _case_rates(m,p,d,roles,pair,getproperty(m.rates,roles.acquisition.name),bounds)
-function _case_rates(m,p,d,roles,pair,rates::SourceRates,bounds)
-  n = length(m.initial)
-  pop = m.population
-  # Only the two endpoints can be read by a local pair rate.
-  states = fill(roles.onset.to,n)
-  outside, progression, recovery = zeros(n), zeros(n), zeros(n)
-  # Roster membership is fixed, but every rate may depend on parameters.
-  fill!(pair,0.)
-  sources = _case_sources(d)
-  for i in 1:n
-    d.acquired[i] == -Inf && continue
-    states[i] = roles.acquisition.from
-    outside[i] = _individual_rate(rates.external,p,pop,i,states,1)
-    latest = bounds === nothing || d.acquired[i] == Inf ? Inf : bounds.latest[i]
-    for j in _case_candidates(rates,i,states,sources)
-      (j == i || d.onset[j] == Inf || d.removed[j] == -Inf) && continue
-      # A date can move anywhere inside its window during the pass.
-      # Skip a pair only when even the widest allowed overlap is empty.
-      if bounds !== nothing && d.onset[j] != -Inf && bounds.earliest[j] >= latest
-        continue
-      end
-      pair[j,i] = _pair_rate(rates.pair,p,pop,i,j,states,1)
-    end
-    states[i] = roles.onset.to
-  end
-  if roles.acquisition !== roles.onset
-    fill!(states,roles.onset.from)
-    rate = getproperty(m.rates,roles.onset.name)
-    for i in 1:n
-      d.acquired[i] < Inf && d.onset[i] > -Inf &&
-        (progression[i] = _individual_rate(rate,p,pop,i,states,1))
-    end
-  end
-  if roles.removal !== nothing
-    fill!(states,roles.removal.from)
-    rate = getproperty(m.rates,roles.removal.name)
-    for i in 1:n
-      d.onset[i] < Inf && d.removed[i] > -Inf &&
-        (recovery[i] = _individual_rate(rate,p,pop,i,states,1))
-    end
-  end
-  return (;outside,progression,recovery,pair,first_event=m.conditioning === :first_event)
-end
-
-# Endpoint states and membership are fixed throughout this pass. Give
-# ordinary replay and parent sampling the same table used by the date
-# ratios, without evaluating every spatial callback a second time.
-function _case_model(m,roles,table)
-  names = keys(m.rates)
-  rates = map(names) do name
-    if name === roles.acquisition.name
-      r = getproperty(m.rates,name)
-      SourceRates(table.outside,table.pair;r.candidates)
-    elseif name === roles.onset.name
-      table.progression
-    else
-      table.recovery
-    end
-  end
-  return _model_with(m;rates=NamedTuple{names}(rates))
-end
-
 # Only a child's acquisition and the start and end of its parent's
 # infectious period constrain a link. Read the current dates each time.
 _case_families(n) = (;parents=zeros(Int,n),children=[Int[] for _ in 1:n])
@@ -251,17 +187,6 @@ function _case_jumps!(pending,hazards,peaks,d,rates,i,acquire,onset,old,new)
   return value
 end
 
-# Recompute the marginal score from the final dates. Neither a sequence
-# likelihood nor an observation density is present on a case sweep.
-function _case_score(problem,m,h,p,roles,dates)
-  _allowed_path(problem,h) || return nothing
-  path = _case_intervals(h,roles,dates)
-  path === nothing && return nothing
-  d = _RateStatistics(1,length(h))
-  _case_statistics!(d,1,m,h,p,roles,path)
-  return _linear_score(problem,h,p,d,(1.,))
-end
-
 function _case_setup(problem)
   reason = _case_exclusion(problem)
   reason === nothing || throw(ArgumentError(reason))
@@ -275,7 +200,7 @@ function _case_setup(problem)
   # copies its input events, so these buffers never alias retained draws.
   scratch = (;events=Event[],order=Int[],times=Set{Float64}(),families=_case_families(n),
               pending=Tuple{Int,Float64,Float64}[])
-  return (;roles,limits,latency,pair=zeros(n,n),bounds=(;earliest,latest),scratch)
+  return (;roles,limits,latency,bounds=(;earliest,latest),scratch)
 end
 
 function _prepare_move(mc,problem,move::CaseTimeSweep,index)
@@ -284,12 +209,12 @@ function _prepare_move(mc,problem,move::CaseTimeSweep,index)
   return (move=move,stats=stats,block=nothing,setup=_case_setup(problem))
 end
 
-function _sweep_dates(rng,move,problem,draw,stats,setup)
+function _sweep_dates(rng,move,problem,draw,work,stats,setup)
   started = time_ns()
   m,h,p = problem.model,draw.history,draw.parameters
   (;roles,limits,latency,scratch) = setup
   dates = _case_dates(h,roles)
-  rates = _case_rates(m,p,dates,roles,setup.pair;bounds=setup.bounds)
+  rates = _case_rates(m,p,dates,roles,_date_pairs!(work,individuals(h));bounds=setup.bounds)
   fixed = _case_model(m,roles,rates)
   links = move.condition_on_network ? _case_links(rng,fixed,draw,scratch.families) : nothing
   hazards = links === nothing ? [isfinite(t) ? _case_hazard(dates,rates,i,t) : 0.0
@@ -344,7 +269,7 @@ function _sweep_dates(rng,move,problem,draw,stats,setup)
 end
 
 function _case_sweep(rng,move,problem,draw,work,stats,setup)
-  next,fixed,dates,started = _sweep_dates(rng,move,problem,draw,stats,setup)
+  next,fixed,dates,started = _sweep_dates(rng,move,problem,draw,work,stats,setup)
   p = draw.parameters
   score = _case_score(problem,fixed,next,p,setup.roles,dates)
   score === nothing && error("A case sweep produced a history outside support")

@@ -35,6 +35,80 @@ function _case_candidates(r,i,states,sources)
   return _candidates(r,i,states)
 end
 
+# Both full date passes use the same dense layout. Allocate it only for
+# those moves, once per chain. No retained history or link refers to it.
+function _date_pairs!(work,n)
+  pair = work.date_pairs
+  if pair === nothing || size(pair) != (n,n)
+    pair = work.date_pairs = Matrix{Float64}(undef,n,n)
+  end
+  return pair
+end
+
+_case_rates(m,p,d,roles,pair=Matrix{Float64}(undef,length(m.initial),length(m.initial));bounds=nothing) =
+  _case_rates(m,p,d,roles,pair,getproperty(m.rates,roles.acquisition.name),bounds)
+function _case_rates(m,p,d,roles,pair,rates::SourceRates,bounds)
+  n = length(m.initial)
+  pop = m.population
+  # Only the two endpoints can be read by a local pair rate.
+  states = fill(roles.onset.to,n)
+  outside, progression, recovery = zeros(n), zeros(n), zeros(n)
+  # Roster membership is fixed, but every rate may depend on parameters.
+  fill!(pair,0.)
+  sources = _case_sources(d)
+  for i in 1:n
+    d.acquired[i] == -Inf && continue
+    states[i] = roles.acquisition.from
+    outside[i] = _individual_rate(rates.external,p,pop,i,states,1)
+    latest = bounds === nothing || d.acquired[i] == Inf ? Inf : bounds.latest[i]
+    for j in _case_candidates(rates,i,states,sources)
+      (j == i || d.onset[j] == Inf || d.removed[j] == -Inf) && continue
+      # A date can move anywhere inside its window during the pass.
+      # Skip a pair only when even the widest allowed overlap is empty.
+      if bounds !== nothing && d.onset[j] != -Inf && bounds.earliest[j] >= latest
+        continue
+      end
+      pair[j,i] = _pair_rate(rates.pair,p,pop,i,j,states,1)
+    end
+    states[i] = roles.onset.to
+  end
+  if roles.acquisition !== roles.onset
+    fill!(states,roles.onset.from)
+    rate = getproperty(m.rates,roles.onset.name)
+    for i in 1:n
+      d.acquired[i] < Inf && d.onset[i] > -Inf &&
+        (progression[i] = _individual_rate(rate,p,pop,i,states,1))
+    end
+  end
+  if roles.removal !== nothing
+    fill!(states,roles.removal.from)
+    rate = getproperty(m.rates,roles.removal.name)
+    for i in 1:n
+      d.onset[i] < Inf && d.removed[i] > -Inf &&
+        (recovery[i] = _individual_rate(rate,p,pop,i,states,1))
+    end
+  end
+  return (;outside,progression,recovery,pair,first_event=m.conditioning === :first_event)
+end
+
+# Endpoint states and membership are fixed throughout this pass. Give
+# ordinary replay and parent sampling the same table used by the date
+# ratios, without evaluating every spatial callback a second time.
+function _case_model(m,roles,table)
+  names = keys(m.rates)
+  rates = map(names) do name
+    if name === roles.acquisition.name
+      r = getproperty(m.rates,name)
+      SourceRates(table.outside,table.pair;r.candidates)
+    elseif name === roles.onset.name
+      table.progression
+    else
+      table.recovery
+    end
+  end
+  return _model_with(m;rates=NamedTuple{names}(rates))
+end
+
 # Dense Float64 matrices can use BLAS. Factorized rates may be pooled.
 # For local callbacks and sparse support an interval pass avoids building
 # the reverse index and updating every susceptible exit after each jump.
@@ -119,6 +193,17 @@ function _case_statistics!(d,b,m,h,p,roles,path)
     _durations!(d,b,m,h,edge,individual(r))
     r isa SourceRates && _case_pressure!(d,b,m,h,p,roles,path,r)
   end
+end
+
+# Recompute the marginal score from the final dates. Neither a sequence
+# likelihood nor an observation density is present on a case sweep.
+function _case_score(problem,m,h,p,roles,dates)
+  _allowed_path(problem,h) || return nothing
+  path = _case_intervals(h,roles,dates)
+  path === nothing && return nothing
+  d = _RateStatistics(1,length(h))
+  _case_statistics!(d,1,m,h,p,roles,path)
+  return _linear_score(problem,h,p,d,(1.,))
 end
 
 # Only one evaluation is needed for a completed date or allocation pass.

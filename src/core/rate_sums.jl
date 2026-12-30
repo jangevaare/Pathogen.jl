@@ -89,23 +89,27 @@ function _wide_time_segments(pieces, suffix)
           for (p, slope, peak, scale) in masses]
 end
 
-function _draw_conditional_time(rng, segments, limits=nothing)
+function _draw_conditional_time(rng, segments, limits=nothing, weights=nothing)
   isempty(segments) && return nothing
   if length(segments) == 1 && limits !== nothing
     segment = first(segments)
   else
-    segment = _sample_segment(rng, segments)
+    segment = _sample_segment(rng, segments, weights)
   end
   return _truncated_exponential_time(segment.left, segment.right, segment.slope, rand(rng), limits)
 end
 
-function _sample_segment(rng, segments)
+function _sample_segment(rng, segments, weights)
   best = first(segments).logmass
   for s in segments
     _log_difference(s.logmass, best) > 0 && (best = s.logmass)
   end
-  probabilities = Weights([exp(_log_difference(s.logmass, best)) for s in segments])
-  return sample(rng, segments, probabilities)
+  weights = weights === nothing ? Vector{Float64}(undef,length(segments)) :
+            resize!(weights,length(segments))
+  for i in eachindex(segments)
+    weights[i] = exp(_log_difference(segments[i].logmass,best))
+  end
+  return sample(rng, segments, Weights(weights))
 end
 
 # Draw the distance from the higher-density endpoint so the exponential

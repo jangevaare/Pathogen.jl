@@ -64,7 +64,13 @@ end
   setup = Pathogen._case_setup(problem)
   h = History(m,[Event(2,:S=>:I,0.8),Event(3,:S=>:I,2.8)])
   dates = Pathogen._case_dates(h,setup.roles)
-  table = Pathogen._case_rates(m,(;),dates,setup.roles,setup.pair;bounds=setup.bounds)
+  work = Pathogen.LikelihoodWorkspace(m)
+  @test work.date_pairs === nothing
+  pair = Pathogen._date_pairs!(work,4)
+  fill!(pair,NaN)
+  table = Pathogen._case_rates(m,(;),dates,setup.roles,pair;bounds=setup.bounds)
+  @test Pathogen._date_pairs!(work,4) === table.pair
+  @test all(isfinite,table.pair)
   @test all(iszero,table.pair[4,:])
   @test table.pair[3,2] == 0
   @test table.pair[2,3] == 3.2

@@ -360,7 +360,7 @@ end
 
 function _apply_step(rng,moves::Tuple{CaseTimeSweep,RateAllocation},step,problem,old,work,interval)
   (;dates,rates) = step
-  h,fixed,times,started = _sweep_dates(rng,dates.move,problem,old,dates.stats,dates.setup)
+  h,fixed,times,started = _sweep_dates(rng,dates.move,problem,old,work,dates.stats,dates.setup)
   _allowed_path(problem,h) || error("A case sweep produced a history outside support")
   p = old.parameters
   start = _allocation_start(rates.setup,h,p,rates.scratch,times)
