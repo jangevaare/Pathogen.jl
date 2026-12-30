@@ -238,7 +238,7 @@ function _sweep_dates(rng,move,problem,draw,work,stats,setup)
     acquire = e.transition === roles.acquisition.name
     onset = e.transition === roles.onset.name
     lo,hi = _case_bounds(dates,links,i,acquire,onset,lo,hi,latency)
-    new = lo + rand(rng)*(hi-lo)
+    new = _time_key(lo + rand(rng)*(hi-lo))
     outcome = :infeasible
     if lo < new < hi && !(new in times)
       ratio = _case_survival(dates,rates,i,acquire,onset,old,new)

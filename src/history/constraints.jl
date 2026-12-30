@@ -19,7 +19,7 @@ struct EventWindow
     lo, hi = Float64(lower), Float64(upper)
     isfinite(lo) && isfinite(hi) && lo <= hi ||
       throw(ArgumentError("Invalid $transition window for individual $individual"))
-    return new(individual, transition, lo, hi, occurrence)
+    return new(individual, transition, _time_key(lo), _time_key(hi), occurrence)
   end
 end
 

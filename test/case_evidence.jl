@@ -273,3 +273,14 @@ end
         Set([(1,2,3),(3,1,2)])
   @test all(d -> logtarget(problem,d) ≈ sum(d.components),draws)
 end
+
+@testset "Signed zeros represent the same event date" begin
+  @test EventWindow(1,:infection,-0.0).lower === 0.0
+  roster = Population(DataFrame(id=1:3))
+  m = TNILM(roster,SIR(SourceRates(.1,ones(3,3)),.2);
+            initial=fill(:S,3),window=(-1.,8.),conditioning=:first_event)
+  reports = CaseReports([-0.,0.,2.];removals=[4.,5.,6.],removal_delay=(0.,1.))
+  p = InferenceProblem(m;constraints=reports)
+  @test !model_capabilities(p).case_sweep
+  @test !model_capabilities(p).exact_sir_dates
+end
