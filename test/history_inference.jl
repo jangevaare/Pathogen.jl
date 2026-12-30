@@ -260,3 +260,46 @@ end
   @test sum(child.probability) ≈ 1.
   @test sum(child.joint_probability) ≈ 2/3
 end
+
+@testset "An infectious roster follows recoveries and repeat acquisitions" begin
+  rng = StableRNG(8058)
+  for n in (63,64,70)
+    pop = Population(DataFrame(id=1:n))
+    initial = [i in (1,n) ? :I : :S for i in 1:n]
+    events = [Event(2,:acquire,1.),Event(1,:recover,2.),Event(n,:recover,3.),
+              Event(1,:acquire,4.),Event(n-1,:acquire,4.),Event(2,:recover,6.),
+              Event(2,:acquire,7.)]
+    pair = rand(rng,n,n)
+    masked = sparse(pair .* (pair .> 0.4))
+    prior = TransmissionNetworkPrior(fill(1.e-220,n),fill(3.e-220,n,n))
+    prior.internal[1,2] = 0.
+    for risk in (SourceRates(1.,pair),SourceRates(1.,masked),
+                 SourceRates(1.,pair;candidates=[[n,1,2] for _ in 1:n]))
+      rates = (acquire=risk,recover=.5)
+      m = EpidemicModel(TNILM,DiseaseGraph(:SIS),pop,initial,(0.,8.),rates;tnprior=prior)
+      h = History(m,events;ties=:course)
+      shorter = History(m,events[1:4])
+      # Check the left state at a tied jump and reuse the same
+      # buffer across histories with different final infectious sets.
+      buffer = Pathogen._source_buffer(n)
+      function rows(history,scratch,weights)
+        terms = []
+        ok = Pathogen._each_source(m,history,(;);buffer=scratch,weights) do child,options
+          push!(terms,child=>copy(options))
+          true
+        end
+        @test ok
+        return terms
+      end
+      for history in (h,shorter,h), weights in (Pathogen._source_rates,Pathogen._source_logs)
+        @test rows(history,buffer,weights) == rows(history,nothing,weights)
+      end
+      a = StableRNG(4488)
+      expected = [Transmission(child,first(Pathogen._draw_origin(a,logs)))
+                  for (child,logs) in rows(h,nothing,Pathogen._source_logs)]
+      b = StableRNG(4488)
+      @test sample_sources(b,m,h) == expected
+      @test rand(a) == rand(b)
+    end
+  end
+end

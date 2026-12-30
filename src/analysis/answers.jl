@@ -429,7 +429,9 @@ function _answer_reader(fit,questions,methods; skip=nothing)
   needs_status = any(s -> s.q isa _StatusQuestion && s.method === :conditional,steps)
   read_status = needs_status ? _status_reader(fit.problem) : nothing
   needs_sources = any(step -> step.q isa _SourceQuestion && step.method === :conditional,steps)
-  reader = needs_sources ? (;_source_reader(fit)...,shares=zeros(length(fit.model.initial)+1)) : nothing
+  roster = any(s -> s.q isa Union{IntroductionCount,ReproductionNumber} &&
+                    s.method === :conditional,steps)
+  reader = needs_sources ? (;_source_reader(fit;roster)...,shares=zeros(length(fit.model.initial)+1)) : nothing
   first_draw = Ref(true)
   return function (draw,cost=nothing)
     map(steps) do step

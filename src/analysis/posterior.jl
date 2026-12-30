@@ -164,7 +164,7 @@ _count_draws(source,selection) =
   (d for (_,_,d) in _retained(_analysis_fit(source),selection.burnin,selection.thin))
 
 function _mix_counts!(masses,fit,q,draws,defined,weights)
-  reader = _source_reader(fit)
+  reader = _source_reader(fit;roster=true)
   mass = Float64[]
   for (draw,available,weight) in zip(draws,defined,weights)
     available && weight > 0 || continue
