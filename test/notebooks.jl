@@ -115,9 +115,14 @@ end
 function check_roster(fit, checks, warmup, sweeps; full)
     reports = fit.problem.case_reports
     cases = findall(t -> t isa Real, reports.onsets)
-    midpoint = reports.onsets[cases] .- sum(reports.delay)/2
     windows = fit.problem.constraints.windows
     slots = Dict((w.individual, w.transition) => j for (j, w) in enumerate(windows))
+    # Read each person's window, including the uneven inspection gaps.
+    onset_edge = isnothing(reports.latency) ? Symbol("S→I") : Symbol("E→I")
+    midpoint = map(cases) do i
+        w = windows[slots[(i, onset_edge)]]
+        (w.lower + w.upper) / 2
+    end
     chains = length(fit.markov_chains)
     dates = fill(NaN, sweeps, chains, length(windows))
     status = Array{Float64}(undef, sweeps, chains, length(cases))
