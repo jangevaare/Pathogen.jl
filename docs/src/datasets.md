@@ -67,6 +67,33 @@ are in the same order. The notebook uses the row number as the child identifier.
 The reported dates constrain the history. The fit estimates transmission
 links from the dates and covariates.
 
+#### Six conflicting symptom dates
+
+The [onset table after page 20](https://archive.org/download/b22382823/b22382823.pdf#page=21)
+lists 187 children. Of these, 181 have the same prodrome date as in the
+derived records. For the other six, subtracting the duration printed
+above the case number on the [rash table after page 36](https://archive.org/download/b22382823/b22382823.pdf#page=40)
+also gives the onset table's date. The family tables on
+[page 43](https://archive.org/download/b22382823/b22382823.pdf#page=47)
+and [after page 44](https://archive.org/download/b22382823/b22382823.pdf#page=49)
+support the date in the derived records instead. See footnote 3 on page 43
+for how to read the small number beside a rash date.
+
+| Child | Family table and derived records | Onset table | Rash | Duration on rash table |
+| ---: | --- | --- | --- | ---: |
+| 19 | 20 Nov | 21 Nov | 24 Nov | 3 days |
+| 57 | 1 Dec | 2 Dec | 5 Dec | 3 days |
+| 71 | 1 Dec | 2 Dec | 5 Dec | 3 days |
+| 120 | 6 Dec | 4 Dec | 8 Dec | 4 days |
+| 130 | 30 Nov | 1 Dec | 6 Dec | 5 days |
+| 137 | 1 Dec | 29 Nov | 6 Dec | 7 days |
+
+All dates in the table are in 1861. The conflicting tables come from the
+same account. They cannot independently settle which date is correct.
+The [Hagelloch notebook](../examples/hagelloch/hagelloch.ipynb) keeps the
+derived records by default. Set `use_chronology = true` to change just
+these six prodromes in the full analysis.
+
 ### Greenhouse inspections
 
 [Hughes, McRoberts, Madden and Nelson (1997), Figure 3, page 90](https://doi.org/10.1093/imammb/14.2.85)

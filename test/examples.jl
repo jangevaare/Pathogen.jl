@@ -91,6 +91,13 @@ function check_embedded_data()
     @assert nrow(unique(select(children, :x, :y))) == 56
     @assert length(unique(children.family_ID)) == 69
     @assert count(<(30), children.prodrome) == 72  # before 29 November
+    @assert count(<(31), children.prodrome) == 77  # before regular visits
+    @assert !hagelloch.use_chronology
+    ids = sort!(collect(keys(hagelloch.chronology)))
+    @assert ids == [19, 57, 71, 120, 130, 137]
+    @assert children.prodrome[ids] == [21, 32, 32, 37, 31, 32]
+    @assert children.rash[ids] .- getindex.(Ref(hagelloch.chronology), ids) ==
+            [3, 3, 3, 4, 5, 7]
     @assert findall(>=(63), children.prodrome) == [141]  # 1 January 1862 onward
     @assert nrow(hagelloch.children) == 16
     @assert hagelloch.outside_only == [1, 5, 8, 10, 12, 14, 16]
