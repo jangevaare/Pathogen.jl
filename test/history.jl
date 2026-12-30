@@ -180,3 +180,27 @@ end
   @test changed.events == reference.events
   @test [e.id for e in events_for(changed,1)] == [3,2]
 end
+
+@testset "An edit owns its event list" begin
+  g = DiseaseGraph(:SIS)
+  start = [Event(2,:acquire,2.), Event(1,:acquire,1.)]
+  h = History(g,[:S,:S],(0.,4.),start)
+  @test first(start).time == 2.
+  empty!(start)
+  @test length(h) == 2
+
+  # A date sweep can reuse its input vector for the very next sweep.
+  scratch = copy(h.events)
+  kept = Pathogen._with_events(h,scratch)
+  empty!(scratch)
+  @test kept.events == h.events
+
+  supplied = [Event(1,:acquire,0.25)]
+  changed = Pathogen._replace_path(h,Pathogen.ReplacePath(1,supplied))
+  moved = retime(h,2,3.)
+  empty!(supplied)
+  @test first(changed).time == 0.25
+  @test [e.time for e in moved] == [2.,3.]
+  @test [e.time for e in h] == [1.,2.]
+  @test h.events !== changed.events && h.events !== moved.events
+end

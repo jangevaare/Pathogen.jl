@@ -45,6 +45,12 @@ end
 # Callers allocate in increasing order, advancing past each ID issued.
 _free_id(taken,start) = something(findnext(!,taken,start))
 
+# Only a private vector allocated for this one result can be consumed.
+# Never wrap user inputs, a saved path or a reusable sweep buffer.
+struct _FreshEvents
+  events::Vector{Event}
+end
+
 """
     History(model, events=Event[])
 
@@ -75,7 +81,7 @@ struct History
     start, stop = _window(window)
     states = _initial(graph, initial)
     ties in (:reject, :course) || throw(ArgumentError("Expected :reject or :course for ties"))
-    ordered = collect(Event, events)
+    ordered = events isa _FreshEvents ? events.events : collect(Event, events)
     # Preserve any IDs that already identify links, then fill gaps for
     # events supplied without IDs. Resolve state pairs once at binding.
     if any(e -> e.id == 0 || !(e.transition isa Symbol), ordered)
@@ -194,7 +200,7 @@ function retime(h::History, id::Integer, time::Real)
   events = copy(h.events)
   e = events[index]
   events[index] = Event(id, e.individual, e.transition, time)
-  return _with_events(h, events)
+  return _with_events(h, _FreshEvents(events))
 end
 
 function Base.show(io::IO, h::History)

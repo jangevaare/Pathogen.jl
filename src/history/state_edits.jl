@@ -75,7 +75,8 @@ function _replace_path(h::History, edit::ReplacePath)
   # A conditional proposal normally supplies its events in time order.
   # Merge them into the retained history, placing ties after existing
   # events. History still checks the result and sorts unordered inputs.
-  events = sizehint!(Event[], length(h) + length(path))
+  removed = h.offsets[i+1] - h.offsets[i]
+  events = sizehint!(Event[], length(h) - removed + length(path))
   k = 1
   for e in h
     e.individual == i && continue
@@ -86,7 +87,7 @@ function _replace_path(h::History, edit::ReplacePath)
     push!(events, e)
   end
   append!(events, @view path[k:end])
-  return _check_edit(h,events)
+  return _check_edit(h,_FreshEvents(events))
 end
 
 # Drop the incoming link of a deleted acquisition. A surviving child
