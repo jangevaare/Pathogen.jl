@@ -204,6 +204,24 @@ end
 
 using SparseArrays
 
+@testset "An unchanged conditional trajectory can reuse the history" begin
+  g = DiseaseGraph(:SIS)
+  h = History(g, [:S,:S], (-1.,2.), [Event(4,1,:acquire,0.), Event(9,1,:recover,1.)])
+  acquire, recover = g.index[:acquire], g.index[:recover]
+  try_path(i, path) = Pathogen._path_history(h, g, i, path)
+  @test try_path(2, Tuple{Float64,Int}[]) === h
+  @test try_path(1, [(0.,acquire),(1.,recover)]) === h
+  @test isempty(try_path(1, Tuple{Float64,Int}[]).events)
+  @test try_path(2, [(0.5,acquire)]).events[2].individual == 2
+  shifted = try_path(1, [(0.,acquire),(1.2,recover)])
+  @test shifted.events[1] == h.events[1]
+  @test shifted.events[2].time == 1.2
+  @test shifted.events[2].id != 9
+  @test h.events[2].time == 1.
+  # The event constructor canonicalizes signed zero.
+  @test try_path(1, [(-0.,acquire),(1.,recover)]) === h
+end
+
 @testset "Sparse trajectory boundaries preserve competing sources" begin
   # Person 3 never interacts with the focal person 1, but competes
   # with 1 to infect 2. Person 5 remains susceptible throughout.
@@ -224,6 +242,16 @@ using SparseArrays
     sparse_support = rate.pair === graph_rates || rate.pair === lazy
     @test all(t -> any(x -> x.time == t, steps) == !sparse_support, (0.4, 1.8))
     @test any(x -> x.time == 0.8, steps)
+    # Guidance uses the same structural support. A repair keeps all
+    # jumps, even when some of them are outside the focal neighborhood.
+    guide(affected) = Pathogen._path_steps(StableRNG(51), LikelihoodWorkspace(m), m, h,
+      NamedTuple(), 1, indices, (), Dict{Float64,Vector{Float64}}(); guided=2, affected)
+    start = guide(nothing)
+    @test all(t -> any(x -> x.time == t, start) == !sparse_support, (0.4, 1.8))
+    @test any(x -> x.time == 0.8, start)
+    repair = guide(Set([3]))
+    @test all(t -> any(x -> x.time == t, repair), (0.4, 0.8, 1.2, 1.8))
+    @test exp.(first(x.emission for x in repair if x.time == 1.2)) ≈ [4.5,6.5]
     # The incoming pressure after person 4 acquires is 1.5. The
     # opportunity at 0.9 uses Ω = 1.5 × 1.5 for both possible states.
     kernel = first(x.kernel for x in steps if x.time == 0.9)

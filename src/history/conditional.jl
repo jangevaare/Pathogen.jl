@@ -351,7 +351,10 @@ function _path_steps(rng, work, m, h, p, i, indices, requirements, visits;
   zeroes = zeros(ns)
   identity = _PathKernel([Tuple{Int,Float64}[] for _ in 1:ns], zeroes)
   include_others = guided == 0
-  neighbors = include_others ? _path_neighbors(work, m, i) : nothing
+  # Irrelevant jumps need no grid points during initialization either.
+  # A repair can condition on a particular bystander jump. Keep the
+  # complete grid in that case to evaluate the required jump density.
+  neighbors = affected === nothing ? _path_neighbors(work, m, i) : nothing
   known = include_others ? collect(events_for(h, i)) : Event[]
   pins = Dict{Float64,BitSet}()
   row = 1
@@ -551,8 +554,16 @@ function _filter_trajectory(rng, g, steps, initial, indices, requirements::NTupl
 end
 
 function _path_history(h, g, i, events)
+  # A sampled path can leave every jump in place, particularly after
+  # repeated negative tests. Reuse its history and marginal score. The
+  # caller must still complete the move, including any source update.
+  previous = events_for(h, i)
+  same(step, event) = step[1] == event.time && g.transitions[step[2]].name === event.transition
+  length(events) == length(previous) &&
+    all(same(step, event) for (step, event) in zip(events, previous)) && return h
+
   path = Event[]
-  old = Dict((_time_key(e.time), e.transition) => e.id for e in events_for(h, i))
+  old = Dict((_time_key(e.time), e.transition) => e.id for e in previous)
   used = nothing
   nextid = 1
   for (time, mark) in events
