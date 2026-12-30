@@ -1,155 +1,146 @@
-# Choose what to show
+# Read counts and states over time
 
-Choose a question before selecting a plot. A date, an illness count
-and a possible source have different denominators.
+The probability that a person is infectious, the number of infectious
+people and the maximum of that number are three different summaries of
+the same histories. Choose which one you want before choosing the axes.
 
 | Question | Makie call | What to read |
 | --- | --- | --- |
-| When did acquisition occur? | `posteriorplot(date)` | Cumulative probability given the episode, alongside its probability of occurring |
-| How many people were infectious? | `epidemicplot(fit)` | All supported counts at each time |
-| Who was infectious? | `stateplot(fit; person=1, stacked=true)` | State probabilities for each time and person |
-| Who could have infected a case? | `posteriorplot(sources; acquisition=date, cutpoints)` | Source shares conditional on the date and averaged over dates |
-| Which parameter values fit together? | `posteriorplot(scale, exponent)` | The posterior weight of paired draws in each cell |
+| How many people are infectious? | `epidemicplot(fit)` | One distribution per time |
+| How many episodes began? | `epidemicplot(fit; quantity=:incidence)` | One distribution per interval |
+| Who is infectious? | `stateplot(fit; person=1, stacked=true)` | A row per person, with a breakdown of one person's possible states |
+| When did the number of infectious people peak? | `epidemicplot(fit; quantity=:peak_time)` | One distribution of peak times |
 
-The examples below use three deliberately chosen starting
-states at sweep zero. We include them with `burnin=0` to check the arithmetic
-by hand. In a fitted study use the draws retained after warmup.
+The figures come from **full notebook runs**. The links lead to the code,
+data and fitting instructions for each study. Each snippet uses the
+variables of the linked notebook. Load a Makie backend to draw a figure.
 
-```@example linked
-using Pathogen, CairoMakie
-CairoMakie.activate!(type="svg")
-include("docs/examples/questions/answers.jl")
-fit = QuestionExamples.competing_histories()
-result = posterior(fit, InfectedBy(1, 2; episode=2, estimator=:draw); burnin=0)
-plot(result)
+```julia
+using Pathogen
+import CairoMakie
 ```
 
-A has a second episode in two of the three histories. In one B is the
-source, so B accounts for half of second episodes and one third of all
-histories. [Read the numerical answer](posterior.md) for the same calculation.
+## How many people are infectious at the last visit?
 
-## Read the count distribution at each time
+In [Repeated infections](../examples/sis/sis.ipynb), A tests negative at
+both attended visits. The middle visit was missed. B's acquisition time
+is known and B stays infectious through the final visit.
 
-How many people were infectious on day 5? B was infectious in every
-history. A was infectious in two of the three. The probability of one
-infectious person is therefore ⅓, and the probability of two is ⅔.
-The mean of 5/3 is between those outcomes.
-
-```@example linked
-epidemicplot(result; times=0:6)
+```julia
+answer = posterior(fit, InfectedBy(1, 2))
+epidemicplot(answer; title="How many people were infectious?")
 ```
 
-Each column sums to 100%. Zero is white and larger probabilities are
-darker on a scale shared across columns. Very small probabilities can
-look white too. The square-root colour scale helps distinguish low probabilities.
-Read the percentages from the colour bar. For the exact numbers, use
-the table behind the figure.
+![Posterior probabilities of zero, one and two infectious people. At the final visit one or two people are infectious.](assets/sis-16.png)
 
-```@example linked
-curve = epidemic_trajectory(result; times=0:6, distribution=true)
-curve.distribution[curve.distribution.time .== 5, :]
+**Read up the last column.** Since B is infectious, the probability of
+two people being infectious equals the probability that A is infectious.
+The notebook's independent calculation gives about 28%. The probability
+of just one infectious person is therefore about 72%.
+
+Passing `answer` selects the same draws as the source question. The count
+includes histories in which A never acquired infection. Restricting the
+plot to histories where A had a source would answer a different question.
+
+Each column sums to 100%. The square-root colour scale makes small
+probabilities easier to distinguish. A very light cell can still have
+positive probability. For exact values, request the table.
+
+```julia
+curve = epidemic_trajectory(answer; times=[0.0, known_time, last_visit],
+                            distribution=true)
+curve.distribution[curve.distribution.time .== last_visit, :]
 ```
 
-Prevalence counts people at the requested times, after any changes at
-those times. Set `quantity=:incidence` to count **new episodes** in each
-interval. Each interval excludes its left endpoint and includes its right
-endpoint. A can contribute to that total twice.
+## Did A recover or avoid infection?
 
-```@example linked
-epidemicplot(result; quantity=:incidence, times=0:6)
+```julia
+stateplot(answer; person=1, stacked=true)
 ```
 
-The most likely count in each column can come from different histories.
-For a question about the course of an entire outbreak, compute the answer
-within each history first. For example, `epidemicplot(result; quantity=:peak_time)`
-summarizes the first time each history reaches its own peak. A peak in
-the mean curve can occur on a different day.
+![Probability of infectiousness for A and B. The lower panel separates A's susceptibility before infection and after recovery.](assets/sis-17.png)
 
-## Read the state of each person
+Here the rows are **people**. Both people can be infectious at once,
+so a column of the heat map need not sum to one. An open circle marks
+a negative test, a filled circle a positive test and a small grey circle
+a missed visit. A negative test can occur during an infectious episode.
 
-The heatmap shows the probability of being infectious on a fixed scale
-from zero to one. A filled circle marks a positive test, an open circle a negative
-test and a smaller grey circle a missed visit.
-On day 5, A's test was negative even though two histories have A infectious
-then. Imperfect tests allow that combination.
+In the lower panel the thickness of each band gives the probability of
+one state for A. These bands add to one. The probability that A acquired infection is about 52%.
+The probability that A was still infectious is about 28%. The difference
+is the probability that A had been infected and was susceptible again
+at the last visit.
 
-```@example linked
-stateplot(result; person=1, stacked=true, times=0:0.1:6)
-```
-
-A starts susceptible (S), becomes infectious (I) and returns to S. In the
-lower panel the thickness of each band gives a probability. The bands add
-to one at each time. They separate susceptibility before the first infection
-from susceptibility after recovery. Compare the probability of being in
-S with the probability of being in S after an episode.
-
-```@example linked
-states = state_probabilities(result; people=1, times=[0., 3., 5.])
+```julia
+states = state_probabilities(answer; people=1, times=[0.0, known_time, last_visit])
 states[states.state .== :S, [:time, :probability, :with_episode, :without_episode]]
 ```
 
-Use `people=[2,1]` to select and order roster rows. In a larger study,
-choose a manageable subset and supply `person` as the original roster
-number. In an SEIR model, `state=:E` shows exposure before infectiousness.
-Leaving `state` unset combines only the infectious states. Each
-[heatmap cell](https://docs.makie.org/stable/reference/plots/heatmap)
-shows the value at the nearest query time. Use a finer grid when an
-episode may be short. With a few query times, the individual panel uses
-points or stacked bars. These frequencies always use saved paths and
-can differ from an estimate that averages over other possible paths.
+Use `people=[2, 1]` to select and order rows. Choose `person` by its
+original roster number. In an SEIR model, `state=:E` shows exposed
+people. By default the heat map combines the infectious states. Each
+cell shows the value at the nearest requested time. Use a finer grid
+for short episodes. The state frequencies use saved paths and can
+differ slightly from estimates that integrate over possible paths.
 
-## Read two parameters together
+## What happened between inspections?
 
-The [Hagelloch analysis](../examples/hagelloch/hagelloch.ipynb) estimates
-a rate at one metre and an exponent controlling how fast the rate falls
-with distance. The nearest distinct homes were about 7.9 metres apart.
-Different combinations can produce similar rates at observed distances.
-
-![Joint distribution of the spatial scale and distance exponent in the Hagelloch fit. Higher scales occur with larger exponents.](assets/hagelloch-joint.png)
+In the [greenhouse notebook](../examples/tomato/tomato.ipynb), a positive
+inspection tells us that the plant acquired infection since its last
+negative test. How much can we learn about the days in between?
 
 ```julia
-scale = posterior(fit, ParameterValue(:scale))
-exponent = posterior(fit, ParameterValue(:exponent))
-posteriorplot(scale, exponent; bins=40)
+epidemicplot(fit; quantity=:incidence, times=42:2:98,
+    title="Newly infectious plants every two days",
+    axis=(ylabel="Plants", xlabel="Day", xticks=42:7:98))
 ```
 
-Here **the whole grid sums to 100%**. Each cell receives the weights of
-draws in which both parameters fall in its ranges. Changing the number of
-bins changes the area of a cell and therefore its probability. Both answers
-must use the same fit and saved draws.
+![Posterior distribution of the number of new infections in each two-day interval between greenhouse inspections.](assets/tomato-incidence.png)
+
+Each column counts new episodes in an interval that excludes its left
+endpoint and includes its right endpoint. The columns on either side
+of day 70 belong to different inspection periods. A change in the
+distribution there can reflect the recorded totals in those periods.
+
+## Did the outbreak ever reach 100 infectious children?
+
+Read the [Hagelloch analysis](../examples/hagelloch/hagelloch.ipynb) for
+the probability of reaching that count **on day 36**. To ask whether it
+happened **at any time**, first find the maximum in each history. This
+also catches peaks between grid points.
+
+```julia
+peak_height = outbreak_distribution(fit, :peak)
+peak_time = outbreak_distribution(fit, :peak_time)
+mass = peak_height.distribution
+sum(mass.probabilities[mass.values .>= 100])
+```
+
+![Distribution of the peak number of infectious children and cumulative probability of first reaching the peak by each day in Hagelloch.](assets/hagelloch-peak.png)
+
+The first panel answers the question by summing bars from 100 upwards.
+The same calculation works for weighted draws. The second panel gives
+the first time each history attained its maximum. The peak of the mean
+curve can occur on a different day.
 
 ## Compose and save a figure
 
-To compose a figure, call `stateplot!(fig[1,1], result; person=1)` in a
-free grid position. Its `table` field contains the plotted probabilities.
-Keep that table and the identities of the selected histories with your
-figure. Use `save("outbreak.pdf", fig)` for print or a PNG file for a
-notebook.
-
-## Read the marks
-
-The default categories use the Okabe–Ito palette with grey in place of
-yellow on white. Probability heatmaps for disease states use Viridis.
-All point markers are circles. Follow the outlines and labels as well
-as the colours. For example, the disease process starts each transition
-at an open circle and ends it at a filled circle.
-
-## Read on a small screen
-
-Filter the roster to the people the reader needs to compare. For a
-dark background, increase the contrast of the labels. This example
-keeps the selected person's state probabilities below the roster.
+Use a grid position to combine panels. Back in the two-person study,
+keep the returned handle to inspect the table behind the plot.
 
 ```julia
-with_theme(theme_dark(); textcolor=:gray90) do
-    stateplot(result; people=[1, 2], person=1, stacked=true, size=(420, 680))
-end
+fig = CairoMakie.Figure(size=(740, 600))
+panel = stateplot!(fig[1, 1], answer; person=1, stacked=true)
+panel.table
+CairoMakie.save("states.pdf", fig)
 ```
 
-## Inspect a saved history
+For a narrow display, select fewer people. The default categories use
+the Okabe–Ito palette with grey in place of yellow on white. Disease
+state heat maps use Viridis. All point markers are circles. Use the
+labels and outlines as well as the colours.
 
-For a specific question about compatibility, such as whether an assigned
-parent was infectious at the time of acquisition, `explore(result)` lets
-you inspect a saved history in a connected Makie session. The timeline,
-network and genealogy update together. The posterior panel still uses
-the full selection. Read frequencies from that panel.
+See the [gallery](gallery.md) for dates, sources, rates and particle
+weights. To check a particular assignment, `explore(answer)` in an
+interactive Makie session links a saved history to the posterior panel.
+Read frequencies from the full distribution in that panel.

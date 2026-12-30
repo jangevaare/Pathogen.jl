@@ -305,4 +305,4 @@ belong to the same cluster, follow complete networks from the fit.
 
 A return to the **same person** can be perfectly valid when reinfection
 is possible. In A₁ → B₁ → A₂, the last link reaches a new episode.
-[Plot those episodes on a timeline](plotting.md).
+Use [`timelineplot`](@ref) to follow the episodes of a particular history.

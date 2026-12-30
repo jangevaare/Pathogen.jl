@@ -66,7 +66,7 @@ const pages = [
         "Origins of the methods" => "sampler-history.md",
     ],
     "Figures" => [
-        "Compare complete outbreaks" => "plotting.md",
+        "Counts and states over time" => "plotting.md",
         "A figure for each question" => "gallery.md",
         "Model checks and sampling" => "diagnostic-plots.md",
         "Plotting methods" => "figure-api.md",

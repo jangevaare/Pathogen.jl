@@ -1,234 +1,164 @@
 # A figure for each question
 
-In two of our three example histories, A acquired infection twice.
-B caused one of those second episodes. That makes B the source in **one
-half of the histories where A had a second episode** and **one third of
-all histories**. The figure shows both denominators. When the episode
-appears in every selected history, the denominators coincide and the
-source probabilities appear just once.
+A full outbreak analysis can give you a probability, a count, a date or
+a pair of related parameters. This gallery uses the complete posterior
+distributions from the linked notebooks. Run the corresponding notebook
+to obtain the fit used in each section. Loading CairoMakie makes the
+plotting methods available.
 
-These are **illustrative histories** in [Reading a posterior answer](@ref).
-Their equal weights let us check each plotted value by hand. We keep the
-three starts with `burnin=0` for this exercise. In an analysis, use retained
-draws after warmup.
+| Question | Look at |
+| --- | --- |
+| Who could have been the source? | One column of the source heat map |
+| How many introductions occurred? | The probability of each integer count |
+| How does detection affect the result? | Two distributions on the same axes |
+| Which rates fit together? | The joint probability in each cell |
+| When was someone infected, if at all? | The chance of infection and the distribution of dates given infection |
 
-```@example gallery
-using Pathogen, CairoMakie, Distributions
-CairoMakie.activate!(type="svg")
-include("docs/examples/questions/answers.jl")
-fit = QuestionExamples.competing_histories()
-answer(q) = posterior(fit, q; burnin=0)
-source = answer(InfectedBy(1, 2; episode=2, estimator=:draw))
-plot(source)
+## Does the acquisition date change the possible sources?
+
+In [Hagelloch](../examples/hagelloch/hagelloch.ipynb), children 1, 2 and
+3 lived at the same address. The model gives children 1 and 2 equal
+shares of the rate whenever both could have infected child 3. Why does
+one have a much higher posterior probability overall?
+
+```julia
+acquired, status, source = answers[9:11]
+links = [InfectedBy(3, j; estimator=source.estimator) for j in (1, 2, 5, 0)]
+candidates = posterior(fit, links)
+posteriorplot(candidates; acquisition=acquired, cutpoints=20:23,
+              title="Possible sources for child 3 by acquisition day",
+              figure=(size=(820, 390),))
 ```
 
-Use `summary(source)` as the text equivalent. The weighted outcome table is
-available without a graphics backend. A missing value preserves a history
-in which the selected episode did not occur.
+![Source probabilities for child 3 by acquisition interval. Child 2 is ruled out for the first two intervals and becomes more plausible for later acquisitions.](assets/hagelloch-sources.png)
 
-```@example gallery
-source.draws[:, [:chain, :sweep, :weight, :defined, :value]]
+**Read a column.** Each column gives the probability of each source
+given that child 3 acquired infection in that interval. A cutpoint
+belongs to the interval on its left. Child 2 could first become
+infectious on day 21. The first two columns exclude that link.
+
+**Read a row.** The percentages under the date headings say how much
+posterior mass each interval carries. Weight the row entries by those
+percentages to recover the **All dates** probability, up to rounding.
+A large share in a rare interval can still contribute little overall.
+
+Use the same recipient, episode and draws for all answers. Source zero
+means outside the roster. The last row collects the unlisted sources,
+so naming fewer people leaves the other probabilities unchanged.
+A dash means no sampled acquisition fell in the interval. Check
+`source_ranking(source)` for the full list.
+
+### Check the reasoning on two possible dates
+
+In [Source attribution](../examples/attribution/attribution.ipynb), A and
+B acquired infection on days 1 and 2, but the order is unknown. C was
+infectious at entry. If B was first, C was the only possible source.
+If B was second, A supplied 99% of B's rate.
+
+![When B was infected on day 1, C was the only possible source. On day 2, A was the likely source.](assets/attribution-17.png)
+
+The two orders are equally likely by symmetry. The probability that A
+infected B is therefore 0.5 × 0.99 = **49.5%**. The last column estimates
+this probability using the sampled acquisition dates.
+
+## How many introductions occurred?
+
+The dates in Hagelloch require at least three outside introductions.
+What probability remains for much larger numbers?
+
+```julia
+posteriorplot(answers[8]; group_from=20,
+              title="Outside introductions, including the first")
 ```
 
-## How do the state probabilities change?
+![Posterior distribution of the number of introductions in Hagelloch, including the first infection.](assets/hagelloch-introductions.png)
 
-A negative visit is a measurement with imperfect sensitivity. A can test
-negative while infectious. Returning to susceptibility after recovery
-leaves an earlier episode in the record. The lower panel separates people
-who have recovered from those who have yet to acquire infection.
+The last bar includes counts of 20 or more. Grouping changes only
+the display. Use the individual probabilities to ask about another
+threshold, even one that falls inside the last bar.
 
-```@example gallery
-stateplot(source; person=1, stacked=true)
+```julia
+mass = answers[8].distribution
+sum(mass.probabilities[mass.values .>= 25])
 ```
 
-The contribution from each possible parent depends on the episode being
-present. The source table and transmission matrix use the same episode
-and estimator as the original question.
+A sampled network supplies one count. When the calculation averages
+over possible parents, a single history can support many counts.
+Pathogen averages the distributions across histories. A histogram of
+the expected counts would lose the uncertainty about assignments.
 
-```@example gallery
-source_ranking(source)
+## Does allowing for uncertain detection change the answer?
+
+The [severity study](../examples/progression/progression.ipynb) fits
+one model with detection of severe illness fixed at 90% and another
+where this probability is estimated. The panels share both axes.
+
+![Posterior probabilities of the number of severe illnesses among 20 people with detection fixed or estimated.](assets/progression-18.png)
+
+Sum the **probabilities from 10 upwards** in each panel. These give
+one estimate per model of the chance that at least half of the 20 people
+became severely ill. The notebook’s `describe_burden` function computes
+both sums. Someone can develop severe illness without generating a report.
+
+## Which rates fit together?
+
+The [Hagelloch fit](../examples/hagelloch/hagelloch.ipynb) estimates a
+spatial scale and a distance exponent. The scale gives the daily rate at
+one metre. The nearest distinct addresses are about 7.9 metres apart.
+
+```julia
+posteriorplot(answers[3], answers[4]; bins=40,
+              title="Which spatial rates and distance exponents fit together?",
+              axis=(xlabel="Spatial scale per day", ylabel="Distance exponent"))
 ```
 
-```@example gallery
-transmissionplot(source)
+![Joint probability of the scale and distance exponent. Higher spatial scales tend to occur with steeper declines over distance.](assets/hagelloch-joint.png)
+
+Here **the whole grid sums to 100%**. Each cell receives the weight
+of draws in which both parameters fall in its ranges. The pattern
+shows how a higher rate at one metre and a steeper decline can give a
+similar rate at an observed distance. To estimate a rate there, use
+paired values from each draw. Changing the number of bins changes the
+area and hence the probability of a cell.
+
+For individual parameters, see how the [transmission network
+notebook](../examples/sir/sir.ipynb) overlays the prior on the posterior
+with `posteriorplot!`. The same method accepts an estimated molecular
+clock rate. Use `logscale=true` for strictly positive quantities when
+ratios are more informative than differences.
+
+## When was A infected, if at all?
+
+The [dated specimens study](../examples/phylo/phylo.ipynb) allows an
+unobserved intermediary. Some histories have no infection date for A.
+The plot reports the probability that A acquired infection. It then
+shows the distribution of dates **given that acquisition occurred**.
+
+```julia
+particle_date = posterior(particles_by_evidence[:match], InfectionDate(1))
+posteriorplot(particle_date; wrap=72,
+              title="A’s first acquisition with matching specimens")
 ```
 
-## Presence, timing and recurrence
+![Probability of an acquisition for A and cumulative distribution of the first acquisition time among particles with that episode.](assets/phylo-date.png)
 
-A acquired infection at least once in all three histories. At day 5,
-A was infectious in two. Those two answers describe different parts of
-the outbreak. The first counts acquisitions during follow-up. The second
-uses the person's state immediately after any events on day 5.
+The probability of a date by a particular day across **all** histories
+equals the probability that the episode occurred times the conditional
+cumulative probability on that day. An absent episode has no date.
+[Check both denominators by hand](posterior.md).
 
-```@example gallery
-fig = Figure(size=(920,400))
-posteriorplot!(fig[1,1], answer(EverInfected(1)); wrap=32)
-posteriorplot!(fig[1,2], answer(InfectiousAt(1,5.)); wrap=32)
-fig
+### How much weight does each particle carry?
+
+```julia
+precisionplot(particle_date; wrap=72)
 ```
 
-A tested negative on day 5. The dashed line marks that observation.
-Each point shows the estimate at one requested time. A
-negative test can occur during an infectious episode. To show a missed
-visit, pair its scheduled time with `missing`.
+![Cumulative weight of particles and initial lineages that contribute to the acquisition date.](assets/phylo-22.png)
 
-```@example gallery
-status = [answer(InfectiousAt(1,time)) for time in 0:0.5:6]
-posteriorplot(status; visits=[5.0 => false])
-```
+Read across at 75%. How many particles account for that much of the
+probability? How many distinct starting lineages? A much steeper
+lineage curve indicates that many particles have the same ancestors.
 
-One episode has probability ⅓ and two have probability ⅔. The second
-episode began on day 4 or 4.5, with equal conditional probability.
-A separate mark gives the probability mass at each date.
-
-```@example gallery
-date = answer(InfectionDate(1; episode=2))
-fig = Figure(size=(940,440))
-posteriorplot!(fig[1,1], answer(EpisodeCount(1)); wrap=32)
-posteriorplot!(fig[1,2], date; wrap=32)
-fig
-```
-
-## Sequence of events and transmission links
-
-B acquired infection before A's second episode in both histories where
-the comparison is possible. The complete route A₁ → B₁ → A₂ occurred
-in just one. Chronological order alone cannot establish the parent.
-A tie would count against strict precedence.
-
-```@example gallery
-fig = Figure(size=(970,490))
-posteriorplot!(fig[1,1], answer(Before(2,1; other_episode=2)); wrap=32)
-posteriorplot!(fig[1,2], answer(TransmissionRoute(1,2,(1,2))); wrap=32)
-fig
-```
-
-For a source comparison, keep the same recipient and episode. Use source
-zero for outside pressure. Here the outside and B each account for half
-the second episodes. A longer list can show a subset of eligible sources
-without renormalizing them.
-
-```@example gallery
-outside = answer(InfectedBy(1, 0; episode=2, estimator=:draw))
-posteriorplot([source, outside])
-```
-
-## How does the acquisition date change the possible sources?
-
-Separate the second episodes by date. In the history where A acquired
-infection on day 4, B was the source. In the one where A acquired it
-later, the source was outside. The history without a second episode
-contributes to neither column. The **All dates** column recovers the
-50% estimate for B.
-
-```@example gallery
-posteriorplot([source, outside]; acquisition=date, cutpoints=[4.0])
-```
-
-Use the same recipient, episode and saved histories for the date and the
-links. Each cutpoint belongs to the interval on its left. The percentages
-under the headings are the probabilities of those intervals given the
-episode. Read down a column to compare possible sources. A grey column
-with dashes has no supported histories. The [Hagelloch
-notebook](../examples/hagelloch/hagelloch.ipynb) shows how to keep the
-other sources in the calculation when highlighting a few children.
-
-## Introductions and direct children
-
-In a separate history, two people acquired infection. Each acquisition
-has an outside probability of one half. The resulting introduction
-count is zero, one or two with probabilities ¼, ½ and ¼. Its mean is one.
-
-```@example gallery
-marginal = QuestionExamples.two_introductions()
-count_result = posterior(marginal, IntroductionCount(); burnin=0)
-@assert count_result.distribution.probabilities ≈ [0.25,0.5,0.25]
-posteriorplot(count_result)
-```
-
-In the original three histories, episodes acquired by day 2 caused an
-average of ⅔ direct child acquisitions each through day 6. In a separate
-custom question, we count all state changes, averaging 11/3 per history.
-These quantities have different units and denominators.
-
-```@example gallery
-changes = CustomQuestion("How many changes of state?",
-                         draw -> length(draw.state.history);
-                         outcome=:count, units="changes", always_defined=true)
-fig = Figure(size=(940,480))
-posteriorplot!(fig[1,1], answer(ReproductionNumber(from=0.,to=2.)); wrap=32)
-posteriorplot!(fig[1,2], answer(changes); wrap=32)
-fig
-```
-
-## Rates and clocks
-
-The outside rate averages 1. The clock rate averages 0.3 substitutions
-per site per time unit. The dashed curve uses the supplied clock prior on
-the same scale. The logarithmic axis requires positive values.
-
-```@example gallery
-fig = Figure(size=(960,430))
-posteriorplot!(fig[1,1], answer(ParameterValue(:outside)); wrap=32)
-posteriorplot!(fig[1,2], answer(ClockRate()); prior=Gamma(2.,0.15),
-               logscale=true, wrap=32)
-fig
-```
-
-## When a date is missing or a cohort has no children
-
-None of the selected histories has a third episode for A. In the marginal
-example, conditional averaging gives a mean of 0.25 child acquisitions per
-episode. Within this history the two children have independent source choices.
-Only one could have a parent in the two-episode cohort. Its chance is
-one half. Dividing by the two cohort members gives equal probability to
-zero and 0.5 children per episode. This is a realized count per episode,
-a different question from a renewal estimate of transmission over time.
-
-```@example gallery
-fig = Figure(size=(1000,410))
-posteriorplot!(fig[1,1], answer(InfectionDate(1; episode=3)); wrap=32)
-cohort = posterior(marginal, ReproductionNumber(); burnin=0)
-posteriorplot!(fig[1,2], cohort; wrap=32)
-fig
-```
-
-## Check the source probabilities against a known answer
-
-Now use a separate fitted study. A has two known episodes. B is infectious
-throughout. Outside exposure contributes a rate of three and B contributes
-two. The conditional chance that B caused the second episode is 40%.
-Counting the links in a short run can produce a different estimate.
-
-```@example gallery
-fitted = QuestionExamples.second_episode()
-table = only(eachrow(posterior_estimates(fitted.fit)))
-rank = only(eachrow(filter(row -> row.source == 2, source_ranking(fitted))))
-matrix = only(eachrow(filter(row -> row.source == 2 && row.recipient == 1,
-                             transmission_probabilities(fitted))))
-@assert table.estimator == rank.estimator == matrix.estimator == fitted.estimator
-@assert table.estimate ≈ rank.probability ≈ matrix.probability ≈ summary(fitted).estimate
-@assert rank.episode == matrix.episode == 2
-(; table.estimate, table.estimator, rank.episode, matrix.occurrence)
-```
-
-```@example gallery
-posteriorplot(fitted)
-```
-
-## Checking numerical precision
-
-The source plot describes the two possible outcomes. To check how well
-the fit estimated a probability, inspect Monte Carlo error using the
-production draws. Undefined answers leave gaps in a trace. For a particle
-analysis, check the concentration of weights and lineages and use
-independent runs to assess simulation error.
-
-```@example gallery
-precisionplot(fitted)
-```
-
-To reuse a panel in a larger figure, supply a grid position or an existing
-`Axis`. The returned handles expose the axis, the plotted series and the
-numerical answer. To save a figure, call `save("source.svg", plot(source))`
-or choose a PNG or PDF filename. These panels use the supplied draws and weights.
+See [questions about an outbreak](questions.md) for routes, recurrence
+and custom counts, [counts and states](plotting.md) for change over
+time and [diagnostic plots](diagnostic-plots.md) for simulation error.

@@ -1,11 +1,12 @@
 # How to check the figures
 
 Begin with [the numerical answers](../../docs/examples/questions/answers.jl).
-The [gallery](../../docs/src/gallery.md) uses those histories. In the first
-history B caused A's second episode. In the second history that episode
+The [posterior guide](../../docs/src/posterior.md) uses those histories.
+In the first history B caused A's second episode. In the second that episode
 never occurred. In the third it came from outside. A source panel must
 therefore show one half among the two histories with an episode and one
-third across all three histories.
+third across all three histories. The [gallery](../../docs/src/gallery.md)
+uses the full notebook fits.
 
 ## Run the checks
 
