@@ -85,21 +85,21 @@ differ slightly from estimates that integrate over possible paths.
 
 ## What happened between inspections?
 
-In the [greenhouse notebook](../examples/tomato/tomato.ipynb), a positive
-inspection tells us that the plant acquired infection since its last
-negative test. How much can we learn about the days in between?
+In the [greenhouse notebook](../examples/tomato/tomato.ipynb), the model
+places acquisition between the last symptom-free inspection and the
+first inspection that shows symptoms. How much can we learn about the days in between?
 
 ```julia
-epidemicplot(fit; quantity=:incidence, times=42:2:98,
-    title="Newly infectious plants every two days",
-    axis=(ylabel="Plants", xlabel="Day", xticks=42:7:98))
+epidemicplot(fit; quantity=:incidence, times=27:82,
+    title="Newly infectious plants each day",
+    axis=(ylabel="Plants", xlabel="Day since 26 May", xticks=[27, 42, 56, 68, 82]))
 ```
 
-![Posterior distribution of the number of new infections in each two-day interval between greenhouse inspections.](assets/tomato-incidence.png)
+![Posterior distribution of the number of new infections in each day between greenhouse inspections.](assets/tomato-incidence.png)
 
 Each column counts new episodes in an interval that excludes its left
 endpoint and includes its right endpoint. The columns on either side
-of day 70 belong to different inspection periods. A change in the
+of day 56 belong to different inspection periods. A change in the
 distribution there can reflect the recorded totals in those periods.
 
 ## Did the outbreak ever reach 100 infectious children?

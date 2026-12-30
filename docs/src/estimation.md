@@ -127,10 +127,10 @@ and the other people's paths. Multiply these weights and normalize to
 obtain a probability. The [trajectory example](trajectories.md) explains
 how people who stay susceptible contribute to the calculation.
 
-With a complete SI roster, a first positive inspection might tell you
-that a plant acquired infection between days 56 and 70. For
-`InfectiousAt(1,63)`, Pathogen integrates the density of that plant's
-acquisition date on each side of day 63. The result can differ from
+In the [greenhouse example](../examples/tomato/tomato.ipynb), the SI model
+places plant 1's acquisition between days 42 and 56. For
+`InfectiousAt(1,49)`, Pathogen integrates the density of that plant's
+acquisition date on each side of day 49. The result can differ from
 one half. The rate of infection changes when another plant becomes
 infectious, and the selected plant may itself have infected later cases.
 The calculation averages over all possible parents even on a TNILM draw.

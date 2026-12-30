@@ -32,6 +32,7 @@
 
 ### Explore the fitted studies
 
+- Use the original seven inspection dates and first symptom map for the TSWV pepper example.
 - Each of the [worked notebooks](docs/src/examples.md) contains its own data, Julia code and Makie figures. The manual shows results from full runs without repeating the fits during the build.
 - Use [nine days of staff reports](docs/examples/onsets/onsets.ipynb) to check whether a fitted model reproduces a large peak and a quiet final day in the same series.
 - Load a Makie backend to plot posterior answers, inspect state probabilities and check production chains. Circular markers use fill, outlines and labels alongside the colourblind-friendly palette.

@@ -69,23 +69,37 @@ links from the dates and covariates.
 
 ### Greenhouse inspections
 
-Hughes, McRoberts, Madden and Nelson (1997) describe the pepper study in
-[*Validating mathematical models of plant-disease progress in space and time*](https://doi.org/10.1093/imammb/14.2.85).
-Warriyar and Deardon (2018) distributed the [observations and
-coordinates](https://CRAN.R-project.org/package=EpiILM) in version 1.4.2
-of EpiILM. The records reconstruct first detections from maps of 520
-pepper plants at seven inspections. The notebook multiplies each visit
-number by 14. This assumes a regular two-week interval.
-The model starts at visit three (day 42), when 13 plants had tested
-positive. A further 314 tested positive later and 193 remained undetected.
-Perfect detection means a plant with no positive result stayed
-susceptible through day 98. A first positive after entry places
-acquisition in the preceding 14 days.
-An analysis allowing missed infections would need a detection model.
+[Hughes, McRoberts, Madden and Nelson (1997), Figure 3, page 90](https://doi.org/10.1093/imammb/14.2.85)
+give the first inspection at which symptoms were visible for 520 pepper
+plants in part of a commercial glasshouse. The notebook transcribes the
+20 lines of 26 codes directly. Read the printed map from left to right.
+The top line has the largest y coordinate. Agronomic rows run vertically,
+one metre apart, with about half a metre between successive plants.
 
-The [locations](../examples/data/tomato/plant_locations.csv) give a row
-number and two coordinates per plant. The [inspection records](../examples/data/tomato/infection_observations.csv)
-give the first positive day in the same order. `NaN` denotes no positive inspection.
+| Code | Inspection in 1993 | Day from first visit | Newly symptomatic plants |
+| ---: | --- | ---: | ---: |
+| 9 | 26 May | 0 | 0 |
+| 8 | 9 June | 14 | 1 |
+| 7 | 22 June | 27 | 12 |
+| 6 | 7 July | 42 | 49 |
+| 5 | 21 July | 56 | 47 |
+| 4 | 2 August | 68 | 107 |
+| 3 | 16 August | 82 | 111 |
+
+Code 0 means no symptoms at any of the seven inspections (193 plants).
+Numbers start at the bottom left. Plant 83 at (5, 2) was the first to
+show symptoms. The notebook conditions on the 13 symptomatic plants at
+visit three and fits the other 314 first detections. It assumes that a
+plant becomes visibly symptomatic and infectious at the same time.
+Inferring silent infections would require a model for detection.
+
+For a check against the earlier reconstruction, the archived
+[locations](../examples/data/tomato/plant_locations.csv) and
+[inspection labels](../examples/data/tomato/infection_observations.csv)
+use the same plant order. The old labels are 14 times the **visit number**.
+Divide by 14 to look up the calendar day in the table. `NaN` denotes
+no recorded symptoms. The tests compare every row to the direct
+transcription. The notebook needs neither file.
 
 ## Sources for the worked analyses
 

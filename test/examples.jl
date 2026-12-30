@@ -61,8 +61,23 @@ hagelloch = run_notebook("hagelloch")
 function check_embedded_data()
     base = joinpath(@__DIR__, "..", "docs", "examples", "data")
     plants = CSV.read(joinpath(base, "tomato", "plant_locations.csv"), DataFrame)
-    plants.detected = CSV.read(joinpath(base, "tomato", "infection_observations.csv"),
-                               DataFrame; header=false, missingstring="NaN")[:, 1]
+    # The legacy file labels visits 1 through 7 in units of 14.
+    labels = CSV.read(joinpath(base, "tomato", "infection_observations.csv"),
+                      DataFrame; header=false, missingstring="NaN")[:, 1]
+    days = [0, 14, 27, 42, 56, 68, 82]
+    @assert tomato.days == days
+    plants.detected = [ismissing(x) ? missing : days[Int(x / 14)] for x in labels]
+    @assert findall(==(8), tomato.codes) == [83]
+    @assert plants.x[83] == 5 && plants.y[83] == 2
+    @assert tomato.new_cases == [0, 1, 12, 49, 47, 107, 111]
+    @assert tomato.model.window == (27, 82)
+    @assert tomato.capabilities.case_sweep
+    @assert length(tomato.problem.constraints.windows) == count(!isnothing, tomato.onsets)
+    for w in tomato.problem.constraints.windows
+        visit = findfirst(==(w.upper), days)
+        @assert w.lower == days[visit - 1]
+        @assert w.upper == tomato.plants.detected[w.individual]
+    end
     @assert nrow(plants) == 520 && isequal(plants, tomato.records)
     @assert count(ismissing, plants.detected) == 193
     @assert count(==(:I), tomato.initial) == 13
@@ -191,8 +206,8 @@ function check_examples()
             for j in (1, 2)]
     eligible = (a .> 0) .& (b .> 0)
     @assert any(eligible) && a[eligible] ≈ b[eligible]
-    @assert mean(tomato.acquired.draws.value .<= 63) ≈ summary(tomato.status).estimate
-    @assert all(d -> 56 <= d <= 70, tomato.acquired.draws.value)
+    @assert mean(tomato.acquired.draws.value .<= 49) ≈ summary(tomato.status).estimate
+    @assert all(d -> 42 <= d <= 56, tomato.acquired.draws.value)
     @assert all(d -> 12 <= d <= 24, hagelloch.acquired.draws.value)
     @assert all(c -> isnothing(c.current.sources), tomato.fit.markov_chains)
     @assert all(c -> length(c.current.sources) == 16, hagelloch.fit.markov_chains)
