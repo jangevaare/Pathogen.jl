@@ -194,6 +194,13 @@ function _known_constant(problem::InferenceProblem,q,method)
   q isa ParameterValue && return _point_prior(problem.priors[q.parameter])
   (q isa CustomQuestion || _multi_source_question(q)) && return false
   q isa Union{InfectionDate,Before} && _fixed_dates(problem,q) && return true
+  if q isa _StatusQuestion && _si_status_roster(problem)
+    limits = _acquisition_bounds(problem,q.person,1)
+    # No window means either infectious at entry or known to stay
+    # susceptible throughout follow-up. Both give a constant answer.
+    (limits === nothing || q.time === nothing || q.time < first(limits) ||
+     q.time >= last(limits) || (method === :conditional && q.time == first(limits))) && return true
+  end
   q isa EverInfected && _acquisition_required(problem,q.person,1,q.time) && return true
   if q isa InfectedBy
     return method === :conditional && isempty(problem.hidden) && isempty(problem.priors) &&

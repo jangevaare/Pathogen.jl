@@ -225,7 +225,7 @@ function _plan_estimates(fit,questions,notes;prefer_draw=false)
   methods = Symbol[_estimator(fit,q,prefer_draw) for q in questions]
   if any(j -> methods[j] === :conditional && questions[j] isa Union{EverInfected,InfectiousAt},
          eachindex(methods))
-    push!(notes,"Status probabilities average over the person's compatible paths using all visits.")
+    push!(notes,"Status probabilities average over the person's compatible paths using all evidence.")
   end
   if any(q -> q isa Union{InfectionDate,Before,InfectedBy,TransmissionRoute},questions)
     push!(notes,"Check occurrence separately. Dates, order, sources and routes condition on the requested episodes.")

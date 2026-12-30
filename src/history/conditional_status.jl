@@ -6,8 +6,10 @@ function _conditional_status_issue(problem, i)
   m isa EpidemicModel{PhyloILM} && return "Conditional status does not support genetic evidence"
   m.tnprior === nothing || return "Conditional status does not support transmission network priors"
   problem.nmax == typemax(Int) || return "Conditional status does not support a finite event limit"
-  _has_constraint(problem.constraints, i) &&
-    return "Conditional status does not support event bounds on the selected person"
+  if _has_constraint(problem.constraints,i)
+    _si_status_roster(problem) && _si_status_window(problem.constraints,i) && return nothing
+    return "Conditional status needs a free path or one bounded SI acquisition on a complete case roster"
+  end
   all(law isa VisitSchedule for (law, _) in _observations(problem.law, problem.data)) ||
     return "Conditional status only supports visit observations"
   return nothing
@@ -350,12 +352,18 @@ See [Average over an uncertain answer](@ref) for epidemic examples.
 
 Supports fixed follow-up graph ILM and TNILM fits with visit observations or
 no observation law. For TNILM the calculation averages over all source links.
-The selected path must have unrestricted event counts and dates. Genetic
-evidence, transmission network priors and tied jumps among the other paths
-are unsupported. The interval calculation uses a nonnegative series to
-retain paths that need many jumps between visits, even when their probability
-is small. It widens arithmetic for large log weights
-and raises an error if the rates and follow-up exceed its supported precision.
+Normally the selected path has unrestricted event counts and dates.
+A complete SI `CaseReports` roster can instead have one acquisition in a
+nonzero time window for the selected person. This calculation integrates
+over the date and all possible parents. It requires distinct dates,
+separate local time-independent source rates, hard report bounds alone
+and no fixed paths. Genetic evidence, transmission network priors and
+tied jumps among the other paths are unsupported.
+
+For unrestricted paths a nonnegative series retains paths that need
+many jumps between visits, even when their probability is small. The
+calculation widens arithmetic for large log weights and raises an error
+if the rates and follow-up exceed its supported precision.
 
 For an explicit `draw`, the other paths must support their own visits
 and the estimated parameters must have prior support in this fit.
@@ -383,7 +391,14 @@ function conditional_status(fit::MCMC, draw::HistoryDraw, i::Integer,
         throw(ArgumentError("The path for individual $j contradicts the visit at time $t"))
     end
   end
-  return _conditional_status(problem, draw, i, time)
+  if _si_status_roster(problem) && _si_status_window(problem.constraints,i)
+    # A fixed jump outside the selected window can have zero hazard
+    # under this fit even if the supplied draw came from a valid chain.
+    m = problem.model
+    isfinite(_path_logdensity!(LikelihoodWorkspace(m),m,draw.history,p)) ||
+      throw(ArgumentError("The supplied case history lacks support under this fit"))
+  end
+  return _status_reader(problem)(draw,i,time)
 end
 
 function conditional_status(fit::MCMC, i::Integer, time::Real=last(fit.problem.model.window);
@@ -391,8 +406,9 @@ function conditional_status(fit::MCMC, i::Integer, time::Real=last(fit.problem.m
   _check_conditional_status(fit, i, time)
   states = Dict(s => 0.0 for s in fit.problem.model.graph.states)
   ever, infectious, count = 0.0, 0.0, 0
+  read = _status_reader(fit.problem)
   for (_, _, draw) in _retained(fit, burnin, thin)
-    status = _conditional_status(fit.problem, draw, i, time)
+    status = read(draw,i,time)
     _fixed_status(fit.problem,i) && return status
     ever += status.ever
     infectious += status.infectious

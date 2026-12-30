@@ -349,6 +349,9 @@ averaged conditional infector probabilities over trees. Their
 takes one or more trees along with sampling dates and epidemic trajectories.
 
 `conditional_status` integrates over one person's possible paths while
-holding the other histories and model parameters fixed. Compare the
+holding the other histories and model parameters fixed. With one
+uncertain acquisition in a complete SI case series, it integrates a
+piecewise exponential density between the report bounds. The breakpoints
+are the other acquisition times in that window. Compare the
 uncertainty of the resulting answer at the same computation time. The
 additional calculation can outweigh its benefit.

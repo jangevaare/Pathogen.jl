@@ -127,6 +127,21 @@ and the other people's paths. Multiply these weights and normalize to
 obtain a probability. The [trajectory example](trajectories.md) explains
 how people who stay susceptible contribute to the calculation.
 
+With a complete SI roster, a first positive inspection might tell you
+that a plant acquired infection between days 56 and 70. For
+`InfectiousAt(1,63)`, Pathogen integrates the density of that plant's
+acquisition date on each side of day 63. The result can differ from
+one half. The rate of infection changes when another plant becomes
+infectious, and the selected plant may itself have infected later cases.
+The calculation averages over all possible parents even on a TNILM draw.
+
+This option needs a nonzero `CaseReports` window, fixed follow-up and
+separate local, time-independent source rates. It supports hard report
+bounds alone, distinct event dates, no fixed paths and no network prior.
+For other bounded paths use the sampled status. An explicit
+`estimator=:draw` also keeps the answer paired with that draw's dates
+and network.
+
 !!! note "Why a very small probability can matter"
     Suppose reaching infectiousness requires seven successive transitions,
     all at rate 0.001. Nobody recovers. Given that a perfect test finds

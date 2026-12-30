@@ -33,6 +33,9 @@ _rate_declarations(x::SourceRates) =
 function _planning_conditional_status(problem)
   bounded = Set(w.individual for w in problem.constraints.windows)
   union!(bounded, (rule.individual for rule in _forbidden(problem.constraints)))
+  if _si_status_roster(problem)
+    return count(i -> !(i in bounded) || _si_status_window(problem.constraints,i),problem.hidden)
+  end
   eligible = filter(i -> !(i in bounded),problem.hidden)
   isempty(eligible) && return 0
   return _conditional_status_issue(problem,first(eligible)) === nothing ? length(eligible) : 0

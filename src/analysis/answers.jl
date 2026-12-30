@@ -392,7 +392,7 @@ function _question_groups(fit,questions,methods,skip=nothing)
   return groups
 end
 
-function _answer_group!(out,fit,d,questions,step,reader)
+function _answer_group!(out,fit,d,questions,step,reader,read_status)
   (;q,method,group) = step
   j = first(group)
   if _multi_source_question(q)
@@ -403,7 +403,7 @@ function _answer_group!(out,fit,d,questions,step,reader)
     out[j] = _sampled_answer(fit,d,q)
   else
     t = q.time === nothing ? _summary_end(fit) : q.time
-    status = _conditional_status(fit.problem,d,q.person,t)
+    status = read_status(d,q.person,t)
     for k in group
       out[k] = questions[k] isa EverInfected ? status.ever : status.infectious
     end
@@ -426,6 +426,8 @@ function _answer_reader(fit,questions,methods; skip=nothing)
     (;q=questions[j],method=methods[j],group,fixed)
   end)
   out = fill!(Vector{Union{Missing,Float64}}(undef,length(questions)),missing)
+  needs_status = any(s -> s.q isa _StatusQuestion && s.method === :conditional,steps)
+  read_status = needs_status ? _status_reader(fit.problem) : nothing
   needs_sources = any(step -> step.q isa _SourceQuestion && step.method === :conditional,steps)
   reader = needs_sources ? (;_source_reader(fit)...,shares=zeros(length(fit.model.initial)+1)) : nothing
   first_draw = Ref(true)
@@ -433,7 +435,7 @@ function _answer_reader(fit,questions,methods; skip=nothing)
     map(steps) do step
       step.fixed && !first_draw[] && return
       start = cost === nothing ? zero(UInt64) : time_ns()
-      _answer_group!(out,fit,draw,questions,step,reader)
+      _answer_group!(out,fit,draw,questions,step,reader,read_status)
       cost === nothing || (cost[first(step.group)] += time_ns()-start)
       return nothing
     end
