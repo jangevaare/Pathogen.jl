@@ -47,10 +47,11 @@ JupyterLab session with `PATHOGEN_FULL_RUN=true` in its environment. Restart
 the kernel and run all cells. Each of four chains discards 2,500 warmup
 sweeps and retains 10,000 draws. A full fit can take an hour or more.
 
-The full Hagelloch and greenhouse fits can run one chain per Julia
-thread. To use four cores, close the previous session and start JupyterLab
-with the following settings. Run one full study at a time to limit memory
-use. With a single Julia thread the fits run the same chains in sequence.
+The full Hagelloch and greenhouse studies first compare four schedules
+in parallel. They then run four chains with the selected plan. To use
+four cores, close the previous session and start JupyterLab with the
+following settings. Run one full study at a time to limit memory use.
+With one Julia thread, both stages run in sequence.
 
 ```sh
 JULIA_NUM_THREADS=4,0 OPENBLAS_NUM_THREADS=1 PATHOGEN_FULL_RUN=true jupyter lab

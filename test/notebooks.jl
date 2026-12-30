@@ -201,6 +201,7 @@ if roster
     @assert Study.threaded == (Study.full && Threads.nthreads() > 1)
     @assert [answer.estimator for answer in Study.answers] == plan.estimators
     pilot = plan.assessment.sampler
+    @assert pilot.threaded == Study.threaded
     @assert pilot.timing.rate_passes == pilot.rate_passes[pilot.timing.schedule_id]
     @assert all(iszero, pilot.timing.untouched_dates)
     if pilot.ranked
