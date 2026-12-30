@@ -162,8 +162,7 @@ advances to the next change or the end of follow-up.
 - Supply a scalar, vector in roster order or callback per transition.
   Rates must be finite and nonnegative. Treat all inputs as read-only.
 - The model assumes constant rates between events and declared changes.
-  To change contact on day two, add `changes=[2.0]` and use the `period`
-  argument in your rate. Period 1 starts at entry, period 2 at the change.
+  Period 1 starts at entry. Each declared change starts a new period.
   A continuous function of time or time spent in a state needs a different
   specification. Describe any approximation explicitly.
 - `simulate!(sim; nmax=100_000)` sets a safety limit on jumps across the
@@ -173,6 +172,56 @@ advances to the next change or the end of follow-up.
   and a later endpoint. Call `simulate!` on a new simulation with
   `from=sim`. The earlier history and links must have positive support
   in the extended model. The safety limit includes the earlier jumps.
+
+## Change a rate on a calendar date
+
+Suppose the study starts on 1 January. From 3 January onward, contact
+between the roommates contributes half as much. Outside exposure and
+recovery stay the same. Convert the date to elapsed days once. The
+`period` argument tells the rate function which multiplier to use.
+
+```@example room
+using Dates
+
+entry = Date(2026, 1, 1)
+effective = Date(2026, 1, 3)
+change_day = Dates.value(effective - entry)
+
+function changed_contact(p, population, person, states, period)
+    multiplier = (1.0, 0.5)[period]
+    return p.spark + multiplier * p.contact * count(==(:I), states)
+end
+
+revised = ILM(people, SIS(changed_contact, recover);
+              initial, window, changes=[change_day])
+study = InferenceProblem(revised; parameters=p)
+quiet = loglikelihood(study, EpidemicState(History(revised)))
+@assert quiet ≈ -2 * 1.1 - 2 * 0.9
+original = loglikelihood(problem, EpidemicState(empty_path))
+(original=exp(original), revised=exp(quiet))
+```
+
+The probability of **no events in four days**, including no recovery
+of B, rises from 1.23% to 1.83%. While A remains susceptible and B
+infectious, the total exit rate falls from 1.1 to 0.9 per day after
+two days.
+
+What if A acquires infection exactly at the change? The wait up to
+that instant uses the old rates. The jump uses the new acquisition
+rate of 0.4. Both people are then infectious, with a combined recovery
+rate of 1.0 for the remaining two days.
+
+```@example room
+boundary = History(revised, [Event(1, :S => :I, change_day)])
+at_change = loglikelihood(study, EpidemicState(boundary))
+@assert at_change ≈ -2 * 1.1 + log(0.4) - 2 * 1.0
+at_change
+```
+
+List change times in strictly increasing order, after the start and
+before the end of follow-up. For two changes, use three multipliers.
+Declare every time the rate can change between events so that simulation
+and likelihood evaluation split the waiting time at the same dates.
 
 ## Ask who infected A
 
