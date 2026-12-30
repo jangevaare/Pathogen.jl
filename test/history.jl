@@ -139,3 +139,14 @@ end
   empty = Pathogen._path_history(h,g,1,Tuple{Float64,Int}[])
   @test [e.id for e in empty] == [2,m]
 end
+
+@testset "Gaps in supplied IDs do not change duplicate checks" begin
+  g = DiseaseGraph(:SIS)
+  for last in (6,7,typemax(Int))
+    items = [Event(1,1,:acquire,1.), Event(3,2,:acquire,2.), Event(last,3,:acquire,3.)]
+    h = History(g,fill(:S,3),(0.,4.),items)
+    @test h.events == items
+    items[2] = Event(last,2,:acquire,2.)
+    @test_throws ArgumentError History(g,fill(:S,3),(0.,4.),items)
+  end
+end

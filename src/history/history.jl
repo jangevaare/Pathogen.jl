@@ -24,7 +24,12 @@ function _course_positions(graph)
   return order
 end
 
-_compact_ids(events) = all(e -> e.id <= length(events),events)
+# Short gaps are common after replacing one path. Only use a bitmap
+# when its size stays bounded by twice the number of events.
+function _id_bitmap_size(events)
+  largest = maximum(e -> e.id, events; init=0)
+  return largest <= 2 * length(events) ? largest : nothing
+end
 
 # With m reserved IDs and at most k new events, the k lowest free
 # positive IDs lie in 1:m+k. Ignore larger IDs only for finding gaps.
@@ -97,9 +102,8 @@ struct History
     # Index each person's chronological events without storing a second
     # set of dates, or allocating an array for every person.
     offsets = zeros(Int, length(states)+1)
-    # Compact consecutive IDs are common in simulated and retimed histories.
-    ids = _compact_ids(ordered) ? falses(length(ordered)) :
-          sizehint!(Set{Int}(),length(ordered))
+    capacity = _id_bitmap_size(ordered)
+    ids = capacity === nothing ? sizehint!(Set{Int}(),length(ordered)) : falses(capacity)
     last = start
     for e in ordered
       if ids isa BitVector
