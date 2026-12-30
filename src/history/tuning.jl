@@ -298,7 +298,9 @@ function _pilot_strategies(fit::MCMC,qs,risk_update)
   if problem.model.conditioning === :first_event || _has_case_roster(problem)
     # Compare complete passes on the same roster. A cheap single-date
     # step can leave most dates untouched throughout a short pilot.
-    _prefer_case_sweep(problem) && return [:case_pass,:case_sources]
+    if _can_plan_case_sweep(problem)
+      return _can_use_sir(problem) ? [:sir,:case_pass,:case_sources] : [:case_pass,:case_sources]
+    end
     append!(choices,(:dates,:date_batch,:date_pass))
     _has_case_roster(problem) && _can_use_sir(problem) &&
       _date_table_fits(problem) && push!(choices,:sir)
@@ -611,11 +613,19 @@ end
 function _date_coverage(fit,plan,trial,sweeps)
   shifts = filter(m -> m isa Union{ShiftEventTime,CaseTimeSweep},plan.moves)
   known = _has_case_roster(fit.problem) || fit.model.conditioning === :first_event
-  if isempty(shifts) || !known
+  exact = count(_sir_step,plan.moves)
+  if !known || (isempty(shifts) && exact == 0)
     return (missing,missing,missing,missing,missing,missing)
   end
   n = length(_date_groups(fit.problem,first(fit.markov_chains).current.history))
   k = [m isa CaseTimeSweep ? n : _date_attempts(m.scan,n) for m in shifts]
+  if exact > 0
+    # The conditional sweep visits every free date. Its diagnostic
+    # counts complete sweeps, so individual changes remain unknown.
+    untouched = n == 0 ? missing : 0.0
+    visits = n*exact + sum(k;init=0)
+    return (n,visits,visits*sweeps*length(fit.markov_chains),missing,untouched,untouched)
+  end
   untouched = n == 0 ? missing : prod(1 .- k ./ n)^sweeps
   rows = filter(row -> occursin("ShiftEventTime(",row.move) ||
                        occursin("CaseTimeSweep(",row.move),trial.stats)

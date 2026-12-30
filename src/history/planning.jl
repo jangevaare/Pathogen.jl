@@ -67,12 +67,16 @@ _has_pairs(x::SparseMatrixCSC) = any(rowvals(x)[k] != i && !iszero(nonzeros(x)[k
                                       for i in axes(x,2) for k in nzrange(x,i))
 _has_pairs(x::RateFormula) = any(!iszero(t.scale) && _has_pairs(t.coefficient) for t in x.terms)
 
+function _possible_parents(r::SourceRates)
+  _has_pairs(r.pair) || return false
+  return r.candidates === nothing ||
+         any(j != i for (i,js) in enumerate(r.candidates) for j in js)
+end
+
 function _linked_possible(m)
   _decomposed(m) && !isempty(m.graph.infectious) || return false
   for (edge,r) in zip(m.graph.transitions,values(m.rates))
-    edge.acquisition && _has_pairs(r.pair) || continue
-    r.candidates === nothing && return true
-    any(j != i for (i,js) in enumerate(r.candidates) for j in js) && return true
+    edge.acquisition && _possible_parents(r) && return true
   end
   return false
 end
@@ -91,6 +95,27 @@ function _possible_powers!(powers,r)
   else
     _register_rate!(powers,Symbol[],r)
   end
+end
+
+# When the only unknowns in a rate are its linear multipliers, extra
+# conditional draws reuse every exposure and jump. Count the jumps that
+# could switch terms, without evaluating rates on a pilot or current path.
+# With uncertain coefficients each pass can require a new pair traversal.
+function _allocation_passes(problem,spec)
+  isempty(spec.inputs) || return 2
+  competing = 0
+  for (name,rate) in pairs(problem.model.rates)
+    powers = Tuple[]
+    if rate isa SourceRates
+      _has_pairs(rate.external) && _possible_powers!(powers,rate.external)
+      _possible_parents(rate) && _possible_powers!(powers,rate.pair)
+    else
+      _possible_powers!(powers,rate)
+    end
+    length(unique!(powers)) > 1 || continue
+    competing += count(w -> w.transition === name,problem.constraints.windows)
+  end
+  return clamp(competing,2,16)
 end
 
 function _linear_block(rows,block)
@@ -330,7 +355,7 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
     elseif !fixed && _has_case_roster(problem) && _can_use_sir(problem) &&
            _date_table_fits(problem)
       strategy = :sir
-    elseif _prefer_case_sweep(problem)
+    elseif _can_plan_case_sweep(problem)
       strategy = :case_pass
     elseif !fixed && any(rule -> rule.lower == rule.upper, _durations(problem.constraints))
       strategy = :dates
@@ -489,8 +514,12 @@ choose an acquisition per person uniformly across follow-up episodes.
 
 For complete one-pass case records the planner can use [`CaseTimeSweep`](@ref).
 `:case_pass` averages over sources and `:case_sources` conditions on a
-network during the pass. Both visit every free date. With compatible
-additive rate formulas, [`RateAllocation`](@ref) updates the rates together.
+network during the pass. Both visit every free date. When all three
+passes are eligible, the default pilot compares these with `:sir`.
+With compatible additive rate formulas, [`RateAllocation`](@ref) updates
+the rates together after any of these date passes. The planner uses two
+allocation passes when estimating coefficient inputs. Otherwise it uses
+the number of events with competing terms, bounded between two and 16.
 An explicit `risk_update` takes precedence.
 """
 function sampling_plan(problem::InferenceProblem{<:EpidemicModel{M}}, qs::InferenceQuestion...;
@@ -501,10 +530,12 @@ function sampling_plan(problem::InferenceProblem{<:EpidemicModel{M}}, qs::Infere
   questions = InferenceQuestion[qs...]
   estimators = _plan_estimates(problem,questions,notes)
   choice, paths = _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
-  parameters = if choice in (:case_pass,:case_sources) && risk_update === nothing &&
-                  _allocation_basis(problem) !== nothing
-    push!(notes,"Allocate jumps among additive hazards and draw their linear rates conditionally.")
-    (RateAllocation(),)
+  allocation = choice in (:sir,:case_pass,:case_sources) && risk_update === nothing ?
+               _allocation_basis(problem) : nothing
+  parameters = if allocation !== nothing
+    passes = _allocation_passes(problem,allocation)
+    push!(notes,"Allocate jumps among additive hazards and draw their linear rates conditionally in $passes passes.")
+    (RateAllocation(;passes),)
   else
     _plan_parameters(problem,notes,risk_update)
   end

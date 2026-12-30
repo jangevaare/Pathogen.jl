@@ -46,9 +46,9 @@ function _case_exclusion(problem)
   return nothing
 end
 
-_prefer_case_sweep(problem) =
+_can_plan_case_sweep(problem) =
   _case_exclusion(problem) === nothing && _date_table_fits(problem) &&
-  !_can_use_sir(problem) && any(w -> w.lower < w.upper,problem.constraints.windows)
+  any(w -> w.lower < w.upper,problem.constraints.windows)
 
 # Only a child's acquisition and the start and end of its parent's
 # infectious period constrain a link. Read the current dates each time.
