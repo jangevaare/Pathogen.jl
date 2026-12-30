@@ -64,6 +64,11 @@ end
   @test estimate_Rt(h,0:4,Uniform(.5,1.1);sources=links).status[1] === :incompatible
   @test_throws ArgumentError estimate_Rt(h,0:4,Normal();sources=links)
   offspring = cohort_reproduction(h,links,0:4)
+  unordered = reverse(links)
+  @test isequal(offspring,cohort_reproduction(h,unordered,0:4))
+  @test isequal(counts,episode_incidence(h,0:4;sources=unordered))
+  @test unordered == reverse(links)
+  @test_throws ArgumentError cohort_reproduction(h,[links[1:3];Transmission(d,a)],0:4)
   @test offspring.episodes == [2,1,1,0]
   @test offspring.offspring == [2,1,0,0]
   @test offspring.realized_R[1:3] == [1.,1.,0.]

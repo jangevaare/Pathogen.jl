@@ -26,14 +26,27 @@ function _check_followup(h,cuts,complete)
   end
 end
 
-function _episode_parents(h,links)
-  links isa AbstractVector{Transmission} ||
-    throw(ArgumentError("Provide episode links or explicitly count all acquisitions as local"))
-  parents = Dict{EpisodeID,_Source}()
+# Drawn links are usually in acquisition order. Resolve arbitrary input
+# order by ID only on a mismatch, without rearranging the caller's links.
+function _acquisition_links(h,links)
+  parents = sizehint!(Dict{EpisodeID,_Source}(),length(links))
   for item in links
     haskey(parents,item.child) && throw(ArgumentError("Duplicate child episode"))
     parents[item.child] = item.source
   end
+  ordered = sizehint!(Transmission[],length(links))
+  for e in acquisitions(h)
+    child = EpisodeID(e.individual,e.id)
+    haskey(parents,child) || throw(ArgumentError("Missing parent of $child"))
+    push!(ordered,Transmission(child,parents[child]))
+  end
+  return ordered
+end
+
+function _ordered_parents(h,links)
+  links isa AbstractVector{Transmission} ||
+    throw(ArgumentError("Provide episode links or explicitly count all acquisitions as local"))
+  ordered = firstindex(links) == 1 ? links : collect(links)
   states = copy(h.initial)
   active = zeros(Int,length(states))
   n = 0
@@ -42,8 +55,9 @@ function _episode_parents(h,links)
     if edge.acquisition
       n += 1
       child = EpisodeID(e.individual,e.id)
-      haskey(parents,child) || throw(ArgumentError("Missing parent of $child"))
-      src = parents[child]
+      n <= length(links) || throw(ArgumentError("Missing parent of $child"))
+      ordered[n].child === child || (ordered = _acquisition_links(h,links))
+      src = ordered[n].source
       if src !== nothing
         j = src.individual
         1 <= j <= length(states) && active[j] == src.id && j != e.individual &&
@@ -53,21 +67,23 @@ function _episode_parents(h,links)
     end
     states[e.individual] = edge.to
   end
-  n == length(parents) || throw(ArgumentError("Unexpected child episode"))
-  return parents
+  n == length(links) || throw(ArgumentError("Unexpected child episode"))
+  return ordered
 end
+
+_episode_parents(h,links) = Dict(item.child => item.source for item in _ordered_parents(h,links))
 
 function _incidence(h,cuts,links,external,complete)
   _check_followup(h,cuts,complete)
   external in (:imported,:local) || throw(ArgumentError("Use external=:imported or :local"))
-  parents = external === :imported ? _episode_parents(h,links) : nothing
+  parents = external === :imported ? _ordered_parents(h,links) : nothing
   n = length(cuts)-1
   local_cases, imports = zeros(Int,n), zeros(Int,n)
   imported = Bool[]
   times = Float64[]
-  for e in acquisitions(h)
+  for (j,e) in enumerate(acquisitions(h))
     e.time > last(cuts) && break
-    outside = parents !== nothing && parents[EpisodeID(e.individual,e.id)] === nothing
+    outside = parents !== nothing && parents[j].source === nothing
     push!(times,e.time)
     push!(imported,outside)
     k = searchsortedfirst(cuts,e.time)-1
@@ -605,8 +621,8 @@ function _offspring(h,links,cuts,cutoff,complete)
   _check_followup(h,cuts,complete)
   last(cuts) <= cutoff < Inf && (h.inferred_window || cutoff <= h.window[2]) ||
     throw(ArgumentError("Follow each cohort through a common cutoff within follow-up"))
-  parents = _episode_parents(h,links)
-  bins = Dict{EpisodeID,Int}()
+  parents = _ordered_parents(h,links)
+  j = 0
   active = zeros(Int,length(h.initial))
   sizes = zeros(Int,length(cuts)-1)
   children = zeros(Int,length(sizes))
@@ -615,15 +631,17 @@ function _offspring(h,links,cuts,cutoff,complete)
     i = e.individual
     tr = transition(h.graph,e.transition)
     if tr.acquisition
-      child = EpisodeID(i,e.id)
-      parent = parents[child]
-      if parent !== nothing && haskey(bins,parent)
-        children[bins[parent]] += 1
+      j += 1
+      parent = parents[j].source
+      # Validation above guarantees that a parent is still in this
+      # episode. Entry episodes and out-of-range cohorts have bin zero.
+      if parent !== nothing
+        bin = active[parent.individual]
+        bin > 0 && (children[bin] += 1)
       end
       k = searchsortedfirst(cuts,e.time)-1
       active[i] = 0
       if 1 <= k <= length(sizes)
-        bins[child] = k
         sizes[k] += 1
         active[i] = k
       end
