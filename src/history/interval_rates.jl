@@ -236,6 +236,16 @@ function _level_exposure!(g,m,h,roles,path,r)
   end
 end
 
+# Same compensated sum as _add_rate. Select the operands before computing
+# the residual to keep the running hazard free of data-dependent branches.
+@inline function _add_level_rate(a::_RateSum,b)
+  s = a.main + b
+  larger = abs(a.main) >= abs(b)
+  x = ifelse(larger,a.main,b)
+  y = ifelse(larger,b,a.main)
+  return _RateSum(s,a.residual + ((x-s) + y))
+end
+
 function _level_pressure!(d,b,r,p,positions,g)
   q = _level_input(r,p)
   exposure = _RateSum()
@@ -248,8 +258,10 @@ function _level_pressure!(d,b,r,p,positions,g)
   for i in eachindex(positions)
     iszero(positions[i]) && continue
     hazard = _RateSum()
-    for k in g.ends[i]+1:g.ends[i+1]
-      hazard = _add_rate(hazard,_level_weight(r,q,Int(g.sources[k])))
+    # _level_exposure! records a source only after adding its positive
+    # interval. The exposure loop above has populated every such weight.
+    @inbounds for k in g.ends[i]+1:g.ends[i+1]
+      hazard = _add_level_rate(hazard,r.cache.weights[Int(g.sources[k])])
     end
     d.hazard[b,positions[i]] += _value(hazard)
   end
