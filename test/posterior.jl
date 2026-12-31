@@ -424,6 +424,11 @@ end
   early = ReproductionNumber(cutoff=1.)
   late = ReproductionNumber(to=1.)
   absent = ReproductionNumber(from=2.)
+  # The cohort can close early while follow-up continues. A cutoff
+  # at the end of the study must still include the later child.
+  @test only(posterior(fit,early;burnin=0).draws.value) == 0.
+  @test only(posterior(fit,late;burnin=0).draws.value) ≈ 1/3
+  @test only(posterior(fit,ReproductionNumber(to=1.,cutoff=3.);burnin=0).draws.value) ≈ 1/3
   for qs in ((early,absent,late),(late,early,late),(absent,early,counts...,late))
     separate = map(q -> posterior(fit,q;burnin=0),qs)
     calls[] = 0

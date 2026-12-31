@@ -18,10 +18,12 @@ function _count_definition(fit,h,q::ReproductionNumber)
   # Occurrence IDs are unique across the entire history. Zero identifies
   # entry episodes and is never among the dated acquisitions.
   cohort = _id_bitmap_size(h.events) === nothing ? Set{Int}() : BitSet()
-  children = empty(cohort)
+  # A full window needs no child filter. This also lets a dense
+  # source calculation follow the current infectious roster.
+  children = cutoff < last(h.window) ? empty(cohort) : nothing
   for event in acquisitions(h)
     event.time > cutoff && break
-    push!(children,event.id)
+    children === nothing || push!(children,event.id)
     if (isnothing(from) || from < event.time) && event.time <= to
       push!(cohort,event.id)
     end
@@ -113,7 +115,7 @@ end
 
 # Each cutoff selects a prefix of the same ordered acquisitions. A
 # single traversal can evaluate sources for the longest prefix.
-# An introduction count uses all acquisitions (ids === nothing).
+# The unfiltered case (ids === nothing) covers every acquisition.
 function _conditional_counts!(out,fit,d,requests,reader,logweight)
   definitions = map(requests) do request
     (;index,question,mixture) = request
