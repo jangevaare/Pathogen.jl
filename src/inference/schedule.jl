@@ -59,6 +59,9 @@ function Base.show(io::IO,s::Schedule)
   _show_schedule(io,s)
 end
 
+_inner_move(move) = move
+_inner_move(move::WithSources) = move.move
+
 function _check_transition(m::EpidemicModel{M}, move) where M
   if move isa WithSources
     M === ILM || throw(ArgumentError("WithSources needs a conventional ILM"))
@@ -70,7 +73,7 @@ function _check_transition(m::EpidemicModel{M}, move) where M
           move isa PairTimeMove && move.linked)
     throw(ArgumentError("This move needs retained links or WithSources"))
   end
-  inner = move isa WithSources ? move.move : move
+  inner = _inner_move(move)
   if inner isa Union{ResamplePath,ConditionalPath}
     _path_source_block(m,inner.source_block)
   end

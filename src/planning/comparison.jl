@@ -315,7 +315,10 @@ each sweep starts by selecting six people independently with
 replacement and trying a path update for each. The timing table includes
 each random-person path move. It shows the expected attempts per hidden
 person and the fraction expected to receive none during measurement.
-These figures exclude targeted updates and warmup. Inspect `result.comparisons`,
+These figures exclude targeted updates and warmup. When a temporary
+network wraps a date move, individual changes are unobserved. The
+fraction of untouched dates is also missing unless the schedule
+guarantees a complete pass. Inspect `result.comparisons`,
 `result.moves`, `result.timing` and `result.skipped`. A conditional mean
 requires the conditioning episode in at least two batches per chain.
 A flat chain or absent episode can prevent a ranking. Matching batch
@@ -389,26 +392,26 @@ end
 # For k distinct choices per sweep, each date is missed with probability
 # 1 - k/n. Multiply over independent shuffles to get the expected fraction.
 function _date_coverage(fit,plan,trial,sweeps)
-  shifts = filter(m -> m isa Union{ShiftEventTime,CaseTimeSweep},plan.moves)
-  known = _has_case_roster(fit.problem) || fit.model.conditioning === :first_event
+  isshift(m) = m isa Union{ShiftEventTime,CaseTimeSweep}
+  shifts = filter(isshift,map(_inner_move,plan.moves))
   exact = count(_sir_step,plan.moves)
+  known = _has_case_roster(fit.problem) || fit.model.conditioning === :first_event
   if !known || (isempty(shifts) && exact == 0)
     return (missing,missing,missing,missing,missing,missing)
   end
   n = length(_date_groups(fit.problem,first(fit.markov_chains).current.history))
   k = [m isa CaseTimeSweep ? n : _date_attempts(m.scan,n) for m in shifts]
-  if exact > 0
-    # The conditional sweep visits every free date. Its diagnostic
-    # counts complete sweeps, so individual changes remain unknown.
-    untouched = n == 0 ? missing : 0.0
-    visits = n*exact + sum(k;init=0)
-    return (n,visits,visits*sweeps*length(fit.markov_chains),missing,untouched,untouched)
+  visits = n*exact + sum(k;init=0)
+  full = exact > 0 || any(>=(n),k)
+  untouched = n == 0 ? missing : full ? 0.0 : prod(1 .- k ./ n)^sweeps
+  # A wrapped or conditional move records a whole pass. We know the
+  # number of proposals, but cannot recover the individual changes.
+  if exact > 0 || any(m -> m isa WithSources && isshift(m.move),plan.moves)
+    attempts = visits*sweeps*length(fit.markov_chains)
+    return (n,visits,attempts,missing,untouched,full ? untouched : missing)
   end
-  untouched = n == 0 ? missing : prod(1 .- k ./ n)^sweeps
-  rows = filter(row -> occursin("ShiftEventTime(",row.move) ||
-                       occursin("CaseTimeSweep(",row.move),trial.stats)
-  observed = n == 0 ? missing : 1 - mean(trial.touched)/n
-  return (n,sum(k),sum(rows.attempts),sum(rows.changed),untouched,observed)
+  observed = n == 0 ? missing : 1 - mean(row -> row.touched,trial.dates)/n
+  return (n,visits,sum(row -> row.attempts,trial.dates),sum(row -> row.changed,trial.dates),untouched,observed)
 end
 
 function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)

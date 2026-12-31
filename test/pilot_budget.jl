@@ -302,6 +302,26 @@ end
   end
 end
 
+@testset "A temporary network counts date proposals separately from move calls" begin
+  people = Population(DataFrame(id=1:5))
+  model = ILM(people,SI(SourceRates(.4,fill(.1,5,5)));initial=fill(:S,5),window=(0.,12.))
+  problem = InferenceProblem(model;constraints=CaseReports(4.:8.;delay=(0.,2.)))
+  for (scan,n) in ((:batch,3),(:pass,5))
+    schedule = Schedule(ShiftEventTime(0.3),WithSources(ShiftEventTime(0.5;scan)))
+    plan = recommend(MersenneTwister(184),problem,InfectionDate(1);schedule,chains=1,
+                     pilot=(refine=0,warmup=1,sweeps=4,batches=2))
+    sampler = plan.assessment.sampler
+    timing = only(eachrow(sampler.timing))
+    @test timing.date_groups == 5
+    @test timing.dates_per_sweep == 1+n
+    @test timing.date_attempts == 4*(1+n)
+    @test ismissing(timing.date_changes)
+    @test timing.expected_untouched_dates ≈ (0.8*(1-n/5))^4
+    @test isequal(timing.untouched_dates,scan === :pass ? 0. : missing)
+    @test sampler.moves.attempts == [4,4]
+  end
+end
+
 @testset "Drop incomplete date passes from the comparison" begin
   model = ILM(Population(DataFrame(id=1:3)), SI(0.3); initial=fill(:S,3),window=(0.,8.))
   p = InferenceProblem(model;constraints=CaseReports([2.,4.,6.];delay=(0.,1.)))

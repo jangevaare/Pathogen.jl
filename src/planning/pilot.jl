@@ -380,14 +380,18 @@ function _measured_trial(cursor,schedule_id)
   traces = [_PilotTrace(t.fit,t.questions,t.methods,t.values[1:cursor.measured,:,:],t.cost)
             for t in cursor.traces]
   seconds = max(eps(Float64),cursor.sampling - sum(t -> sum(t.cost)/1e9,traces))
-  touched = map(cursor.chains) do chain
-    dates = Set{Int}()
+  dates = map(cursor.chains) do chain
+    ids = Set{Int}()
+    attempts = changed = 0
     for step in values(chain.stats)
-      step.attempted_dates === nothing || union!(dates,step.attempted_dates)
+      step.attempted_dates === nothing && continue
+      union!(ids,step.attempted_dates)
+      attempts += step.attempts
+      changed += step.changed
     end
-    length(dates)
+    (;touched=length(ids),attempts,changed)
   end
-  return (schedule_id=schedule_id,moves=cursor.moves,touched=touched,stats=move_diagnostics((markov_chains=cursor.chains,)),
+  return (schedule_id=schedule_id,moves=cursor.moves,dates=dates,stats=move_diagnostics((markov_chains=cursor.chains,)),
           seconds=seconds,warmup=cursor.warmup,preparation=cursor.preparation,traces=traces)
 end
 
