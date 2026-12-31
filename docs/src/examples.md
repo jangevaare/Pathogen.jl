@@ -181,8 +181,15 @@ child 184 was the sampled source for child 19 in **39.81%** of histories
 when averaging over sources in the date update, and **45.27%** when
 holding the links fixed. The corresponding effective sample sizes for
 this indicator were **7,230** and **860**. Switching the assigned source
-can require a large change to the acquisition date. If a link matters to
-your analysis, include it in the pilot and check its own chains.
+can require a large change to the acquisition date. If this link matters, include
+`InfectedBy(19, 184)` in the pilot and check its own chains.
+
+We repeated each date update six times with fresh seeds, pilot-tuned
+proposal widths and six rate passes. The mean estimates were **41.72%**
+when averaging over sources and **41.91%** when holding links fixed.
+The standard deviations across fits were **0.68** and **1.85** percentage
+points, respectively. The averages were close, but holding links fixed
+gave less consistent answers across runs.
 
 ### Do the six disputed Hagelloch dates matter?
 
@@ -209,6 +216,15 @@ wide. The two most likely sources for child 19 also switched places.
 Day 20 lies halfway through the overlap of the two infectious onset
 windows. We used this common day so that both fits answer the same
 question.
+
+Across six further four-chain fits per reading, child 184 was the
+sampled source for child 19 in **41.2%** of histories with the family
+dates and **23.4%** with the chronological dates. The mean probability
+that child 19 was infectious on day 20 changed from 51.9% to 20.0%.
+Here we used six rate passes and `walk_scale=1.0` throughout, averaging
+over sources in the date updates. For repeat `r` from 1 to 6 we used
+independent seeds `91524730 + 101r + 7i`, with `i=1` for the family
+tables and `i=2` for the chronological table.
 
 ![Posterior acquisition dates for all six disputed records. The solid and dashed steps compare the two readings. For child 19, the later peak gains probability as the earlier one loses it.](assets/prodrome-readings.png)
 
