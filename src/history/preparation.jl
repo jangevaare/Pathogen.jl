@@ -44,6 +44,14 @@ function _rate_basis(m)
   return (powers=powers, inputs=Tuple(inputs), variables=Tuple(variables))
 end
 
+# Share the same numerical range between automatic proposal selection
+# and rate preparation. This screens an entire prior without truncating it.
+const _MIN_BASIS_RATE = 2.0^-144
+const _MAX_BASIS_RATE = 2.0^144
+_in_basis_range(x::Real) = _MIN_BASIS_RATE <= x <= _MAX_BASIS_RATE
+_in_basis_range(d::Gamma) =
+  cdf(d,_MIN_BASIS_RATE) < eps(Float64) && ccdf(d,_MAX_BASIS_RATE) < eps(Float64)
+
 # Keep a single unscaled vector or matrix in its native storage. Coefficients
 # with the same powers can be added without materializing another matrix.
 # Factoring can expose products that the original expression never
@@ -52,7 +60,7 @@ end
 # ordinary replay. For callbacks check only values on eligible pairs.
 function _basis_value(x)
   y = Float64(x)
-  (iszero(x) || 2.0^-144 <= y <= 2.0^144) || throw(_UnstableRates())
+  (iszero(x) || _in_basis_range(y)) || throw(_UnstableRates())
   return y
 end
 _basis_feature(x::Real) = _basis_value(x)

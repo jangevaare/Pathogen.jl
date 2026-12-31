@@ -189,3 +189,18 @@ end
     @test prepare_rates(changing,h,p)(p) ≈ replay(changing,h,p).epidemic
   end
 end
+
+@testset "Planning and preparation agree at the rate bounds" begin
+  low, high = 2.0^-144, 2.0^144
+  for value in (0.,low,high)
+    @test Pathogen._auto_rate(value)
+    @test Pathogen._basis_value(value) == value
+  end
+  for value in (prevfloat(low),nextfloat(high),big"1e-400")
+    @test !Pathogen._auto_rate(value)
+    @test_throws Pathogen._UnstableRates Pathogen._basis_value(value)
+  end
+  @test Pathogen._in_basis_range(Gamma(2.,1.))
+  @test !Pathogen._in_basis_range(Gamma(2.,high))
+  @test !Pathogen._in_basis_range(Gamma(2.,low))
+end

@@ -57,7 +57,6 @@ module Pathogen
   include("planning/plan.jl")
   include("inference/MCMC.jl")
   include("inference/network_logprobability.jl")
-  include("inference/generate.jl")
   include("inference/SIRTimeGibbs.jl")
   include("inference/sir_reversals.jl")
   include("inference/loglikelihood.jl")
