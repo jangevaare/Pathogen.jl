@@ -259,7 +259,9 @@ _untouched(n,sweeps) = n == 1 ? 0.0 : exp(sweeps*log1p(-1.0/n))
 function _path_coverage(n,plan,sweeps)
   k = plan.path_attempts
   (n == 0 || k == 0) && return 0.,missing
-  passes = count(_random_path,plan.moves) * Float64(sweeps)
+  moves = count(_random_path,plan.moves)
+  moves == 0 && return 0.,missing
+  passes = moves * Float64(sweeps)
   return passes*k/n,_untouched(n,passes*k)
 end
 
@@ -474,10 +476,6 @@ function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
     push!(best.notes,"Pilot inconclusive. Check for flat chains, unresolved occurrence or identical batch means.")
   else
     _pilot_agreement!(best.notes,results,selected,length(qs))
-  end
-  _,fraction = _path_coverage(length(fit.problem.hidden),best,sweeps)
-  if !ismissing(fraction) && fraction >= 0.05
-    push!(best.notes,"Expect about $(round(Int,100*fraction))% of hidden people per chain to receive no random path attempt in this pilot. Try more sweeps.")
   end
   chains == 1 && push!(best.notes,"A single pilot chain cannot diagnose disagreement between starts.")
   return (plan=best,selected=ranked || assessed ? selected : nothing,ranked=ranked,

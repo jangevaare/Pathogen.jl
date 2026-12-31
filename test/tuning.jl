@@ -274,6 +274,18 @@ end
   @test result.timing.hidden_attempts_per_person == [4/5]
   @test result.timing.expected_unattempted_fraction[1] ≈ (1-1/5)^4
   @test any(s -> occursin("41%",s),result.plan.notes)
+  @test result.plan.path_attempts == 1
+  @test any(s -> occursin("20%",s) && occursin("one attempt",s),result.plan.notes)
+  # If the default was not tried, an inconclusive pilot returns the
+  # first compatible choice. Its notes must describe the same schedule.
+  flat = CustomQuestion("Constant",d -> 1.;always_defined=true)
+  fallback = tune_sampler(StableRNG(231),fit,flat;strategies=[:forward],path_attempts=(1,2),
+                          warmup=0,sweeps=4,batches=2)
+  @test fallback.plan.assessment.status === :inconclusive
+  @test fallback.plan.path_attempts == 1
+  @test any(s -> occursin("first compatible schedule",s),fallback.plan.notes)
+  @test any(s -> occursin("20%",s),fallback.plan.notes)
+  @test any(s -> occursin("41%",s),fallback.plan.notes)
   for count in (0,-1,1.25,true,())
     @test_throws ArgumentError tune_sampler(rng,fit,q;path_attempts=count)
   end

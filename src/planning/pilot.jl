@@ -481,11 +481,8 @@ function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost
   if result.ranked || result.assessed
     return result.plan,report
   end
-  # Keep the untuned proposal and its original estimators on a tie or
-  # incomplete comparison, including the rationale for low coverage.
-  notes = unique([base.notes; filter(s -> startswith(s,"Expect about"),result.plan.notes)])
-  fallback = SamplingPlan(base.problem,base.strategy,base.schedule,base.questions,base.estimators,notes,nothing)
-  return fallback,report
+  # Keep the untuned moves and estimators on an incomplete comparison.
+  return base,report
 end
 
 function _comparison_plans(fit,plan,pilot,limits,explicit,max_grid,risk_update)

@@ -84,8 +84,9 @@ A sweep or a callback can finish after the limit. Inspect
 `plan.assessment.overrun`. A `StartExhausted` exception reports attempts
 and failure reasons for an incomplete start search. Once all starts are
 available, a timeout retains the last usable comparison or falls back to
-the original schedule. Only rounds completed by every competing schedule
-and chain enter the comparison. Inspect `plan.assessment.sampler.effort`
+the original schedule. If the comparison excludes that schedule, the first
+compatible candidate is the fallback. Only rounds completed by every
+competing schedule and chain enter the comparison. Inspect `plan.assessment.sampler.effort`
 if measurement began. Production has its own random stream and work budget.
 
 For a fixed number of sweeps, try

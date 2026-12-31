@@ -352,15 +352,8 @@ function _planning_recommendation(problem::InferenceProblem, capabilities, profi
   n = capabilities.hidden_people
   attempts, batches, proposals = nothing, nothing, nothing
   if capabilities.conditioning === :fixed && n > 0 && !_has_case_roster(problem)
-    # Half as many uniformly selected attempts as hidden people reaches
-    # about 39% for large rosters. Each attempt may revisit the whole roster.
+    # Each attempt can require work across the whole roster.
     attempts = path_attempts === nothing ? min(16,cld(n,2)) : _path_attempts(problem,path_attempts)
-    percent = n == 1 ? 100 : round(Int,100*(-expm1(attempts*log1p(-1/n))))
-    count = attempts == 1 ? "one whole-path attempt" : "$attempts whole-path attempts"
-    people = n == 1 ? "one hidden person" : "$n hidden people"
-    push!(notes,"Use $count per sweep for $people. " *
-                "Uniform selection reaches about $percent% per sweep before checking feasibility or acceptance.")
-    n > 32 && path_attempts === nothing && push!(notes,"The default caps path work at 16 attempts per sweep. Increase it for more coverage per sweep.")
   end
   if capabilities.sequences
     bound = profile.declared.source_origins_upper_bound
