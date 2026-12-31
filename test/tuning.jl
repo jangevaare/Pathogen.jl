@@ -307,6 +307,8 @@ end
   @test sort(stats.moves.attempts) == [4,12,12]
   @test only(stats.timing.hidden_attempts_per_person) == 24/5
   @test only(stats.timing.expected_unattempted_fraction) ≈ (4/5)^24
+  @test count(s -> occursin("random path move",s),manual.notes) == 1
+  @test any(s -> occursin("3 attempts",s) && occursin("74%",s),manual.notes)
 
   # The first-jump convention conditions on the set of events.
   roster = History(g,states,window,[Event(1,1,:acquire,1.)])

@@ -255,18 +255,6 @@ function _pilot_agreement!(notes,results,selected,nquestions)
   end
 end
 
-# Count every random-person path move, including those in a manual
-# schedule. A targeted move has no uniform selection probability.
-_untouched(n,sweeps) = n == 1 ? 0.0 : exp(sweeps*log1p(-1.0/n))
-function _path_coverage(n,plan,sweeps)
-  k = plan.path_attempts
-  (n == 0 || k == 0) && return 0.,missing
-  moves = count(_random_path,plan.moves)
-  moves == 0 && return 0.,missing
-  passes = moves * Float64(sweeps)
-  return passes*k/n,_untouched(n,passes*k)
-end
-
 """
     tune_sampler([rng,] fit, questions...; warmup=64, sweeps=128, batches=8, threaded=false,
                  strategies=nothing, max_grid=100000, risk_update=nothing,
@@ -447,7 +435,7 @@ function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
       push!(diagnostics,(key...,row.chain,row.move,row.kind,row.attempts,
                          row.accepted,row.changed,row.infeasible,row.seconds))
     end
-    coverage,untouched = _path_coverage(length(fit.problem.hidden),plan,sweeps)
+    coverage,untouched = _path_coverage(plan,sweeps)
     date_work = _date_coverage(fit,plan,trial,sweeps)
     bytes = sum(t -> Base.summarysize(t.values),trial.traces)
     push!(timing,(key...,trial.warmup,trial.preparation,
