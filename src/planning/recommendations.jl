@@ -210,7 +210,7 @@ The choices use the declared model and observations. Optional separate
 `pilot_draws`, `household` and `covariate_contrasts` go to [`outbreak_profile`](@ref).
 
 The default attempts paths for half the hidden roster per sweep, rounded up
-and capped at 16 attempts, selecting with replacement. If pilot histories
+and capped at 16 attempts, in a fresh random order. If pilot histories
 show more than ten parent options per acquisition on the median draw, a
 genetic graph fit tries up to four alternatives with a proposal correction.
 Override these costs with `path_attempts` and `source_proposals`. Pass a

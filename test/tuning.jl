@@ -262,6 +262,62 @@ end
   @test first(fit.markov_chains).current.parameters.gamma == 0.7
 end
 
+@testset "Shuffled path attempts visit the hidden roster" begin
+  # Each pass starts afresh, even halfway through a sweep.
+  rng = StableRNG(174)
+  roster = [8,3,9,12,1]
+  order = similar(roster)
+  counts = zeros(Int,5,5)
+  valid = true
+  for _ in 1:2000
+    selected = [Pathogen._next_person!(rng,order,roster,j) for j in 1:13]
+    valid &= allunique(selected[1:5]) && allunique(selected[6:10]) &&
+             allunique(selected[11:13]) && all(in(roster),selected)
+    for j in 1:5
+      counts[j,findfirst(==(selected[j]),roster)] += 1
+    end
+  end
+  @test valid && roster == [8,3,9,12,1]
+  @test all(x -> 300 <= x <= 500,counts)
+  @test Pathogen._untouched(5,0,6) == 1.
+  @test Pathogen._untouched(5,7,3) ≈ (2/5)^7
+  @test Pathogen._untouched(5,1,5) == Pathogen._untouched(5,2,6) == 0.
+end
+
+@testset "A shuffled schedule agrees with targeted conditional moves" begin
+  m = ILM(Population(DataFrame(id=1:5)),:SIS,(acquire=SourceRates(.3,fill(.1,5,5)),recover=.5);
+          initial=fill(:S,5),window=(0.,2.))
+  for wrap in (identity,WithSources)
+    fit = MCMC(m;fixed_paths=Dict(2=>Event[],4=>Event[]))
+    start!(StableRNG(521),fit;history=History(m))
+    step = Schedule(wrap(ConditionalPath()),ConditionalPath(3);path_attempts=5)
+    state = only(fit.markov_chains).current
+    work = LikelihoodWorkspace(m)
+    rng = StableRNG(522)
+    reference = copy(rng)
+    for _ in 1:3
+      # Select three, then two from a fresh list. The targeted move at
+      # the end is independent of the attempt count.
+      for visits in (3,2)
+        available = [1,3,5]
+        for j in 1:visits
+          k = rand(reference,j:3)
+          person = available[k]
+          available[k] = available[j]
+          state = apply_move(reference,wrap(ConditionalPath(person)),fit.problem,state,work)
+        end
+      end
+      state = apply_move(reference,ConditionalPath(3),fit.problem,state,work)
+      iterate!(rng,fit,1,step)
+      actual = only(fit.markov_chains).current
+      @test actual.history.events == state.history.events
+      @test actual.score ≈ state.score
+      @test rand(copy(rng)) == rand(copy(reference))
+    end
+    @test sort(move_diagnostics(fit).attempts) == [3,15]
+  end
+end
+
 @testset "Report incomplete roster coverage in short pilots" begin
   pop = Population(DataFrame(id=1:5))
   g, rng = DiseaseGraph(:SIS), StableRNG(230)
@@ -293,7 +349,7 @@ end
                          warmup=0,sweeps=4,batches=2)
   @test compare.timing.path_attempts == [1,3]
   @test compare.timing.hidden_attempts_per_person == [4/5,12/5]
-  @test compare.timing.expected_unattempted_fraction ≈ [(4/5)^4,(4/5)^12]
+  @test compare.timing.expected_unattempted_fraction ≈ [(4/5)^4,(2/5)^4]
   @test compare.comparisons.path_attempts == compare.moves.path_attempts == [1,3]
   @test compare.moves.attempts == [4,12]
   @test compare.plan.path_attempts == (compare.ranked ?
@@ -306,9 +362,9 @@ end
   stats = manual.assessment.sampler
   @test sort(stats.moves.attempts) == [4,12,12]
   @test only(stats.timing.hidden_attempts_per_person) == 24/5
-  @test only(stats.timing.expected_unattempted_fraction) ≈ (4/5)^24
+  @test only(stats.timing.expected_unattempted_fraction) ≈ (2/5)^8
   @test count(s -> occursin("random path move",s),manual.notes) == 1
-  @test any(s -> occursin("3 attempts",s) && occursin("74%",s),manual.notes)
+  @test any(s -> occursin("3 attempts",s) && occursin("84%",s),manual.notes)
 
   # The first-jump convention conditions on the set of events.
   roster = History(g,states,window,[Event(1,1,:acquire,1.)])
@@ -338,14 +394,13 @@ end
     @test all(mc -> mc.iterations == 0 && isempty(mc.stats),fit.markov_chains)
     plan = sampling_plan(fit,q;strategy=style,path_attempts=3)
     @test length(plan.moves) == 2 && plan.path_attempts == 3
-    # Reuse the covariance learned on the pilot copies in both runs.
-    path, rate = trial.plan.moves
-    manual = typeof(fit)(fit.problem,deepcopy(fit.markov_chains))
-    iterate!(manual,5;moves=(path,path,path,rate))
+    # A fresh shuffle starts at the same point on every worker after a pause.
+    uninterrupted = deepcopy(fit)
+    iterate!(uninterrupted,5,trial.plan)
     iterate!(fit,2,trial.plan;distributed=true)
     iterate!(fit,3,trial.plan)
     @test sort(move_diagnostics(fit).attempts) == [5,5,15,15]
-    for (a,b) in zip(fit.markov_chains,manual.markov_chains)
+    for (a,b) in zip(fit.markov_chains,uninterrupted.markov_chains)
       @test a.saved_sweeps == b.saved_sweeps == 0:5
       @test rand(deepcopy(a.chain_rng)) == rand(deepcopy(b.chain_rng))
       @test [d.history.events for d in a.draws] == [d.history.events for d in b.draws]

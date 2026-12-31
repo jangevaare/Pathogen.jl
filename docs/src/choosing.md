@@ -271,9 +271,9 @@ focused.estimators
 
 These defaults use rules. They cannot tell which proposal mixes best
 on the observed data. By default, a sweep of a fixed-window fit attempts
-paths for half the hidden roster, rounded up and capped at 16. Sampling
-with replacement can select a person twice. Check `plan.notes` for the
-expected coverage when choosing `path_attempts`.
+paths for half the hidden roster, rounded up and capped at 16. Those
+people are distinct. Each sweep starts a fresh shuffle. Check `plan.notes`
+for the number of distinct people when choosing `path_attempts`.
 Use [a pilot comparison](estimation.md) to measure cost and precision.
 Choose tempering or particles explicitly when those methods suit the
 question. The planner never switches inference algorithms on its own.
@@ -454,8 +454,11 @@ where this acquisition occurred. Also report how often it occurred.
 
 For an update that selects one hidden person uniformly, doubling the
 roster of hidden people halves that person's chance of selection.
-Repeated selection is possible. If 100 unknown histories receive 100
-independent attempts, about 37 people are still untouched on average.
+With one attempt in each of 100 sweeps and 100 hidden people, about
+37 people still have no attempt on average. Grouping the same 100
+attempts into four sweeps of 25 leaves about 32 untouched. A single
+pass of 100 attempts visits everyone. Other moves, such as a rate draw,
+also run once per sweep, so the three schedules have different costs.
 
 ```@raw html
 <div class="pg-lab" data-activity="coverage"></div>
@@ -529,9 +532,9 @@ display(pilot.moves)
 A **pilot** is a short comparison on copies of the starting chains.
 Here we start at four different pairs of rates. We try forward and
 conditional updates, each with either one or six path attempts before
-a rate update. Every attempt selects one person independently. Some
-people can be selected twice in a sweep. Others can be missed. All
-candidates use the same visit records.
+a rate update. Six attempts visit six distinct people from a fresh
+shuffle of the 24 paths on every sweep. All candidates use the same
+visit records.
 
 There are **two decisions** here. The strategy and number of attempts
 determine how the history changes. The **estimator** determines how
@@ -556,8 +559,8 @@ display(posterior_estimates(comparison))
 
 ### Compare path updates using the same estimator
 
-To reproduce the choice of updates in the longer comparison below,
-start again with six path attempts per sweep. We count sampled
+For the choices of updates in the longer comparison below, start
+again with six path attempts per sweep. We count sampled
 histories for person 7 with `estimator=:draw`. The first question
 asks about `beta`, the rate of potentially transmitting contacts made
 by **one infectious person**. Multiply it by the contact weight for
@@ -720,7 +723,9 @@ entries in each cell, forward first and conditional second.
     were about 0.0013 and 0.0045 per day. More simulation time reduces
     this last source of error. The dates still have to be inferred.
 
-    We used four chains and six path attempts per rate draw. We compared
+    The earlier implementation used four chains and six independent
+    path selections per rate draw. The current schedule visits six
+    distinct people, so the same seeds give different draws. We compared
     prefixes with about 390 to 400 seconds of sampling and extraction
     per schedule for 24 people and 1,162 seconds for 96. We estimated
     prefix times from the measured time per saved draw. We excluded

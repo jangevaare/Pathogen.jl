@@ -592,7 +592,10 @@ function _conditional_history(rng, work, problem, h, p, i, indices, requirements
   return events === nothing ? nothing : _path_history(h, g, i, events)
 end
 
-function apply_move(rng, move::ConditionalPath, problem, draw, work)
+apply_move(rng, move::ConditionalPath, problem, draw, work) =
+  _selected_path(rng, move, problem, draw, work, move.individual)
+
+function _selected_path(rng, move::ConditionalPath, problem, draw, work, person)
   problem.model.conditioning === :fixed ||
     throw(ArgumentError("ConditionalPath requires fixed follow-up"))
   block = _path_source_block(problem.model, move.source_block)
@@ -600,7 +603,7 @@ function apply_move(rng, move::ConditionalPath, problem, draw, work)
   h, p, m = draw.history, draw.parameters, problem.model
   all(k -> h.events[k-1].time < h.events[k].time, 2:length(h)) ||
     throw(ArgumentError("ConditionalPath requires distinct event times"))
-  i = move.individual == 0 ? rand(rng, problem.hidden) : move.individual
+  i = person == 0 ? rand(rng, problem.hidden) : person
   i in problem.hidden || throw(ArgumentError("ConditionalPath must select a hidden individual"))
   indices = m.graph.state_index
   visits = _path_visits(problem, p, i)

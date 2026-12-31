@@ -898,8 +898,8 @@
 iterate!(fit, ${m}, plan)`
       el(root,"pilot").textContent=`pilot = tune_sampler(fit, questions...; path_attempts=(1, ${k===1?6:k}))
 display(pilot.timing)`
-      const missed=s=>!s?1:n===1?0:Math.exp(k*s*Math.log1p(-1/n))
-      const first=n===1?1:Math.ceil(Math.log(0.05)/(k*Math.log1p(-1/n)))
+      const missed=s=>!s?1:k>=n?0:Math.exp(s*Math.log1p(-k/n))
+      const first=20*k>=19*n?1:Math.ceil(Math.log(0.05)/Math.log1p(-k/n))
       const w=wChart(root), x=s=>50+(w-70)*s/200, y=f=>171-151*f
       let chart=""
       for(const f of [0,.25,.5,.75,1]){
@@ -913,8 +913,8 @@ display(pilot.timing)`
       set(root,"values",stats([["Tried at least once",frac(1-missed(m)),"Expected share","blue"],
          ["Still untouched",show(n*missed(m),2),"Expected number of people","rust"],
          ["Attempts per person",show(k*m/n,2),"On average","teal"]]))
-      set(root,"explain",`With ${n} hidden path${n===1?"":"s"} and ${k} random attempt${k===1?"":"s"} per sweep, reaching 95% <strong>average</strong> coverage takes ${first} sweep${first===1?"":"s"}. An attempt can return the same path. Monitor changes and agreement between chains as well.`)
-      set(root,"table",table("Selecting independently and uniformly with replacement",["Sweep","Attempted at least once","Expected untouched"],
+      set(root,"explain",`With ${n} hidden path${n===1?"":"s"} and ${k} random attempt${k===1?"":"s"} per sweep, reaching 95% <strong>average</strong> coverage takes ${first} sweep${first===1?"":"s"}. The move visits ${Math.min(k,n)} distinct ${Math.min(k,n)===1?"person":"people"} per sweep. An attempt can return the same path. Monitor changes and agreement between chains as well.`)
+      set(root,"table",table("Visiting people in a fresh random order each sweep",["Sweep","Attempted at least once","Expected untouched"],
         [...new Set([1,5,10,20,50,100,200,m,first])].sort((a,b)=>a-b).map(s=>[s,frac(1-missed(s)),show(n*missed(s),2)])))
     }
     animateCursor(root,draw,80)

@@ -71,9 +71,15 @@ function _path_attempts(problem,requested)
   return Int(requested)
 end
 
+# A person misses a prefix of k distinct visits with probability 1-k/n.
+function _untouched(n,passes,k=1)
+  iszero(passes) && return 1.0
+  k >= n && return 0.0
+  return exp(passes*log1p(-k/n))
+end
+
 # Count every random-person path move, including those in a manual
 # schedule. A targeted move has no uniform selection probability.
-_untouched(n,sweeps) = n == 1 ? 0.0 : exp(sweeps*log1p(-1.0/n))
 function _path_coverage(plan,sweeps)
   n = length(plan.problem.hidden)
   k = plan.path_attempts
@@ -81,7 +87,7 @@ function _path_coverage(plan,sweeps)
   moves = count(_random_path,plan.moves)
   moves == 0 && return 0.,missing
   passes = moves * Float64(sweeps)
-  return passes*k/n,_untouched(n,passes*k)
+  return passes*k/n,_untouched(n,passes,k)
 end
 
 # Describe the assembled schedule once, including manual schedules
@@ -96,7 +102,7 @@ function _describe_paths!(plan)
     push!(plan.notes,"Each random path move makes $count on the one hidden person.")
   else
     percent = round(Int,100*(1-untouched))
-    push!(plan.notes,"Each random path move makes $count, sampling uniformly with replacement. " *
+    push!(plan.notes,"Each random path move makes $count in shuffled order. " *
           "Expect to reach about $percent% of the $n hidden people per sweep before checking feasibility or acceptance.")
     n > 32 && k == 16 && push!(plan.notes,"The default caps each random path move at 16 attempts.")
   end
@@ -288,9 +294,9 @@ possible histories, including changes to episode counts if uncertain.
 
 For graphs, `:forward` and `:conditional` pick whole-person updates.
 With hidden paths on a fixed window, `path_attempts=k` makes `k` attempts
-at the start of each sweep (default one). Each attempt selects one hidden
-person independently and uniformly. A person can be selected twice or
-missed. Other moves still run once per sweep. `plan.path_attempts` gives
+at the start of each sweep (default one). Visit a uniformly shuffled
+list of hidden people, starting a new shuffle after each complete pass.
+Other moves still run once per sweep. `plan.path_attempts` gives
 the count, or zero when the schedule has no such move. Pass the complete
 plan to `iterate!`. Its `moves` tuple lists the path move just once.
 

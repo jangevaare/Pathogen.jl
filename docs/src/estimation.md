@@ -260,8 +260,9 @@ display(choices.timing)
 display(choices.plan.path_attempts)
 ```
 
-Each attempt selects one hidden person uniformly, with replacement.
-Here only person 1 has a hidden history, so every attempt selects them.
+Each sweep starts with a fresh random order of the hidden roster.
+When an update exhausts the list, it starts another shuffle. Here
+only person 1 has a hidden history, so every attempt selects them.
 More attempts cost more per sweep. They can help when a costly rate
 update keeps using nearly the same collection of histories.
 Check both rate and status estimates. Use the whole plan in
@@ -271,19 +272,22 @@ Check both rate and status estimates. Use the whole plan in
 <div class="pg-lab" data-activity="coverage"></div>
 ```
 
-A new attempt can pick the same person. For ``n`` unknown paths and
-``a`` independent uniform attempts, an individual still has probability
-``(1-1/n)^a`` of receiving no attempt. Coverage is about the opportunity
-to move. [Check actual changes](diagnostics.md) and the precision of
-answers on the resulting chains.
+For one random path move with ``k`` attempts, a given person among
+``n`` hidden people has probability ``(1-\min(k,n)/n)^s`` of receiving
+no attempt in ``s`` sweeps. Each random path move in an explicit
+schedule starts a separate shuffle. The pilot includes them all when
+calculating coverage. It excludes attempts aimed at a fixed person.
+[Check actual changes](diagnostics.md) and the precision of the answers
+as well as the opportunity to move.
 
 ### When a precise pilot gives the wrong impression
 
 We repeated a pilot four times on the same [simulated SIS outbreak](choosing.md).
 Of 24 people, 21 had a test scheduled every three days over 18 days.
 Each comparison began with the same four chains. We tried forward and
-conditional updates, with one or six attempts per sweep. We asked about
-the rate of infectious contact, measured per infectious person per day.
+conditional updates, with one or six attempts per sweep. These earlier
+pilots selected people independently at every attempt. We asked about the
+rate of infectious contact, measured per infectious person per day.
 
 Twice, the pilot preferred one forward attempt. In one of those runs,
 the estimated rate was 0.384 with a Monte Carlo standard error of 0.006.

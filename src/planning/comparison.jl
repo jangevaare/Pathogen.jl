@@ -303,9 +303,9 @@ is timed conservatively, charging that traversal in full if any count
 uses it, even if its cutoff alone would need fewer source evaluations.
 For random path updates,
 pass `path_attempts=6` or compare counts with `path_attempts=(1,6)`.
-Each schedule has the same number of sweeps. With six attempts
-each sweep starts by selecting six people independently with
-replacement and trying a path update for each. The timing table includes
+Each schedule has the same number of sweeps. With six attempts the
+path move visits six distinct people if at least six are hidden. With
+fewer people, it starts another shuffle as needed. The timing table includes
 each random-person path move. It shows the expected attempts per hidden
 person and the fraction expected to receive none during measurement.
 These figures exclude targeted updates and warmup. When a temporary

@@ -48,7 +48,7 @@
   rec = Pathogen._planning_recommendation(fit,capabilities,profile,())
   @test rec.path_attempts == 2
   @test rec.source_proposals === nothing
-  @test any(s -> occursin("56%",s),recommend(fit).notes)
+  @test any(s -> occursin("67%",s),recommend(fit).notes)
 
   total = EpidemicModel(ILM,graph,pop,initial,(0.,2.),
                         (acquire=.5,recover=RateFormula(:gamma)))
