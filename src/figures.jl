@@ -147,7 +147,8 @@ Compare people over time on a common probability scale. The default
 counts infectious states in the selected histories. Choose `state=:E`
 to ask about exposure, for example. Visits are shown where available.
 Restrict the roster with `people` and choose a `person` for a detailed
-view of all their states. Set `stacked=true` to stack state probabilities.
+view of all their states. For up to twelve query times, concentric circles
+mark equal probabilities. Set `stacked=true` to stack state probabilities.
 Supply a [`RealizationSet`](@ref) to show individual paths below the
 probabilities. Each path belongs to one whole outbreak.
 

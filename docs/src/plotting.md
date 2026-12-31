@@ -76,6 +76,10 @@ states = state_probabilities(answer; people=1, times=[0.0, known_time, last_visi
 states[states.state .== :S, [:time, :probability, :with_episode, :without_episode]]
 ```
 
+For up to twelve query times, the unstacked panel marks each probability
+with a circle. Concentric circles indicate states with equal probability
+at that time. Read probability from the vertical position of the centre.
+
 Use `people=[2, 1]` to select and order rows. Choose `person` by its
 original roster number. In an SEIR model, `state=:E` shows exposed
 people. By default the heat map combines the infectious states. Each

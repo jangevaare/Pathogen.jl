@@ -173,6 +173,19 @@ end
   @test view.probabilities isa Axis
   @test !isempty(Makie.colorbuffer(fig))
   @test stateplot(result; person=1, examples) isa Figure
+
+  # At entry both the infectious state and recovery back to S have
+  # zero probability. The outer circle must remain visible at (0, 0).
+  detail = Figure()
+  sparse = stateplot!(detail[1,1], result; person=1, times)
+  circles = filter(p -> p isa Makie.Scatter, sparse.probabilities.scene.plots)
+  @test length(circles) == 3
+  @test all(p -> p.marker[] == Makie.to_spritemarker(:circle), circles)
+  tied = filter(p -> first(p[1][]) == Point2f(0,0), circles)
+  @test length(tied) == 2
+  @test first(tied[1].markersize[]) > first(tied[2].markersize[])
+  @test !isempty(Makie.colorbuffer(detail))
+
   @test_throws ArgumentError stateplot(result; people=[2], person=1)
   @test_throws ArgumentError stateplot(result; examples)
   @test_throws ArgumentError stateplot(result; state=:E)

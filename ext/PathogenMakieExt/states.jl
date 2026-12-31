@@ -59,7 +59,14 @@ function _person_probabilities!(layout, row, series, name, times, edges, stacked
       end
       baseline = baseline .+ y
     elseif sparse
-      _circles!(ax, times, y; color, label, markersize=11)
+      # Give each tied state a visible ring without moving its time or
+      # probability. Draw the outermost circle first at each query.
+      sizes = map(eachindex(y)) do t
+        ties = count(j -> series[j].values[t] == y[t], i+1:length(series))
+        10 + 5 * ties
+      end
+      _circles!(ax, times, y; color, label, markersize=sizes, strokecolor=:white,
+                strokewidth=0.6)
     else
       lines!(ax, x, y; color, label, linewidth=2.6, linestyle=styles[mod1(i, length(styles))])
     end
