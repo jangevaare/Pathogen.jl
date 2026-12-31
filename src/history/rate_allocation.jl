@@ -82,9 +82,9 @@ function _allocation_basis(problem)
     haskey(priors,k) || return nothing
     prior = priors[k]
     if prior isa Gamma
-      cdf(prior,2.0^-144) < eps() && ccdf(prior,2.0^144) < eps() || return nothing
+      _in_basis_range(prior) || return nothing
     elseif prior isa Uniform
-      minimum(prior) == 0 && 2.0^-80 <= maximum(prior) <= 2.0^144 || return nothing
+      minimum(prior) == 0 && 2.0^-80 <= maximum(prior) <= _MAX_BASIS_RATE || return nothing
     else
       return nothing
     end

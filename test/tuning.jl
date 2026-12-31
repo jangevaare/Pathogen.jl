@@ -274,6 +274,18 @@ end
   @test result.timing.hidden_attempts_per_person == [4/5]
   @test result.timing.expected_unattempted_fraction[1] ≈ (1-1/5)^4
   @test any(s -> occursin("41%",s),result.plan.notes)
+  @test result.plan.path_attempts == 1
+  @test any(s -> occursin("20%",s) && occursin("one attempt",s),result.plan.notes)
+  # If the default was not tried, an inconclusive pilot returns the
+  # first compatible choice. Its notes must describe the same schedule.
+  flat = CustomQuestion("Constant",d -> 1.;always_defined=true)
+  fallback = tune_sampler(StableRNG(231),fit,flat;strategies=[:forward],path_attempts=(1,2),
+                          warmup=0,sweeps=4,batches=2)
+  @test fallback.plan.assessment.status === :inconclusive
+  @test fallback.plan.path_attempts == 1
+  @test any(s -> occursin("first compatible schedule",s),fallback.plan.notes)
+  @test any(s -> occursin("20%",s),fallback.plan.notes)
+  @test any(s -> occursin("41%",s),fallback.plan.notes)
   for count in (0,-1,1.25,true,())
     @test_throws ArgumentError tune_sampler(rng,fit,q;path_attempts=count)
   end
@@ -287,6 +299,14 @@ end
   @test compare.plan.path_attempts == (compare.ranked ?
     compare.comparisons.path_attempts[compare.selected] : recommend(fit,q).path_attempts)
   @test_throws MethodError EpisodeCount(1,2)
+
+  # Count both random steps. The targeted step has its own diagnostic.
+  schedule = Schedule(ResamplePath(),ConditionalPath(),ConditionalPath(1);path_attempts=3)
+  manual = recommend(rng,fit,q;schedule,pilot=(refine=0,warmup=0,sweeps=4,batches=2))
+  stats = manual.assessment.sampler
+  @test sort(stats.moves.attempts) == [4,12,12]
+  @test only(stats.timing.hidden_attempts_per_person) == 24/5
+  @test only(stats.timing.expected_unattempted_fraction) ≈ (4/5)^24
 
   # The first-jump convention conditions on the set of events.
   roster = History(g,states,window,[Event(1,1,:acquire,1.)])
@@ -404,4 +424,17 @@ end
   winner = only(filter(row -> all(x -> isfinite(x.error),row),bundles))
   @test [x.method for x in winner] == [:conditional,:conditional,:draw,:draw]
   @test sum(x.seconds for x in winner) ≈ 1.9
+
+  # The conditional pass is charged once, even when its first
+  # question switches to a sampled answer in the mixed choice.
+  counts = sampling_plan(fit,IntroductionCount(),ReproductionNumber())
+  cursor = Pathogen._pilot_cursor(MersenneTwister(173),fit,counts,(sweeps=4,warmup=0))
+  a,b = cursor.traces
+  a.values[:,1,:] .= [.1 .1; .1 .1; .1 .3; .1 .3]
+  b.values[:,1,:] .= [0. 0.; 0. 0.; 1. 0.; 1. 0.]
+  a.cost .= [400_000_000,0]
+  b.cost .= [20_000_000,40_000_000]
+  bundles = Pathogen._estimator_choices(fit,counts,(;traces=cursor.traces,seconds=1.),2)
+  @test [sum(x.seconds for x in bundle) for bundle in bundles] ≈ [1.4,1.06,1.42]
+  @test [x.method for x in last(bundles)] == [:draw,:conditional]
 end

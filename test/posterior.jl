@@ -367,6 +367,35 @@ end
   end
 end
 
+@testset "A rare source can change a nearly certain count" begin
+  pop = Population(DataFrame(id=1:2))
+  tiny = 1.e-24
+  prior = TransmissionNetworkPrior(ones(2),ones(2,2))
+  questions = (IntroductionCount(estimator=:conditional),
+               ReproductionNumber(to=1.,estimator=:conditional))
+  for tnprior in (nothing,prior), local_rare in (true,false)
+    outside,pair = local_rare ? (1.,tiny) : (tiny,1.)
+    rates = SourceRates([1.,outside],[0. pair;0. 0.])
+    model = TNILM(pop,SI(rates);initial=[:S,:S],window=(0.,3.),tnprior)
+    history = History(model,[Event(1,:S=>:I,1.),Event(2,:S=>:I,2.)])
+    fit = start!(MersenneTwister(132),MCMC(model);history)
+    introductions,children = posterior(fit,questions;burnin=0)
+    @test introductions.distribution.values == [1.,2.]
+    @test children.distribution.values == [0.,1.]
+    rare = local_rare ? 1 : 2
+    @test introductions.distribution.probabilities[rare] ≈ tiny
+    @test children.distribution.probabilities[3-rare] ≈ tiny
+  end
+
+  # Direct rates may have an unrepresentable total or a subnormal scale.
+  for rate in (floatmax(Float64),nextfloat(0.))
+    rows = Pathogen._SourceLog[nothing=>rate,EpisodeID(1,0)=>rate]
+    @test Pathogen._cohort_probabilities(rows,nothing,Pathogen._source_rates) == (0.5,0.5)
+    @test Pathogen._cohort_probabilities(rows[1:1],nothing,Pathogen._source_rates) == (1.,0.)
+    @test Pathogen._cohort_probabilities(rows[2:2],nothing,Pathogen._source_rates) == (0.,1.)
+  end
+end
+
 @testset "Compute the mean and distribution from the same source probabilities" begin
   calls = Ref(0)
   function contact(p,pop,i,j,states,k)
@@ -384,11 +413,28 @@ end
   once = calls[]
   calls[] = 0
   complete = posterior(fit,counts;burnin=0)
-  @test 0 < calls[] == once <= 6
+  @test calls[] == once == 3
   @test all(a.draws.value == b.draws.value for (a,b) in zip(means,complete))
   # The two cases have one and two possible local sources, respectively.
   @test complete[1].distribution.probabilities ≈ [1/3,1/2,1/6]
   @test complete[2].distribution.probabilities ≈ [2/3,1/3]
+
+  # A later cutoff subsumes all earlier ones. Keep the order of
+  # answers and exclude empty cohorts without charging another pass.
+  early = ReproductionNumber(cutoff=1.)
+  late = ReproductionNumber(to=1.)
+  absent = ReproductionNumber(from=2.)
+  for qs in ((early,absent,late),(late,early,late),(absent,early,counts...,late))
+    separate = map(q -> posterior(fit,q;burnin=0),qs)
+    calls[] = 0
+    together = posterior(fit,qs;burnin=0)
+    @test calls[] == once
+    @test all(isequal(a.draws.value,b.draws.value) && isequal(a.distribution,b.distribution)
+              for (a,b) in zip(together,separate))
+  end
+  calls[] = 0
+  @test all(x -> ismissing(only(x.draws.value)),posterior(fit,(absent,absent);burnin=0))
+  @test calls[] == 0
 end
 
 @testset "Follow a second-episode question from a measured plan to one complete outbreak" begin

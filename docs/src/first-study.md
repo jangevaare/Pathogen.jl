@@ -116,7 +116,7 @@ Read `plan.assessment.status` before deciding what to run.
 | `:starts_only` | Each chain has a valid starting history. Use `pilot=(refine=4, sweeps=0)` to request this step alone. |
 | `:assessed` | One schedule could be assessed. There was no comparison between schedules. |
 | `:ranked` | The pilot could compare strategies. Inspect `plan.assessment.sampler.comparisons` to see the uncertainty and cost for each question. |
-| `:inconclusive` | The original strategy remains in place. Read `plan.notes` to see whether a rare episode, an unchanging answer or disagreement between chains prevented a choice. |
+| `:inconclusive` | The planner keeps the original schedule if eligible and included, or the first compatible one. Read `plan.notes` to see whether a rare episode, an unchanging answer or disagreement between chains prevented a choice. |
 
 If the budget runs out before every chain has a starting history,
 `StartExhausted` reports the attempts. Check dates and constraints before

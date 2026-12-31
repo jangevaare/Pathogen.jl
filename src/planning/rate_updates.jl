@@ -50,7 +50,7 @@ end
 # Test the public model, independently of any one simulated path. Opaque
 # or parameter-dependent features can still use manual rate updates.
 _auto_rate(x) = false
-_auto_rate(x::Real) = iszero(x) || 2.0^-144 <= x <= 2.0^144
+_auto_rate(x::Real) = iszero(x) || _in_basis_range(x)
 _auto_rate(x::Union{Matrix,Vector}) = all(_auto_rate,x)
 _auto_rate(x::SparseMatrixCSC) = all(_auto_rate,nonzeros(x))
 _auto_rate(r::RateFormula) = all(t -> _auto_rate(t.scale) && _auto_rate(t.coefficient),r.terms)
@@ -64,13 +64,10 @@ function _direct_domain(problem,spec)
     haskey(problem.parameters,k) || return false
     x = getproperty(problem.parameters,k)
     x isa Real && iszero(x) && !haskey(problem.priors,k) && continue
-    x isa Real && 2.0^-144 <= x <= 2.0^144 || return false
+    x isa Real && _in_basis_range(x) || return false
     if haskey(problem.priors,k)
       d = getproperty(problem.priors,k)
-      d isa Gamma || return false
-      # Conservative screening for diffuse or singular priors. The
-      # bounds concern representability and never truncate a prior.
-      cdf(d,2.0^-144) < eps(Float64) && ccdf(d,2.0^144) < eps(Float64) || return false
+      d isa Gamma && _in_basis_range(d) || return false
     end
   end
   return true

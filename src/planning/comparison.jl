@@ -153,7 +153,9 @@ function _estimator_choices(fit,plan,trial,batches,scales=nothing)
   for g in groups
     length(g) > 1 || continue
     # One source calculation answers every parent question for that
-    # episode. For status questions, sampled answers are read separately.
+    # episode. Similarly the conditional counts share one traversal.
+    # Charge the full traversal even if only a subset uses it. Counts
+    # and status questions read their sampled answers separately.
     links = plan.questions[first(g)] isa InfectedBy
     seconds = links ? sum(alternate[g])/1.e9 : 0.
     push!(shared,(g,costs[first(g)]/1.e9,seconds))
@@ -253,10 +255,17 @@ function _pilot_agreement!(notes,results,selected,nquestions)
   end
 end
 
-# Under independent uniform selection each person misses one attempt
-# with probability 1 - 1/n. This is expected coverage of path attempts,
-# separate from acceptance and from the other moves in the schedule.
+# Count every random-person path move, including those in a manual
+# schedule. A targeted move has no uniform selection probability.
 _untouched(n,sweeps) = n == 1 ? 0.0 : exp(sweeps*log1p(-1.0/n))
+function _path_coverage(n,plan,sweeps)
+  k = plan.path_attempts
+  (n == 0 || k == 0) && return 0.,missing
+  moves = count(_random_path,plan.moves)
+  moves == 0 && return 0.,missing
+  passes = moves * Float64(sweeps)
+  return passes*k/n,_untouched(n,passes*k)
+end
 
 """
     tune_sampler([rng,] fit, questions...; warmup=64, sweeps=128, batches=8, threaded=false,
@@ -300,14 +309,21 @@ The pilot compares sampled and conditional estimators on the same draws.
 It can choose a different method per question. For a TNILM this includes
 introductions, routes and realized reproduction numbers. The pilot times
 the mean or probability requested. Constructing a full count distribution
-in [`posterior`](@ref) takes an additional pass for a conditional count.
+in [`posterior`](@ref) also combines the probabilities across children.
+Conditional counts share one traversal of the sources. A mixed choice
+is timed conservatively, charging that traversal in full if any count
+uses it, even if its cutoff alone would need fewer source evaluations.
 For random path updates,
 pass `path_attempts=6` or compare counts with `path_attempts=(1,6)`.
 Each schedule has the same number of sweeps. With six attempts
 each sweep starts by selecting six people independently with
-replacement and trying a path update for each. The timing table shows expected attempts per hidden person and the
-expected fraction whose paths receive no attempt in a chain during the
-measured sweeps. These figures exclude warmup. Inspect `result.comparisons`,
+replacement and trying a path update for each. The timing table includes
+each random-person path move. It shows the expected attempts per hidden
+person and the fraction expected to receive none during measurement.
+These figures exclude targeted updates and warmup. When a temporary
+network wraps a date move, individual changes are unobserved. The
+fraction of untouched dates is also missing unless the schedule
+guarantees a complete pass. Inspect `result.comparisons`,
 `result.moves`, `result.timing` and `result.skipped`. A conditional mean
 requires the conditioning episode in at least two batches per chain.
 A flat chain or absent episode can prevent a ranking. Matching batch
@@ -381,26 +397,26 @@ end
 # For k distinct choices per sweep, each date is missed with probability
 # 1 - k/n. Multiply over independent shuffles to get the expected fraction.
 function _date_coverage(fit,plan,trial,sweeps)
-  shifts = filter(m -> m isa Union{ShiftEventTime,CaseTimeSweep},plan.moves)
-  known = _has_case_roster(fit.problem) || fit.model.conditioning === :first_event
+  isshift(m) = m isa Union{ShiftEventTime,CaseTimeSweep}
+  shifts = filter(isshift,map(_inner_move,plan.moves))
   exact = count(_sir_step,plan.moves)
+  known = _has_case_roster(fit.problem) || fit.model.conditioning === :first_event
   if !known || (isempty(shifts) && exact == 0)
     return (missing,missing,missing,missing,missing,missing)
   end
   n = length(_date_groups(fit.problem,first(fit.markov_chains).current.history))
   k = [m isa CaseTimeSweep ? n : _date_attempts(m.scan,n) for m in shifts]
-  if exact > 0
-    # The conditional sweep visits every free date. Its diagnostic
-    # counts complete sweeps, so individual changes remain unknown.
-    untouched = n == 0 ? missing : 0.0
-    visits = n*exact + sum(k;init=0)
-    return (n,visits,visits*sweeps*length(fit.markov_chains),missing,untouched,untouched)
+  visits = n*exact + sum(k;init=0)
+  full = exact > 0 || any(>=(n),k)
+  untouched = n == 0 ? missing : full ? 0.0 : prod(1 .- k ./ n)^sweeps
+  # A wrapped or conditional move records a whole pass. We know the
+  # number of proposals, but cannot recover the individual changes.
+  if exact > 0 || any(m -> m isa WithSources && isshift(m.move),plan.moves)
+    attempts = visits*sweeps*length(fit.markov_chains)
+    return (n,visits,attempts,missing,untouched,full ? untouched : missing)
   end
-  untouched = n == 0 ? missing : prod(1 .- k ./ n)^sweeps
-  rows = filter(row -> occursin("ShiftEventTime(",row.move) ||
-                       occursin("CaseTimeSweep(",row.move),trial.stats)
-  observed = n == 0 ? missing : 1 - mean(trial.touched)/n
-  return (n,sum(k),sum(rows.attempts),sum(rows.changed),untouched,observed)
+  observed = n == 0 ? missing : 1 - mean(row -> row.touched,trial.dates)/n
+  return (n,visits,sum(row -> row.attempts,trial.dates),sum(row -> row.changed,trial.dates),untouched,observed)
 end
 
 function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
@@ -431,9 +447,7 @@ function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
       push!(diagnostics,(key...,row.chain,row.move,row.kind,row.attempts,
                          row.accepted,row.changed,row.infeasible,row.seconds))
     end
-    attempts = plan.path_attempts * Float64(sweeps)
-    coverage = attempts > 0 ? attempts/length(fit.problem.hidden) : 0.0
-    untouched = attempts > 0 ? _untouched(length(fit.problem.hidden),attempts) : missing
+    coverage,untouched = _path_coverage(length(fit.problem.hidden),plan,sweeps)
     date_work = _date_coverage(fit,plan,trial,sweeps)
     bytes = sum(t -> Base.summarysize(t.values),trial.traces)
     push!(timing,(key...,trial.warmup,trial.preparation,
@@ -470,12 +484,6 @@ function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
     push!(best.notes,"Pilot inconclusive. Check for flat chains, unresolved occurrence or identical batch means.")
   else
     _pilot_agreement!(best.notes,results,selected,length(qs))
-  end
-  if best.path_attempts > 0
-    fraction = _untouched(length(fit.problem.hidden),best.path_attempts * Float64(sweeps))
-    if fraction >= 0.05
-      push!(best.notes,"Expect about $(round(Int,100*fraction))% of hidden people per chain to receive no path attempt in this pilot. Try more sweeps.")
-    end
   end
   chains == 1 && push!(best.notes,"A single pilot chain cannot diagnose disagreement between starts.")
   return (plan=best,selected=ranked || assessed ? selected : nothing,ranked=ranked,

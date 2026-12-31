@@ -31,9 +31,28 @@ end
 
 # Default rules describe computational effort, not statistical power.
 # Never estimate an epidemic from a chain's arbitrary initial state.
-function _planning_notes(cap,profile,plan)
+function _planning_notes(cap,profile,plan,sweeps=0)
   obs = profile.observed
   notes = String[]
+  # Only the returned plan can tell us how many random moves there are
+  # and which attempt count survived the comparison.
+  n = cap.hidden_people
+  _,untouched = _path_coverage(n,plan,1)
+  if !ismissing(untouched)
+    k = plan.path_attempts
+    count = k == 1 ? "one attempt" : "$k attempts"
+    percent = round(Int,100*(1-untouched))
+    reach = n == 1 ? "The only hidden person is selected every sweep." :
+            "Expect to reach about $percent% of the $n hidden people per sweep before checking feasibility or acceptance."
+    push!(notes,"Each random path move makes $count. $reach")
+    n > 32 && k == 16 && push!(notes,"The default caps each random path move at 16 attempts.")
+    if sweeps > 0
+      _,fraction = _path_coverage(n,plan,sweeps)
+      if fraction >= 0.05
+        push!(notes,"Expect about $(round(Int,100*fraction))% of hidden people per chain to receive no random path attempt in $sweeps measured sweeps. Try more sweeps.")
+      end
+    end
+  end
   if cap.recurrence && cap.episode_counts === :potentially_variable
     push!(notes,"A person can acquire more than once. Check occurrence, event counts and dates separately.")
   end
@@ -145,6 +164,7 @@ function _recommend(rng,study,qs; schedule=nothing,strategy::Symbol=:auto,
   states = [deepcopy(chain.current.state) for chain in prepared.markov_chains]
   status = isempty(candidates) ? :starts_only : :inconclusive
   sampler = nothing
+  original = plan.schedule
   if !isempty(candidates) && !_expired(budget)
     plan,sampler = _compare_schedules(rng,prepared,plan,candidates,skipped,limits,scales,budget,_cost)
     if sampler.ranked
@@ -174,7 +194,8 @@ function _recommend(rng,study,qs; schedule=nothing,strategy::Symbol=:auto,
     reason = sampler === nothing || sampler.rounds < 2 * limits.batches ?
              "The time limit left too few complete rounds." :
              "Too few schedules gave usable error estimates for all questions."
-    push!(notes,"$reason Keeping the original schedule and estimators.")
+    choice = isequal(plan.schedule,original) ? "original" : "first compatible"
+    push!(notes,"$reason Keeping the $choice schedule and its estimators.")
   end
   transmission,tempering = _optional_pilots!(notes,rng,prepared,plan,stages,budget)
   _check_coverage(prepared,plan)
@@ -187,7 +208,7 @@ function _recommend(rng,study,qs; schedule=nothing,strategy::Symbol=:auto,
                  tempering,overrun=max(0.,elapsed-limits.seconds),scales,
                  covariance=plan.frozen && status === :ranked ? :pilot : :schedule))
   return SamplingPlan(plan.problem,plan.strategy,plan.schedule,plan.questions,plan.estimators,
-                      unique([plan.notes;notes;_planning_notes(cap,profile,plan)]),report,states,count)
+                      unique([plan.notes;notes;_planning_notes(cap,profile,plan,rounds)]),report,states,count)
 end
 
 """
@@ -217,7 +238,8 @@ a time-only pilot. A callback or compilation can run past the deadline.
 A single eligible schedule can be assessed (`:assessed`) and estimators
 compared without choosing a winning schedule. A ranking (`:ranked`) needs
 usable errors from at least two distinct schedules. Inconclusive trials
-keep the original schedule and estimators.
+keep the original schedule and estimators when that schedule is in the
+comparison and eligible. Otherwise they use the first compatible schedule.
 
 For a fixed amount of work, `pilot=(threaded=true,)` runs candidate
 schedules concurrently during warmup and measurement. Callbacks must be

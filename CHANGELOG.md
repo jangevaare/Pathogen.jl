@@ -25,6 +25,7 @@
 ### Read the answer
 
 - Keep the requested episode, estimator and selected histories when ranking sources or making a transmission matrix. Distinguish susceptibility after recovery from susceptibility before a first infection.
+- Preserve rare outcomes in the posterior distribution of introduction and offspring counts, even when the other source has probability indistinguishable from one. Conditional counts share one traversal when requested together.
 - Use `posterior` for an individual question. Report how often an episode occurred alongside the estimate given that episode. Check simulation error separately.
 - Inspect cold draws or weighted particles using the same questions. Keep related events, origins and specimen ancestry together with `realizations`.
 - Request `epidemic_trajectory(fit; distribution=true)` for the probability of each infectious count at each time or each new episode count per interval.

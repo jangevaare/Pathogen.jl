@@ -49,7 +49,7 @@ end
 # have always moved together, or the first several proposals were rejected.
 function _adapted_covariance(moments::RunningCovariance, initial, previous, regularization)
   moments.n < 2 && return initial
-  free = _free_covariance_indices(initial)
+  free = [i for i in axes(initial,1) if !iszero(initial[i,i])]
   isempty(free) && return initial
   empirical = _sample_covariance(moments)
   proposal = (2.38^2 / length(free)) .* empirical[free,free] .+
