@@ -287,7 +287,10 @@ function _path_accept(rng, work, problem, draw, proposed, correction::Real;
   # Uniformization is reversible for the epidemic and visit factors.
   # Cancel its epidemic ratio exactly, including in a genetic fit.
   if conditional
-    ratio = _observation_difference(problem, draw.history, p, proposed, p; skip_visits=true)
+    # With delayed reports alone, the edit already computed the
+    # remaining difference, including any wide-precision correction.
+    ratio = problem.law isa DelayedReports ? change.observation :
+      _observation_difference(problem, draw.history, p, proposed, p; skip_visits=true)
   else
     epidemic = forward_person == 0 ? change.epidemic :
       _forward_difference(work,m,draw.history,proposed,p,forward_person,change.epidemic)

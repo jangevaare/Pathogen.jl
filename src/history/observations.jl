@@ -439,13 +439,23 @@ end
 
 function _report_score(h, law, onsets, reports, p, score)
   length(reports) <= length(onsets) || return -Inf
+  # First-onset reporting has no assignment problem. There is at most
+  # one onset per person, and an optional report can only belong to it.
+  if !law.recurrent
+    isempty(onsets) && return score
+    onset, stop, _ = only(onsets)
+    report = isempty(reports) ? nothing : only(reports)
+    report !== nothing && report.occurrence > 1 && return -Inf
+    time = report === nothing ? nothing : report.time
+    return score + _report_term(h, law, onset, stop, time, p)
+  end
   labelled = Dict{Int,Float64}()
   unknown = Float64[]
   for r in reports
-    if r.occurrence == 0 && law.recurrent
+    if r.occurrence == 0
       push!(unknown, r.time)
     else
-      k = max(1, r.occurrence)
+      k = r.occurrence
       k <= length(onsets) && !haskey(labelled, k) || return -Inf
       labelled[k] = r.time
     end

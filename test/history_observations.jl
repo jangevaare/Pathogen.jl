@@ -84,6 +84,8 @@ end
   likelihood(law, data) = exp(observation_loglikelihood(h, law, data))
   @test likelihood(law, silent) ≈ 1 - detection * cdf(delay, 7.0)
   @test likelihood(law, [Report(1, 2.0)]) ≈ detection * pdf(delay, 1.0)
+  @test likelihood(law, [Report(1, 2.0;occurrence=1)]) ≈ detection * pdf(delay, 1.0)
+  @test likelihood(law, [Report(1, 5.5;occurrence=2)]) == 0
   @test likelihood(law, silent) + detection * cdf(delay, 7.0) ≈ 1
   @test likelihood(law, [Report(2, 3.0)]) == 0 # No coverage.
   @test likelihood(law, [Report(3, 3.0)]) == 0 # Coverage and no onset.
