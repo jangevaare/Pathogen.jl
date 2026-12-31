@@ -137,11 +137,13 @@ function check_examples()
     check_embedded_data()
     check_staff_reports()
     ExtensionLesson.cedar_court()
-    foreach(check_decision, (sis.fit, sis.one, sis.interaction, sis.alternative))
+    for fit in (sis.fit, sis.one, sis.interaction, sis.alternative)
+        check_decision(fit)
+        @assert length(fit.markov_chains) == sis.chains
+    end
     @assert sis.ever ≈ 0.5230703689981233
     @assert sis.infectious ≈ 0.2796013244347453
     @assert isapprox(sis.joint, 0.196409657; atol=1e-9)
-    @assert length(sis.interaction.markov_chains) == 4
     @assert any(ismissing, sis.observations.data)
     @assert all(c -> c.current.sources === nothing, sis.interaction.markov_chains)
     times = range(0, log(4); length=21)
