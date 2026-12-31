@@ -82,6 +82,40 @@ function _preliminary(fit,qs,cap,profile,schedule,strategy,max_grid,risk_update,
   return plan,rec.notes
 end
 
+function _comparison_status!(notes,sampler,limits,kept_original)
+  status = :inconclusive
+  if sampler !== nothing
+    if sampler.ranked
+      status = :ranked
+      push!(notes,"Compared complete rounds on private chains. Check agreement and precision on independent production draws.")
+    elseif sampler.assessed
+      status = :assessed
+      push!(notes,"Only one distinct schedule was measured. Check its precision in production.")
+    end
+    for row in eachrow(sampler.comparisons)
+      isfinite(row.loss) && continue
+      reason = if row.trace === :conflict
+        "the chains disagree on the answer or how often it is defined"
+      elseif row.trace === :absent
+        "no sampled outbreak had the required episodes"
+      elseif row.trace === :flat
+        "at least one chain never changed its answer"
+      else
+        "the pilot could not estimate the error in the answer or its occurrence probability"
+      end
+      push!(notes,"Candidate $(row.candidate) could not be ranked for $(row.question) because $reason.")
+    end
+  end
+  if status === :inconclusive
+    reason = sampler === nothing || sampler.rounds < 2 * limits.batches ?
+             "The time limit left too few complete rounds." :
+             "Too few schedules gave usable error estimates for all questions."
+    choice = kept_original ? "original" : "first compatible"
+    push!(notes,"$reason Keeping the $choice schedule and its estimators.")
+  end
+  return status
+end
+
 function _recommend(rng,study,qs; schedule=nothing,strategy::Symbol=:auto,
                     max_grid::Integer=100000,risk_update=nothing,path_attempts=nothing,
                     event_batches=nothing,link_rate=nothing,reversals=nothing,
@@ -101,11 +135,11 @@ function _recommend(rng,study,qs; schedule=nothing,strategy::Symbol=:auto,
       throw(ArgumentError("Give one complete EpidemicState per chain in starts"))
     history === nothing && isempty(initialization) ||
       throw(ArgumentError("Use either complete starting states or initialization settings"))
-    chains === nothing || chains == length(starts) ||
-      throw(ArgumentError("Supply one starting state per chain"))
-    chains = length(starts)
+    chains === nothing && (chains = length(starts))
   end
   chains === nothing || (chains = _check_count(:chains,chains,1))
+  starts === nothing || chains == length(starts) ||
+    throw(ArgumentError("Supply one starting state per chain"))
   static = pilot === nothing || (pilot isa NamedTuple && isempty(pilot))
   static && starts !== nothing && isempty(existing) &&
     throw(ArgumentError("Use pilot=(refine=0, sweeps=0) to check supplied starts"))
@@ -149,40 +183,12 @@ function _recommend(rng,study,qs; schedule=nothing,strategy::Symbol=:auto,
     push!(notes,"Some starting states coincide or are very close. Inspect assessment.starts.duplicates and check whether the records force agreement.")
   end
   states = [deepcopy(chain.current.state) for chain in prepared.markov_chains]
-  status = isempty(candidates) ? :starts_only : :inconclusive
+  status = :starts_only
   sampler = nothing
-  original = plan.schedule
-  if !isempty(candidates) && !_expired(budget)
+  if !isempty(candidates)
+    original = plan.schedule
     plan,sampler = _compare_schedules(rng,prepared,plan,candidates,skipped,limits,scales,budget,_cost)
-    if sampler.ranked
-      status = :ranked
-      push!(notes,"Compared complete rounds on private chains. Check agreement and precision on independent production draws.")
-    elseif sampler.assessed
-      status = :assessed
-      push!(notes,"Only one distinct schedule was measured. Check its precision in production.")
-    end
-  end
-  if sampler !== nothing && !isempty(sampler.comparisons)
-    for row in eachrow(sampler.comparisons)
-      isfinite(row.loss) && continue
-      reason = if row.trace === :conflict
-        "the chains disagree on the answer or how often it is defined"
-      elseif row.trace === :absent
-        "no sampled outbreak had the required episodes"
-      elseif row.trace === :flat
-        "at least one chain never changed its answer"
-      else
-        "the pilot could not estimate the error in the answer or its occurrence probability"
-      end
-      push!(notes,"Candidate $(row.candidate) could not be ranked for $(row.question) because $reason.")
-    end
-  end
-  if status === :inconclusive
-    reason = sampler === nothing || sampler.rounds < 2 * limits.batches ?
-             "The time limit left too few complete rounds." :
-             "Too few schedules gave usable error estimates for all questions."
-    choice = isequal(plan.schedule,original) ? "original" : "first compatible"
-    push!(notes,"$reason Keeping the $choice schedule and its estimators.")
+    status = _comparison_status!(notes,sampler,limits,isequal(plan.schedule,original))
   end
   transmission,tempering = _optional_pilots!(notes,rng,prepared,plan,stages,budget)
   _check_coverage(prepared,plan)

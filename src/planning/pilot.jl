@@ -447,7 +447,14 @@ function _distinct_work(fit,plans,skipped)
   return unique_plans
 end
 
+# A time limit can interrupt the search before the first trial or after
+# some candidates have failed. Respect the caller's list in both cases.
+function _pilot_fallback(base,plans)
+  return any(p -> isequal(p.schedule,base.schedule),plans) ? base : first(plans)
+end
+
 function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost)
+  _expired(budget) && return (_pilot_fallback(base,plans),nothing)
   plans = _distinct_work(fit,plans,skipped)
   model = _model_only(fit)
   cursors = [_pilot_cursor(rng,fit,plan,limits) for plan in plans]
@@ -469,7 +476,7 @@ function _compare_schedules(rng,fit,base,plans,skipped,limits,scales,budget,cost
   end
   valid = findall(c -> c.exclusion === nothing,cursors)
   isempty(valid) && throw(ArgumentError("No schedule finished. Check the rates or increase max_grid."))
-  any(i -> isequal(base.schedule,cursors[i].plan.schedule),valid) || (base = cursors[first(valid)].plan)
+  base = _pilot_fallback(base,view(plans,valid))
   work = (;strategies=[p.strategy for p in plans],rate_passes=_rate_pass_count.(plans),
           warmup=warmed,rounds=measured,threaded,
           seeds=[c.seeds for c in cursors],scales,

@@ -37,6 +37,33 @@ using Serialization
   ready = recommend(rng,problem,questions...;chains=2,pilot=(refine=1,sweeps=0))
   @test ready.assessment.status === :starts_only
   @test ready.assessment.starts.refined == [1,1]
+
+  # Supplying complete starts should not bypass the integer check for chains.
+  for (chains,starts) in ((true,ready.starts[1:1]),(2.0,ready.starts))
+    @test_throws ArgumentError recommend(rng,problem,questions...;starts,chains,pilot=(sweeps=0,))
+  end
+
+  # Allow one clock check per supplied start. The budget expires before
+  # the first candidate runs, so only the eligible schedules can guide us.
+  function after_starts(strategies)
+    now = Ref(0)
+    recommend(MersenneTwister(56),problem,questions...;starts=ready.starts,
+              pilot=(seconds=length(ready.starts)+1, sampler=(;strategies)),
+              _clock=() -> (now[] += 1))
+  end
+  @test rules.strategy === :conditional
+  limited = after_starts((:forward,))
+  @test limited.assessment.status === :inconclusive
+  @test limited.assessment.sampler === nothing
+  @test limited.assessment.rounds == 0
+  @test limited.strategy === :forward
+  @test first(limited.moves) isa ResamplePath
+  @test any(s -> occursin("first compatible schedule",s),limited.notes)
+  included = after_starts((:forward,:conditional))
+  @test included.strategy === rules.strategy
+  @test included.estimators == rules.estimators
+  @test any(s -> occursin("original schedule",s),included.notes)
+
   # Replaying on every refinement or just the final pass must give the
   # same starts when the deadline permits all of the requested work.
   function refined(settings)
