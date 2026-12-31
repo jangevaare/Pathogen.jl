@@ -86,6 +86,8 @@
   integrated,sampled = cursor.traces
   @test integrated.methods == [:conditional,:conditional,:conditional,:draw,:conditional]
   @test sampled.methods == base.estimators
+  @test Pathogen._question_groups(fit,targets,integrated.methods) == [[1,3,5],[2],[4]]
+  @test Pathogen._question_groups(fit,targets,sampled.methods,integrated.methods) == [[1],[2],[3]]
   for (monitor,draw) in zip(cursor.monitors,draws)
     monitor(draw)
   end

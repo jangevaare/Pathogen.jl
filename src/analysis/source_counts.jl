@@ -57,14 +57,6 @@ function _cohort_probabilities(rows,origins,weights)
   return inside/total,outside/total
 end
 
-function _each_child_probability(visit,reader,d,definition)
-  weights = reader.model.tnprior === nothing ? _source_rates : _source_logs
-  _read_sources(reader,d,definition.ids,weights) do _,rows
-    visit(_cohort_probabilities(rows,definition.origins,weights)...)
-    return true
-  end
-end
-
 # A posterior count has two distinct summaries. The draw table records
 # its conditional mean. To recover its distribution, convolve the same
 # children's Bernoulli probabilities before averaging over histories.
@@ -109,23 +101,51 @@ function _pool_count!(mixture,denominator,logweight)
   end
 end
 
-function _multi_source_answer(fit,d,q::_SourceCount,method,reader,mixture=nothing,logweight=0.)
+function _sampled_answer(fit,d,q::_SourceCount)
   definition = _count_definition(fit,d.history,q)
   iszero(definition.denominator) && return missing
-  if method === :draw
-    children = count(d.sources) do link
-      (isnothing(definition.ids) || link.child.id in definition.ids) &&
-        _in_cohort(definition.origins,link.source)
+  children = count(d.sources) do link
+    (isnothing(definition.ids) || link.child.id in definition.ids) &&
+      _in_cohort(definition.origins,link.source)
+  end
+  return children/definition.denominator
+end
+
+# Each cutoff selects a prefix of the same ordered acquisitions. A
+# single traversal can evaluate sources for the longest prefix.
+# An introduction count uses all acquisitions (ids === nothing).
+function _conditional_counts!(out,fit,d,requests,reader,logweight)
+  definitions = map(requests) do request
+    (;index,question,mixture) = request
+    definition = _count_definition(fit,d.history,question)
+    out[index] = iszero(definition.denominator) ? missing : 0.
+    mixture === nothing || push!(empty!(mixture.mass),1.)
+    return (;index,mixture,definition...)
+  end
+  longest = nothing
+  for def in definitions
+    iszero(def.denominator) && continue
+    if longest === nothing || def.ids === nothing || length(def.ids) > length(longest.ids)
+      longest = def
     end
-    return children/definition.denominator
+    longest.ids === nothing && break
   end
-  mixture === nothing || push!(empty!(mixture.mass),1.)
-  total = Ref(0.)
-  _each_child_probability(reader,d,definition) do probability,other
-    total[] += probability
-    mixture === nothing || _add_child!(mixture.mass,probability,other)
-    return nothing
+  longest === nothing && return
+  weights = reader.model.tnprior === nothing ? _source_rates : _source_logs
+  _read_sources(reader,d,longest.ids,weights) do child,rows
+    foreach(definitions) do def
+      iszero(def.denominator) && return
+      def.ids === nothing || child.id in def.ids || return
+      p,other = _cohort_probabilities(rows,def.origins,weights)
+      out[def.index] += p
+      def.mixture === nothing || _add_child!(def.mixture.mass,p,other)
+      return nothing
+    end
+    return true
   end
-  mixture === nothing || _pool_count!(mixture,definition.denominator,logweight)
-  return total[]/definition.denominator
+  for def in definitions
+    iszero(def.denominator) && continue
+    out[def.index] /= def.denominator
+    def.mixture === nothing || _pool_count!(def.mixture,def.denominator,logweight)
+  end
 end

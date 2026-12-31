@@ -148,7 +148,7 @@ function _read_sources(visit,reader,d,ids,weights=_source_logs)
   supported || throw(ArgumentError("No supported source for an acquisition"))
 end
 
-function _multi_source_answer(fit,d,q::TransmissionRoute,method,reader)
+function _route_answer(fit,d,q::TransmissionRoute,method,reader)
   h = d.history
   incoming = _route_links(h,q)
   incoming === nothing && return missing
@@ -213,7 +213,7 @@ function _sampled_answer(fit,d,q::Before)
   (isnothing(first) || isnothing(other)) && return missing
   return Float64(first.time < other.time)
 end
-_sampled_answer(fit,d,q::_MultipleSources) = _multi_source_answer(fit,d,q,:draw,nothing)
+_sampled_answer(fit,d,q::TransmissionRoute) = _route_answer(fit,d,q,:draw,nothing)
 
 # These checks depend only on the study design and the evidence. Planning
 # can perform them before any chain exists.
@@ -303,11 +303,12 @@ function _question_groups(fit,questions,methods,skip=nothing)
   for j in eachindex(questions)
     skip === nothing || methods[j] !== skip[j] || continue
     q = questions[j]
-    if (methods[j] === :draw && !(q isa InfectedBy)) || _multi_source_question(q)
+    if (methods[j] === :draw && !(q isa InfectedBy)) || q isa TransmissionRoute
       push!(groups,[j])
       continue
     end
-    key = q isa InfectedBy ? (:source,q.person,q.episode,methods[j]) :
+    key = q isa _SourceCount ? (:counts,) :
+          q isa InfectedBy ? (:source,q.person,q.episode,methods[j]) :
           (:status,q.person,q.time === nothing ? _summary_end(fit) : q.time)
     slot = get!(index,key,length(groups)+1)
     slot > length(groups) && push!(groups,Int[])
@@ -319,10 +320,10 @@ end
 function _answer_group!(out,fit,d,questions,step,reader,read_status,logweight)
   (;q,method,group) = step
   j = first(group)
-  if q isa _SourceCount
-    out[j] = _multi_source_answer(fit,d,q,method,reader,step.mixture,logweight)
+  if step.counts !== nothing
+    _conditional_counts!(out,fit,d,step.counts,reader,logweight)
   elseif q isa TransmissionRoute
-    out[j] = _multi_source_answer(fit,d,q,method,reader)
+    out[j] = _route_answer(fit,d,q,method,reader)
   elseif q isa InfectedBy
     _source_answers!(out,fit,d,questions,group,q,method,reader)
   elseif method === :draw
@@ -346,11 +347,14 @@ function _answer_reader(fit,questions,methods; skip=nothing,mixtures=nothing)
   # Resolve the representative question once. Repeated run-time indexing
   # into a heterogeneous tuple can box the entire request at each draw.
   steps = Tuple(map(groups) do group
-    fixed = all(j -> !_multi_source_question(questions[j]) && methods[j] === :conditional &&
+    fixed = all(j -> methods[j] === :conditional &&
                      _known_constant(fit.problem,questions[j],methods[j]), group)
     j = first(group)
-    mixture = mixtures === nothing ? nothing : mixtures[j]
-    (;q=questions[j],method=methods[j],group,fixed,mixture)
+    counts = if questions[j] isa _SourceCount && methods[j] === :conditional
+      Tuple((;index=k,question=questions[k],mixture=mixtures === nothing ? nothing : mixtures[k])
+            for k in group)
+    end
+    (;q=questions[j],method=methods[j],group,fixed,counts)
   end)
   out = fill!(Vector{Union{Missing,Float64}}(undef,length(questions)),missing)
   needs_status = any(s -> s.q isa _StatusQuestion && s.method === :conditional,steps)

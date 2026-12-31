@@ -413,11 +413,28 @@ end
   once = calls[]
   calls[] = 0
   complete = posterior(fit,counts;burnin=0)
-  @test 0 < calls[] == once <= 6
+  @test calls[] == once == 3
   @test all(a.draws.value == b.draws.value for (a,b) in zip(means,complete))
   # The two cases have one and two possible local sources, respectively.
   @test complete[1].distribution.probabilities ≈ [1/3,1/2,1/6]
   @test complete[2].distribution.probabilities ≈ [2/3,1/3]
+
+  # A later cutoff subsumes all earlier ones. Keep the order of
+  # answers and exclude empty cohorts without charging another pass.
+  early = ReproductionNumber(cutoff=1.)
+  late = ReproductionNumber(to=1.)
+  absent = ReproductionNumber(from=2.)
+  for qs in ((early,absent,late),(late,early,late),(absent,early,counts...,late))
+    separate = map(q -> posterior(fit,q;burnin=0),qs)
+    calls[] = 0
+    together = posterior(fit,qs;burnin=0)
+    @test calls[] == once
+    @test all(isequal(a.draws.value,b.draws.value) && isequal(a.distribution,b.distribution)
+              for (a,b) in zip(together,separate))
+  end
+  calls[] = 0
+  @test all(x -> ismissing(only(x.draws.value)),posterior(fit,(absent,absent);burnin=0))
+  @test calls[] == 0
 end
 
 @testset "Follow a second-episode question from a measured plan to one complete outbreak" begin

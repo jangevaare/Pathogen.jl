@@ -424,4 +424,17 @@ end
   winner = only(filter(row -> all(x -> isfinite(x.error),row),bundles))
   @test [x.method for x in winner] == [:conditional,:conditional,:draw,:draw]
   @test sum(x.seconds for x in winner) ≈ 1.9
+
+  # The conditional pass is charged once, even when its first
+  # question switches to a sampled answer in the mixed choice.
+  counts = sampling_plan(fit,IntroductionCount(),ReproductionNumber())
+  cursor = Pathogen._pilot_cursor(MersenneTwister(173),fit,counts,(sweeps=4,warmup=0))
+  a,b = cursor.traces
+  a.values[:,1,:] .= [.1 .1; .1 .1; .1 .3; .1 .3]
+  b.values[:,1,:] .= [0. 0.; 0. 0.; 1. 0.; 1. 0.]
+  a.cost .= [400_000_000,0]
+  b.cost .= [20_000_000,40_000_000]
+  bundles = Pathogen._estimator_choices(fit,counts,(;traces=cursor.traces,seconds=1.),2)
+  @test [sum(x.seconds for x in bundle) for bundle in bundles] ≈ [1.4,1.06,1.42]
+  @test [x.method for x in last(bundles)] == [:draw,:conditional]
 end

@@ -153,7 +153,9 @@ function _estimator_choices(fit,plan,trial,batches,scales=nothing)
   for g in groups
     length(g) > 1 || continue
     # One source calculation answers every parent question for that
-    # episode. For status questions, sampled answers are read separately.
+    # episode. Similarly the conditional counts share one traversal.
+    # Charge the full traversal even if only a subset uses it. Counts
+    # and status questions read their sampled answers separately.
     links = plan.questions[first(g)] isa InfectedBy
     seconds = links ? sum(alternate[g])/1.e9 : 0.
     push!(shared,(g,costs[first(g)]/1.e9,seconds))
@@ -308,6 +310,9 @@ It can choose a different method per question. For a TNILM this includes
 introductions, routes and realized reproduction numbers. The pilot times
 the mean or probability requested. Constructing a full count distribution
 in [`posterior`](@ref) also combines the probabilities across children.
+Conditional counts share one traversal of the sources. A mixed choice
+is timed conservatively, charging that traversal in full if any count
+uses it, even if its cutoff alone would need fewer source evaluations.
 For random path updates,
 pass `path_attempts=6` or compare counts with `path_attempts=(1,6)`.
 Each schedule has the same number of sweeps. With six attempts
