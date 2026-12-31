@@ -288,6 +288,14 @@ end
     compare.comparisons.path_attempts[compare.selected] : recommend(fit,q).path_attempts)
   @test_throws MethodError EpisodeCount(1,2)
 
+  # Count both random steps. The targeted step has its own diagnostic.
+  schedule = Schedule(ResamplePath(),ConditionalPath(),ConditionalPath(1);path_attempts=3)
+  manual = recommend(rng,fit,q;schedule,pilot=(refine=0,warmup=0,sweeps=4,batches=2))
+  stats = manual.assessment.sampler
+  @test sort(stats.moves.attempts) == [4,12,12]
+  @test only(stats.timing.hidden_attempts_per_person) == 24/5
+  @test only(stats.timing.expected_unattempted_fraction) ≈ (4/5)^24
+
   # The first-jump convention conditions on the set of events.
   roster = History(g,states,window,[Event(1,1,:acquire,1.)])
   legacy = MCMC(EpidemicModel(ILM,g,pop,states,window,rates;conditioning=:first_event);
