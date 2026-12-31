@@ -199,6 +199,15 @@ function check_examples()
         @assert all(iszero, study.plan.assessment.sampler.timing.untouched_dates)
         @assert all(answer -> length(answer.draws.value) == 200, study.answers)
         @assert study.checks[end].estimator == study.source.estimator
+        # Saved rows are in chain order. Reshape them independently of
+        # the two standalone notebooks' grouping by chain identifier.
+        for (answer, row) in zip(study.answers, study.checks)
+            answer.outcome === :continuous || continue
+            x = reshape(Float64.(answer.draws.value), study.sweeps, study.chains)
+            rank = study.Diagnostics.ess_rhat(x; kind=:rank)
+            @assert isequal((row.bulk_ess, row.rank_rhat), (rank.ess, rank.rhat))
+            @assert isequal(row.tail_ess, study.Diagnostics.ess(x; kind=:tail))
+        end
         @assert sum(source_ranking(study.source).probability) ≈ 1
     end
     # Plants 2 and 27 were already infectious and their distances differ
