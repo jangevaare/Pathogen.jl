@@ -34,23 +34,10 @@ end
 function _planning_notes(cap,profile,plan,sweeps=0)
   obs = profile.observed
   notes = String[]
-  # Only the returned plan can tell us how many random moves there are
-  # and which attempt count survived the comparison.
-  n = cap.hidden_people
-  _,untouched = _path_coverage(n,plan,1)
-  if !ismissing(untouched)
-    k = plan.path_attempts
-    count = k == 1 ? "one attempt" : "$k attempts"
-    percent = round(Int,100*(1-untouched))
-    reach = n == 1 ? "The only hidden person is selected every sweep." :
-            "Expect to reach about $percent% of the $n hidden people per sweep before checking feasibility or acceptance."
-    push!(notes,"Each random path move makes $count. $reach")
-    n > 32 && k == 16 && push!(notes,"The default caps each random path move at 16 attempts.")
-    if sweeps > 0
-      _,fraction = _path_coverage(n,plan,sweeps)
-      if fraction >= 0.05
-        push!(notes,"Expect about $(round(Int,100*fraction))% of hidden people per chain to receive no random path attempt in $sweeps measured sweeps. Try more sweeps.")
-      end
+  if sweeps > 0
+    _,fraction = _path_coverage(plan,sweeps)
+    if !ismissing(fraction) && fraction >= 0.05
+      push!(notes,"Expect about $(round(Int,100*fraction))% of hidden people per chain to receive no random path attempt in $sweeps measured sweeps. Try more sweeps.")
     end
   end
   if cap.recurrence && cap.episode_counts === :potentially_variable
@@ -223,7 +210,7 @@ The choices use the declared model and observations. Optional separate
 `pilot_draws`, `household` and `covariate_contrasts` go to [`outbreak_profile`](@ref).
 
 The default attempts paths for half the hidden roster per sweep, rounded up
-and capped at 16 attempts, selecting with replacement. If pilot histories
+and capped at 16 attempts, in a fresh random order. If pilot histories
 show more than ten parent options per acquisition on the median draw, a
 genetic graph fit tries up to four alternatives with a proposal correction.
 Override these costs with `path_attempts` and `source_proposals`. Pass a

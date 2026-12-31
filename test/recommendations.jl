@@ -15,6 +15,9 @@ Pathogen.updates_path(::AlternativePath,i,pinned) = true
   @test plan.assessment.outbreak.observed.visits[1].negative == 1
   @test plan.schedule.path_attempts == 1
   @test occursin("one hidden person",sprint(show,plan))
+  # A recommendation carries its schedule's explanation exactly once.
+  selection(p) = only(filter(note -> occursin("attempt",note),p.notes))
+  @test selection(plan) == selection(sampling_plan(MCMC(m;data=data),qs...))
   result = infer(StableRNG(5830),m,plan;chains=2,warmup=2,sweeps=4,save_every=2)
   @test result.plan === plan
   @test result.evidence.data === data
@@ -37,6 +40,7 @@ Pathogen.updates_path(::AlternativePath,i,pinned) = true
   manual = recommend(records,qs;schedule=Schedule(ResamplePath();path_attempts=3))
   @test manual.strategy === :manual
   @test manual.path_attempts == 3
+  @test occursin("3 attempts",selection(manual))
   split = infer(StableRNG(33),records,manual;chains=1,warmup=Int32(1),sweeps=2)
   @test split.plan === manual
   iterate!(split,2,manual)

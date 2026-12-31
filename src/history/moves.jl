@@ -287,7 +287,10 @@ function _path_accept(rng, work, problem, draw, proposed, correction::Real;
   # Uniformization is reversible for the epidemic and visit factors.
   # Cancel its epidemic ratio exactly, including in a genetic fit.
   if conditional
-    ratio = _observation_difference(problem, draw.history, p, proposed, p; skip_visits=true)
+    # With delayed reports alone, the edit already computed the
+    # remaining difference, including any wide-precision correction.
+    ratio = problem.law isa DelayedReports ? change.observation :
+      _observation_difference(problem, draw.history, p, proposed, p; skip_visits=true)
   else
     epidemic = forward_person == 0 ? change.epidemic :
       _forward_difference(work,m,draw.history,proposed,p,forward_person,change.epidemic)
@@ -324,13 +327,16 @@ for moves valid across sequence powers.
 [`move_diagnostics`](@ref) reports extensions as callbacks, counting
 attempts and actual changes without inferring a Metropolis acceptance rate.
 """
-function apply_move(rng, move::ResamplePath, problem, draw, work)
+apply_move(rng, move::ResamplePath, problem, draw, work) =
+  _selected_path(rng, move, problem, draw, work, 0)
+
+function _selected_path(rng, move::ResamplePath, problem, draw, work, person)
   problem.model.conditioning === :fixed ||
     throw(ArgumentError("ResamplePath requires fixed follow-up"))
   m, h, p = problem.model, draw.history, draw.parameters
   block = _path_source_block(m, move.source_block)
   isempty(problem.hidden) && return _path_accept(rng, work, problem, draw, nothing, 0.; source_block=block)
-  i = rand(rng, problem.hidden)
+  i = person == 0 ? rand(rng, problem.hidden) : person
   proposed = _propagate(rng, work, m, p, problem.nmax, i, h; fitting=true)
   # The fixed person-selection probability cancels. Jump times are
   # already ordered and marks discrete, so no Jacobian is needed.

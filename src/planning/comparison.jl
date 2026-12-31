@@ -255,18 +255,6 @@ function _pilot_agreement!(notes,results,selected,nquestions)
   end
 end
 
-# Count every random-person path move, including those in a manual
-# schedule. A targeted move has no uniform selection probability.
-_untouched(n,sweeps) = n == 1 ? 0.0 : exp(sweeps*log1p(-1.0/n))
-function _path_coverage(n,plan,sweeps)
-  k = plan.path_attempts
-  (n == 0 || k == 0) && return 0.,missing
-  moves = count(_random_path,plan.moves)
-  moves == 0 && return 0.,missing
-  passes = moves * Float64(sweeps)
-  return passes*k/n,_untouched(n,passes*k)
-end
-
 """
     tune_sampler([rng,] fit, questions...; warmup=64, sweeps=128, batches=8, threaded=false,
                  strategies=nothing, max_grid=100000, risk_update=nothing,
@@ -315,9 +303,9 @@ is timed conservatively, charging that traversal in full if any count
 uses it, even if its cutoff alone would need fewer source evaluations.
 For random path updates,
 pass `path_attempts=6` or compare counts with `path_attempts=(1,6)`.
-Each schedule has the same number of sweeps. With six attempts
-each sweep starts by selecting six people independently with
-replacement and trying a path update for each. The timing table includes
+Each schedule has the same number of sweeps. With six attempts the
+path move visits six distinct people if at least six are hidden. With
+fewer people, it starts another shuffle as needed. The timing table includes
 each random-person path move. It shows the expected attempts per hidden
 person and the fraction expected to receive none during measurement.
 These figures exclude targeted updates and warmup. When a temporary
@@ -447,7 +435,7 @@ function _rank_pilots(fit,qs,measured,skipped,batches,sweeps;scales=nothing)
       push!(diagnostics,(key...,row.chain,row.move,row.kind,row.attempts,
                          row.accepted,row.changed,row.infeasible,row.seconds))
     end
-    coverage,untouched = _path_coverage(length(fit.problem.hidden),plan,sweeps)
+    coverage,untouched = _path_coverage(plan,sweeps)
     date_work = _date_coverage(fit,plan,trial,sweeps)
     bytes = sum(t -> Base.summarysize(t.values),trial.traces)
     push!(timing,(key...,trial.warmup,trial.preparation,

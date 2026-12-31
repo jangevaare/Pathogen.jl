@@ -368,6 +368,26 @@ end
   @test paths(base) == paths(both)
 end
 
+@testset "A conditional edit scores a delayed report only once" begin
+  calls = Ref(0)
+  detection(h, onset, p) = (calls[] += 1; 0.7)
+  model = EpidemicModel(ILM, SI, Population(DataFrame(id=[1])), [:S], (0.,3.), (infection=1.,))
+  law = DelayedReports([:infection],Dict(1=>[(0.,3.)]);delay=Exponential(),detection)
+  fit = MCMC(model,law,[Report(1,2.)])
+  h = History(model,[Event(1,:infection,0.5)])
+  start!(StableRNG(216),fit;history=h)
+  initial = only(fit.markov_chains).current
+  proposal = retime(h,first(h).id,1.)
+  calls[] = 0
+  updated = Pathogen._path_accept(StableRNG(217),LikelihoodWorkspace(model),fit.problem,
+                                  initial,proposal,0.;conditional=true)
+  @test calls[] == 1
+  # The observation ratio is exp(0.5) so this move is always accepted.
+  @test updated.history.events == proposal.events
+  @test updated.score.observation ≈ initial.score.observation + 0.5
+  @test replay(fit,updated) ≈ updated.score
+end
+
 @testset "Small contributions survive inside a single rate or reporting law" begin
   # The external risk and the focal contribution are for the same
   # bystander. A general callback must agree with an equivalent matrix.

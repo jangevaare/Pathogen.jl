@@ -13,10 +13,13 @@ _random_path(m::WithSources) = _random_path(m.move)
     Schedule(moves...; path_attempts=nothing)
 
 Apply complete transitions in order. A random-person path move runs
-`path_attempts` times at its position (default once). A targeted
-`ConditionalPath(i)` runs once. Use a path move whenever the number
-of episodes is uncertain. Each move must leave the intended distribution
-invariant. An individual proposal or a raw edit is insufficient.
+`path_attempts` times at its position (default once). Each such move
+visits hidden people in a fresh random order. If the count exceeds
+the roster size, start another shuffle. Distinct random-person moves
+have independent orders. A targeted `ConditionalPath(i)` runs once.
+Use a path move whenever the number of episodes is uncertain. Each move
+must leave the intended distribution invariant. An individual proposal
+or a raw edit is insufficient.
 
 Pass a schedule to `iterate!(fit, n, schedule)`, [`TemperedMCMC`](@ref) or
 [`annealed_smc`](@ref), or attach questions with

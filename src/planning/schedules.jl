@@ -71,8 +71,46 @@ function _path_attempts(problem,requested)
   return Int(requested)
 end
 
+# A person misses a prefix of k distinct visits with probability 1-k/n.
+function _untouched(n,passes,k=1)
+  iszero(passes) && return 1.0
+  k >= n && return 0.0
+  return exp(passes*log1p(-k/n))
+end
+
+# Count every random-person path move, including those in a manual
+# schedule. A targeted move has no uniform selection probability.
+function _path_coverage(plan,sweeps)
+  n = length(plan.problem.hidden)
+  k = plan.path_attempts
+  (n == 0 || k == 0) && return 0.,missing
+  moves = count(_random_path,plan.moves)
+  moves == 0 && return 0.,missing
+  passes = moves * Float64(sweeps)
+  return passes*k/n,_untouched(n,passes,k)
+end
+
+# Describe the assembled schedule once, including manual schedules
+# that can contain both random and targeted path moves.
+function _describe_paths!(plan)
+  _,untouched = _path_coverage(plan,1)
+  ismissing(untouched) && return plan
+  n = length(plan.problem.hidden)
+  k = plan.path_attempts
+  count = k == 1 ? "one attempt" : "$k attempts"
+  if n == 1
+    push!(plan.notes,"Each random path move makes $count on the one hidden person.")
+  else
+    percent = round(Int,100*(1-untouched))
+    push!(plan.notes,"Each random path move makes $count in shuffled order. " *
+          "Expect to reach about $percent% of the $n hidden people per sweep before checking feasibility or acceptance.")
+    n > 32 && k == 16 && push!(plan.notes,"The default caps each random path move at 16 attempts.")
+  end
+  return plan
+end
+
 # Bound the grid before sampling. The same time can be a visit, a change
-# in exposure and an boundary of an event window. Count it only once, and
+# in exposure and a boundary of an event window. Count it only once, and
 # only for the person being updated. Events on the current paths and random
 # opportunities are still checked by _path_steps at every update.
 function _fixed_grid_exceeds(problem, limit)
@@ -111,7 +149,7 @@ function _fixed_grid_exceeds(problem, limit)
   return use_samples && any(s -> over(s.individual,s.time),g.samples)
 end
 
-function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
+function _plan_paths(problem,questions,strategy,notes,max_grid)
   m = problem.model
   n = length(problem.hidden)
   fixed = m.conditioning === :fixed && !_has_case_roster(problem)
@@ -186,10 +224,6 @@ function _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
       steps = (ConditionalPath(;max_grid=max_grid),)
       push!(notes,"A conditional path uses tests, exposure and the rest of the roster. Check the event count.")
     end
-    count = attempts == 1 ? "one path attempt" : "$attempts path attempts"
-    roster = n == 1 ? "The same person is always selected." :
-             "Select uniformly from $n hidden people with replacement."
-    push!(notes,"Each sweep makes $count. $roster")
   else
     strategy in (:paired,:linked,:focused,:dates,:date_batch,:date_pass) ||
       throw(ArgumentError("Choose a date update for a known case series"))
@@ -260,9 +294,9 @@ possible histories, including changes to episode counts if uncertain.
 
 For graphs, `:forward` and `:conditional` pick whole-person updates.
 With hidden paths on a fixed window, `path_attempts=k` makes `k` attempts
-at the start of each sweep (default one). Each attempt selects one hidden
-person independently and uniformly. A person can be selected twice or
-missed. Other moves still run once per sweep. `plan.path_attempts` gives
+at the start of each sweep (default one). Visit a uniformly shuffled
+list of hidden people, starting a new shuffle after each complete pass.
+Other moves still run once per sweep. `plan.path_attempts` gives
 the count, or zero when the schedule has no such move. Pass the complete
 plan to `iterate!`. Its `moves` tuple lists the path move just once.
 
@@ -311,7 +345,7 @@ function sampling_plan(problem::InferenceProblem{<:EpidemicModel{M}}, qs::Infere
   notes = String[]
   questions = InferenceQuestion[qs...]
   estimators = _plan_estimates(problem,questions,notes)
-  choice, paths = _plan_paths(problem,questions,strategy,notes,max_grid,attempts)
+  choice, paths = _plan_paths(problem,questions,strategy,notes,max_grid)
   allocation = choice in (:sir,:case_pass,:case_sources) && risk_update === nothing ?
                _allocation_basis(problem) : nothing
   parameters = if allocation !== nothing
@@ -338,7 +372,8 @@ function sampling_plan(problem::InferenceProblem{<:EpidemicModel{M}}, qs::Infere
     refresh || (steps = (steps...,ResampleSources()))
   end
   isempty(steps) && push!(notes,"No quantities require sampling. Summarize initialization with burnin=0.")
-  return SamplingPlan(problem,choice,attempts,steps,NamedTuple(),questions,estimators,notes,false)
+  plan = SamplingPlan(problem,choice,attempts,steps,NamedTuple(),questions,estimators,notes,false)
+  return _describe_paths!(plan)
 end
 
 sampling_plan(fit::MCMC, args...; kwargs...) = sampling_plan(fit.problem,args...;kwargs...)
@@ -348,7 +383,8 @@ function sampling_plan(problem::InferenceProblem, schedule::Schedule, qs::Infere
   notes = ["Manual schedule. Check coverage of dates, links, parameters and episode counts."]
   questions = InferenceQuestion[qs...]
   estimators = _plan_estimates(problem,questions,notes)
-  return SamplingPlan(problem,:manual,sweep,questions,estimators,notes,nothing)
+  plan = SamplingPlan(problem,:manual,sweep,questions,estimators,notes,nothing)
+  return _describe_paths!(plan)
 end
 
 function sampling_plan(problem::InferenceProblem, moves::Tuple, qs::InferenceQuestion...)

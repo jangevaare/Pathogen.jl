@@ -20,7 +20,10 @@ within a sweep or use `ConditionalPath(i)` to update a specified hidden person.
 With a plan, set `path_attempts` in `sampling_plan` and pass the whole plan
 to `iterate!(fit, n, plan)`. The tuple `plan.moves` lists the kinds of moves.
 The plan also records how often to try a path before continuing to the
-other moves. Check the counts with `move_diagnostics(fit)`.
+other moves. With six hidden people, `Schedule(ConditionalPath(); path_attempts=6)`
+visits each one exactly once. Specifying six separate `ConditionalPath()`
+moves chooses independently each time. Check the counts with
+`move_diagnostics(fit)`.
 Keep a move that can add and remove events when infection status or recurrence
 is uncertain. A time move can update dates and durations between path moves.
 

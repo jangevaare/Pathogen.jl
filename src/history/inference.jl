@@ -348,6 +348,27 @@ function _prepare_steps(mc,problem,moves)
   end
 end
 
+# Give a random path move its next person without changing the public
+# move, source block, diagnostic counter or tuning index.
+struct _PathAt{M}
+  move::M
+  person::Int
+end
+_path_at(m,i) = _PathAt(m,i)
+_path_at(m::WithSources,i) = WithSources(_path_at(m.move,i))
+apply_move(rng,at::_PathAt,problem,draw,work) =
+  _selected_path(rng,at.move,problem,draw,work,at.person)
+
+# Reset the order before every pass, including after an interruption.
+# A uniform prefix of the same fixed roster does not depend on a draw.
+function _next_person!(rng, order, hidden, attempt)
+  j = mod1(attempt,length(hidden))
+  j == 1 && copyto!(order,hidden)
+  k = rand(rng,j:length(hidden))
+  order[j],order[k] = order[k],order[j]
+  return order[j]
+end
+
 function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, until,
                           regularization, progress=false, channel=nothing, monitor=nothing,
                           automatic=false, path_attempts=1)
@@ -364,6 +385,7 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
                         caches.accepted : nothing
   work = LikelihoodWorkspace(problem.model)
   steps = _prepare_steps(mc,problem,moves)
+  order = path_attempts > 1 && length(problem.hidden) > 1 ? similar(problem.hidden) : nothing
   limit = automatic && any(x -> x isa Union{RateGibbs,RateScale},moves) ?
           _profile_capacity(_rate_basis(problem.model)) : typemax(Int)
   function transition()
@@ -374,8 +396,13 @@ function _history_sweeps!(rng, mc, original, n, moves, save_every, interval, unt
       # for a large roster. Each draw conditions on the last complete state.
       move = step.move
       random_path = _random_path(move)
-      for _ in 1:(random_path ? path_attempts : 1)
-        state = _apply_step(rng, step, problem, state, work, interval)
+      for j in 1:(random_path ? path_attempts : 1)
+        if random_path && order !== nothing
+          person = _next_person!(rng,order,problem.hidden,j)
+          state = _apply_step(rng,_path_at(move,person),step,problem,state,work,interval)
+        else
+          state = _apply_step(rng, step, problem, state, work, interval)
+        end
         accepted_parameters === nothing || (accepted_parameters[] = state.parameters)
       end
     end
