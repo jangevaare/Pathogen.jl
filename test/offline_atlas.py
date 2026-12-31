@@ -31,6 +31,19 @@ with sync_playwright() as playwright:
             assert activity.locator(".pg-dot.now").count() == step + 1
         if activity.get_attribute("data-activity") in ("status", "sources", "contacts"):
             assert activity.locator("svg circle").count() >= 3
+        if activity.get_attribute("data-activity") == "coverage":
+            def choose(field, value):
+                activity.locator(f'input[data-part="{field}"]').evaluate(
+                    "(el, v) => { el.value = v; el.dispatchEvent(new Event('input', {bubbles:true})) }", value)
+            choose("hidden", 5)
+            choose("per", 3)
+            choose("cursor", 2)
+            fraction = activity.locator('[data-part="values"]')
+            assert "84.0%" in fraction.inner_text()
+            choose("per", 6)
+            assert "100.0%" in fraction.inner_text()
+            choose("cursor", 0)
+            assert "100.0%" not in fraction.inner_text()
     assert not errors, errors
     assert not [url for url in requests if url.startswith(("http:", "https:"))], requests
     browser.close()
