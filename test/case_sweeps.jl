@@ -496,7 +496,7 @@ end
   n = 64
   pop = Population(DataFrame(id=1:n))
   grid = [i == j ? Inf : Float64(mod(i+2j,5)) for j in 1:n, i in 1:n]
-  kernel(p,x) = isfinite(x) ? exp(-p.z*x) : error("Diagonal reached")
+  kernel(p,x) = isfinite(x) ? exp(-16*p.z*x) : error("Diagonal reached")
   weights = LocalRate(kernel,grid;parameters=:z)
   # Candidate order and support need not be the same for all recipients.
   candidates = [isodd(i) ? [5,1,2,3] : [3,2,4] for i in 1:n]
@@ -521,6 +521,9 @@ end
   @test Pathogen._level_storage(merge(setup,(models=wide,))) === nothing
   for history in (h,retime(h,first(acquisitions(h)).id,1.25))
     start = Pathogen._allocation_start(setup,history,p,scratch)
+    g = only(filter(!isnothing,scratch.levels))
+    active = @view g.sources[1:last(g.ends)]
+    @test !isempty(active) && all(k -> Pathogen._value(g.time[k]) > 0,active)
     # Probe a different parameter, reject it, and return to the first value.
     for z in (0.2,0.7,0.2)
       q = merge(p,(;z))
