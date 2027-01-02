@@ -1,58 +1,113 @@
 # Pathogen.jl
-[![DOI](https://zenodo.org/badge/35234698.svg)](https://zenodo.org/badge/latestdoi/35234698)
+[![Zenodo archive, v0.4.13](https://zenodo.org/badge/DOI/10.5281/zenodo.5542627.svg)](https://zenodo.org/records/5542627)
 [![Latest Release](https://img.shields.io/github/release/jangevaare/Pathogen.jl.svg)](https://github.com/jangevaare/Pathogen.jl/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE.md)
 
 [![test-lts](https://github.com/jangevaare/Pathogen.jl/actions/workflows/test-lts.yml/badge.svg)](https://github.com/jangevaare/Pathogen.jl/actions/workflows/test-lts.yml)
 [![test-stable](https://github.com/jangevaare/Pathogen.jl/actions/workflows/test-stable.yml/badge.svg)](https://github.com/jangevaare/Pathogen.jl/actions/workflows/test-stable.yml)
 [![test-nightly](https://github.com/jangevaare/Pathogen.jl/actions/workflows/test-nightly.yml/badge.svg)](https://github.com/jangevaare/Pathogen.jl/actions/workflows/test-nightly.yml)
-[![codecov.io](http://codecov.io/github/jangevaare/Pathogen.jl/coverage.svg?branch=master)](http://codecov.io/github/jangevaare/Pathogen.jl?branch=master)
+[![codecov.io](https://codecov.io/github/jangevaare/Pathogen.jl/coverage.svg?branch=master)](https://codecov.io/github/jangevaare/Pathogen.jl?branch=master)
 
-Authors: Justin Angevaare, Zeny Feng, Rob Deardon
+Pathogen.jl is a Julia package for simulating infectious disease
+outbreaks and estimating what happened between observations. Follow
+people, animals or plants through illness, recovery and reinfection.
+Use a familiar course such as SIR or SEIR, or define your own states
+and routes between them.
 
-![Simulated SIR counts and network snapshots at five times](examples/SIR%20Simulation/epiplot.png)
+![A tests negative on days 0 and 5. Between those visits A becomes infectious, infects B and recovers. B later infects A.](docs/src/assets/episodes.svg)
 
-Pathogen.jl is a Julia package for individual-level models of infectious diseases (Deardon et al., 2010). It supports stochastic simulation and Bayesian inference for SEIR, SEI, SIR, and SI models. Users can specify how individual risk factors affect susceptibility, transmissibility, latency, removal, and external infection.
+[Two people, three visits](docs/src/first-study.md) ·
+[Choose an analysis](docs/src/decisions.md) ·
+[Ask a posterior question](docs/src/questions.md) ·
+[Run the examples](docs/src/examples.md) ·
+[Migrate to 0.6](docs/src/migration.md)
 
-![Simulated SIR counts and the middle 95% of sampled counts across four chains](examples/SIR%20Simulation/posterior.png)
+| What do you want to learn? | Start with |
+| --- | --- |
+| Could there have been an infection between visits? | [SIS simulation and inference](docs/examples/sis/sis.ipynb) |
+| How does the observation process affect the estimate? | [Severity, reporting delays and coverage](docs/examples/progression/progression.ipynb) |
+| Who infected whom? | [Compare sources](docs/examples/attribution/attribution.ipynb) and [reconstruct a network](docs/examples/sir/sir.ipynb) |
+| What can dated sequences tell us? | [A phylodynamic fit](docs/examples/phylo/phylo.ipynb) |
+| Why do the chains disagree about a cluster? | [Compare sources](docs/src/transmission-pilots.md), [exchange whole histories](docs/src/tempering.md) or [weigh alternative routes](docs/src/annealing.md) |
+| How do I use individual records? | [Hagelloch measles](docs/examples/hagelloch/hagelloch.ipynb) and [greenhouse inspections](docs/examples/tomato/tomato.ipynb) |
+| Is transmission slowing? | [Estimate reproduction through an outbreak](docs/src/reproduction.md) |
 
-Pathogen.jl samples event times and transmission pathways along with the
-model parameters. In a TN-ILM, a Gibbs step draws the transmission network
-given the current times and risks. In a PhyloILM, the sampler also tests
-proposed links against the sequence likelihood. See the [algorithm overview](https://arxiv.org/abs/2002.05850).
+Choose `ILM` to fit individual histories and rates. Where a model
+supplies individual contributions to infection risk, you can reconstruct
+transmission afterwards. Choose `TNILM` to retain a network with each
+draw, or `PhyloILM` to include dated genetic samples.
 
 ## Installation
 
-To install the current release, press `]` at the Julia prompt and run the following command.
+At a Julia prompt, press `]` to enter package mode. Use `add Pathogen`
+for the registered release or `add Pathogen#master` for the default
+branch. For the **unreleased 0.6 interface** below, use this checkout.
+The core supports Julia 1.10 and later 1.x releases. From the repository
+root, run these commands in a terminal.
 
-```julia
-pkg> add Pathogen
+```sh
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+julia --project=.
 ```
 
-To install the development version from the master branch, use the following command instead.
+## Did a negative test miss an infection?
+
+A susceptible person can become infectious and then susceptible again.
+Both transitions have rate 0.5 per day. The test at the end of follow-up
+has 80% sensitivity and 90% specificity.
 
 ```julia
-pkg> add Pathogen#master
+using Pathogen, Random, DataFrames
+
+T = log(4.0)
+people = Population(DataFrame(id=[1]))
+visit = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9)
+model = ILM(people, SIS(0.5, 0.5);
+            initial=[:S], window=(0.0, T), observations=visit)
+records = HistoryObservations(model, [false])
+problem = InferenceProblem(records)
+questions = (EverInfected(1), InfectiousAt(1, T))
+plan = recommend(MersenneTwister(600), problem, questions...;
+                 chains=4, pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+display(plan)
+fit = infer(MersenneTwister(601), problem, plan; warmup=100, sweeps=500)
+posterior_estimates(fit)
 ```
 
-![Simulated network beside the posterior network](examples/SIR%20Simulation/posterior_tn.png)
+Given this negative test, the probability of **ever acquiring infection**
+during follow-up is 5/17. The probability of **being infectious at the
+visit** is 2/17. In this one-person example the plan can average over
+all possible paths exactly. With several people the answers can depend
+on when other people became ill.
 
-## Example notebooks
+Try `julia --project=. docs/examples/sis/sis_visits.jl` for an interacting
+example. See [how to choose updates](docs/src/choosing.md) and
+[check their results](docs/src/diagnostics.md). For comparisons across
+Julia versions use fixed inputs and stable random streams. Dependency
+versions can affect individual draws.
 
-Each notebook shows a full four-chain fit and checks how well the chains
-agree on infection histories. The [setup guide](examples/README.md) explains
-how to choose sampler settings and compare fits. Rerunning uses this checkout
-and defaults to a short check of 100 sweeps per chain.
+## Read the illustrated manual
 
-1. [SIR simulation with a transmission network](examples/SIR%20Simulation/SIR%20TN-ILM%20Simulation%20and%20Inference.ipynb)
-2. [SIR simulation with a phylogenetic model](examples/PhyloILM%20SIR%20Simulation/SIR%20Phylo-ILM%20Simulation%20and%20Inference.ipynb)
-3. [The 1861 Hagelloch measles outbreak](examples/1861%20Hagelloch%20Measles/1861%20Hagelloch.ipynb)
-4. [Tomato spotted wilt virus](examples/Tomato%20Spotted%20Wilt%20Virus/TSWV.ipynb)
+Use Julia 1.13 or later for the notebooks and manual. From the
+repository root run
 
-![Simulated SIR network with a moving time marker on the corresponding curves](examples/SIR%20Simulation/epianimation.gif)
+```sh
+julia --project=docs -e 'using Pkg; Pkg.instantiate()'
+julia --project=docs docs/make.jl
+```
 
-## Citation and more information
-This package is detailed in [Pathogen.jl: Infectious Disease Transmission Network Modeling with Julia](https://doi.org/10.18637/jss.v104.i04), in the Journal of Statistical Software.
+Open `docs/build/index.html`. For the standalone interactive presentation,
+open `docs/build/atlas.html`. The manual includes
+[the history of the sampling methods](docs/src/sampler-history.md),
+[comparisons with R packages](docs/src/software.md) and
+[data sources and licences](docs/src/datasets.md).
+
+## Citation
+
+Justin Angevaare, Zeny Feng and Rob Deardon describe the
+[transmission network model](https://doi.org/10.1016/j.sste.2021.100410)
+and its [Julia implementation](https://doi.org/10.18637/jss.v104.i04)
+in separate papers. For the software, cite the latter.
 
     @article{pathogenjl,
       title   = {Pathogen.jl: Infectious Disease Transmission Network Modeling with Julia},
@@ -66,84 +121,3 @@ This package is detailed in [Pathogen.jl: Infectious Disease Transmission Networ
       pages   = {1–30},
       url     = {https://www.jstatsoft.org/index.php/jss/article/view/v104i04},
       doi     = {10.18637/jss.v104.i04}}
-
-## Random number generators
-
-Random simulation and inference methods accept an optional first positional
-`rng::AbstractRNG`. Calls without it use Julia's default RNG. These calls assume
-you have already constructed the corresponding `sim` and `mcmc` objects.
-
-```julia
-using Pathogen, Random
-rng = MersenneTwister(123)
-simulate!(rng, sim; tmax=100.0)
-obs = observe(rng, sim, Uniform(); seq_len=100) # SI/SEI example
-start!(rng, mcmc; attempts=100)
-iterate!(rng, mcmc, 100, 1.0)
-```
-
-The supplied RNG controls event simulation, observation delays, pathogen
-sequences, chain initialization, proposals, and acceptance decisions. The same
-RNG-first convention applies to stochastic `generate` methods and the internal
-`initialize`, `update!`, and `_accept` methods.
-
-With multiple chains, `start!` seeds independent initialization streams.
-The first call to `iterate!` draws one `UInt64` per chain in chain order.
-Each chain keeps its own `MersenneTwister` for later calls, independent of
-worker scheduling. A single chain uses the supplied RNG directly. Keep and
-reuse that RNG when continuing the chain. Exact streams may differ across
-Julia and dependency versions and between single-chain and multi-chain runs.
-
-## Inference performance
-
-Inference reuses a likelihood workspace and two transmission-rate cache buffers
-within each chain. Removal events subtract the departing infector's contribution
-from susceptible hazards, and parameter proposals reuse event ordering when the
-event times are unchanged. Dense pairwise risk functions still require quadratic
-work and rate storage; these changes do not assume a distance cutoff or discard
-small transmission risks.
-
-Sampled `TransmissionNetwork.internal` matrices now use Julia's sparse Boolean
-matrix storage. Matrix indexing and construction from dense Boolean matrices
-remain supported. Posterior network distributions remain dense because different
-samples can assign many possible parents to each individual.
-
-The internal `loglikelihood` function accepts a `workspace` keyword. Outputs that
-use its rate and transmission buffers are borrowed until the next evaluation
-with that workspace; calls without a workspace return independent buffers.
-Use a separate workspace for each concurrent evaluation. The legacy
-`early_decision_value` keyword is accepted but does not prune partial likelihoods:
-continuous-time log-density contributions can be positive.
-
-Run `benchmark/likelihood.jl` in an environment containing this checkout to measure
-warmed likelihood time and allocations at increasing population sizes. These
-measurements exclude compilation and fixture construction.
-
-`RiskFunctions`, `RiskParameters`, and `Population` retain the concrete types of
-supplied functions, parameter vectors, and storage so Julia can specialize risk
-calculations. Custom risk functions can still introduce type uncertainty. For
-covariate calculations, capture a typed column once rather than indexing the
-heterogeneous DataFrame inside every pairwise call:
-
-```julia
-susceptibility = let values = pop.risks[!, :riskfactor1]
-    (params, pop, i) -> params[1] * values[i]
-end
-```
-
-Event-time acceptance includes the reverse-to-forward proposal density ratio.
-Each batch evaluates both densities in the same event order, recomputing bounds
-as times change. A batch with no reverse support is rejected. For coupled
-phylogenetic updates, the reverse bounds use the proposed transmission network.
-Stored `log_posterior` values include the epidemic likelihood, parameter priors,
-sequence likelihood when present, and the conditional probabilities of recorded
-transmission sources. Source probabilities use the available transmission rates,
-multiplied by `TNDistribution` weights when supplied, and normalized for each
-recipient. Initial disease states are conditioned upon and add no source factor.
-
-Fixed-network proposals include changes in these source probabilities. When a
-proposal redraws parents, the source factors cancel against the proposal density
-only for the recipients redrawn. Default TNILM updates still integrate out the
-network during parameter and event moves, then sample the full network from its
-conditional distribution. Proposal corrections affect acceptance decisions and
-are not included in stored posterior values.

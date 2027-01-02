@@ -1,0 +1,14 @@
+This example uses published totals from Sarah Beale, Dan Lewer,
+Robert W. Aldridge, Anne M. Johnson, Maria Zambon, Andrew Hayward and
+Ellen Fragaszy (2020), Household Transmission of Seasonal Coronavirus
+Infections, Results from the Flu Watch cohort study.
+
+Dataset https://doi.org/10.5522/04/12383873.v1
+Licence https://creativecommons.org/licenses/by/4.0/
+Article and Table 2 https://doi.org/10.12688/wellcomeopenres.16055.1
+
+The synthetic examples reproduce two counts, 22 secondary cases among
+275 eligible contacts and 20 of 134 household outbreak episodes with
+at least one secondary case. The contact lists, grouping of contacts,
+timing assumptions and all individual covariates are fictional.
+The group contrasts do not estimate an effect in the study population.

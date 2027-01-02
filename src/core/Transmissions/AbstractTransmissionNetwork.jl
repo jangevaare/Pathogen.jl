@@ -1,3 +1,7 @@
+"""
+Common supertype for a person-level [`TransmissionNetwork`](@ref)
+and tables of network weights or frequencies.
+"""
 abstract type AbstractTransmissionNetwork end
 
 const AbstractTN = AbstractTransmissionNetwork

@@ -1,25 +1,37 @@
-abstract type Transmission end
+"""
+    EpisodeID(individual, id)
 
-struct ExogenousTransmission <: Transmission
-  individual::Int64
+An episode is identified by a person and the occurrence ID of its
+acquisition. ID zero denotes an episode already present at the start.
+"""
+struct EpisodeID
+  individual::Int
+  id::Int
 end
 
-struct EndogenousTransmission <: Transmission
-  individual::Int64
-  source::Int64
+"""One directed link to a child episode. `nothing` denotes external pressure."""
+struct Transmission
+  child::EpisodeID
+  source::Union{Nothing,EpisodeID}
 end
 
-struct NoTransmission <: Transmission
-end
+# Constructors for one-pass person networks. The person alone identifies a
+# case in this view. Convert back using the dates to recover the episode IDs.
+"""
+    ExogenousTransmission(i)
 
-function Base.show(io::IO, x::ExogenousTransmission)
-  return println(io, "Exogenous infection transmission to individual $(x.individual)")
-end
+An external acquisition by recipient `i` in a one-pass network.
+The convenience constructor uses person `i` as the event ID. For a
+dated history use `Transmission(child, nothing)` with the actual
+child [`EpisodeID`](@ref).
+"""
+ExogenousTransmission(i::Integer) = Transmission(EpisodeID(i, i), nothing)
 
-function Base.show(io::IO, x::EndogenousTransmission)
-  return println(io, "Endogenous infection transmission to individual $(x.individual) by individual $(x.source)")
-end
+"""
+    EndogenousTransmission(i, j)
 
-function Base.show(io::IO, x::NoTransmission)
-  return println(io, "No infection transmission")
-end
+Transmission from source `j` to recipient `i` in a one-pass network.
+This uses person numbers as event IDs. For a dated history use
+`Transmission(child, parent)` with the actual episode IDs.
+"""
+EndogenousTransmission(i::Integer, j::Integer) = Transmission(EpisodeID(i, i), EpisodeID(j, j))

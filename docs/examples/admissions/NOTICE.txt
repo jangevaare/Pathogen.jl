@@ -1,0 +1,15 @@
+Data for the recorded admissions example
+
+admissions.csv is adapted from the historical Danish register tables
+in Matthew Phelps, CholeraDataDK 0.0.1.24. The source package credits
+Emma Davidson for transcription and Mads Perner for finding the records.
+https://github.com/matthew-phelps/CholeraDataDK/tree/cc37128c055b50cf268915621afdbfff24abd614
+https://github.com/matthew-phelps/CholeraDataDK/blob/cc37128c055b50cf268915621afdbfff24abd614/data-raw/case-data.R
+
+CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Following the package's processing, we excluded one Frederikshavn row
+dated 4 September 1853. The remaining columns give the town, days since
+8 July 1853 at admission, whole days to exit and outcome. Empty values
+are unknown. Names, individual identifiers and ages are omitted.

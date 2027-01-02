@@ -12,10 +12,9 @@ permissions:
 jobs:
   notebooks:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       PATHOGEN_FULL_RUN: 'false'
-      GKSwstype: '100'
       JULIA_NUM_PRECOMPILE_TASKS: '2'
       OPENBLAS_NUM_THREADS: '1'
     steps:
@@ -23,7 +22,7 @@ jobs:
       - uses: julia-actions/setup-julia@v3
         id: julia
         with:
-          version: '1'
+          version: '1.13'
       - uses: actions/cache@v6
         with:
           path: |
@@ -35,15 +34,33 @@ jobs:
           key: julia-${{ runner.os }}-${{ runner.arch }}-${{ steps.julia.outputs.julia-version }}-${{ github.job }}-${{ hashFiles('**/Project.toml') }}
       - name: Run the 100-iteration check in a fresh kernel for each notebook
         run: |
+          python3 docs/notebooks.py --check
           python3 -m venv "$RUNNER_TEMP/notebooks"
           source "$RUNNER_TEMP/notebooks/bin/activate"
           python -m pip install 'nbclient>=0.10,<1' 'nbformat>=5.10,<6'
           JUPYTER="$(command -v jupyter)"
           export JUPYTER
-          julia --project=examples -e '
+          julia --project=docs -e '
             using Pkg
             Pkg.instantiate()
             using IJulia
-            IJulia.installkernel("Pathogen", "--project=@."; specname="pathogen")
+            IJulia.installkernel("Pathogen", "--project=" * dirname(Base.active_project()); specname="pathogen")
           '
-          jupyter execute --kernel_name=pathogen --timeout=1800 examples/*/*.ipynb
+          jupyter execute --kernel_name=pathogen --timeout=1800 docs/examples/*/*.ipynb
+      - name: Check the numerical studies and the slice sampler
+        run: julia --project=docs test/examples.jl
+      - name: Build the manual and check the examples in its pages
+        run: julia --project=docs docs/make.jl
+      - name: Open every lesson without a network or a Julia server
+        run: |
+          source "$RUNNER_TEMP/notebooks/bin/activate"
+          python -m pip install "playwright>=1.49,<2"
+          python -m playwright install --only-shell chromium
+          python test/offline_atlas.py
+      - name: Save the manual for review
+        uses: actions/upload-artifact@v7
+        with:
+          name: Pathogen-manual
+          path: docs/build/
+          if-no-files-found: error
+          retention-days: 14

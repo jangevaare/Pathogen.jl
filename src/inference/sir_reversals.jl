@@ -22,21 +22,20 @@ function _sir_reversal_logratio(e, parents, obs, extents, rates, c)
   p > 0 || return -Inf
   a, b = e.infection[p], e.infection[c]
   isfinite(a) && isfinite(b) && a < b || return -Inf
-  lo, hi = extents.infection
   for k in (p, c)
-    t = obs.infection[k]
-    t - hi <= a && b <= t - lo && b < _until_time(e.removal[k]) || return -Inf
+    lo, hi = _onset_bounds(k, extents, obs)
+    lo <= a && b <= hi && b < _until_time(e.removal[k]) || return -Inf
   end
   h = parents[p]
   w = rates.pair
-  ep, ec = rates.sparks[p], rates.sparks[c]
+  ep, ec = rates.outside[p], rates.outside[c]
   old = h == 0 ? ep : w[h, p]
   new = h == 0 ? ec : w[h, c]
   new > 0 && w[c, p] > 0 || return -Inf
   logratio = log(new) - log(old) + log(w[c, p]) - log(w[p, c])
 
   gap = b - a
-  delta = _exposure_difference(_RateSum(), rates.removal[p], rates.removal[c], gap)
+  delta = _exposure_difference(_RateSum(), rates.recovery[p], rates.recovery[c], gap)
   delta = _exposure_difference(delta, ec, ep, gap)
   delta = _exposure_difference(delta, w[p, c], w[c, p], gap)
   for k in eachindex(parents)
@@ -61,16 +60,6 @@ function _sir_reversal_logratio(e, parents, obs, extents, rates, c)
   return isfinite(result) ? result : -Inf
 end
 
-# Subtracting the rates first can discard a small hazard that matters
-# after cancellation. Accumulate the signed exposure integrals separately.
-function _exposure_difference(delta, old, new, duration)
-  for rate in (old, -new)
-    area = rate * duration
-    delta = _add_rate(_add_rate(delta, area), fma(rate, duration, -area))
-  end
-  return delta
-end
-
 function _sir_reversals!(rng, m, e, network, rates, infections, steps)
   # Parents only need to persist until the full conditional network redraw.
   parents = [something(_source(i, network), 0) for i in eachindex(e.infection)]
@@ -79,8 +68,7 @@ function _sir_reversals!(rng, m, e, network, rates, infections, steps)
     # ones. The inverse chooses the old parent with the same probability.
     c = rand(rng, infections)
     ratio = _sir_reversal_logratio(e, parents, m.event_observations, m.event_extents, rates, c)
-    if isfinite(ratio) && log(rand(rng)) <= ratio
-      _reverse_transmission!(e, parents, c)
-    end
+    accepted = isfinite(ratio) && log(rand(rng)) <= ratio
+    accepted && _reverse_transmission!(e, parents, c)
   end
 end

@@ -1,54 +1,32 @@
-abstract type AbstractEvent end
+# Centered dates can include both spellings of zero. They denote the
+# same instant for ordering, period changes and observation lookups.
+_time_key(t) = iszero(t) ? 0.0 : t
 
-struct NoEvent <: AbstractEvent
-end
+"""
+    Event(individual, transition, time)
+    Event(id, individual, transition, time)
 
-struct Event{T <: DiseaseStateSequence} <: AbstractEvent
+One change of state, for example `Event(2, :S => :I, 3.5)`. For parallel
+causes use a triple such as `(:S, :I, :household)`. When omitted, `History`
+assigns an ID. The positive `id` is unique within a history and does not encode
+the position of the jump in time order.
+"""
+struct Event
+  id::Int
+  individual::Int
+  transition::_EdgeReference
   time::Float64
-  individual::Int64
-  new_state::DiseaseState
 
-  function Event{T}(time::Float64, id::Int64, new_state::DiseaseState) where T <: DiseaseStateSequence
-    if new_state in convert(DiseaseStates, T)
-      return new{T}(time, id, new_state)
-    else
-      @error "Invalid disease state provided for $(T) Epidemic Models."
-    end
+  function Event(id::Integer, individual::Integer, transition::_EdgeReference, time::Real)
+    id > 0 && individual > 0 || throw(ArgumentError("IDs must be positive"))
+    isfinite(Float64(time)) || throw(ArgumentError("Event times must be finite"))
+    return new(id, individual, transition, _time_key(Float64(time)))
   end
-
-  function Event(new_time::Float64, event::Event{T}) where T <: DiseaseStateSequence
-    return new{T}(new_time, event.individual, event.new_state)
+  function Event(individual::Integer, transition::_EdgeReference, time::Real)
+    individual > 0 || throw(ArgumentError("The person index must be positive"))
+    isfinite(Float64(time)) || throw(ArgumentError("Event times must be finite"))
+    return new(0, individual, transition, _time_key(Float64(time)))
   end
 end
 
-function _time(x::Event{T}) where T <: DiseaseStateSequence
-  return x.time
-end
-
-function _time(x::NoEvent)
-  return Inf
-end
-
-# function Base.copy(x::Event{T}) where T <: DiseaseStateSequence
-#   return Event{T}(copy(x.time), copy(x.id), copy(x.new_state))
-# end
-
-function _new_transmission(e::Event{T}) where T <: Union{SEIR, SEI}
-  return e.new_state == State_E
-end
-
-function _new_transmission(e::Event{T}) where T <: Union{SIR, SI}
-  return e.new_state == State_I
-end
-
-function _individual(x::Event{T}) where T <: DiseaseStateSequence
-  return x.individual
-end
-
-function _new_state(x::Event{T}) where T <: DiseaseStateSequence
-  return x.new_state
-end
-
-function Base.show(io::IO, x::Event{T}) where T <: DiseaseStateSequence
-  return print(io, "Transition of individual $(x.individual) into $(x.new_state) state at t = $(x.time)")
-end
+Event(time::Real, event::Event) = Event(event.id, event.individual, event.transition, time)

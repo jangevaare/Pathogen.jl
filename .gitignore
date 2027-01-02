@@ -7,4 +7,5 @@ testing/
 *.cov
 *.JLD2
 Manifest.toml
-/examples/*/output/
+/docs/examples/*/output/
+/docs/build/

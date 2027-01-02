@@ -1,78 +1,28 @@
-mutable struct MCMC{S <: DiseaseStateSequence, M <: ILM}
-  event_observations::EventObservations{S, M}
-  event_extents::EventExtents{S}
-  population::Population
-  starting_states::DiseaseStates
-  risk_functions::RiskFunctions{S}
-  risk_priors::RiskPriors{S}
-  substitution_model::Union{Nothing, Type{<:NucleicAcidSubstitutionModel}}
-  substitution_model_prior::Union{Nothing, Vector{UnivariateDistribution}}
-  transmission_network_prior::Union{Nothing, TNPrior}
-  markov_chains::Vector{MarkovChain{S, M}}
+"""
+    MCMC(problem::InferenceProblem)
 
-  function MCMC(
-    obs::EventObservations{S, M},
-    ee::EventExtents{S},
-    pop::Population,
-    states::DiseaseStates,
-    rf::RiskFunctions{S},
-    rp::RiskPriors{S};
-    tnprior::Union{Nothing, TNPrior}=nothing) where {
-    S <: DiseaseStateSequence,
-    M <: TNILM}
-    return new{S, M}(obs, ee, pop, states, rf, rp, nothing, nothing, tnprior, MarkovChain{S, M}[])
-  end
-
-  function MCMC(
-    obs::EventObservations{S, M},
-    ee::EventExtents{S},
-    pop::Population,
-    states::DiseaseStates,
-    rf::RiskFunctions{S},
-    rp::RiskPriors{S},
-    sm::Type{N},
-    smp::Vector{UnivariateDistribution};
-    tnprior::Union{Nothing, TNPrior}=nothing) where {
-    S <: DiseaseStateSequence,
-    M <: PhyloILM,
-    N <: NucleicAcidSubstitutionModel}
-    return new{S, M}(obs, ee, pop, states, rf, rp, sm, smp, tnprior, MarkovChain{S, M}[])
-  end
+Create a fit for explicit initialization and continuation. For a complete
+analysis use [`infer`](@ref). Each chain retains its own random stream,
+current state, proposal settings and saved draws.
+"""
+struct MCMC{M<:AbstractILM,P,C}
+  problem::P
+  markov_chains::Vector{C}
+  plan::Union{Nothing,SamplingPlan}
 end
 
-function MCMC(
-  obs::EventObservations{S, M},
-  ee::EventExtents{S},
-  pop::Population,
-  rf::RiskFunctions{S},
-  rp::RiskPriors{S};
-  tnprior::Union{Nothing, TNPrior}=nothing) where {
-  S <: DiseaseStateSequence,
-  M <: TNILM}
-  return MCMC(obs, ee, pop, fill(State_S, individuals(pop)), rf, rp, tnprior=tnprior)
+# Workers receive the scientific inputs alone. The analysis plan and
+# pilot summaries stay with the result returned to the analyst.
+MCMC{M,P,C}(p::P, chains::Vector{C}) where {M,P,C} = MCMC{M,P,C}(p,chains,nothing)
+_empty_fit(fit::MCMC) = typeof(fit)(fit.problem,similar(fit.markov_chains,0))
+
+function _fit(::Type{M}, problem::P, ::Type{C}) where {M,P,C}
+  return MCMC{M,P,C}(problem, C[])
 end
 
-function MCMC(
-  obs::EventObservations{S, M},
-  ee::EventExtents{S},
-  pop::Population,
-  rf::RiskFunctions{S},
-  rp::RiskPriors{S},
-  sm::Type{N},
-  smp::Vector{UnivariateDistribution};
-  tnprior::Union{Nothing, TNPrior}=nothing) where {
-  S <: DiseaseStateSequence,
-  M <: PhyloILM,
-  N <: NucleicAcidSubstitutionModel}
-  return MCMC(obs, ee, pop, fill(State_S, individuals(pop)), rf, rp, sm, smp, tnprior=tnprior)
+function Base.getproperty(fit::MCMC, name::Symbol)
+  name === :model && return fit.problem.specification
+  name === :evidence && return fit.problem.evidence
+  return getfield(fit, name)
 end
-
-function Base.show(io::IO, x::MCMC{S, M}) where {
-                   S <: DiseaseStateSequence,
-                   M <: ILM}
-  return print(io, "$S $M MCMC with $(length(x.markov_chains)) Markov chains")
-end
-
-function TNDistribution(x::MCMC; burnin::Int64=0, thin::Int64=1)
-  return TNDistribution([TNDistribution(y, burnin=burnin, thin=thin) for y in x.markov_chains])
-end
+Base.propertynames(::MCMC, private::Bool=false) = (:problem, :markov_chains, :plan, :model, :evidence)

@@ -1,0 +1,24 @@
+Source and reuse of pairs.csv
+
+SocioPatterns collaboration, Kenyan households contact network (2016)
+https://sociopatterns.org/datasets/kenyan-households-contact-network/
+https://sociopatterns.org/assets/data/scc2034_household_contact_dataset.zip
+Archive SHA-256 1d6211ac1ddfeda4feb2285b1882cac5a7bde4ce96fdd04488d5abd2de1abadb
+https://sociopatterns.org/assets/data/scc2034_variables_dictionary.txt
+Creative Commons CC0 1.0 Universal public domain dedication
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Please cite the study when using these data for research or visualization.
+Moses C. Kiti and colleagues. Quantifying social contacts in a household
+setting of rural Kenya using wearable proximity sensors. EPJ Data Science
+5, 21 (2016). https://doi.org/10.1140/epjds/s13688-016-0084-2
+
+We selected household L in the within-household CSV. We numbered the
+six recorded participants in ascending order of the supplied numerical
+member identifiers. We pooled both sensor directions and all three days.
+Each pair has a count of rows and total recorded seconds. The derived
+table omits the identifiers, dates, ages and sexes.
+
+The infection and recovery dates, disease model and rate assumptions
+in this exercise are entirely fictional. The sensors measured proximity.
+They did not establish infection status or transmission.

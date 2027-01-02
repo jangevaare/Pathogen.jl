@@ -1,0 +1,12 @@
+initial_index_pcr,initial_contact_pcr,final_index_pcr,final_contact_pcr,elapsed_days,households
+0,0,0,0,7,18
+0,1,0,0,7,4
+0,1,0,0,8,2
+0,1,0,1,7,2
+0,1,1,0,7,1
+1,0,0,0,7,2
+1,0,0,0,8,1
+1,0,1,0,7,3
+1,1,0,0,7,4
+1,1,1,0,7,1
+1,1,1,1,7,1

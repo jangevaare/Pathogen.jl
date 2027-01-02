@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        julia-version: ['1.1', 'lts']
+        julia-version: ['1.10', 'lts']
         os: [ubuntu-latest]
 
     steps:
@@ -33,24 +33,8 @@ jobs:
             ~/.julia/registries
             ~/.julia/scratchspaces
           key: julia-${{ runner.os }}-${{ runner.arch }}-${{ steps.julia.outputs.julia-version }}-${{ github.job }}-${{ hashFiles('**/Project.toml') }}
-      # Julia 1.1 cannot resolve newer Formatting with Logging. These versions
-      # also avoid competing Tuple backports and the deprecated PDMats.dim.
-      - name: Resolve dependencies for Julia 1.1
-        if: matrix.julia-version == '1.1'
-        shell: julia --project=. {0}
-        run: |
-          using Pkg
-          Pkg.add([
-              PackageSpec(name="Tables", version=v"0.2.7"),
-              PackageSpec(name="PDMats", version=v"0.11.13"),
-          ])
       - uses: julia-actions/julia-buildpkg@v1
-      # Older Pkg versions cannot accept the test action's Julia arguments.
-      - name: Run tests on Julia 1.1
-        if: matrix.julia-version == '1.1'
-        run: julia --project=. --depwarn=yes -e 'using Pkg; Pkg.test()'
       - uses: julia-actions/julia-runtest@v1
-        if: matrix.julia-version == 'lts'
         with:
           depwarn: 'yes'
           coverage: 'false'
