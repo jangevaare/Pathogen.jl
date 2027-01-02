@@ -1,9 +1,5 @@
 module DatesAndParents
 
-if !isdefined(@__MODULE__, :StudyTools)
-    include("../study_tools.jl")
-end
-
 using Pathogen, CSV, StableRNGs, Statistics
 using DataFrames, Distributions, PhyloModels
 
@@ -70,9 +66,9 @@ end
 function run_fit(; warmup=500, sweeps=2500, every=5, kwargs...)
   0 < every <= sweeps || throw(ArgumentError("Choose a recording interval within the production run"))
   starts = build(; kwargs...)
-  fit = StudyTools.analyse(starts, (ClockRate(), InfectionDate(1), InfectedBy(1, 0));
-      planning=StableRNG(485), production=StableRNG(486), chains=length(starts.markov_chains),
-      warmup, sweeps, save_every=every)
+  plan = recommend(StableRNG(485), starts, ClockRate(), InfectionDate(1), InfectedBy(1, 0);
+      pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+  fit = infer(StableRNG(486), starts, plan; warmup, sweeps, save_every=every)
   return fit
 end
 
@@ -94,8 +90,8 @@ function records(fit)
   return rows
 end
 
-# Both scripts return one row per person per saved sweep. Put R and
-# Julia dates on the same calendar only when summarizing the results.
+# Round dates to day bins only when summarizing delays. Keep the
+# continuous dates for the median and interval.
 function case_summary(draws, i)
   sub = draws[draws.id .== i, :]
   sample = CSV.read(joinpath(@__DIR__, "sample.csv"), DataFrame).sample[i]

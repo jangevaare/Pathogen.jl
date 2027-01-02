@@ -1,0 +1,13 @@
+[deps]
+Pathogen = "c8189ad9-0349-5cbb-98f2-579781f27e5c"
+Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
+CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
+DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
+Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
+PhyloModels = "6465ae08-de3a-5dbe-bda8-3920f6a01ab7"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[compat]
+Makie = "0.24"
+CairoMakie = "0.15"

@@ -14,7 +14,12 @@ people, animals or plants through illness, recovery and reinfection.
 Use a familiar course such as SIR or SEIR, or define your own states
 and routes between them.
 
-![A tests negative on days 0 and 5. Between those visits A becomes infectious, infects B and recovers. B later infects A.](docs/src/assets/episodes.svg)
+In the [Hagelloch measles study](docs/examples/hagelloch/hagelloch.ipynb),
+could child 2 have infected child 3? The answer depends on when child 3
+acquired infection. Read down each column to compare possible sources.
+The last column averages over acquisition dates.
+
+![The fitted model rules out child 2 through day 21. For acquisition after day 23, child 2 accounts for more than a third of the probability.](docs/src/assets/hagelloch-sources.png)
 
 [Two people, three visits](docs/src/first-study.md) ·
 [Choose an analysis](docs/src/decisions.md) ·
@@ -26,10 +31,12 @@ and routes between them.
 | --- | --- |
 | Could there have been an infection between visits? | [SIS simulation and inference](docs/examples/sis/sis.ipynb) |
 | How does the observation process affect the estimate? | [Severity, reporting delays and coverage](docs/examples/progression/progression.ipynb) |
-| Who infected whom? | [Compare sources](docs/examples/attribution/attribution.ipynb) and [reconstruct a network](docs/examples/sir/sir.ipynb) |
+| Who infected whom? | [Compare sources](docs/examples/attribution/attribution.ipynb) and [check who was infectious](docs/examples/sir/sir.ipynb) |
 | What can dated sequences tell us? | [A phylodynamic fit](docs/examples/phylo/phylo.ipynb) |
 | Why do the chains disagree about a cluster? | [Compare sources](docs/src/transmission-pilots.md), [exchange whole histories](docs/src/tempering.md) or [weigh alternative routes](docs/src/annealing.md) |
-| How do I use individual records? | [Hagelloch measles](docs/examples/hagelloch/hagelloch.ipynb) and [greenhouse inspections](docs/examples/tomato/tomato.ipynb) |
+| Can a model reproduce both the peak and the quiet final day? | [Nine days of symptom onsets](docs/examples/onsets/onsets.ipynb) |
+| Could a child have been infected by a housemate? | [Hagelloch measles](docs/examples/hagelloch/hagelloch.ipynb) |
+| When did a plant acquire infection between inspections? | [Tomato spotted wilt virus](docs/examples/tomato/tomato.ipynb) |
 | Is transmission slowing? | [Estimate reproduction through an outbreak](docs/src/reproduction.md) |
 
 Choose `ILM` to fit individual histories and rates. Where a model
@@ -80,8 +87,8 @@ visit** is 2/17. In this one-person example the plan can average over
 all possible paths exactly. With several people the answers can depend
 on when other people became ill.
 
-Try `julia --project=. docs/examples/sis/sis_visits.jl` for an interacting
-example. See [how to choose updates](docs/src/choosing.md) and
+Try the [repeated infections notebook](docs/examples/sis/sis.ipynb)
+for an interacting example. See [how to choose updates](docs/src/choosing.md) and
 [check their results](docs/src/diagnostics.md). For comparisons across
 Julia versions use fixed inputs and stable random streams. Dependency
 versions can affect individual draws.
@@ -96,10 +103,14 @@ julia --project=docs -e 'using Pkg; Pkg.instantiate()'
 julia --project=docs docs/make.jl
 ```
 
-Open `docs/build/index.html`. For the standalone interactive presentation,
+Open `docs/build/index.html`. The manual displays Makie figures from full
+runs without repeating the long fits. Each [notebook](docs/src/examples.md)
+contains its own data and code. The [plotting guide](docs/src/plotting.md)
+shows how to read source probabilities by acquisition date, counts over
+time and joint parameter distributions. To explore the sampling steps offline,
 open `docs/build/atlas.html`. The manual includes
 [the history of the sampling methods](docs/src/sampler-history.md),
-[comparisons with R packages](docs/src/software.md) and
+[a worked likelihood calculation](docs/src/likelihood.md) and
 [data sources and licences](docs/src/datasets.md).
 
 ## Citation

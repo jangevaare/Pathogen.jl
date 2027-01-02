@@ -16,42 +16,146 @@ explicit convention.
 | How does a threshold change the comparison of two groups? | Reports and denominators by voyage | [Passengers and crew](voyages.md) |
 | Do different outcomes occur at different times? | Days since a recorded admission | [Danish registers](endpoints.md) |
 | What can a published total tell us about individual covariates? | Two fictional contact lists with the same totals | [Flu Watch exercise](endpoints.md) |
-| Can we recover who infected whom? | Simulated sample dates and sequences, with hidden validation labels | [A reconstruction with outbreaker2](reconstruction.md) |
+| Can we recover who infected whom? | Simulated sample dates and sequences, with hidden validation labels | [Reconstruct a 30-case outbreak](reconstruction.md) |
 | Can the treatment of introductions change the conclusion? | Daily COVID-19 notifications by likely source | [New South Wales](reproduction.md) |
+| Can the model reproduce the peak and the final count together? | Daily symptom onsets among hospital staff | [Nine days of reports](../examples/onsets/onsets.ipynb) |
 | What changes with school, household or distance? | Recorded measles cases | [Hagelloch](../examples/hagelloch/hagelloch.ipynb) |
 | What can inspections tell us about infection times? | Plant locations and reports | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) |
+
+### Gastroenteritis among hospital staff
+
+[Cáceres and colleagues](https://pubmed.ncbi.nlm.nih.gov/9552183/) reported
+28 cases among 89 staff members. A case required both vomiting and
+diarrhea. The staff survey dated symptoms by onset. The patients
+were a separate group. The notebook uses the nine
+daily counts for 5–13 January 1996 from the series in Figure 2 of
+[Douwes-Schultz and colleagues](https://arxiv.org/abs/2602.15007).
+[O’Neill and Kypraios](https://arxiv.org/abs/1411.7888) give the same
+series through the last onset. We include the following day with zero
+onsets. Only the staff counts enter the calculation.
+
+The example assigns each onset an anonymous row. The other 61 rows
+represent people with no reported onset during follow-up. All rows have
+identical rates given the number of earlier onsets. The series has no
+individual contact records. These artificial labels cannot support
+inferences about particular people or transmission pairs.
 
 ### Hagelloch measles records
 
 Pfeilsticker's [1863 dissertation](https://archive.org/details/beitrgezurpatho00pfeigoog)
 describes the 1861 outbreak. Oesterle reanalysed it in 1992. The
-[surveillance data dictionary](https://surveillance.r-forge.r-project.org/pkgdown/reference/hagelloch.html)
-describes the records for 188 children. The notebook uses the CSV files
-distributed with Pathogen. The 69 family identifiers refer to 56 locations.
+[Hagelloch data dictionary](https://surveillance.r-forge.r-project.org/pkgdown/reference/hagelloch.html)
+describes the records for 188 children. The notebook contains the data
+used in the fit. Day zero is 30 October 1861. The 69 family identifiers
+refer to 56 locations. Twelve locations have more than one family.
 The household indicator means a shared recorded location. Class zero
-contributes no classroom contact. The removal report is the earlier of
+contributes no classroom contact. The assumed end of infectiousness uses the earlier of
 death, when recorded, and four days after the rash. These are modelling
 choices. They affect which contacts and dates can explain a case.
 
+[Angevaare and colleagues, section 6](https://www.jstatsoft.org/article/view/v104i04)
+describe the adaptation of these data for Pathogen.
+[Aaby, Thoma and Dietz](https://www.sciencedirect.com/science/article/abs/pii/S0163445322000743)
+studied 187 cases from 1861. Here we retain the January 1862 case
+(child 141). The `complications` column in the archived extract has the
+same value for every child. We exclude it from the notebook. The records
+do not give recovery dates.
+
+The [derived case reports](../examples/data/hagelloch/measles_hagelloch_1861_observations.csv)
+and [individual records](../examples/data/hagelloch/measles_hagelloch_1861_risk_factors.csv)
+are in the same order. The notebook uses the row number as the child identifier.
+The reported dates constrain the history. The fit estimates transmission
+links from the dates and covariates.
+
+#### Which interval does a symptom date measure?
+
+The [CDC measles chapter](https://www.cdc.gov/pinkbook/hcp/table-of-contents/chapter-13-measles.html)
+gives averages of 11–12 days from exposure to prodrome and 14 days to rash.
+The latent period ends at infectious onset, which these records do not
+observe. The notebook allows 5–14 days from acquisition to infectious
+onset and up to three more days to the recorded prodrome. Those bounds
+are assumptions about this series.
+
+A serial interval compares symptom dates **in two linked cases**.
+[Vink and colleagues](https://pubmed.ncbi.nlm.nih.gov/25294601/) estimated
+a mean of 11.7 days for measles from household data. To compare an
+inferred network with such an estimate, subtract the source's prodrome
+date from the recipient's for each within-household link. Exclude
+introductions. The result depends on whether a household means a family
+or everyone at the same recorded location.
+
+#### Six conflicting symptom dates
+
+The [onset table after page 20](https://archive.org/download/b22382823/b22382823.pdf#page=21)
+lists 187 children. Of these, 181 have the same prodrome date as in the
+derived records. For the other six, subtracting the duration printed
+above the case number on the [rash table after page 36](https://archive.org/download/b22382823/b22382823.pdf#page=40)
+also gives the onset table's date. The family tables on
+[page 43](https://archive.org/download/b22382823/b22382823.pdf#page=47)
+and [after page 44](https://archive.org/download/b22382823/b22382823.pdf#page=49)
+support the date in the derived records instead. See footnote 3 on page 43
+for how to read the small number beside a rash date.
+
+| Child | Family table and derived records | Onset table | Rash | Duration on rash table |
+| ---: | --- | --- | --- | ---: |
+| 19 | 20 Nov | 21 Nov | 24 Nov | 3 days |
+| 57 | 1 Dec | 2 Dec | 5 Dec | 3 days |
+| 71 | 1 Dec | 2 Dec | 5 Dec | 3 days |
+| 120 | 6 Dec | 4 Dec | 8 Dec | 4 days |
+| 130 | 30 Nov | 1 Dec | 6 Dec | 5 days |
+| 137 | 1 Dec | 29 Nov | 6 Dec | 7 days |
+
+All dates in the table are in 1861. The conflicting tables come from the
+same account. They cannot independently settle which date is correct.
+The [Hagelloch notebook](../examples/hagelloch/hagelloch.ipynb) keeps the
+derived records by default. Set `use_chronology = true` to change just
+these six prodromes in the full analysis.
+
 ### Greenhouse inspections
 
-Hughes, McRoberts, Madden and Nelson (1997), *Validating mathematical models
-of plant-disease progress in space and time*, describe this study. The
-bundled observations and coordinates come from the R package
-[EpiILM](https://CRAN.R-project.org/package=EpiILM), version 1.4.2
-(Warriyar and Deardon, 2018). The 520 plants were inspected two weeks
-apart. Of these, 13 were detected by day 42, 314 during subsequent
-inspections, and 193 remained undetected. The model starts on day 42.
-It assumes that an undetected plant remained susceptible through day 98
-and that a later detection puts acquisition in the preceding 14 days.
-An analysis allowing missed infections would need a detection model.
+[Hughes, McRoberts, Madden and Nelson (1997), Figure 3, page 90](https://doi.org/10.1093/imammb/14.2.85)
+give the first inspection at which symptoms were visible for 520 pepper
+plants in part of a commercial glasshouse. The notebook transcribes the
+20 lines of 26 codes directly. Read the printed map from left to right.
+The top line has the largest y coordinate. Agronomic rows run vertically,
+one metre apart, with about half a metre between successive plants.
 
-## Sources for the new examples
+| Code | Inspection in 1993 | Day from first visit | Newly symptomatic plants |
+| ---: | --- | ---: | ---: |
+| 9 | 26 May | 0 | 0 |
+| 8 | 9 June | 14 | 1 |
+| 7 | 22 June | 27 | 12 |
+| 6 | 7 July | 42 | 49 |
+| 5 | 21 July | 56 | 47 |
+| 4 | 2 August | 68 | 107 |
+| 3 | 16 August | 82 | 111 |
+
+Code 0 means no symptoms at any of the seven inspections (193 plants).
+Numbers start at the bottom left. Plant 83 at (5, 2) was the first to
+show symptoms. The notebook conditions on the 13 symptomatic plants at
+visit three and fits the other 314 first detections. It assumes that a
+plant becomes visibly symptomatic and infectious at the same time.
+Inferring silent infections would require a model for detection.
+
+For a check against the earlier reconstruction, the archived
+[locations](../examples/data/tomato/plant_locations.csv) and
+[inspection labels](../examples/data/tomato/infection_observations.csv)
+use the same plant order. The old labels are 14 times the **visit number**.
+Divide by 14 to look up the calendar day in the table. `NaN` denotes
+no recorded symptoms. The tests compare every row to the direct
+transcription. The notebook needs neither file.
+
+## Sources for the worked analyses
 
 The preparation notes below describe the changes from each source. The
-new examples include only what the worked calculation requires.
+examples include only what each calculation requires.
 Credit the original authors if you reuse their data. The software licence
 does not replace any dataset's own terms.
+
+For a new study, distinguish a recorded negative, a missed visit and
+a person outside surveillance. Keep any simulation truth in a separate
+file. Document the denominator, the unit of time, permission to reuse
+the data and every exclusion before choosing a sampler.
 
 ### Bighorn sheep
 
@@ -161,9 +265,8 @@ for locating the records. [Preparation](https://github.com/matthew-phelps/Choler
 The source CSV has 254 rows. Follow the package's exclusion of the
 Frederikshavn row dated 4 September 1853. Use 8 July as calendar day zero.
 Retain town, admission day, days until exit and outcome, with blank entries
-where unknown. The R comparison checks the extracted rows against
-`case_records` and counts all 118 town-days on a common calendar. There
-are 36 town-days with no recorded admissions. The Julia duration example
+where unknown. The 118 town-days on a common calendar include 36 with
+no recorded admissions. The [duration example](endpoints.md)
 resets time zero at each admission.
 
 ### Flu Watch
@@ -192,15 +295,15 @@ in [outbreaker2 1.1.4](https://cran.r-project.org/package=outbreaker2).
 The [MIT notice](../examples/dates-and-parents/NOTICE.txt) applies to the
 three derived CSVs. Keep it with any copies.
 
-The [export script](../examples/dates-and-parents/export.R) separates sample
-dates from the simulated infection dates and parents. The original row
-order gives away the order of infection. The [input script](../examples/dates-and-parents/inputs.R)
-changes the labels with a fixed random permutation, moving each sequence
-with its host and remapping the validation links. The export groups identical
-alignment columns and keeps their counts, including constant columns.
+The original row order reveals infection order. We permuted the labels
+once (seed 805828), moved each sequence with its host and remapped the
+parent identifiers. The [sample dates](../examples/dates-and-parents/sample.csv)
+are separate from the [validation labels](../examples/dates-and-parents/validation.csv).
+The [alignment](../examples/dates-and-parents/patterns.csv) groups
+identical columns and keeps their counts, including constant columns.
 This preserves the sequence likelihood for the independent, identically
 distributed sites used here. The site order cannot be recovered. The
-package also contains contact information, omitted in this comparison.
+original data include contact information omitted from the [reconstruction](reconstruction.md).
 
 ### New South Wales notifications
 
@@ -218,41 +321,3 @@ Keep the overseas and interstate categories separate in the file. All
 has at least one notification. The publisher suppressed earlier dates.
 These totals describe confirmed cases by usual residence. An assignment
 of likely source can change as investigations proceed.
-
-## Promising sources that require a further check
-
-Dryad assigns [CC0 to its data files](https://datadryad.org/help/guides/best_practices).
-At the time of writing, it [requires sign-in to download files](https://blog.datadryad.org/2026/12/18/bots-force-dryad-to-require-log-in-to-download-open-data/).
-The following three Dryad entries are leads for a new analysis. We
-checked the descriptions but could not inspect the data files.
-
-- In a [study of plant disease on 31 Swedish islands](https://doi.org/10.1111/1365-2745.12720),
-  [annual surveys](https://doi.org/10.5061/dryad.s5700) span 28 years.
-  Treat an island as the observational unit. Compare the chance of
-  disease appearing after an absence with the chance of disappearance
-  after detection. Keep the proportion of plants affected separate
-  from the fraction of islands affected. Annual visits can miss both
-  changes in the same year.
-- In a [Swedish red fox study](https://doi.org/10.1002/wlb3.01014),
-  [mark and recovery histories](https://doi.org/10.5061/dryad.jdfn2z3cb)
-  could support a comparison of survival by age before and during a
-  mange outbreak. A marked animal can die without being found. The
-  separate prevalence series describes harvested animals.
-- The [Hong Kong influenza household study](https://doi.org/10.1371/journal.pone.0154418)
-  includes symptom histories and repeat testing. The [Dryad record](https://doi.org/10.5061/dryad.1p3kn)
-  lists CC0. Verify the member keys and follow-up fields before
-  linking records.
-
-Other restrictions need a separate check.
-
-- The [PHIRST cohort data statement](https://www.nature.com/articles/s41467-026-76037-x)
-  describes a proposal and ethics review for participant-level records.
-  Journal access alone does not grant access to those data.
-- The [Derbyshire school series](https://cran.r-project.org/web/packages/outbreaks/refman/outbreaks.html#norovirus_derbyshire_2001_school)
-  is documented in the R package `outbreaks`. Confirm the original
-  data permissions before redistributing records.
-
-For a new study, start by distinguishing a recorded negative, a missed
-visit and a person outside surveillance. Keep any simulation truth in a
-separate file. Document the denominator, the unit of time, the right to
-reuse the data and every exclusion before choosing a sampler.

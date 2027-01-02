@@ -5,9 +5,9 @@ been infectious on Wednesday? What if a classmate became ill on Thursday?
 
 Pathogen.jl lets you ask these questions about individuals. Describe how
 people acquire infection, how they progress through illness and how you
-observe them. Simulate an outbreak or fit the model to records. Explore
-several possible histories, including those with an infection that nobody
-recorded.
+observe them. Simulate an outbreak or fit the model to records. Estimate
+when an infection might have occurred, who could have passed it on and
+how likely it was to go unrecorded.
 
 ```@raw html
 <div class="pg-welcome">
@@ -25,14 +25,16 @@ recorded.
 | Did someone ever acquire infection? Are they infectious today? | [Repeat infections and missed visits](../examples/sis/sis.ipynb) |
 | Does silence mean there was no illness? | [Severity, delays and surveillance gaps](../examples/progression/progression.ipynb) |
 | Who could have infected a particular person? | [Four possible networks with two dates](../examples/attribution/attribution.ipynb) |
+| Can the same reports support different chains of transmission? | [Source probabilities for three cases](../examples/sir/sir.ipynb) |
 | Do many short encounters matter more than a few long ones? | [Household contact sensors](contacts.md) |
-| How do household, classroom and distance effects differ? | [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) |
-| What changes if observations come from periodic inspections? | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) |
+| Can a model match the total and still miss the pattern? | [Daily staff onsets](../examples/onsets/onsets.ipynb) |
+| Do the dates support a link between children at the same address? | [Hagelloch measles](../examples/hagelloch/hagelloch.ipynb) |
+| Was a plant infectious a week before its first positive inspection? | [Tomato spotted wilt virus](../examples/tomato/tomato.ipynb) |
 | Can samples from one person share ancestry through someone unsampled? | [Follow one lineage](genetics.md) and [fit a model with sequences](../examples/phylo/phylo.ipynb) |
 | How does the duration of infectiousness affect household outbreaks? | [Final counts from Dutch households](cokids.md) |
 | Could a reporting threshold change which group looks more affected? | [Compare two groups travelling together](voyages.md) |
 | Did the model miss an early concentration of deaths? | [Check the outcomes in an admission register](endpoints.md) |
-| Which infection dates and links can matching sequences resolve? | [Compare two reconstructions of 30 cases](reconstruction.md) |
+| Which infection dates and links can matching sequences resolve? | [Reconstruct a simulated outbreak of 30 cases](reconstruction.md) |
 | Has transmission fallen below replacement? | [Instantaneous and cohort reproduction](reproduction.md) |
 | Which sampler is appropriate for my study? | [Choose updates](choosing.md) and [check the answers](diagnostics.md) |
 
@@ -40,6 +42,8 @@ recorded.
 
 Start with [two people and three visits](first-study.md). Follow the same
 observations through simulation, fitting and a comparison of possible sources.
+Each [worked notebook](examples.md) includes its data. Read the illustrated
+pages here or download a single notebook to run the analysis locally.
 
 The **roster** is the set of people, animals or plants under study. A
 **history** records each change in disease state. An **observation** is
@@ -58,14 +62,13 @@ histories contribute to each answer.
 
 To understand a proposal, [step through a reversal](sampling.md), then
 [follow the change through the code](sampling.md#Follow-one-reversal-through-the-code).
-The [history of the samplers](sampler-history.md) compares the epidemic
-and phylogenetic literature with implementations in other software.
+The [history of the samplers](sampler-history.md) traces these methods
+through the epidemic and phylogenetic literature.
 
 For a classroom demonstration, open the [interactive presentation](../presentation.html).
-For a reproducible analysis, use the [notebooks and scripts](examples.md).
-For a comparison with other software, try the
-[matched Julia and R calculations](software.md) and review the
-[dataset licences](datasets.md).
+Try the [worked notebooks](examples.md), check a
+[four-person likelihood by hand](likelihood.md) or review the
+[data sources and licences](datasets.md).
 
 ## About Pathogen.jl
 

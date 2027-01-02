@@ -1,9 +1,5 @@
 module CompetingSources
 
-if !isdefined(@__MODULE__, :StudyTools)
-    include("../study_tools.jl")
-end
-
 using Pathogen, StableRNGs, SparseArrays
 using DataFrames, PhyloModels
 
@@ -93,7 +89,8 @@ function contact(; rate=0.2, contacts::Int=0)
     history = History(model, [Event(2, 2, :S => :I, 1.5), Event(3, 3, :S => :I, 2.5)])
     fixed_paths = Dict(i => collect(events_for(history, i)) for i in 2:n)
     fit = MCMC(model; fixed_paths)
-    plan = recommend(StableRNG(440), fit, EverInfected(1); chains=2, pilot=StudyTools.pilot_budget())
+    plan = recommend(StableRNG(440), fit, EverInfected(1); chains=2,
+                     pilot=(refine=1, warmup=4, sweeps=8, batches=2))
     return (;fit,history,plan)
 end
 

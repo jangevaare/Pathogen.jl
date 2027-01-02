@@ -7,7 +7,7 @@ the last visit. A could even have become infected again.
 
 How much does a sample from C tell us if we already have a sample from B?
 Here we compare a single position in their sequences. This small
-[simulated SIS outbreak](../examples/sis/sequence_visits.jl) has an
+[simulated SIS outbreak](../examples/phylo/phylo.ipynb) has an
 independent calculation for each answer. Given A's states, test results
 are independent. The missed visit gives no information about illness.
 Specificity is 90%, so a susceptible person tests negative nine times
@@ -52,15 +52,26 @@ history supplies B's known infection and C's fixed path. A's entire
 trajectory is unknown. We use [conditional paths](trajectories.md) and
 updates to transmission sources.
 
+For the following cells, run the [sequence notebook](../examples/phylo/phylo.ipynb)
+through the definitions of `example`, `intermediary` and `exact`.
+These functions specify the evidence, trace the route and compute its
+probability independently.
+
+```@setup particles
+using Pathogen, DataFrames, LinearAlgebra, PhyloModels
+include("docs/notebooks.jl")
+NotebookPages.run!(@__MODULE__, "phylo",
+    cell -> !isempty(intersect(get(cell["metadata"], "tags", []), ["model", "reference"])))
+```
+
 ```@example particles
 using Pathogen, StableRNGs, Statistics
-include("docs/examples/sis/sequence_visits.jl")
-ex = ContactSequences.example(:match)
+ex = example(:match)
 plan = recommend(StableRNG(525), ex.problem, ex.questions...; chains=2,
                  pilot=(refine=1, warmup=4, sweeps=8, batches=2))
 display(plan)
 result = infer(StableRNG(524), ex.problem, plan; algorithm=:smc,
-               history=ex.observed, options=(particles=256,), sweeps=2)
+               history=ex.observed, options=(particles=32,), sweeps=2)
 posterior_estimates(result)
 ```
 
@@ -70,10 +81,8 @@ Then `occurrence` gives the weight of the histories where it does apply
 and `estimate` averages over those histories.
 
 ```@example particles
-via = ContactSequences.intermediary
-estimate = particle_estimate(via, result)
-exact = ContactSequences.exact(:match)
-(; estimate, reference=exact.intermediary)
+estimate = particle_estimate(intermediary, result)
+(; estimate, reference=exact(:match).intermediary)
 ```
 
 For one possible transmission tree use `rand(rng, result)`. This draws
@@ -108,11 +117,11 @@ number of particles, vary the initial proposal and compare the answers.
 The standard error below measures simulation error in the average
 of these runs. It cannot detect a route missed in every run.
 
-```@example particles
+```julia
 function one_estimate(seed, ex)
     r = infer(StableRNG(seed), ex.problem, plan; algorithm=:smc,
               history=ex.observed, options=(particles=256,), sweeps=2)
-    particle_estimate(ContactSequences.intermediary, r).estimate
+    particle_estimate(intermediary, r).estimate
 end
 p = [one_estimate(i, ex) for i in 524:531]
 (; average=mean(p), mcse=std(p)/sqrt(length(p)), range=extrema(p))
@@ -150,7 +159,7 @@ likely for each person before sequences.
 include("docs/examples/dates-and-parents/competing_sources.jl")
 rare = CompetingSources.example(:outside; chains=0)
 balanced = annealed_smc(StableRNG(441), rare.fit; history=rare.history,
-                        particles=512, source_mix=1, powers=(0,1),
+                        particles=32, source_mix=1, powers=(0,1),
                         resample_threshold=0, sweeps=0)
 both = particle_estimate(CompetingSources.both_from_a, balanced)
 (; estimated=both.estimate, reference=rare.probability)
@@ -228,7 +237,7 @@ C acquires on day 1.5 and D on day 2.5.
 ```@example particles
 contact = CompetingSources.contact()
 r = annealed_smc(StableRNG(441), contact.fit, contact.plan;
-                 history=contact.history, particles=256, sweeps=2,
+                 history=contact.history, particles=32, sweeps=2,
                  source_block=ResampleSources((2,3)))
 chance = particle_estimate(CompetingSources.both_from_a, r;
                            source_block=ResampleSources((2,3)))
@@ -255,7 +264,8 @@ independent runs to judge precision.
 group = ResampleSources((2,3))
 updates = Schedule(ConditionalPath(1; source_block=group), ResampleSources())
 questions = (EverInfected(1; time=1.5),
-             CustomQuestion("A infected both", CompetingSources.both_from_a))
+             CustomQuestion("A infected both", CompetingSources.both_from_a;
+                            outcome=:binary, always_defined=true))
 plan = recommend(contact.fit, questions...; schedule=updates)
 chains = infer(StableRNG(442), contact.fit, plan; history=contact.history,
                chains=2, warmup=8, sweeps=32)
@@ -314,7 +324,7 @@ being infectious early enough.
 many = CompetingSources.contact(contacts=14)
 short_list = ResampleSources((2,3); proposals=4)
 weighted = annealed_smc(StableRNG(733), many.fit, many.plan;
-    history=many.history, particles=256, source_block=short_list)
+    history=many.history, particles=32, source_block=short_list)
 answer = particle_estimate(CompetingSources.both_from_a, weighted)
 (; estimated=answer.estimate, reference=reference.both,
    full_tables=weighted.stages.summed, sampled_tables=weighted.stages.pooled)
@@ -484,7 +494,7 @@ the usual caveats about adaptation.
 
 Follow A in three states until B acquires at time ``u``. A has never
 been infected, is infectious, or is susceptible again after recovery. The
-[script](../examples/sis/sequence_visits.jl) propagates these probabilities
+[notebook](../examples/phylo/phylo.ipynb) propagates these probabilities
 with a matrix exponential. Before ``u`` the weights include the chance
 that B stayed susceptible. At ``u`` multiply by the rate for each possible
 origin of B. After ``u`` B contributes to A's risk. Multiply by the

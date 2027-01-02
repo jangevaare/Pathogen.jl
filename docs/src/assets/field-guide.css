@@ -1,4 +1,4 @@
-/* Labels, glyphs and line styles carry the same distinctions as colour. */
+/* Labels, circle fills and line styles carry the same distinctions as colour. */
 .pg-lab, .pg-welcome, .pg-chooser, body.pg-reader {
   --ink:#172f43;
   --muted:#425e6b;
@@ -95,6 +95,7 @@ html[class*="documenter-dark"] :is(.pg-lab,.pg-welcome,.pg-chooser) {
 .pg-lab svg {display:block; width:100%; max-width:none}
 .pg-lab svg text {fill:var(--ink); font:500 13px system-ui,sans-serif}
 .pg-lab svg text.label {fill:var(--ink); font-size:14px; font-weight:660}
+.pg-lab svg text.value {paint-order:stroke; stroke:var(--panel); stroke-width:3px; stroke-linejoin:round}
 .pg-lab svg text.note {fill:var(--muted); font-size:12px}
 .pg-lab svg text.key {fill:var(--blue); font-weight:700}
 .pg-lab .pg-key {color:var(--muted); font-size:.86em; display:flex; flex-wrap:wrap; gap:.25em 1em; margin:.55em 0}
@@ -210,6 +211,14 @@ html:is(:not([class*="theme--"]), .theme--documenter-light) #documenter-page .hl
 html.theme--documenter-dark #documenter-page .hljs-literal {color:#95d39b}
 
 #documenter-page details.docstring > summary {cursor:pointer}
+
+/* Hundreds of records can be inspected without losing the next step. */
+#documenter-page .pg-notebook-data > summary {cursor:pointer; font-weight:600}
+#documenter-page .pg-notebook-data > pre {max-height:min(24rem,60vh); overflow:auto}
+#documenter-page .pg-notebook-data > pre:focus-visible {
+  outline:2px solid currentColor; outline-offset:2px;
+}
+
 #documenter-page .pg-definition-link {
   display:inline-block; min-height:1.65rem; margin-top:.35em;
   text-decoration:underline; text-underline-offset:.16em; font-size:.9em;

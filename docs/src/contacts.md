@@ -77,19 +77,10 @@ ContactMeasures.compare()
 
 The log likelihood in the last column scores the **whole history**.
 Both infection dates contribute. So does time at risk for B, C and D.
-The [R calculation](../examples/contacts/compare.R) checks exposure
-by adding the rates over five one-day intervals. Each interval has a
-constant set of infectious and susceptible people in this example.
-For count shares 0, 0.5 and 1, EpiILMCT 1.1.9 gives log likelihoods
-of −14.85395, −14.71750 and −14.58586. It takes the weighted contact
-matrix directly in `as.epidat`. We use the same three matrices in Julia.
-
-The script also lets you check the pair totals against the source.
-After [downloading the original ZIP file](https://sociopatterns.org/assets/data/scc2034_household_contact_dataset.zip),
-open R in `docs/examples/contacts` with EpiILMCT installed. Run
-`source("compare.R")` and then
-`verify_contacts("scc2034_household_contact_dataset.zip")` with the path
-to your download. The function checks all 15 rows.
+To check the exposure by hand, add the rates over five one-day
+intervals. Each interval has a constant set of infectious and
+susceptible people in this example. See the [pair data and their
+source](datasets.md) for how to reconstruct the contact weights.
 
 ## Estimate the two contributions
 

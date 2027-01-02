@@ -1,9 +1,5 @@
 module WardOutcomes
 
-if !isdefined(@__MODULE__, :StudyTools)
-    include("../study_tools.jl")
-end
-
 using Pathogen, CSV, StableRNGs, Statistics
 using DataFrames, Distributions
 
@@ -94,8 +90,9 @@ end
 function sample(; warmup=100, draws=500, change=nothing, kwargs...)
   starts = build(; change, kwargs...)
   questions = map(ParameterValue, keys(starts.problem.priors))
-  fit = StudyTools.analyse(starts, questions; planning=StableRNG(32), production=StableRNG(33),
-                           chains=length(starts.markov_chains), warmup, sweeps=draws)
+  plan = recommend(StableRNG(32), starts, questions...;
+      pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+  fit = infer(StableRNG(33), starts, plan; warmup, sweeps=draws)
   rates = history_draws(fit, 1)
   rates.total = rates.a + rates.b
   rates.share = rates.b ./ rates.total

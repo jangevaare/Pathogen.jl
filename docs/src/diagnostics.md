@@ -119,15 +119,14 @@ error of roughly five percentage points.
 | Monte Carlo standard error (MCSE) | Estimated error in a numerical summary due to a finite run | Large enough to alter a conclusion or the reported precision |
 | Credible interval | The range containing a stated share of the posterior, conditional on model, data and priors | Very sensitive to assumptions about attendance, delays or external pressure |
 
-For continuous draws, the notebooks use rank-normalized split R̂,
+For continuous draws, use rank-normalized split R̂,
 which compares ranks and also checks differences in spread. For
 binary indicators check the bulk statistic and count transitions in
 both directions. Tail diagnostics often have little meaning for two
 possible values. [Vehtari and colleagues](https://doi.org/10.1214/20-BA1221)
 recommend screening with R̂ below 1.01 and at least 400 effective draws
-across four chains. The [Stan guide](https://mc-stan.org/learn-stan/diagnostics-warnings.html)
-suggests a bulk ESS over 100 times the number of chains. Treat those as
-starting checks. Compare the estimates from each chain. Verify that
+across four chains. Treat those as starting checks. Compare the estimates
+from each chain. Verify that
 each can leave a plausible explanation and return to it. The desired
 precision may require many more draws.
 
@@ -285,8 +284,8 @@ household pattern. Repeat the comparison on your own study.
 
 ## When the dates agree and the order does not
 
-In the [transmission network notebook](../examples/sir/sir.ipynb), case 83
-was reported before case 22. Could case 22 have acquired infection first?
+In a simulated outbreak of 100 people, case 83 was reported before
+case 22. Could case 22 have acquired infection first?
 Reporting delays allow either order. The answer matters if we want to
 assess whether 22 infected 83.
 
@@ -311,8 +310,8 @@ the other.
 
 ### Can it go the other way?
 
-In the [sequence notebook](../examples/phylo/phylo.ipynb) we chose a
-nearby pair whose reports differed by less than two days. With 15
+In a second simulation with sequence data, we chose a nearby pair
+whose reports differed by less than two days. With 15
 batches of dates, three chains **always** put 35 first and one **always**
 put 82 first. Adding linked moves and extra attempts for this pair
 (`strategy=:focused`) gave 5,853 changes in order across four chains.
@@ -333,29 +332,23 @@ dates and 1.051 for the clock. The distance exponent had R̂ of 1.005.
 We would still withhold pooled estimates for the dates and clock.
 **Extra work on one pair did not resolve the timing of the outbreak.**
 
-These are fresh comparisons on two simulated populations of 100.
-For the short comparisons, we measured how long it took to sample and
-extract the answers. We used the average time per draw to select the
-first part of each run at a common cost. The budgets per method across
-all four chains were about 130 seconds without sequences and 263 with
-sequences. Both exclude setup and warmup.
-The [full results](https://github.com/jangevaare/Pathogen.jl/pull/63)
-specify the lengths, seeds and versions. The saved notebook plots use
-different runs.
+Both simulations used 100 people. For the shorter comparisons we
+matched the cost of sampling and extracting answers across schedules
+within each study. The [full results](https://github.com/jangevaare/Pathogen.jl/pull/63)
+give the run lengths, seeds and versions.
 
 ### Check your own chains
 
 For retained networks, also [compare introductions and parent assignments](transmission-pilots.md).
 
-After running the network notebook, use its `order_plan`. In the
-sequence notebook use `pair_plan` instead. Both put the order question
-first. This code reads the histories you have saved. To change **how**
-you sample new histories, pass your plan to `iterate!` when fitting.
+Start with `fit` from the [attribution notebook](../examples/attribution/attribution.ipynb).
+Ask whether A acquired infection before B. Use the roster indices for
+your own pair to repeat this check on another fit.
 
 ```julia
-using Statistics
-answers = question_draws(mcmc, order_plan; burnin=warmup+1)
-order_rows = sort(answers[answers.index .== 1, :], [:chain, :sweep])
+using Pathogen, DataFrames, Statistics
+answers = question_draws(fit, Before(1, 2))
+order_rows = sort(answers, [:chain, :sweep])
 @assert !any(ismissing, order_rows.value)
 combine(groupby(order_rows, :chain),
         :value => mean => :probability_first,
@@ -382,22 +375,21 @@ A rejected proposal can still leave a new draw of the sources after
 a marginalized step. Acceptance alone says little about the order or
 source questions. See [which updates to try](choosing.md).
 
-In the [notebooks](examples.md), plots use a subset of sweeps. Diagnostics
-use all retained draws. On a fit saved every sweep, `burnin=b+1` skips
-initialization and `b` warmup sweeps. Each chain's first retained value
-then has row index `b+2`. When recording less often, check the actual
-saved sweep numbers.
+Use all retained draws for diagnostics, even if you plot only a subset.
+An MCMC fit from `infer` saves the starting state and omits warmup
+draws. The default `burnin=1` skips that starting state. If you used
+`iterate!` directly and saved `b` warmup draws, use `burnin=b+1`.
+When recording less often, check the actual saved sweep numbers.
 
 For example, return to the [first outbreak](start.md). Use the
 [documentation project](examples.md) to make the diagnostics package
-available. The following code uses that example's `fit` and 100 warmup
-sweeps. It pairs each
-draw with its original chain and sweep number. Check that the chains
-have the same saved sweeps before making a matrix.
+available. The following code pairs each draw in that example's `fit`
+with its original chain and sweep number. Check that the chains have
+the same saved sweeps before making a matrix.
 
 ```julia
 import MCMCDiagnosticTools as Diagnostics
-samples = history_draws(fit, 1; burnin=101)
+samples = history_draws(fit, 1)
 rows = groupby(sort(samples, [:chain, :sweep]), :chain)
 sweeps = first(rows).sweep
 @assert all(r -> r.sweep == sweeps, rows)
@@ -405,12 +397,6 @@ ever = hcat([Float64.(r.acquired) for r in rows]...)
 Diagnostics.ess_rhat(ever; kind=:bulk)
 ```
 
-In several notebooks, the local helper `by_draw` builds a similar
-matrix. Add a named matrix to the notebook's `series` to include a new
-quantity in the table. For a date that can be absent, keep track of
-occurrence on the original sweeps.
-
-The notebooks time setup and sampling across four serial chains.
-Sampling includes warmup. Compilation can affect both timers. Use
-[MCMCDiagnosticTools.jl](https://turinglang.org/MCMCDiagnosticTools.jl/stable/)
+For a date that can be absent, keep track of occurrence on the original
+sweeps. Use [MCMCDiagnosticTools.jl](https://turinglang.org/MCMCDiagnosticTools.jl/stable/)
 on named quantities from your own study.

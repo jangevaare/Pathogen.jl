@@ -59,10 +59,10 @@ Give the production chains their own warmup and exclude it along
 with the initial state. These short runs demonstrate the interface.
 
 ```@example screen
-iterate!(fit, 50, trial.plan; save_every=0)
-iterate!(fit, 200, trial.plan)
+iterate!(fit, 8, trial.plan; save_every=0)
+iterate!(fit, 32, trial.plan)
 report = transmission_diagnostics(fit)
-@assert nrow(report.trace) == 800
+@assert nrow(report.trace) == 4 * 32
 report.chains
 ```
 

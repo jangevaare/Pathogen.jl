@@ -41,7 +41,7 @@ distinguish a lost contribution from an impossible contact.
 
 ## Separate the unknown rate from what it multiplies
 
-In the [four-person example](software.md), the first two acquisitions
+In the [four-person example](likelihood.md), the first two acquisitions
 occur with one and then two infectious people present. We know the
 person-time and pair-time from a single history. If the dates stay
 fixed, we can use them for many choices of the parameters.
@@ -281,10 +281,3 @@ repeatable input streams. Julia and package versions can change how many
 values an algorithm draws. A stable sequence of random numbers alone
 cannot guarantee identical fits. Compare scores on common histories
 and check statistical agreement with uncertainty on fresh draws.
-
-### Check computing cost
-
-Run `julia --project=. benchmark/likelihood.jl 40 80 160` from the
-repository root for likelihood timings and allocations in a fixed-window
-SIR study. Compilation and setup are excluded. Include those
-costs when planning a complete analysis.

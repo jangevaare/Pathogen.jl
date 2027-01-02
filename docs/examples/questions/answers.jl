@@ -68,7 +68,7 @@ end
 """Each row specifies the expected answer and probability that the answer is defined."""
 function questions()
   count_events = CustomQuestion("Recorded changes of state", draw -> length(draw.state.history);
-                                outcome=:count, units="changes")
+                                outcome=:count, units="changes", always_defined=true)
   return (
     (EverInfected(1), 1., 1.),
     (InfectiousAt(1,5.), 2/3, 1.),

@@ -30,12 +30,13 @@ const pages = [
         "Who infected whom?" => "attribution.md",
         "Transmission networks" => "sir.md",
         "Dated sequences" => "phylo.md",
+        "Daily onset counts" => "onsets.md",
         "Hagelloch measles" => "hagelloch.md",
         "Greenhouse inspections" => "tomato.md",
         "Reproduction over time" => "reproduction.md",
     ],
-    "Data and software" => [
-        "Compare with R" => "software.md",
+    "Working with data" => [
+        "Check an SIR likelihood" => "likelihood.md",
         "Tests at visits" => "panels.md",
         "Household outbreak size" => "cokids.md",
         "Contact measurements" => "contacts.md",
@@ -65,9 +66,14 @@ const pages = [
         "Dates and links" => "operators.md",
         "Origins of the methods" => "sampler-history.md",
     ],
+    "Figures" => [
+        "Counts and states over time" => "plotting.md",
+        "A figure for each question" => "gallery.md",
+        "Model checks and sampling" => "diagnostic-plots.md",
+        "Plotting methods" => "figure-api.md",
+    ],
     "Reference" => [
         "Extend an analysis" => "extensions.md",
-        "Plotting" => "plotting.md",
         "Glossary" => "glossary.md",
         "Julia API" => [
             "Find a name" => "api.md",
@@ -100,7 +106,7 @@ mktempdir(@__DIR__) do dir
         format = Documenter.HTML(;
             prettyurls = false, edit_link = nothing, collapselevel = 2,
             repolink = "https://github.com/jangevaare/Pathogen.jl",
-            # Index the Julia source in all seven worked notebooks as well
+            # Index the Julia source in the worked notebooks as well
             # as narrative pages and public help. Keep a size warning.
             search_size_threshold_warn = 640 * 1024,
             assets = ["assets/field-guide.css", "assets/figures.js", "assets/activities.js"],

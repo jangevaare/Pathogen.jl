@@ -78,7 +78,7 @@ plan
 The fit stores the starting history and the 800 production draws for each chain.
 The default selection skips the starting history. Warmup has already been discarded.
 
-```@example estimate
+```julia
 fit = infer(StableRNG(724), problem, plan; warmup=200, sweeps=800)
 answers = posterior_estimates(fit)
 answers
@@ -127,10 +127,10 @@ and the other people's paths. Multiply these weights and normalize to
 obtain a probability. The [trajectory example](trajectories.md) explains
 how people who stay susceptible contribute to the calculation.
 
-With a complete SI roster, a first positive inspection might tell you
-that a plant acquired infection between days 56 and 70. For
-`InfectiousAt(1,63)`, Pathogen integrates the density of that plant's
-acquisition date on each side of day 63. The result can differ from
+In the [greenhouse example](../examples/tomato/tomato.ipynb), the SI model
+places plant 1's acquisition between days 42 and 56. For
+`InfectiousAt(1,49)`, Pathogen integrates the density of that plant's
+acquisition date on each side of day 49. The result can differ from
 one half. The rate of infection changes when another plant becomes
 infectious, and the selected plant may itself have infected later cases.
 The calculation averages over all possible parents even on a TNILM draw.
@@ -158,7 +158,7 @@ and network.
 
 ## Compare schedules before a longer run
 
-```@example estimate
+```julia
 pilot = tune_sampler(rng, fit, questions...; warmup=40, sweeps=160)
 (ranked=pilot.ranked, selected=pilot.selected, strategy=pilot.plan.strategy)
 ```
@@ -166,7 +166,7 @@ pilot = tune_sampler(rng, fit, questions...; warmup=40, sweeps=160)
 Timing depends on the machine, so the selected schedule can change
 between runs. Inspect the result on your own machine.
 
-```@example estimate
+```julia
 pilot.timing
 ```
 
@@ -217,9 +217,7 @@ zero in missing rows. This keeps gaps between episodes on the chain's
 original clock. A second calculation checks the occurrence probability
 itself. Batch means require sufficient mixing and enough long batches.
 See [Flegal and Jones (2010)](https://doi.org/10.1214/09-AOS735).
-A short pilot provides a screening estimate. The [NIMBLE comparison
-of parameter blocks](https://r-nimble.org/manual/cha-mcmc.html) instead
-looks at effective draws per second for the slowest model variable.
+A short pilot provides a screening estimate.
 
 The flag `pilot.ranked` means at least two schedules provided usable
 errors for every question. `pilot.assessed` means one schedule supplied
@@ -402,7 +400,7 @@ also save each fiftieth complete state. To ask about a different person,
 reconstruct sources later or estimate reproduction from histories, keep
 enough complete states. Numeric answers alone cannot recover a network.
 
-```@example estimate
+```julia
 rows = question_draws!(fit, 100, fit.plan; every=2, save_every=50)
 @assert nrow(rows) == 50 * 4 * length(questions)
 first(rows, 4)
@@ -420,13 +418,9 @@ with the fit if you supply one. Pass it again as the first argument to
 beginning of its stream. If you omit the generator, both one-pass
 and fixed-window chains continue their own stored streams.
 
-In a [fixed-history comparison](https://github.com/jangevaare/Pathogen.jl/pull/63)
-with 73 people, four chains and 2,048 sweeps each, we estimated two
-rates. Saving each history left a 33.5 MiB fit. Recording just the
-rates left a 0.16 MiB fit and a 0.77 MiB table. Both gave the same
-numeric draws with matched random streams. These are object sizes from
-`Base.summarysize` on Julia 1.13.5. The program also needs working
-memory while it runs.
+Use `Base.summarysize(fit)` and `Base.summarysize(rows)` to check
+retained memory after a short run. Allow extra space for working
+memory during sampling.
 
 Each returned table grows with the number of questions, saved sweeps
 and chains. To limit memory, process or write each table before calling

@@ -1,9 +1,5 @@
 module PanelStudy
 
-if !isdefined(@__MODULE__, :StudyTools)
-    include("../study_tools.jl")
-end
-
 using Pathogen, StableRNGs, Statistics
 using DataFrames, Distributions
 import Pathogen: simulate!
@@ -67,8 +63,9 @@ questions() = (ParameterValue(:beta), EverInfected(7))
 
 function analyse(records; seed=815405, warmup=100, sweeps=500)
     starts = initialize(records)
-    return StudyTools.analyse(starts, questions(); chains=4, warmup, sweeps,
-        planning=StableRNG(seed), production=StableRNG(seed + 1))
+    plan = recommend(StableRNG(seed), starts, questions()...;
+        pilot=(refine=1, warmup=4, sweeps=8, batches=2))
+    return infer(StableRNG(seed + 1), starts, plan; warmup, sweeps)
 end
 
 # Controlled comparison of the number of path updates per sweep.

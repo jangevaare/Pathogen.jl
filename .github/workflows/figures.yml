@@ -1,0 +1,49 @@
+name: Optional Makie figures
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  figures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - julia: '1.10'
+            order: core
+          - julia: '1'
+            order: graphics
+    env:
+      JULIA_LOAD_PATH: '@:@stdlib'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      PATHOGEN_IMPORT_ORDER: ${{ matrix.order }}
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Fit a study without a graphics installation
+        run: |
+          julia --project -e '
+            using Pkg
+            Pkg.instantiate()
+            using Pathogen
+            names = Set(dependency.name for dependency in values(Pkg.dependencies()))
+            @assert isempty(intersect(names, ["Makie", "CairoMakie", "Plots", "OnlineStats", "OnlineStatsBase"]))
+            @assert isnothing(Base.get_extension(Pathogen, :PathogenMakieExt))
+            using DataFrames, Random, LinearAlgebra, Test
+            include("test/interaction_oracle.jl")
+            include("test/first_study.jl")
+          '
+      - name: Install the separate rendering environment
+        run: julia --project=test/makie -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate(); Pkg.status()'
+      - name: Check numerical series, linked selections and output formats
+        run: julia --project=test/makie test/makie/runtests.jl

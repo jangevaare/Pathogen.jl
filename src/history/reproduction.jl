@@ -71,8 +71,6 @@ function _ordered_parents(h,links)
   return ordered
 end
 
-_episode_parents(h,links) = Dict(item.child => item.source for item in _ordered_parents(h,links))
-
 function _incidence(h,cuts,links,external,complete)
   _check_followup(h,cuts,complete)
   external in (:imported,:local) || throw(ArgumentError("Use external=:imported or :local"))

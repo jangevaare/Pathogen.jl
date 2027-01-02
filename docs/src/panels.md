@@ -47,23 +47,11 @@ rates across herds and ages, and conditions on the visit times. If the chance
 of sampling an animal depends on its current status, that last assumption
 needs revisiting.
 
-### Match the panel likelihood in R
+### Calculate the panel likelihood
 
 The **likelihood** is the probability of the recorded outcomes under proposed
 rates, viewed as a function of those rates. Its logarithm makes contributions
-from successive intervals add. R's [msm](https://cran.r-project.org/package=msm)
-fits this observation design directly. Its **generator** gives one transition
-rate per off-diagonal cell and the negative total exit rate on each diagonal.
-
-The [R script](../examples/sheep/compare.R) creates `visits`, one row per
-observation with each animal's time measured in years from its first visit.
-
-```r
-Q <- rbind(c(-0.5, 0.5), c(1, -1))
-fit <- msm::msm(state ~ year, subject = id, data = visits, qmatrix = Q,
-                control = list(reltol = 1e-12, maxit = 1000))
-msm::qmatrix.msm(fit)
-```
+from successive intervals add.
 
 In Pathogen, `follow` builds a one-animal process with the observed starting
 state. With no later test supplied, `conditional_status` gives the probability
@@ -82,16 +70,11 @@ rates = (appear=0.417623466, clear=1.195666437)
 SheepVisits.log_likelihood(data, rates)
 ```
 
-| Rates per year, appearance and clearance | R msm 1.8.2 | Pathogen |
-|:--|--:|--:|
-| 0.5 and 1 | −240.369130 | −240.369130 |
-| 0.417623 and 1.195666 | −237.515647 | −237.515647 |
-
-The second row uses the rates estimated by `msm`. **Maximum likelihood**
-chooses the rates that give the observed visits the largest likelihood.
-This comparison checks the probability calculation at shared rates.
-For this simple panel, `msm` supplies the optimizer and uncertainty estimates.
-Pathogen lets us ask a further question about each entire path.
+The values in `rates` approximate the maximum likelihood estimates,
+the rates giving the observed visits the largest likelihood. For
+comparison, try `(appear=0.5, clear=1.0)`. The log likelihood falls
+from about −237.52 to −240.37. Keep `rates` fixed to ask a further
+question about the entire path.
 
 ### Condition on a later negative
 
@@ -107,8 +90,8 @@ year = SheepVisits.follow(:negative, 1.0, rates; negatives=[1.0])
 SheepVisits.hidden_periods(data, rates)
 ```
 
-On average, the fitted chance of a positive period is **10.82% per gap**
-for the 328 negative-to-negative gaps. The fitted model predicts about
+On average, the estimated chance of a positive period is **10.82% per gap**
+for the 328 negative-to-negative gaps. The model predicts about
 35.5 **intervals containing at least one positive period**. The same
 animal can contribute several such intervals. Among the 57 animals
 tested at least twice with all results negative, the chance of at least
@@ -125,13 +108,13 @@ that give no extra information about the animal's state.
     multiply the conditional probabilities of no episode over its gaps
     and take the complement.
 
-These values condition on fitted rates. They omit uncertainty in those
+These values condition on the chosen rates. They omit uncertainty in those
 rates and depend on the two-state model. They cannot distinguish continued
 carriage with an imperfect test from clearance followed by reacquisition.
 An explicit [observation law](surveillance.md) can describe imperfect tests.
 
 [Julia script](../examples/sheep/visits.jl) · [Observed intervals](../examples/sheep/intervals.csv) · [Source notice](../examples/sheep/NOTICE.txt) ·
-[R comparison](../examples/sheep/compare.R) · [Data and attribution](datasets.md)
+[Data and attribution](datasets.md)
 
 ## When the other person matters
 
@@ -169,10 +152,11 @@ baseline and clearance rates fixed to see what the data say about ``\beta``.
    lets us inspect the hidden histories and extend the design to households
    of different sizes.
 
-The first method is useful for checking the second. R's
-[expm](https://cran.r-project.org/package=expm) computes the matrix exponential
-``\exp(Qt)``. Row ``i`` of this matrix gives the end-state probabilities
-after time ``t`` when starting in state ``i``.
+The first method is useful for checking the second. Let ``Q`` be the
+four-state rate matrix. Its off-diagonal cells give transition rates
+and each diagonal cell gives the negative total rate of leaving that
+state. The transition matrix is ``\exp(Qt)``. Row ``i`` of this matrix
+gives the end-state probabilities after time ``t`` when starting in state ``i``.
 
 ```@example household
 using Pathogen, DataFrames
@@ -184,20 +168,18 @@ HouseholdPCR.probabilities(:PN, 7, 0.02)
 HouseholdPCR.compare()
 ```
 
-The Julia script checks the values below against the R calculation.
 **Prior** means the distribution over plausible rates before adding these
 pairs of swabs. A prior with a larger mean places more weight on higher rates.
 
-| Quantity | R expm 1.0.1 | Pathogen |
-|:--|--:|--:|
-| Log likelihood at ``\beta=0`` | −21.2730 | −21.2730 |
-| Log likelihood at ``\beta=0.02`` | −20.9718 | −20.9718 |
-| Posterior mean with exponential prior mean 0.02 per day | 0.01921 | 0.01921 |
-| Posterior mean with exponential prior mean 0.10 per day | 0.04680 | 0.04680 |
+| Quantity | Estimate |
+|:--|--:|
+| Log likelihood at ``\beta=0`` | −21.2730 |
+| Log likelihood at ``\beta=0.02`` | −20.9718 |
+| Posterior mean with exponential prior mean 0.02 per day | 0.01921 |
+| Posterior mean with exponential prior mean 0.10 per day | 0.04680 |
 
-R uses adaptive numerical integration over the rate. Julia uses
-Gauss–Laguerre quadrature, a weighted sum at rates chosen for an exponential
-prior. The two posterior means differ substantially across priors. The
+The calculation uses Gauss–Laguerre quadrature, a weighted sum at rates
+chosen for an exponential prior. The two posterior means differ substantially across priors. The
 24 contacts who started negative all tested negative again. The likelihood at 0.02 per day is only about 1.35 times the
 likelihood at zero. The model fixes the background and clearance rates
 and restricts `beta` to a nonnegative increase. The continuous prior gives
@@ -209,7 +191,7 @@ the study could also explain associations between tests.
 ### Fit the individual paths
 
 ```julia
-using Pathogen, Statistics, DataFrames
+using Pathogen, Statistics, DataFrames, StableRNGs
 import MCMCDiagnosticTools as Diagnostics
 include("docs/examples/households/pairs.jl")
 draws = HouseholdPCR.sample_paths(; scale=0.02, chains=4, warmup=1600, draws=8000)
@@ -230,8 +212,9 @@ the Monte Carlo standard error (MCSE), the expected sampling variability
 of the estimated mean. See [diagnostics](diagnostics.md) for how to read
 the chain agreement and effective sample size.
 
-Each sweep attempts eight randomly selected person updates, followed by
-one rate draw. A **sweep** is one execution of the whole chosen schedule.
+A **sweep** is one execution of the whole chosen schedule. The pilot
+selects the updates. For example, the fixed schedule in `HouseholdPCR.moves()`
+attempts eight randomly selected person updates, followed by one rate draw.
 A person can be selected more than once or skipped in a sweep.
 `ConditionalPath` uses the partner's history and the second swab while
 redrawing a path. `RateGibbs` then uses the current source labels to
@@ -246,7 +229,7 @@ rate of 0.04676. Integration gave 0.04680. But the Monte Carlo error
 was about 0.00207, and the chain agreement measure R̂ was 1.015. One
 chain averaged 0.244 per day over a block of 40 draws. Inspect the
 individual traces and the uncertainty of the estimate. These results
-used seed 8, 1,600 warmup sweeps and the same schedule as above.
+used seed 8, 1,600 warmup sweeps and the fixed schedule above.
 
 ### Can two negative swabs hide a positive period?
 
@@ -301,8 +284,7 @@ states in the model. Other shared exposures are possible.
 
     Divide each sum by the probability of the two final negatives, at
     each possible rate. Average using the posterior for the rate. The
-    last row is the ratio of the averaged probabilities. See
-    `contact_summary` in the [R script](../examples/households/compare.R).
+    last row is the ratio of the averaged probabilities.
 
 Try the same questions on the individual histories. In this graph the
 state designated as `infectious` is the positive PCR state. The label
@@ -343,4 +325,4 @@ The sampled fraction can differ a little from the estimate of `:ever`.
 See the [comparison of both estimators](diagnostics.md).
 
 [Julia script](../examples/households/pairs.jl) · [Paired counts](../examples/households/uk_pcr_pairs.csv) · [Source notice](../examples/households/NOTICE.txt) ·
-[R comparison](../examples/households/compare.R) · [Sampling choices](choosing.md)
+[Sampling choices](choosing.md)

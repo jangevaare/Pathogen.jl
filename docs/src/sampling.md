@@ -75,6 +75,13 @@ See [Tierney (1994)](https://doi.org/10.1214/aos/1176325750) on combining
 Markov transitions. Compare [coverage and cost](@ref "How many dates change together?")
 before deciding how many groups to visit per sweep.
 
+The [greenhouse](../examples/tomato/tomato.ipynb) and
+[Hagelloch](../examples/hagelloch/hagelloch.ipynb) studies have a
+complete list of cases. Their sampler can draw a proposed date uniformly
+within its current bounds. Follow the [two acceptance calculations](@ref "Choose a schedule for a fixed case set")
+and compare the fraction of dates changed with the effective sample size
+of a particular date. Proposing every date does not guarantee movement.
+
 ### Follow one reversal through the code
 
 Select **Reverse a transmission** above, then compare the score

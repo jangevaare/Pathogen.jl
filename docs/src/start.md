@@ -14,9 +14,8 @@ git clone https://github.com/jangevaare/Pathogen.jl.git
 cd Pathogen.jl
 ```
 
-If [the 0.6 changes](https://github.com/jangevaare/Pathogen.jl/pull/70)
-are still under review, run `git switch consolidate-pathogen-v0.6`
-before installing dependencies.
+Use the checkout matching this guide. The examples require the
+0.6 interface.
 
 You can also download the ZIP from the green **Code** button on the chosen
 branch, extract it and open a terminal in the folder containing
@@ -127,7 +126,7 @@ chains for 100 warmup sweeps followed by 500 production sweeps each.
 It saves the starting state and the production draws. The default
 `burnin=1` skips the starting state.
 
-```@example firstfit
+```julia
 rng = MersenneTwister(314)
 fit = infer(rng, problem, plan; warmup=100, sweeps=500)
 answers = posterior_estimates(fit)
@@ -146,7 +145,7 @@ estimate is expected **in this example**. A sampled state that never
 changes needs investigation. Check that the chains actually explore both
 empty and nonempty histories.
 
-```@example firstfit
+```julia
 samples = history_draws(fit, 1)
 checks = DataFrame(chain=Int[], draws=Int[], ever=Int[], final=Int[], switches=Int[])
 for rows in groupby(samples, :chain)
@@ -173,7 +172,7 @@ more complex analysis will work.
 Take the last draw of the first chain. Its `state` holds one possible
 history. Use `logtarget` to check the score against the model and records.
 
-```@example firstfit
+```julia
 draw = first(fit.markov_chains).current
 score = logtarget(fit, draw.state; components=true).components
 @assert score ≈ draw.components
@@ -196,7 +195,7 @@ specify the known attendance pattern and use `missing` for the result.
 closed = VisitSchedule([(1, T)]; sensitivity=0.8, specificity=0.9,
                        missed=[true])
 no_test = MCMC(model, closed, [missing])
-start!(rng, no_test; initializer=GuidedStart())
+start!(MersenneTwister(315), no_test; initializer=GuidedStart())
 result = conditional_status(no_test, 1; burnin=0)
 @assert result.ever ≈ 1/2 && result.infectious ≈ 3/8
 (ever=result.ever, infectious=result.infectious)
@@ -227,6 +226,5 @@ observed.data
 An observation at a single instant cannot distinguish every possible
 earlier path. Uncertain rates or test sensitivity would add uncertainty.
 To see how a neighbour's history changes the result, work through
-[the interacting calculation](estimation.md). To simulate several
-visits and withhold one person's status, run the
-[SIS notebook](../examples/sis/sis.ipynb).
+[the interacting calculation](estimation.md). To explore two people with
+repeated visits, run the [SIS notebook](../examples/sis/sis.ipynb).

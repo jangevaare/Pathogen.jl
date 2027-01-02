@@ -47,8 +47,6 @@ combining the observations with the model and prior information.
   [Grenfell and colleagues (2004)](https://pubmed.ncbi.nlm.nih.gov/14726583/)
   called the study of these links between epidemiology and evolution
   **phylodynamics**. Identifying individual transmission routes is a further step.
-- Today, [EpiILMCT](https://cran.r-project.org/web/packages/EpiILMCT/refman/EpiILMCT.html#epictmcmc) offers epidemic inference with missing dates, and
-  [BEAST 2](https://www.beast2.org/xml/beast.base.evolution.operator.Exchange.html) provides operators that propose changes to trees.
 
 **Where did the individual-level models come from?**
 [Deardon and colleagues (2010)](https://www3.stat.sinica.edu.tw/statistica/j20n1/J20N18/J20N18.html)
@@ -91,8 +89,7 @@ Metropolis–Hastings for later infections. [Bu and colleagues
 a block of missing recoveries under specific contact assumptions.
 
 Changing an internal node time is a related question in phylogenetics.
-[Mau and Newton (1997)](https://www.cs.princeton.edu/courses/archive/spr06/cos598C/papers/MauNewton1997.pdf) moved node heights. The
-[BEAST 2 Uniform operator](https://www.beast2.org/xml/beast.base.evolution.operator.Uniform.html) proposes a height between neighbouring nodes.
+[Mau and Newton (1997)](https://www.cs.princeton.edu/courses/archive/spr06/cos598C/papers/MauNewton1997.pdf) moved node heights.
 A uniform proposal on an allowed interval only gives an exact conditional
 draw if the conditional density is flat there.
 
@@ -111,8 +108,7 @@ To explore this possibility the number of events must be able to change.
 already proposed adding or deleting individual infection events.
 [Fintzi and colleagues (2017)](https://pmc.ncbi.nlm.nih.gov/articles/PMC6275108/) proposed whole individual histories
 using discrete observations and corrected for the epidemic process.
-Their [BDAepimodel code](https://github.com/fintzij/BDAepimodel) illustrates the approach. Pathogen's
-`ResamplePath` uses the changing exposure from other people to propose
+Pathogen's `ResamplePath` uses the changing exposure from other people to propose
 a path. Its acceptance step also considers the observations and what
 happened to everyone else.
 
@@ -130,8 +126,7 @@ uniformization for aggregate epidemic processes.
 On an evolutionary tree, a **substitution map** describes the changes
 along each branch. [Nielsen (2002)](https://doi.org/10.1080/10635150290102393) sampled character histories.
 [Rodrigue and colleagues (2008)](https://doi.org/10.1093/bioinformatics/btm532) used uniformization and
-[Irvahn and Minin (2014)](https://doi.org/10.1089/cmb.2014.0062) used virtual jumps in [phylomap](https://github.com/vnminin/phylomap).
-[phytools](https://cran.r-project.org/web/packages/phytools/refman/phytools.html#make.simmap) also provides stochastic character mapping.
+[Irvahn and Minin (2014)](https://doi.org/10.1089/cmb.2014.0062) used virtual jumps.
 
 Pathogen's [`ConditionalPath`](trajectories.md) uses the test results,
 the focal person's exposure, and the rest of the outbreak. A person who
@@ -142,15 +137,14 @@ have been infectious.
 
 A **transmission parent** is the source of a particular infection episode.
 A genetic ancestor may lie in an unsampled host or within the same host
-as its descendant. Read the meaning of an edge before comparing packages.
+as its descendant.
 
 [Britton and O’Neill (2002)](https://staff.math.su.se/tom.britton/papers/J14.pdf#page=7) drew uniformly among eligible neighbours
 when their rates were equal. [Kenah, Lipsitch and Robins
 (2008, equation 5)](https://arxiv.org/pdf/0706.2024#page=12)
 gave the relative hazard formula including outside infection.
 [Wallinga and Teunis (2004)](https://doi.org/10.1093/aje/kwh255) used relative weights based on the time
-between symptom onsets. Their approach is available in
-[EpiEstim](https://cran.r-project.org/web/packages/EpiEstim/refman/EpiEstim.html#wallinga_teunis). A time-based weight and a pair-specific hazard can give
+between symptom onsets. A time-based weight and a pair-specific hazard can give
 different answers.
 
 [Cottam and colleagues (2008)](https://doi.org/10.1098/rspb.2007.1442)
@@ -160,12 +154,9 @@ used an approximation based on genetic distances.
 [Ypma and colleagues (2013)](https://pmc.ncbi.nlm.nih.gov/articles/PMC3813836/)
 sampled transmission trees together with compatible phylogenies.
 [Didelot, Gardy and Colijn (2014)](https://doi.org/10.1093/molbev/msu121)
-assigned parts of a dated genealogy to hosts. The R package
-[TransPhylo](https://github.com/xavierdidelot/TransPhylo) takes a dated
-tree as input to `inferTTree`. In
-[outbreaker](https://doi.org/10.1371/journal.pcbi.1003457) and
-[outbreaker2](https://cran.r-project.org/web/packages/outbreaker2/refman/outbreaker2.html), an ancestor can be separated from a sampled case by
-unobserved generations, depending on the settings.
+assigned parts of a dated genealogy to hosts. In models with
+[unobserved generations](https://doi.org/10.1371/journal.pcbi.1003457),
+a sampled ancestor can be several transmissions away from a case.
 
 Use `source_probabilities` to average over eligible sources in compatible
 fits. `ResampleSources` updates retained links. `WithSources` can introduce
@@ -199,7 +190,6 @@ have been first?
 In 1998, [Thorne, Kishino and Painter](https://doi.org/10.1093/oxfordjournals.molbev.a025892)
 scaled node times and changed evolutionary rates in the opposite direction.
 The shared idea is to move quantities that compensate for one another.
-[RevBayes](https://revbayes.github.io/documentation/mvUpDownScale.html) implements a related up-down scale proposal.
 
 The [example with two introductions](introductions.md) uses a related
 idea. The proposed transmission links bring two lineages together
@@ -221,8 +211,6 @@ allowed an internal parent to exchange roles with its first recipient.
 `LinkedShift` translates a group while preserving its internal gaps.
 `PairTimeMove(:gap)` changes a signed gap around a fixed midpoint.
 `ReverseTransmission` exchanges the order and reverses an edge.
-In [outbreaker2](https://cran.r-project.org/web/packages/outbreaker2/refman/outbreaker2.html),
-`swap_cases` exchanges a source and a recipient. Pathogen's
 `SwapPaths` exchanges entire histories of people with the same initial
 state. Observations and covariates stay with each person. These operations can fail for different reasons, including a
 latent period that leaves an existing child without an infectious parent.
@@ -231,11 +219,8 @@ latent period that leaves an existing child without an infectious parent.
 
 [Wilson and Balding (1998)](https://doi.org/10.1093/genetics/150.1.499)
 described detaching and reattaching part of a dated genealogy.
-[BEAST 2](https://www.beast2.org/xml/beast.base.evolution.operator.WilsonBalding.html) documents a related branch proposal.
 [Hall, Woolhouse and Rambaut (2015)](https://journals.plos.org/ploscompbiol/article?id=10.1371/journal.pcbi.1004613) changed the transmission tree
-through a genealogy partitioned by host. The
-[BEASTLIER repository](https://github.com/mdhall272/beastlier)
-describes the BEAST 1 workflow and work towards a BEAST 2 package.
+through a genealogy partitioned by host.
 Montazeri and colleagues described pruning and regrafting directly on
 a transmission tree in a [2018 preprint, move 1](https://arxiv.org/pdf/1801.07660#page=7)
 and a [2020 paper](https://doi.org/10.1515/sagmb-2019-0026).
@@ -277,9 +262,7 @@ explore a sequence of distributions. [Zhou, Johansen and Aston (2016)](https://d
 used a conditional effective sample size to decide how far to advance.
 
 In phylogenetics, [Wang, Wang and Bouchard-Côté (online 2019)](https://doi.org/10.1093/sysbio/syz028)
-increased the influence of sequence data gradually. Their
-[annealedSMC software](https://github.com/liangliangwangsfu/annealedSMC)
-explores phylogenetic trees. For epidemic monitoring,
+increased the influence of sequence data gradually. For epidemic monitoring,
 [Birrell and colleagues (2020)](https://doi.org/10.1214/19-AOAS1278)
 gradually added new observations to an age-structured model of influenza.
 Pathogen's [weighted histories](annealing.md) represent a whole outbreak
@@ -293,8 +276,7 @@ numbers, a count and an amount of exposure. A **conjugate prior** gives
 a posterior in the same family. [O’Neill and Roberts (1999)](https://doi.org/10.1111/1467-985X.00125) and
 [Clancy and O’Neill (2008)](https://projecteuclid.org/journals/bayesian-analysis/volume-3/issue-4/Bayesian-estimation-of-the-basic-reproduction-number-in-stochastic-epidemic/10.1214/08-BA328.pdf) derived Gamma updates in epidemic models.
 [Lartillot (2006)](https://doi.org/10.1089/cmb.2006.13.1701) used
-conjugate updates with augmented substitution histories. [NIMBLE](https://r-nimble.org/manual/cha-mcmc.html)
-recognizes several such relationships automatically.
+conjugate updates with augmented substitution histories.
 
 A useful classical result concerns two independent Gamma rates with
 a common scale. Their sum and the fraction contributed by the first
@@ -308,7 +290,7 @@ changes their common scale. A second update has to change their ratios.
 moves within the region above it. See [Neal (2003)](https://arxiv.org/abs/physics/0009028) for the method,
 [Phycas (2010)](https://phylo.bio.ku.edu/phycas/manual.pdf#page=5) for a phylogenetic implementation and
 [Hill and colleagues (2017)](https://wrap.warwick.ac.uk/id/eprint/87042/1/WRAP_1-s2.0-S1755436517300191-main.pdf#page=8) for epidemic transmission parameters.
-The sequence example uses [SliceSampling.jl](https://github.com/TuringLang/SliceSampling.jl) through `risk_update`.
+The [SIR notebook](../examples/sir/sir.ipynb) shows how to use [SliceSampling.jl](https://github.com/TuringLang/SliceSampling.jl) through `risk_update`.
 Each evaluation still has a cost, especially if changing the parameter
 also changes the tree likelihood.
 
@@ -319,12 +301,11 @@ directions to propose changes. [Haario and colleagues (2001)](https://projecteuc
 a random walk using parameter covariances.
 [Jewell and colleagues (2009)](https://wrap.warwick.ac.uk/id/eprint/16601/1/WRAP_Jewell_Bayesian_analysis_emerging.pdf#page=18) used an adaptive epidemic parameter
 update. [Baele and colleagues (2017)](https://doi.org/10.1093/bioinformatics/btx088) implemented multivariate
-adaptation for phylogenetic parameters in BEAST. [BEAST 2](https://www.beast2.org/xml/beast.base.evolution.operator.AdaptableOperatorSampler.html) can
-select among specified operators, as described by
-[Douglas, Zhang and Bouckaert (2021)](https://doi.org/10.1371/journal.pcbi.1008322).
-In [NIMBLE](https://r-nimble.org/manual/cha-mcmc.html),
-`configureMCMC(autoBlock = TRUE)` searches for groups of parameters
-to update together using the strategy of [Turek and colleagues (2017)](https://doi.org/10.1214/16-BA1008).
+adaptation for phylogenetic parameters.
+[Douglas, Zhang and Bouckaert (2021)](https://doi.org/10.1371/journal.pcbi.1008322)
+describe choosing among specified operators.
+[Turek and colleagues (2017)](https://doi.org/10.1214/16-BA1008)
+consider how to group parameters for joint updates.
 
 Pathogen's `tune_sampler` compares complete schedules and ways of
 estimating the answers requested by the analyst. The [worked
@@ -344,9 +325,7 @@ averaged parameter densities conditional on sampled infection orders.
 In phylogenetics, [Minin and Suchard (2008)](https://pmc.ncbi.nlm.nih.gov/articles/PMC2607419/)
 integrated over unobserved character changes along branches.
 [Volz and Frost (2013)](https://doi.org/10.1371/journal.pcbi.1003397)
-averaged conditional infector probabilities over trees. Their
-[rcolgem function](https://rdrr.io/rforge/rcolgem/man/phylo.source.attribution.html)
-takes one or more trees along with sampling dates and epidemic trajectories.
+averaged conditional infector probabilities over trees.
 
 `conditional_status` integrates over one person's possible paths while
 holding the other histories and model parameters fixed. With one

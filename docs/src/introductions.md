@@ -149,8 +149,8 @@ move_diagnostics(fit)[:, [:move, :attempts, :changed]]
 
 ## Return to the 30 cases
 
-The [screen in the R analysis](reconstruction.md) identified cases
-6, 19 and 23 as possible introductions. In the Julia sensitivity
+The [validation records](reconstruction.md) identify cases 6, 19
+and 23 as the three simulated introductions. In the sensitivity
 analysis with a common ancestor on day −4, two chains kept both 6 and
 23 as introductions. In the other two, case 19 infected both. Those
 choices also led to different clock estimates.

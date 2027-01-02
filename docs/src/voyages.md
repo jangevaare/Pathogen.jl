@@ -81,14 +81,9 @@ VoyageReports.compare(r)
 ```
 
 The [Julia calculation](../examples/voyages/voyages.jl) lists the possible
-counts. The [R script](../examples/voyages/compare.R) uses `dhyper` in
-base R. Both remove allocations that miss the threshold and divide the
-remaining weights by their sum. Run the R script from the repository root.
-
-```r
-source("docs/examples/voyages/compare.R")
-compare(voyages[10, ], threshold = 3, odds_ratio = 1.5)
-```
+counts. To condition on posting, remove allocations that miss the
+threshold and divide the remaining weights by their sum. Try increasing
+the odds of reporting among passengers.
 
 ```@example voyages
 VoyageReports.compare(r; threshold=3, odds_ratio=1.5)
